@@ -1,0 +1,593 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "qwen3:30b",
+  "digest": "ad815644918f",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3:30b",
+   "digest": "ad815644918f",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": true,
+   "sent": false,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 4.274179417,
+  "memory": {
+   "size_bytes": 19000000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "encryption undecided"
+    ],
+    "unsupported_numbers": [
+     "150",
+     "148"
+    ],
+    "words": 369,
+    "tps": 114.25391905224089,
+    "ttft_s": 0.7777065419999999,
+    "prompt_tokens": 1244,
+    "prompt_s": 0.771615,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "422 on key reuse",
+     "409 in progress",
+     "p99 118 to 126"
+    ],
+    "unsupported_numbers": [
+     "150"
+    ],
+    "words": 376,
+    "tps": 114.82910749458964,
+    "ttft_s": 0.7291729999999988,
+    "prompt_tokens": 1153,
+    "prompt_s": 0.719163,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "38 unassigned shards",
+     "heap alert 98 to 80"
+    ],
+    "unsupported_numbers": [
+     "150",
+     "160"
+    ],
+    "words": 378,
+    "tps": 115.37594000143451,
+    "ttft_s": 0.6771234169999989,
+    "prompt_tokens": 1056,
+    "prompt_s": 0.668063,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "212,000 MAU",
+     "40,000 cap"
+    ],
+    "unsupported_numbers": [
+     "150",
+     "10",
+     "2025",
+     "149"
+    ],
+    "words": 359,
+    "tps": 115.19691621827592,
+    "ttft_s": 0.6919158329999991,
+    "prompt_tokens": 1093,
+    "prompt_s": 0.682944,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "3 retries 10 minutes"
+    ],
+    "unsupported_numbers": [
+     "150"
+    ],
+    "words": 358,
+    "tps": 115.17053108586998,
+    "ttft_s": 0.6816484999999993,
+    "prompt_tokens": 1079,
+    "prompt_s": 0.672218,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "Node 16 dropped"
+    ],
+    "unsupported_numbers": [
+     "150"
+    ],
+    "words": 344,
+    "tps": 115.28852683167528,
+    "ttft_s": 0.7246592089999977,
+    "prompt_tokens": 1157,
+    "prompt_s": 0.715329,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 38,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0,
+   "strict_json_valid": 0,
+   "lenient_json_valid": 0,
+   "errors": [
+    {
+     "text": "The export button throws a 500 error every time I click it",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying the export button throws a 500 error every time they click it. I need to figure out "
+    },
+    {
+     "text": "After the last update the dashboard charts are blank on Safari",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that after the last update, the dashboard charts are blank on Safari.\n\nFirst, I need"
+    },
+    {
+     "text": "Uploading a PNG over 5MB silently fails and nothing appears in the list",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that when they try to upload a PNG file over 5MB, it silently fails and nothing show"
+    },
+    {
+     "text": "Emails from your system arrive twice for each notification",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that emails from the system arrive twice for each notification. So I need to figure "
+    },
+    {
+     "text": "The mobile app crashes when I rotate my phone on the settings screen",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying the mobile app crashes when they rotate their phone on the settings screen.\n\nFirst, "
+    },
+    {
+     "text": "Search results ignore the date filter I set",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that search results ignore the date filter they set. So, they're trying to filter by"
+    },
+    {
+     "text": "Sorting by name puts lowercase entries after the uppercase ones, which looks wrong",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that when they sort by name, lowercase entries come after uppercase ones, and they t"
+    },
+    {
+     "text": "Our webhook calls are going out with an empty body since Tuesday",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying their webhook calls are going out with an empty body since Tuesday. I need to figure"
+    },
+    {
+     "text": "The page keeps showing a spinner forever after I save a draft",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that after saving a draft, the page keeps showing a spinner forever. So, I need to f"
+    },
+    {
+     "text": "Total on the report does not match the sum of the rows",
+     "gold": "bug_report",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that the total on the report doesn't match the sum of the rows. Hmm. So they're poin"
+    },
+    {
+     "text": "Please add a way to bulk import users from a spreadsheet",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking to add a way to bulk import users from a spreadsheet. I need to figure out which cat"
+    },
+    {
+     "text": "It would be great if we could schedule reports to arrive by email",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying, \"It would be great if we could schedule reports to arrive by email.\" I need to figu"
+    },
+    {
+     "text": "Can you add support for dark mode?",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if we can add support for dark mode. I need to figure out which category this falls "
+    },
+    {
+     "text": "We need an API endpoint to list all projects in a workspace",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking for an API endpoint to list all projects in a workspace. I need to figure out which "
+    },
+    {
+     "text": "Would love integration with Microsoft Teams, not just Slack",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking for integration with Microsoft Teams instead of just Slack. So, I need to figure out"
+    },
+    {
+     "text": "Add keyboard shortcuts for moving between tabs please",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking to add keyboard shortcuts for moving between tabs. I need to figure out which catego"
+    },
+    {
+     "text": "I wish I could set custom fields on invoices",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user says, \"I wish I could set custom fields on invoices.\" I need to figure out which category this"
+    },
+    {
+     "text": "Could you support exporting to Excel format in addition to CSV",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if the system can support exporting to Excel format in addition to CSV.\n\nFirst, I ne"
+    },
+    {
+     "text": "Please let admins restrict who can delete projects",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking to let admins restrict who can delete projects. So I need to figure out which catego"
+    },
+    {
+     "text": "A way to duplicate a dashboard would save us a lot of time",
+     "gold": "feature_request",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking for a way to duplicate a dashboard to save time. I need to figure out which category"
+    },
+    {
+     "text": "I was charged twice this month, please refund one payment",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user says they were charged twice this month and wants a refund for one payment. I need to figure o"
+    },
+    {
+     "text": "How do I get a copy of last year's invoices for my accountant?",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to get a copy of last year's invoices for their accountant. I need to figure out"
+    },
+    {
+     "text": "Can we switch from monthly to annual billing and keep the discount?",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if they can switch from monthly to annual billing and keep the discount. So, first, "
+    },
+    {
+     "text": "Our card expired, where do I update the payment method?",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying their card expired and they need to update the payment method. So, first, I need to "
+    },
+    {
+     "text": "Why did the price per seat go up on my latest invoice?",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking why the price per seat went up on their latest invoice. I need to figure out which c"
+    },
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking to have the VAT number added to their invoices. I need to figure out which category "
+    },
+    {
+     "text": "Please cancel my subscription effective at the end of the period",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user wants to cancel their subscription effective at the end of the period. I need to figure out wh"
+    },
+    {
+     "text": "What is included in the Team plan compared to Enterprise, and what does it cost?",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking about the differences between the Team plan and Enterprise plan, and the cost. So I "
+    },
+    {
+     "text": "Do you offer a nonprofit discount?",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if there's a nonprofit discount. I need to figure out which category this falls into"
+    },
+    {
+     "text": "We upgraded yesterday but I still see the free plan limits",
+     "gold": "billing",
+     "pred": null,
+     "raw": "Okay, let's see. The user says they upgraded yesterday but still see the free plan limits. So they're expecting to have "
+    },
+    {
+     "text": "How do I invite a colleague to my workspace?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking, \"How do I invite a colleague to my workspace?\" I need to figure out which category "
+    },
+    {
+     "text": "What is the way to connect my GitHub repository?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, the user is asking, \"What is the way to connect my GitHub repository?\" Let me figure out which category this falls"
+    },
+    {
+     "text": "Where can I change the time zone for my reports?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking where to change the time zone for their reports. I need to figure out which category"
+    },
+    {
+     "text": "How do I restore a project I archived by mistake?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to restore a project they archived by mistake. I need to figure out which catego"
+    },
+    {
+     "text": "Is there a guide for setting up single sign-on with Okta?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if there's a guide for setting up single sign-on with Okta. I need to figure out whi"
+    },
+    {
+     "text": "How can I filter the list to show only items assigned to me?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to filter a list to show only items assigned to them. I need to figure out which"
+    },
+    {
+     "text": "What does the status 'pending review' mean and who can change it?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking about the status 'pending review' and who can change it. I need to figure out which "
+    },
+    {
+     "text": "Can you explain how to create an API key and where to use it?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to create an API key and where to use it. I need to figure out which category th"
+    },
+    {
+     "text": "How do I merge two duplicate customers?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking, \"How do I merge two duplicate customers?\" I need to figure out which category this "
+    },
+    {
+     "text": "How do I export all my data before leaving?",
+     "gold": "how_to",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to export all their data before leaving. I need to figure out which category thi"
+    },
+    {
+     "text": "I found a way to read other customers' files by changing the id in the URL",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user says they found a way to read other customers' files by changing the ID in the URL. Hmm, so th"
+    },
+    {
+     "text": "Someone sent a phishing email that looks like it came from your domain",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying someone sent a phishing email that looks like it came from their domain. I need to f"
+    },
+    {
+     "text": "Our API key was accidentally posted publicly, how do we revoke and rotate it?",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking about their API key being accidentally posted publicly and how to revoke and rotate "
+    },
+    {
+     "text": "I think I discovered an SQL injection in the search parameter",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user says they think they discovered an SQL injection in the search parameter. I need to figure out"
+    },
+    {
+     "text": "Do you have a SOC 2 report we can review for our vendor assessment?",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if there's a SOC 2 report available for their vendor assessment. I need to figure ou"
+    },
+    {
+     "text": "The admin panel is reachable without logging in from a private window",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that the admin panel is reachable without logging in from a private window. Hmm, so "
+    },
+    {
+     "text": "Is customer data encrypted at rest and where is it stored?",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking if customer data is encrypted at rest and where it's stored. I need to figure out wh"
+    },
+    {
+     "text": "We noticed logins from an unfamiliar country on our shared account",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying they noticed logins from an unfamiliar country on their shared account. I need to fi"
+    },
+    {
+     "text": "Your site is serving a page with mixed content and an old TLS version",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying that the site is serving a page with mixed content and an old TLS version. I need to"
+    },
+    {
+     "text": "How do I report a vulnerability responsibly to your team?",
+     "gold": "security",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to report a vulnerability responsibly to the team. I need to figure out which ca"
+    },
+    {
+     "text": "I cannot log in, it says my password is wrong but I just reset it",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user is having trouble logging in. They say their password is wrong even though they just reset it."
+    },
+    {
+     "text": "I lost my phone and cannot receive the two-factor codes",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user says they lost their phone and can't receive two-factor codes. I need to figure out which cate"
+    },
+    {
+     "text": "Please unlock my account, I tried too many times",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking to unlock their account because they tried too many times. So, I need to figure out "
+    },
+    {
+     "text": "The magic link email never arrives in my inbox",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user is saying the magic link email never arrives in their inbox. I need to figure out which catego"
+    },
+    {
+     "text": "I need to change the email address on my account because I left the company",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user wants to change their email address on their account because they left the company. I need to "
+    },
+    {
+     "text": "I am locked out of the workspace after my admin removed me by mistake",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user says they're locked out of the workspace because their admin removed them by mistake. I need t"
+    },
+    {
+     "text": "My invitation link says it has expired",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user says, \"My invitation link says it has expired.\" I need to figure out which category this falls"
+    },
+    {
+     "text": "How can I recover my account if the owner left and I am a member?",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking how to recover their account if the owner left and they're a member. Hmm. So first, "
+    },
+    {
+     "text": "Login with Google keeps sending me back to the sign in page",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user is having trouble logging in with Google. They say it keeps sending them back to the sign-in p"
+    },
+    {
+     "text": "Please delete my account and everything associated with it",
+     "gold": "account_access",
+     "pred": null,
+     "raw": "Okay, let's see. The user is asking to delete their account and everything associated with it. I need to figure out whic"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 153,
+    "within_limit": false,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 140,
+    "within_limit": false,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 150,
+    "within_limit": false,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 142,
+    "within_limit": false,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 141,
+    "within_limit": false,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 115.01915678068104,
+   "ttft_avg_s": 0.7137044168333323,
+   "prompt_tps_avg": 1603.1900932176288,
+   "routing_ttft_avg_s": 0.06391254923333266
+  }
+ }
+}

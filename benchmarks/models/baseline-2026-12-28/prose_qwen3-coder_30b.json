@@ -1,0 +1,237 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "qwen3-coder:30b",
+  "digest": "06c1097efce0",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3-coder:30b",
+   "digest": "06c1097efce0",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": false,
+   "sent": null,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 9.793941291,
+  "memory": {
+   "size_bytes": 19000000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "encryption undecided"
+    ],
+    "unsupported_numbers": [
+     "150"
+    ],
+    "words": 132,
+    "tps": 109.78280339055522,
+    "ttft_s": 0.7801742089999989,
+    "prompt_tokens": 1242,
+    "prompt_s": 0.769512,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "23 unit tests",
+     "p99 118 to 126"
+    ],
+    "unsupported_numbers": [],
+    "words": 163,
+    "tps": 110.33774793300618,
+    "ttft_s": 0.728034791,
+    "prompt_tokens": 1151,
+    "prompt_s": 0.719425,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "61 percent errors",
+     "heap alert 98 to 80",
+     "throttle 20 percent"
+    ],
+    "unsupported_numbers": [],
+    "words": 194,
+    "tps": 110.10332668850099,
+    "ttft_s": 0.6784586249999993,
+    "prompt_tokens": 1054,
+    "prompt_s": 0.670006,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "212,000 MAU",
+     "40,000 cap"
+    ],
+    "unsupported_numbers": [
+     "150",
+     "10"
+    ],
+    "words": 123,
+    "tps": 109.93978395231389,
+    "ttft_s": 0.6821818329999987,
+    "prompt_tokens": 1091,
+    "prompt_s": 0.673087,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "10 MB link 7 days",
+     "3 retries 10 minutes"
+    ],
+    "unsupported_numbers": [
+     "150"
+    ],
+    "words": 155,
+    "tps": 110.19307743568078,
+    "ttft_s": 0.6747598749999998,
+    "prompt_tokens": 1077,
+    "prompt_s": 0.666795,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "4.2.1 revert timeout 30s",
+     "Node 16 dropped"
+    ],
+    "unsupported_numbers": [],
+    "words": 131,
+    "tps": 110.43816672643233,
+    "ttft_s": 0.721572959000001,
+    "prompt_tokens": 1155,
+    "prompt_s": 0.713762,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 36,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.9666666666666667,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "How do I get a copy of last year's invoices for my accountant?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "We upgraded yesterday but I still see the free plan limits",
+     "gold": "billing",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 23,
+    "within_limit": true,
+    "musts": [
+     true,
+     false
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 34,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 37,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 14,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 30,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 110.13248435441488,
+   "ttft_avg_s": 0.7108637153333329,
+   "prompt_tps_avg": 1606.880751309658,
+   "routing_ttft_avg_s": 0.058549153466666275
+  }
+ }
+}

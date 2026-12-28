@@ -1,0 +1,264 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "qwen3:8b",
+  "digest": "500a1f067a9f",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3:8b",
+   "digest": "500a1f067a9f",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": true,
+   "sent": false,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 2.521060958,
+  "memory": {
+   "size_bytes": 5200000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [],
+    "words": 162,
+    "tps": 77.09103379422018,
+    "ttft_s": 1.438653167,
+    "prompt_tokens": 1250,
+    "prompt_s": 1.42802,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "422 on key reuse",
+     "409 in progress",
+     "p99 118 to 126"
+    ],
+    "unsupported_numbers": [],
+    "words": 113,
+    "tps": 77.14628317680368,
+    "ttft_s": 1.338705,
+    "prompt_tokens": 1159,
+    "prompt_s": 1.32803,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 4,
+    "total": 8,
+    "missed": [
+     "restart made worse",
+     "heap alert 98 to 80",
+     "throttle 20 percent",
+     "212 tickets"
+    ],
+    "unsupported_numbers": [],
+    "words": 137,
+    "tps": 77.26821545734917,
+    "ttft_s": 1.2162432499999996,
+    "prompt_tokens": 1062,
+    "prompt_s": 1.20666,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "40,000 cap"
+    ],
+    "unsupported_numbers": [
+     "0.5",
+     "10"
+    ],
+    "words": 220,
+    "tps": 76.90979068153155,
+    "ttft_s": 1.2726350829999993,
+    "prompt_tokens": 1099,
+    "prompt_s": 1.262698,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 4,
+    "total": 8,
+    "missed": [
+     "10 MB link 7 days",
+     "3 retries 10 minutes",
+     "15 minutes delivery 99 percent",
+     "not on free plan"
+    ],
+    "unsupported_numbers": [],
+    "words": 134,
+    "tps": 76.85108908971968,
+    "ttft_s": 1.259278374999998,
+    "prompt_tokens": 1085,
+    "prompt_s": 1.248906,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "Node 16 dropped",
+     "version 5 removes legacy-output"
+    ],
+    "unsupported_numbers": [],
+    "words": 134,
+    "tps": 76.73127532218494,
+    "ttft_s": 1.3501039590000001,
+    "prompt_tokens": 1163,
+    "prompt_s": 1.340606,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 34,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.8833333333333333,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "Please let admins restrict who can delete projects",
+     "gold": "feature_request",
+     "pred": "security",
+     "raw": "{\"category\": \"security\"}"
+    },
+    {
+     "text": "How do I get a copy of last year's invoices for my accountant?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    },
+    {
+     "text": "We upgraded yesterday but I still see the free plan limits",
+     "gold": "billing",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    },
+    {
+     "text": "I lost my phone and cannot receive the two-factor codes",
+     "gold": "account_access",
+     "pred": "security",
+     "raw": "{\"category\": \"security\"}"
+    },
+    {
+     "text": "The magic link email never arrives in my inbox",
+     "gold": "account_access",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "How can I recover my account if the owner left and I am a member?",
+     "gold": "account_access",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 26,
+    "within_limit": true,
+    "musts": [
+     true,
+     false
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 24,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 34,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 17,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 27,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 76.9996145869682,
+   "ttft_avg_s": 1.3126031389999997,
+   "prompt_tps_avg": 872.4685833501532,
+   "routing_ttft_avg_s": 0.0611407799166666
+  }
+ }
+}

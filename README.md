@@ -36,6 +36,7 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio questions [--open] [--json]` | List Director questions and their status |
 | `bin/studio notify --project P --kind digest\|blocker\|ci\|info "summary" [--link URL]` | Send one message to the Director |
 | `bin/studio channel install \| login \| start \| stop \| status \| logs \| attach` | Telegram concierge service (`install --dry-run` shows every generated file) |
+| `bin/studio bench embed\|prose MODEL... \| concurrency A B \| list \| compare [files] [--json]` | Benchmark local models (see Choosing local models) |
 | `bin/studio dashboard` | Local dashboard: health checks, questions and settings |
 | `bin/studio version` | Short git SHA and date |
 
@@ -177,10 +178,23 @@ The only secret the harness keeps is the 1Password service-account token. It liv
 - `--no-post` (or `--dry-run`) prints the review and posts nothing. `STUDIO_REVIEWER=both` posts one review per reviewer. `none` exits 0.
 - Exit code 0 means the review ran, whatever it found. Non-zero means it could not run or could not post.
 
+## Choosing local models
+
+`studio bench` measures local models on small, repeatable tasks (retrieval, summaries, routing, drafting, speed, running two models at once). Re-run it when a new model is released that could replace one in `models/manifest.txt`, and again when real project documents are available (pass them with `--dataset`). It talks only to Ollama on this machine, never pulls or deletes models (it prints the `ollama pull` command when a model is missing), and refuses cloud models.
+
+```bash
+bin/studio bench embed qwen3-embedding:4b embeddinggemma
+bin/studio bench prose qwen3:30b-a3b-instruct-2507-q4_K_M --think off
+bin/studio bench concurrency qwen3-coder:30b qwen3:30b-a3b-instruct-2507-q4_K_M
+bin/studio bench compare benchmarks/models/baseline-2026-12-28 benchmarks/results
+```
+
+Results land in `benchmarks/results/` (gitignored). Scoring, dataset format and caveats are in [benchmarks/models/README.md](benchmarks/models/README.md); the 2026-12-28 baseline and the decision it supports are in [RESULTS.md](benchmarks/models/baseline-2026-12-28/RESULTS.md).
+
 ## Layout
 
 - `bin/studio`: the setup, update, doctor, config, secrets, review, Director and channel script (bash 3.2, shellchecked with `shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh`)
-- `lib/`: `os.sh`, `config.sh`, `secrets.sh`, `review.sh`, `director.sh`, `channel.sh` and `doctor.sh`, sourced by `bin/studio`; `director.js` (questions and answers), `notify.js` (Bot API sender), `director-cli.js` (their CLI) and `notification-policy.js` (quiet-hours rules)
+- `lib/`: `os.sh`, `config.sh`, `secrets.sh`, `review.sh`, `director.sh`, `channel.sh` and `doctor.sh`, sourced by `bin/studio`; `director.js` (questions and answers), `notify.js` (Bot API sender), `director-cli.js` (their CLI) and `notification-policy.js` (quiet-hours rules); `bench.js` (local model benchmark)
 - `channel/concierge.md`: instructions for the Telegram concierge session (copied to its working directory)
 - `dashboard/`: the local dashboard (`server.js`, `pages.js`, `styles.css`, `app.js`)
 - `config/schema.txt`: the supported settings, their defaults and allowed values
@@ -192,6 +206,7 @@ The only secret the harness keeps is the 1Password service-account token. It liv
   - `agents/`: implementer and review-gate subagents
   - `output-styles/ste.md`: Simplified Technical English for agent prose
 - `models/`: Ollama model manifest and Modelfile
+- `benchmarks/models/`: benchmark datasets, README and the dated baseline results (`benchmarks/results/` is gitignored)
 - `architecture/model.json`: the architecture model behind the dashboard's Architecture page and `docs/architecture.md`. `lib/architecture.js` validates it against the repository (`npm run architecture:check`) and regenerates the doc (`npm run architecture:docs`)
 - `package.json`, `package-lock.json`, `.npmrc`: the harness's one npm dependency (`yaml`, exact pin, install scripts off). Install with `npm ci`; see [AGENTS.md](AGENTS.md#dependencies) for the rules
 - `lib/workflow-pins.js`: the pinned-actions scan (`scanText`, `scanRepo`); load it through `lib/workflow-pins-loader.js` (`loadWorkflowPins()`), which proves `yaml` is the harness's own copy and rejects with a `HarnessDependencyError` (`HARNESS_DEPS_MISSING` or `HARNESS_DEPS_FOREIGN`) instead of crashing. Used by `.github/scripts/check-pinned-actions.mjs`

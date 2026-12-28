@@ -1,0 +1,77 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "embed",
+ "model": {
+  "name": "bge-m3",
+  "digest": "790764642607",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "bge-m3",
+   "digest": "790764642607",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 1,
+  "ctx": null
+ },
+ "results": {
+  "n_passages": 63,
+  "n_queries": 50,
+  "prefixes_used": false,
+  "modes": [
+   {
+    "mode": "plain",
+    "dims": 1024,
+    "r1": 0.92,
+    "r5": 1,
+    "mrr": 0.9540000000000001,
+    "passages_per_s": 86.63414490540936,
+    "queries_per_s": 138.6275982007263,
+    "load_s": 0.5493152499999997,
+    "memory": {
+     "size_bytes": 664000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": [
+     {
+      "query": "javascript helper that delays a function call until input stops",
+      "rank": 2
+     },
+     {
+      "query": "can I paste an API token in Slack",
+      "rank": 5
+     },
+     {
+      "query": "how do I get the project running locally",
+      "rank": 2
+     },
+     {
+      "query": "how are outgoing webhooks authenticated and retried",
+      "rank": 2
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,53 @@
+Pull request #2841: Add idempotency keys to the payment capture endpoint
+
+Summary
+
+This pull request makes POST /v2/payments/{id}/capture safe to retry. Previously, if a client timed out after the server had already captured the payment, a retry could capture the payment a second time and double charge the customer. We saw 17 such double captures in the last quarter, all traced to mobile clients on poor connections retrying automatically. This change introduces an Idempotency-Key request header, stores the outcome of the first request, and replays that outcome for any retry with the same key.
+
+How it works
+
+Clients send a header Idempotency-Key containing a UUID they generate. The server computes a fingerprint of the request body and looks up the key in a new table, idempotency_records. If no record exists, the server inserts one with status in_progress inside the same transaction that creates the capture, executes the capture, then stores the response status and body and marks the record completed. If a record exists with the same fingerprint and is completed, the server returns the stored response and adds a header Idempotent-Replay: true. If a record exists but the fingerprint differs, the server responds with 422 and the error code idempotency_key_reuse, because reusing a key with a different payload is a client bug. If a record is still in_progress, the server responds with 409 and a Retry-After header of 2 seconds.
+
+Keys expire after 24 hours; a nightly job named purge_idempotency deletes older rows. The key is scoped per merchant account, so two merchants can never collide even if they choose the same UUID.
+
+Schema change
+
+The migration 20240611_create_idempotency_records adds the table with columns merchant_id, key, fingerprint, status, response_code, response_body and created_at, with a unique index on merchant_id and key. The migration is additive and safe to run before the code deploys. The response body column is jsonb and is capped at 64 kilobytes; larger bodies are not stored and the replay returns a 200 with a reference to fetch the resource instead.
+
+Diff excerpt
+
+--- a/src/payments/capture.ts
++++ b/src/payments/capture.ts
+@@ export async function capturePayment(req, res) {
+-  const payment = await payments.find(req.params.id);
+-  const result = await gateway.capture(payment);
+-  return res.status(200).json(result);
++  const key = req.header('Idempotency-Key');
++  if (!key) return res.status(400).json({ code: 'idempotency_key_required' });
++  const outcome = await idempotency.run(req.merchant.id, key, fingerprint(req.body), async () => {
++    const payment = await payments.find(req.params.id);
++    return gateway.capture(payment);
++  });
++  if (outcome.replayed) res.set('Idempotent-Replay', 'true');
++  return res.status(outcome.status).json(outcome.body);
+ }
+
+Backwards compatibility
+
+Making the header mandatory is a breaking change for existing integrations. To avoid breaking anyone, the header is optional for the first 60 days, controlled by the flag IDEMPOTENCY_REQUIRED which defaults to false. During this period a missing header produces a Warning response header and a metric, payments.capture.missing_key, so we can identify clients that still need to upgrade. After 60 days we will flip the flag to true. The official SDKs for Node and Python were updated in separate pull requests to send keys automatically.
+
+Testing
+
+I added 23 unit tests for the idempotency module covering the five states above, plus an integration test that fires 50 concurrent identical requests and asserts that exactly one capture reaches the gateway. The load test on staging showed that the extra insert adds a median of 3 milliseconds to the capture latency, and p99 rose from 118 to 126 milliseconds. A race condition found in review, where two requests could both read no record and both insert, is prevented by the unique index; the loser catches the unique violation and falls into the in_progress path.
+
+Security considerations
+
+The stored response body can contain payment metadata but never card numbers, because the gateway returns only a tokenised reference. The table is excluded from analytics exports. Keys are not secrets but are treated as opaque and are never logged in full; only the first eight characters are logged for debugging.
+
+Reviewer notes
+
+Marcus asked whether we should use Redis instead of Postgres for the records. I kept Postgres because the capture and the record must commit atomically, and a second datastore would reintroduce the failure mode we are trying to remove. Aiko requested a documentation page; it is included in docs/api/idempotency.md. Remaining follow-up work: apply the same mechanism to the refund endpoint in a separate pull request, tracked in issue 2857.
+
+Deployment plan
+
+Merge after approval, run the migration, deploy with IDEMPOTENCY_REQUIRED false, monitor the missing-key metric for two weeks, announce the deprecation timeline to merchants by email, and flip the flag after the 60 day window.
