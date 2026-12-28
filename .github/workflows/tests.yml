@@ -24,18 +24,107 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci
-      - run: npm test
       - run: shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh
+      # The suite runs once per PR head, with coverage collected. The 90%
+      # threshold is enforced by the `coverage` job, so it is zeroed here and a
+      # coverage shortfall never fails `test`.
+      - name: Run tests with coverage collection
+        run: >
+          npm run test:coverage --
+          --test-coverage-lines=0
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination=coverage-lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-lcov
+          path: coverage-lcov.info
+          retention-days: 3
+          if-no-files-found: error
 
   coverage:
+    needs: test
+    # Run even when `test` fails so this required check reports failure instead
+    # of being skipped (GitHub can treat a skipped required check as passing).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
+      - name: Require the test job to have passed
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [ "$TEST_RESULT" != "success" ]; then
+            echo "::error::test job result was '$TEST_RESULT'; coverage cannot be evaluated"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - run: npm ci
-      - run: npm run test:coverage
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-lcov
+      - name: Enforce the 90% line threshold and write the job summary
+        run: |
+          node .github/scripts/coverage-report.selftest.mjs
+          set +e
+          node .github/scripts/coverage-report.mjs --lcov coverage-lcov.info --threshold 90 --enforce > "$RUNNER_TEMP/summary.md"
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+  # Optional (not a required check): posts one sticky comment per PR. Skipped for
+  # forks and bot PRs whose token is read-only. Only the base branch code is run
+  # here; the PR head is represented by the artifact, which is treated as data.
+  coverage-comment:
+    needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-lcov
+      - name: Measure the base branch
+        working-directory: base
+        continue-on-error: true
+        run: |
+          npm ci
+          npm run test:coverage -- --test-coverage-lines=0 --test-reporter=lcov --test-reporter-destination="$GITHUB_WORKSPACE/base-lcov.info"
+      - name: Build and post the comment
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- studio-coverage-comment -->'
+          gh pr diff "$PR" --repo "$REPO" --name-only > changed.txt || : > changed.txt
+          args=(--lcov coverage-lcov.info --threshold 90 --marker "$marker" --changed changed.txt)
+          if [ -s base-lcov.info ]; then args+=(--base base-lcov.info); fi
+          node .github/scripts/coverage-report.mjs "${args[@]}" > comment.md
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | head -n1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -F body=@comment.md > /dev/null
+          fi
