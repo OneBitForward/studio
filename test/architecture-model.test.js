@@ -224,10 +224,10 @@ test("generated docs: Mermaid diagram, statuses and flows", () => {
   // Text that would break Mermaid or a table is neutralised.
   const odd = clone(m);
   odd.components[0].short = 'say "hi" <b>';
-  odd.components[0].purpose = "a | b";
+  odd.components[0].purpose = "a | b \\| c\nd";
   const out = renderDocs(odd);
   assert.match(mermaid(odd), /director_phone\["say #quot;hi#quot; b"\]/);
-  assert.match(out, /a \\\| b/);
+  assert.ok(out.includes("| a \\| b \\\\\\| c d |"), "pipes, backslashes and line breaks are neutralised");
 });
 
 test("main: --check, --write-docs and usage", () => {

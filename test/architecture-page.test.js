@@ -46,7 +46,7 @@ test("page: commands are code with a copy target, the select has room for its ar
 test("page: no inline script, style or event handler (the CSP forbids them)", () => {
   const html = architecturePage(MODEL, { tour: true });
   assert.ok(!/ style=| on[a-z]+=["']/i.test(html));
-  const scripts = html.match(/<script[^>]*>/g);
+  const scripts = html.match(/<script\b[^>]*>/gi);
   assert.deepEqual(scripts, ['<script src="/app.js" defer>', '<script type="application/json" id="arch-data">']);
 });
 
