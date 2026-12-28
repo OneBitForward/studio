@@ -23,6 +23,7 @@ jobs:
   selftest-quality:
     permissions:
       contents: read
+      actions: read
       pull-requests: write
     uses: ./.github/workflows/reusable-quality.yml
     with:

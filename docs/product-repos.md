@@ -38,7 +38,9 @@ through `env`, never interpolated into `run:`.
 
 The callers must keep the `permissions` shown in the templates. A reusable
 workflow cannot get more than its caller grants, and `codeql` needs
-`security-events: write`.
+`security-events: write`; both callers also grant `actions: read` so the job
+`resolve` can read which studio commit the run loaded (the `job` context does not
+expose it; the run's `referenced_workflows` does).
 
 Prerequisites on the product repo: Actions enabled; dependency graph on (for
 `dependency-review`); the studio repo must be readable by the product repo's
@@ -60,7 +62,7 @@ security / codeql
 security / workflow-lint
 ```
 
-`quality / coverage-report` and `quality / coverage-comment` are optional and
+`quality / resolve`, `security / resolve`, `quality / coverage-report` and `quality / coverage-comment` are optional and
 must not be required (the comment job is skipped for forks and Dependabot).
 Add `security / dependency-review` last, after it has passed once. Studio's own
 required names (`test`, `coverage-check`, ...) are unchanged and apply only to

@@ -19,6 +19,7 @@ jobs:
   quality:
     permissions:
       contents: read
+      actions: read # lets the gate find its own studio ref
       pull-requests: write # only used by the coverage-comment job
     uses: OneBitForward/studio/.github/workflows/reusable-quality.yml@__STUDIO_SHA__ # __STUDIO_VERSION__
     with:

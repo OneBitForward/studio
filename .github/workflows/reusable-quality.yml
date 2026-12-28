@@ -1,13 +1,13 @@
 # Reusable quality gate for product repos managed by the studio harness.
 #
-# Jobs (check names for a caller job `quality`): `quality / test`,
+# Jobs (check names for a caller job `quality`): `quality / resolve`, `quality / test`,
 # `quality / coverage-check`, `quality / coverage-report`, `quality / coverage-comment`.
 #
 # Trust model:
 #   * The caller's code runs only in `test` and `coverage-report`, which have a
 #     read-only token and no secrets.
 #   * The studio scripts are checked out from the SAME repository and commit as
-#     this workflow (job.workflow_repository / job.workflow_sha) into
+#     this workflow (the run's referenced_workflows (job `resolve`)) into
 #     `.studio-ci`, never taken from the caller.
 #   * `coverage-check` runs no caller code (the lcov file is data).
 #   * `coverage-comment` is the only job with a write token; it checks out
@@ -44,6 +44,39 @@ on:
 permissions: {}
 
 jobs:
+  # Finds which repository and commit this workflow was loaded from, so the
+  # studio scripts can be checked out at exactly the same ref. Runs no
+  # caller code. (The job context has no workflow_sha; the run's
+  # referenced_workflows list does.)
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      repository: ${{ steps.r.outputs.repository }}
+      sha: ${{ steps.r.outputs.sha }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$RUN_REPO/actions/runs/$RUN_ID" --jq '.referenced_workflows // []' > "$RUNNER_TEMP/ref.json"
+          jq -r '.[] | "\(.path) \(.sha)"' "$RUNNER_TEMP/ref.json"
+          n=$(jq '[.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@"))] | length' "$RUNNER_TEMP/ref.json")
+          if [ "$n" != "1" ]; then echo "::error::expected exactly one called reusable-quality.yml, found $n"; exit 1; fi
+          path=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@")) | .path' "$RUNNER_TEMP/ref.json")
+          sha=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@")) | .sha' "$RUNNER_TEMP/ref.json")
+          repo=$(printf '%s' "$path" | cut -d/ -f1,2)
+          printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          echo "studio scripts: $repo@$sha"
+          echo "repository=$repo" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -84,7 +117,7 @@ jobs:
           if-no-files-found: error
 
   coverage-check:
-    needs: test
+    needs: [test, resolve]
     # Run even when `test` fails so this required check reports failure
     # instead of being skipped (a skipped required check can count as passing).
     if: ${{ !cancelled() }}
@@ -96,8 +129,8 @@ jobs:
       THRESHOLDS_FILE: ${{ inputs.thresholds-file }}
       EVENT_NAME: ${{ github.event_name }}
       TEST_RESULT: ${{ needs.test.result }}
-      STUDIO_REPO: ${{ job.workflow_repository }}
-      STUDIO_SHA: ${{ job.workflow_sha }}
+      STUDIO_REPO: ${{ needs.resolve.outputs.repository }}
+      STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
     steps:
       - name: Require the test job to have passed
         run: |
@@ -115,8 +148,8 @@ jobs:
       - name: Check out the studio scripts (same ref as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: ${{ needs.resolve.outputs.repository }}
+          ref: ${{ needs.resolve.outputs.sha }}
           path: .studio-ci
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -156,8 +189,8 @@ jobs:
   # Optional (not required). Computes the PR comment in a READ-ONLY job because
   # it runs caller-controlled code (the base commit's tests).
   coverage-report:
-    needs: test
-    if: ${{ !cancelled() && needs.test.result == 'success' && github.event_name == 'pull_request' }}
+    needs: [test, resolve]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.resolve.result == 'success' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -183,8 +216,8 @@ jobs:
       - name: Check out the studio scripts (same ref as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: ${{ needs.resolve.outputs.repository }}
+          ref: ${{ needs.resolve.outputs.sha }}
           path: .studio-ci
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

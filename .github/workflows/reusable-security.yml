@@ -1,9 +1,9 @@
 # Reusable security gates for product repos managed by the studio harness.
 #
-# Jobs (check names for a caller job `security`): `security / secret-scan`,
+# Jobs (check names for a caller job `security`): `security / resolve`, `security / secret-scan`,
 # `security / dependency-review`, `security / codeql`, `security / workflow-lint`.
 #
-# The caller job must grant the ceiling these jobs need:
+# The caller job must grant the ceiling these jobs need (`resolve` needs actions: read):
 #   permissions: { contents: read, security-events: write, actions: read }
 # Each job below narrows it again. No input can disable a job or lower a gate.
 # The studio scripts come from the same repository and commit as this workflow.
@@ -20,6 +20,39 @@ on:
 permissions: {}
 
 jobs:
+  # Finds which repository and commit this workflow was loaded from, so the
+  # studio scripts can be checked out at exactly the same ref. Runs no
+  # caller code. (The job context has no workflow_sha; the run's
+  # referenced_workflows list does.)
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      repository: ${{ steps.r.outputs.repository }}
+      sha: ${{ steps.r.outputs.sha }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$RUN_REPO/actions/runs/$RUN_ID" --jq '.referenced_workflows // []' > "$RUNNER_TEMP/ref.json"
+          jq -r '.[] | "\(.path) \(.sha)"' "$RUNNER_TEMP/ref.json"
+          n=$(jq '[.[] | select(.path | test("/\\.github/workflows/reusable-security.yml@"))] | length' "$RUNNER_TEMP/ref.json")
+          if [ "$n" != "1" ]; then echo "::error::expected exactly one called reusable-security.yml, found $n"; exit 1; fi
+          path=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-security.yml@")) | .path' "$RUNNER_TEMP/ref.json")
+          sha=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-security.yml@")) | .sha' "$RUNNER_TEMP/ref.json")
+          repo=$(printf '%s' "$path" | cut -d/ -f1,2)
+          printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          echo "studio scripts: $repo@$sha"
+          echo "repository=$repo" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   secret-scan:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -88,6 +121,7 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   workflow-lint:
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -101,8 +135,8 @@ jobs:
       - name: Check out the studio scripts (same ref as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: ${{ needs.resolve.outputs.repository }}
+          ref: ${{ needs.resolve.outputs.sha }}
           path: .studio-ci
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
