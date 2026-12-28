@@ -1,0 +1,74 @@
+# Proves the reusable workflows against a tiny fixture project. Not a required
+# check. Caller job ids are prefixed `selftest-` so the resulting check names
+# (`selftest-quality / test`, ...) never collide with studio's required names.
+name: Selftest reusable workflows
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/reusable-*.yml
+      - .github/workflows/selftest-reusable.yml
+      - .github/scripts/**
+      - .github/fixtures/**
+      - templates/**
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: selftest-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest-quality:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/reusable-quality.yml
+    with:
+      install-command: "echo no dependencies"
+      test-command: >-
+        mkdir -p coverage &&
+        node --test --experimental-test-coverage
+        --test-coverage-include='.github/fixtures/sample-product/src/*.js'
+        --test-reporter=lcov --test-reporter-destination=coverage/lcov.info
+        .github/fixtures/sample-product/test/
+      lcov-path: coverage/lcov.info
+
+  selftest-security:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: ./.github/workflows/reusable-security.yml
+    with:
+      codeql-languages: javascript-typescript,actions
+
+  # Template hygiene: the caller templates must pass the same pin check once the
+  # placeholder is replaced by a real-looking SHA, and must keep the form.
+  selftest-templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Required jobs with needs must be guarded (self-test first)
+        run: |
+          node .github/scripts/check-required-guards.selftest.mjs
+          node .github/scripts/check-required-guards.mjs
+      - name: Render the templates with a dummy SHA and run the pin check
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/render"
+          mkdir -p "$d"
+          for f in templates/product-repo/.github/workflows/*.yml; do
+            sed -e 's/__STUDIO_SHA__/0123456789abcdef0123456789abcdef01234567/' -e 's/__STUDIO_VERSION__/v0.0.0/' "$f" > "$d/$(basename "$f")"
+          done
+          node .github/scripts/check-pinned-actions.mjs "$d"
+          if node .github/scripts/check-pinned-actions.mjs templates/product-repo/.github/workflows 2>/dev/null; then
+            echo "::error::unrendered template must fail the pin check (placeholder)"; exit 1
+          fi

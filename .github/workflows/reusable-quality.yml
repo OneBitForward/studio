@@ -1,0 +1,308 @@
+# Reusable quality gate for product repos managed by the studio harness.
+#
+# Jobs (check names for a caller job `quality`): `quality / resolve`, `quality / test`,
+# `quality / coverage-check`, `quality / coverage-report`, `quality / coverage-comment`.
+#
+# Trust model:
+#   * The caller's code runs only in `test` and `coverage-report`, which have a
+#     read-only token and no secrets.
+#   * The studio scripts are checked out from the SAME repository and commit as
+#     this workflow (the run's referenced_workflows (job `resolve`)) into
+#     `.studio-ci`, never taken from the caller.
+#   * `coverage-check` runs no caller code (the lcov file is data).
+#   * `coverage-comment` is the only job with a write token; it checks out
+#     nothing and treats the comment artifact as data.
+# Inputs are passed through `env`, never interpolated into `run:`.
+name: Reusable quality
+
+on:
+  workflow_call:
+    inputs:
+      node-version-file:
+        description: File with the Node version, relative to the repo root.
+        type: string
+        default: .nvmrc
+      install-command:
+        description: Command that installs dependencies.
+        type: string
+        default: npm ci
+      test-command:
+        description: Command that runs the tests and writes an lcov file to lcov-path.
+        type: string
+        required: true
+      lcov-path:
+        description: Where test-command writes the lcov file, relative to the repo root.
+        type: string
+        default: coverage/lcov.info
+      thresholds-file:
+        description: >
+          Optional JSON file (repo-relative) with STRICTER thresholds. Values
+          below the studio defaults make the gate fail.
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  # Finds which repository and commit this workflow was loaded from, so the
+  # studio scripts can be checked out at exactly the same ref. Runs no
+  # caller code. (The job context has no workflow_sha; the run's
+  # referenced_workflows list does.)
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      repository: ${{ steps.r.outputs.repository }}
+      sha: ${{ steps.r.outputs.sha }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$RUN_REPO/actions/runs/$RUN_ID" --jq '.referenced_workflows // []' > "$RUNNER_TEMP/ref.json"
+          jq -r '.[] | "\(.path) \(.sha)"' "$RUNNER_TEMP/ref.json"
+          n=$(jq '[.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@"))] | length' "$RUNNER_TEMP/ref.json")
+          if [ "$n" != "1" ]; then echo "::error::expected exactly one called reusable-quality.yml, found $n"; exit 1; fi
+          path=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@")) | .path' "$RUNNER_TEMP/ref.json")
+          sha=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@")) | .sha' "$RUNNER_TEMP/ref.json")
+          repo=$(printf '%s' "$path" | cut -d/ -f1,2)
+          [ "$repo" = "OneBitForward/studio" ]
+          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          echo "studio scripts: $repo@$sha"
+          echo "repository=$repo" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      INSTALL_COMMAND: ${{ inputs.install-command }}
+      TEST_COMMAND: ${{ inputs.test-command }}
+      LCOV_PATH: ${{ inputs.lcov-path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          package-manager-cache: false
+      - name: Validate the lcov path
+        run: |
+          case "$LCOV_PATH" in
+            ""|/*|*..*) echo "::error::lcov-path must be a relative path without '..'"; exit 1 ;;
+          esac
+      - name: Install dependencies
+        run: bash -c "$INSTALL_COMMAND"
+      - name: Run tests with coverage collection
+        run: bash -c "$TEST_COMMAND"
+      - name: Require the lcov file
+        run: |
+          if [ ! -s "$LCOV_PATH" ] || [ -L "$LCOV_PATH" ]; then
+            echo "::error::test-command did not produce a regular, non-empty lcov file at $LCOV_PATH"
+            exit 1
+          fi
+          cp -- "$LCOV_PATH" "$RUNNER_TEMP/coverage-lcov.info"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-lcov
+          path: ${{ runner.temp }}/coverage-lcov.info
+          retention-days: 3
+          if-no-files-found: error
+
+  coverage-check:
+    needs: [test, resolve]
+    # Run even when `test` fails so this required check reports failure
+    # instead of being skipped (a skipped required check can count as passing).
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      THRESHOLDS_FILE: ${{ inputs.thresholds-file }}
+      EVENT_NAME: ${{ github.event_name }}
+      STUDIO_REPO: ${{ needs.resolve.outputs.repository }}
+      STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - name: Require needed jobs to have succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS_JSON" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null || {
+            echo "::error::a needed job did not succeed; failing this required check"
+            printf '%s' "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+            exit 1
+          }
+      - name: Validate the resolved studio ref
+        env:
+          STUDIO_REPO: ${{ needs.resolve.outputs.repository }}
+          STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
+          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # Remove anything the caller put at the fixed path before the studio checkout.
+      - name: Clear the studio checkout directory
+        run: rm -rf -- .studio-ci
+      - name: Check out the studio scripts (same ref as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OneBitForward/studio
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: .studio-ci
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-lcov
+          path: ${{ runner.temp }}/lcov
+      - name: Enforce coverage rules and write the job summary
+        run: |
+          set -u
+          echo "studio scripts: $STUDIO_REPO@$STUDIO_SHA"
+          node .studio-ci/.github/scripts/coverage-report.selftest.mjs
+          args=(--lcov "$RUNNER_TEMP/lcov/coverage-lcov.info" --enforce)
+          if [ -n "$THRESHOLDS_FILE" ]; then
+            case "$THRESHOLDS_FILE" in
+              /*|*..*) echo "::error::thresholds-file must be a relative path without '..'"; exit 1 ;;
+            esac
+            if [ ! -f "$THRESHOLDS_FILE" ] || [ -L "$THRESHOLDS_FILE" ]; then
+              echo "::error::thresholds-file $THRESHOLDS_FILE is not a regular file"; exit 1
+            fi
+            args+=(--thresholds "$THRESHOLDS_FILE")
+          fi
+          # On a PR the checkout is the merge commit; its first parent is the base tip.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
+            args+=(--diff "$RUNNER_TEMP/pr.diff")
+          fi
+          set +e
+          node .studio-ci/.github/scripts/coverage-report.mjs "${args[@]}" > "$RUNNER_TEMP/summary.md"
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+  # Optional (not required). Computes the PR comment in a READ-ONLY job because
+  # it runs caller-controlled code (the base commit's tests).
+  coverage-report:
+    needs: [test, resolve]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.resolve.result == 'success' && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      INSTALL_COMMAND: ${{ inputs.install-command }}
+      TEST_COMMAND: ${{ inputs.test-command }}
+      LCOV_PATH: ${{ inputs.lcov-path }}
+      THRESHOLDS_FILE: ${{ inputs.thresholds-file }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Validate the resolved studio ref
+        env:
+          STUDIO_REPO: ${{ needs.resolve.outputs.repository }}
+          STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
+          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-lcov
+          path: ${{ runner.temp }}/lcov
+      - name: Measure the base branch
+        working-directory: base
+        continue-on-error: true
+        run: |
+          case "$LCOV_PATH" in ""|/*|*..*) exit 1 ;; esac
+          bash -c "$INSTALL_COMMAND"
+          bash -c "$TEST_COMMAND"
+          if [ -s "$LCOV_PATH" ] && [ ! -L "$LCOV_PATH" ]; then cp -- "$LCOV_PATH" "$GITHUB_WORKSPACE/base-lcov.info"; fi
+      - name: Clear the studio checkout directory
+        run: rm -rf -- .studio-ci
+      - name: Check out the studio scripts (same ref as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OneBitForward/studio
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: .studio-ci
+          persist-credentials: false
+      - name: Render the comment (data only; nothing is posted here)
+        run: |
+          set -euo pipefail
+          git -c core.quotePath=false diff --name-only HEAD^1 HEAD > changed.txt
+          git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ HEAD^1 HEAD > pr.diff
+          args=(--lcov "$RUNNER_TEMP/lcov/coverage-lcov.info" --diff pr.diff --marker '<!-- studio-coverage-comment -->' --changed changed.txt)
+          if [ -n "$THRESHOLDS_FILE" ] && [ -f "$THRESHOLDS_FILE" ] && [ ! -L "$THRESHOLDS_FILE" ]; then
+            case "$THRESHOLDS_FILE" in /*|*..*) ;; *) args+=(--thresholds "$THRESHOLDS_FILE") ;; esac
+          fi
+          if [ -s base-lcov.info ]; then args+=(--base base-lcov.info); fi
+          mkdir "$RUNNER_TEMP/comment"
+          node .studio-ci/.github/scripts/coverage-report.mjs "${args[@]}" > "$RUNNER_TEMP/comment/comment.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-comment
+          path: ${{ runner.temp }}/comment/comment.md
+          retention-days: 3
+          if-no-files-found: error
+
+  # Optional (not required). The only job with a write token. It checks out
+  # nothing and runs no repository code. Skipped for forks and Dependabot,
+  # whose tokens are read-only.
+  coverage-comment:
+    needs: coverage-report
+    if: ${{ !cancelled() && needs.coverage-report.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-comment
+      - name: Create or update the sticky comment
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- studio-coverage-comment -->'
+          size=$(wc -c < comment.md)
+          if [ "$size" -gt 61440 ]; then echo "::error::comment.md too large ($size bytes)"; exit 1; fi
+          if [ "$(head -n1 comment.md)" != "$marker" ]; then echo "::error::comment.md does not start with the marker"; exit 1; fi
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | head -n1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -F body=@comment.md > /dev/null
+          fi
