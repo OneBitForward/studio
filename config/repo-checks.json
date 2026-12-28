@@ -23,7 +23,7 @@
   },
   "rules-required-checks": {
     "title": "Required status checks",
-    "what": "The ruleset on the default branch requires every CI check the harness defines for this kind of repository, by exact name.",
+    "what": "The ruleset on the default branch requires every CI check the harness defines for this kind of repository, by exact name, and ties each to GitHub Actions (the code scanning check CodeQL comes from its own app).",
     "why": "A check that is not required can fail or never run and the pull request can still merge.",
     "steps": [
       "Open the repository rulesets page with the link below.",
@@ -197,5 +197,27 @@
       "Run gh auth login and finish the browser sign-in."
     ],
     "settings": ""
+  },
+  "ruleset-enforcement": {
+    "title": "Ruleset enforced",
+    "what": "The rulesets behind the default branch rules have enforcement set to Active.",
+    "why": "A ruleset in Evaluate or Disabled mode lists its rules but blocks nothing.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Open each ruleset that covers the default branch.",
+      "Set Enforcement status to Active, then save."
+    ],
+    "settings": "/settings/rules"
+  },
+  "ruleset-bypass": {
+    "title": "Ruleset bypass list",
+    "what": "Nobody can bypass the rules of the default branch ruleset. GitHub shows the bypass list only to admins, so with other accounts this is checked by hand.",
+    "why": "Anyone on the bypass list can merge around required checks and reviews.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Open the ruleset that covers the default branch and look at Bypass list.",
+      "Remove any actor that should not be able to bypass the rules, or confirm that each one is intended."
+    ],
+    "settings": "/settings/rules"
   }
 }

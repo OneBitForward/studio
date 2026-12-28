@@ -38,13 +38,14 @@ test("repo list, add, remove with validation", () => {
   assert.equal(sb.run("repo", "add", "example-org/example-repo").stdout.trim(), "already managed: example-org/example-repo");
   assert.equal(sb.run("repo", "list").stdout, "example-org/example-repo\nexample-org/second.repo\n");
   assert.match(readFileSync(sb.cfg, "utf8"), /^STUDIO_REPOS='example-org\/example-repo,example-org\/second\.repo'$/m);
-  for (const bad of ["nope", "a/b/c", "a/b;ls", "a/b,c/d", "", "$(id)/x", "a b/c"]) {
+  for (const bad of ["nope", "a/b/c", "a/b;ls", "a/b,c/d", "", "$(id)/x", "a b/c", "a/..", "a/.", "a/.x", "a/-x", "-a/b", "a_b/c", `${"x".repeat(40)}/r`, `a/${"y".repeat(101)}`]) {
     const r = sb.run("repo", "add", bad);
     assert.equal(r.status, 2, bad);
     assert.match(r.stdout, /invalid repository name/);
   }
   assert.equal(sb.run("repo", "remove", "example-org/missing").stdout.trim(), "not managed: example-org/missing");
-  assert.equal(sb.run("repo", "remove", "example-org/example-repo").stdout.trim(), "removed example-org/example-repo");
+  const removed = sb.run("repo", "remove", "example-org/example-repo").stdout;
+  assert.match(removed, /^removed example-org\/example-repo\nexample-org\/example-repo is no longer monitored/);
   assert.equal(sb.run("repo", "remove", "example-org/second.repo").status, 0);
   assert.equal(sb.run("repo", "list").stdout, "");
   assert.equal(sb.run("repo", "bogus").status, 2);
@@ -57,15 +58,19 @@ test("config validates STUDIO_REPOS strictly", () => {
   const sb = sandbox();
   assert.equal(sb.run("config", "set", "STUDIO_REPOS", "a/b,c/d").status, 0);
   assert.equal(sb.run("config", "get", "STUDIO_REPOS").stdout.trim(), "a/b,c/d");
-  for (const bad of ["a", "a/b,", ",a/b", "a/b,,c/d", "a/b c/d", "a/b;x/y", "a/b/c"]) {
+  for (const bad of ["a", "a/b,", ",a/b", "a/b,,c/d", "a/b c/d", "a/b;x/y", "a/b/c", "a/..", "-a/b", "a/.x", Array.from({ length: 21 }, (_, i) => `o/r${i}`).join(",")]) {
     const r = sb.run("config", "set", "STUDIO_REPOS", bad);
     assert.equal(r.status, 2, bad);
     assert.match(r.stdout, /invalid value for STUDIO_REPOS/);
   }
+  const twenty = Array.from({ length: 20 }, (_, i) => `o/r${i}`).join(",");
+  assert.equal(sb.run("config", "set", "STUDIO_REPOS", twenty).status, 0);
+  assert.equal(sb.run("repo", "add", "o/extra").status, 2);
+  assert.match(sb.run("repo", "add", "o/extra").stdout, /at most 20/);
   assert.equal(sb.run("config", "set", "STUDIO_REPOS", "").status, 0);
   if (hasJq) {
     const row = JSON.parse(sb.run("config", "list", "--json").stdout).find((r) => r.key === "STUDIO_REPOS");
-    assert.equal(row.cliOnly, false);
+    assert.equal(row.cliOnly, true);
     assert.equal(row.allowed, null);
   }
 });
@@ -92,6 +97,7 @@ test("repo check only issues GET requests through gh api and exits by result", (
 echo "$*" >> "${log(sb.dir)}"
 [ "$1" = api ] && [ "$2" = --method ] && [ "$3" = GET ] || exit 9
 case "$4" in
+  rate_limit) echo '{"resources":{"core":{"remaining":4000}}}' ;;
   repos/example-org/example-repo) echo '{"default_branch":"main","visibility":"public","private":false}' ;;
   *) echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
@@ -102,7 +108,7 @@ esac
   assert.match(r.stdout, /example-org\/example-repo \(product\): FAIL/);
   const calls = readFileSync(log(sb.dir), "utf8").trim().split("\n");
   assert.ok(calls.length > 5);
-  assert.ok(calls.every((c) => c.startsWith("api --method GET repos/example-org/example-repo")), "only reads of the named repository");
+  assert.ok(calls.every((c) => c === "api --method GET rate_limit" || c.startsWith("api --method GET repos/example-org/example-repo")), "only reads of the named repository (and the free rate limit)");
   // The full run wrote the cache that doctor reads.
   const d = hasJq ? JSON.parse(sb.run("doctor", "--json").stdout).checks.find((c) => c.id === "repo-example-org-example-repo") : null;
   if (d) {

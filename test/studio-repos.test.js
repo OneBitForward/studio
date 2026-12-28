@@ -1,18 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/repos.js";
-import { rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT } from "./repo-fixtures.js";
+import { rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT, ACTIONS, SCANNING, runsPath, runsOf, crOf } from "./repo-fixtures.js";
 
 const run = (repo, routes, harness = HARNESS) => R.checkRepo(repo, { gh: fakeGh(routes), rules, catalogue, harness });
 const byId = (res, id) => res.checks.find((c) => c.id === id);
 
 test("name validation", () => {
   for (const good of ["a/b", "Org-1/repo_name.x", "example-org/example-repo"]) assert.ok(R.isValidRepo(good), good);
-  for (const bad of ["", "a", "a/b/c", "a b/c", "a/b;ls", "../x", "a/..", "a/b\n", "a/$(id)", "-", 5, null, "a/" + "x".repeat(200)]) assert.ok(!R.isValidRepo(bad), String(bad));
-  assert.deepEqual(R.parseRepoList("a/b, c/d,a/b,bad,;x/y"), { repos: ["a/b", "c/d"], invalid: ["bad", ";x/y"] });
+  for (const bad of ["", "a", "a/b/c", "a b/c", "a/b;ls", "../x", "a/..", "a/.", "a/.hidden", "a/-x", "-a/b", "a_b/c", "a.b/c", "a/b\n", "a/$(id)", "-", 5, null, "a/" + "x".repeat(101), "x".repeat(40) + "/r"]) assert.ok(!R.isValidRepo(bad), String(bad));
+  for (const good of ["x".repeat(39) + "/" + "y".repeat(100), "a-b/_x", "a/b..c", "A/b.-_"]) assert.ok(R.isValidRepo(good), good);
+  assert.deepEqual(R.parseRepoList("a/b, c/d,a/b,bad,;x/y,a/.."), { repos: ["a/b", "c/d"], invalid: ["bad", ";x/y", "a/.."] });
   assert.deepEqual(R.parseRepoList(undefined), { repos: [], invalid: [] });
 });
 
@@ -101,78 +102,6 @@ test("unpinned shared workflows, unpinned others, no callers", async () => {
   assert.equal(byId(none, "workflows-pinned"), undefined);
 });
 
-test("pinned SHA behind studio main, unknown, or not comparable", async () => {
-  const behind = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 3 }) }));
-  const c = byId(behind, "workflows-current");
-  assert.equal(c.status, "warn");
-  assert.match(c.detail, /3 commits behind main/);
-  assert.equal(c.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
-  const one = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 1 }) }));
-  assert.match(byId(one, "workflows-current").detail, /1 commit behind/);
-  const gone = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${HARNESS}/compare/${SHA_A}...main`]: err("notfound", 404) }));
-  assert.equal(byId(gone, "workflows-current").status, "fail");
-  const rl = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${HARNESS}/compare/${SHA_A}...main`]: err("ratelimit", 403) }));
-  assert.equal(byId(rl, "workflows-current").status, "warn");
-  // Without a detected harness the compare uses the repository named in the uses line.
-  const calls = [];
-  await R.checkRepo(PRODUCT, { gh: fakeGh(healthyRoutes(PRODUCT, "product"), calls), rules, catalogue, harness: "" });
-  assert.ok(calls.includes(`repos/${HARNESS}/compare/${SHA_A}...main`));
-  // A reference to some other repository's reusable workflow is not a harness caller.
-  const alien = file("studio-quality.yml", callerText(SHA_B, "other-org/elsewhere"));
-  const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product", {
-    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "file", path: alien.path }]),
-    [`repos/${PRODUCT}/contents/${alien.path}?ref=main`]: ok(alien),
-  }));
-  assert.equal(byId(res, "workflows-present").status, "fail");
-});
-
-test("workflow reading failures and odd entries", async () => {
-  const rl = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: err("ratelimit", 429) }));
-  assert.equal(byId(rl, "workflows-present").status, "warn");
-  const bad = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/contents/.github/workflows/studio-quality.yml?ref=main`]: err("error", 500) }));
-  assert.equal(byId(bad, "workflows-other-unpinned").status, "warn");
-  const weird = await run(PRODUCT, healthyRoutes(PRODUCT, "product", {
-    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "dir", path: ".github/workflows/x" }, { type: "file", path: "../../etc/passwd.yml" }, null, { type: "file", path: ".github/workflows/e.yml" }]),
-    [`repos/${PRODUCT}/contents/.github/workflows/e.yml?ref=main`]: ok({ name: "e.yml", encoding: "none" }),
-  }));
-  assert.equal(byId(weird, "workflows-other-unpinned").status, "pass");
-  const text = R.scanWorkflow('uses: "actions/x@' + SHA_A + '"\n  uses: docker://img@sha256:' + "0".repeat(64) + "\n", "f.yml", [], "");
-  assert.equal(text.unpinned, 0);
-});
-
-test("default branch runs: failing, odd, empty, unreadable", async () => {
-  const runsPath = `repos/${PRODUCT}/actions/runs?branch=main&status=completed&per_page=30`;
-  const failing = await run(PRODUCT, healthyRoutes(PRODUCT, "product", {
-    [runsPath]: ok({ workflow_runs: [
-      { name: "Tests", conclusion: "failure", head_sha: HEAD, html_url: `https://github.com/${PRODUCT}/actions/runs/9` },
-      { name: "Tests", conclusion: "success", head_sha: HEAD },
-      { name: "Old", conclusion: "success", head_sha: SHA_B },
-    ] }),
-  }));
-  const c = byId(failing, "main-runs");
-  assert.equal(c.status, "fail");
-  assert.match(c.detail, /Tests: failure/);
-  assert.doesNotMatch(c.detail, /Old/);
-  assert.equal(c.fix.links[0].url, `https://github.com/${PRODUCT}/actions/runs/9`);
-  const cancelled = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [runsPath]: ok({ workflow_runs: [{ name: "T", conclusion: "cancelled", head_sha: HEAD, html_url: "javascript:alert(1)" }] }) }));
-  assert.equal(byId(cancelled, "main-runs").status, "warn");
-  const empty = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [runsPath]: ok({ workflow_runs: [] }) }));
-  assert.equal(byId(empty, "main-runs").status, "info");
-  assert.equal(byId(empty, "coverage").status, "info");
-  const un = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [runsPath]: err("ratelimit", 403) }));
-  assert.equal(byId(un, "main-runs").status, "warn");
-  assert.equal(byId(un, "coverage").status, "warn");
-});
-
-test("coverage outcomes", async () => {
-  const path = `repos/${PRODUCT}/commits/${HEAD}/check-runs?per_page=100`;
-  const cov = (extra) => run(PRODUCT, healthyRoutes(PRODUCT, "product", { [path]: extra }));
-  assert.equal(byId(await cov(ok({ check_runs: [{ name: "quality / coverage-check", status: "completed", conclusion: "failure" }] })), "coverage").status, "fail");
-  assert.equal(byId(await cov(ok({ check_runs: [{ name: "quality / coverage-check", status: "in_progress" }] })), "coverage").status, "info");
-  assert.equal(byId(await cov(ok({ check_runs: [] })), "coverage").status, "info");
-  assert.equal(byId(await cov(err("timeout")), "coverage").status, "warn");
-});
-
 test("dependency graph: 200 pass, 404 fail, 403 manual", async () => {
   const p = `repos/${PRODUCT}/dependency-graph/sbom`;
   assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [p]: err("notfound", 404) })), "dependency-graph").status, "fail");
@@ -194,33 +123,6 @@ test("security settings: readable when the account is admin, manual when not", a
   assert.equal(byId(plain, "secret-scanning").fix.url, `https://github.com/${PRODUCT}/settings/security_analysis`);
   const rl = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/vulnerability-alerts`]: err("ratelimit", 403) }));
   assert.equal(byId(rl, "dependabot-alerts").status, "warn");
-});
-
-test("open pull requests: failing, pending, unreadable, clean", async () => {
-  const listPath = `repos/${PRODUCT}/pulls?state=open&per_page=20`;
-  const req = rules.kinds.product.requiredChecks;
-  const prs = [1, 2, 3, 4].map((n) => ({ number: n, title: `Title ${n} <b>\u0007`, head: { sha: String(n).repeat(40) } }));
-  const crp = (n) => `repos/${PRODUCT}/commits/${String(n).repeat(40)}/check-runs?per_page=100`;
-  const allGood = req.map((name) => ({ name, status: "completed", conclusion: "success" }));
-  const routes = {
-    [listPath]: ok(prs),
-    [crp(1)]: ok({ check_runs: allGood }),
-    [crp(2)]: ok({ check_runs: [{ name: req[0], status: "completed", conclusion: "failure" }, ...allGood.slice(1)] }),
-    [crp(3)]: ok({ check_runs: allGood.slice(1) }),
-    [crp(4)]: err("error", 500),
-  };
-  const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product", routes));
-  const c = byId(res, "open-prs");
-  assert.equal(c.status, "warn");
-  assert.match(c.detail, /#2 Title 2 <b> : failing 1/);
-  assert.match(c.detail, /#3 .*: 1 pending/);
-  assert.match(c.detail, /#4 .*checks unreadable/);
-  assert.doesNotMatch(c.detail, /#1 /);
-  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: ok([prs[0]]), [crp(1)]: ok({ check_runs: allGood }) })), "open-prs").status, "pass");
-  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: err("ratelimit", 403) })), "open-prs").status, "warn");
-  const many = Array.from({ length: 20 }, (_, i) => ({ number: i + 1, title: "t", head: { sha: String(i % 9 + 1).repeat(40) } }));
-  const big = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: ok(many) }));
-  assert.match(byId(big, "open-prs").detail, /^20\+ open/);
 });
 
 test("access failures: no gh, not signed in, not found, rate limit", async () => {
@@ -384,4 +286,306 @@ test("main: usage, validation, empty, json and exit codes", async () => {
   [o, io] = cap();
   assert.equal(await R.main(["doctor-lines"], { STUDIO_REPOS: PRODUCT, STUDIO_REPO_CACHE: cacheFile }, io), 0);
   assert.match(o.out, /^warn\t/);
+});
+
+const cmpPath = (sha = SHA_A) => `repos/${HARNESS}/compare/${sha}...main`;
+
+test("pin currency: identical passes; ahead is behind main; diverged or not on main fails", async () => {
+  const cur = async (cmp) => byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [cmpPath()]: cmp })), "workflows-current");
+  assert.equal((await cur(ok({ status: "identical", ahead_by: 0, behind_by: 0 }))).status, "pass");
+  const behind = await cur(ok({ status: "ahead", ahead_by: 3, behind_by: 0, merge_base_commit: { sha: SHA_A } }));
+  assert.equal(behind.status, "warn");
+  assert.match(behind.detail, /3 commits behind main/);
+  assert.equal(behind.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
+  assert.match((await cur(ok({ status: "ahead", ahead_by: 1, merge_base_commit: { sha: SHA_A } }))).detail, /1 commit behind/);
+  for (const status of ["diverged", "behind"]) {
+    const c = await cur(ok({ status, ahead_by: 0, behind_by: 2 }));
+    assert.equal(c.status, "fail", status);
+    assert.match(c.detail, /not on the main branch/);
+  }
+  // ahead but the merge base is another commit: not an ancestor of main
+  assert.equal((await cur(ok({ status: "ahead", ahead_by: 2, merge_base_commit: { sha: SHA_B } }))).status, "fail");
+  assert.equal((await cur(err("notfound", 404))).status, "fail");
+  assert.equal((await cur(err("ratelimit", 403))).status, "warn");
+});
+
+test("unknown harness repo: callers are warnings, never a pass, and uses owner is never trusted", async () => {
+  const calls = [];
+  const res = await R.checkRepo(PRODUCT, { gh: fakeGh(healthyRoutes(PRODUCT, "product"), calls), rules, catalogue, harness: "" });
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) assert.equal(byId(res, id).status, "warn", id);
+  assert.match(byId(res, "workflows-present").detail, /harness repository is unknown/);
+  assert.ok(!calls.some((c) => c.includes("/compare/")));
+});
+
+test("harness name is compared case-insensitively and the uses owner must equal it", async () => {
+  const upper = HARNESS.toUpperCase();
+  const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product"), upper);
+  assert.equal(byId(res, "workflows-present").status, "pass");
+  assert.equal((await run(upper, healthyRoutes(upper, "harness"), HARNESS)).kind, "harness");
+  const alien = file("studio-quality.yml", callerText(SHA_B, "other-org/elsewhere"));
+  const r2 = await run(PRODUCT, healthyRoutes(PRODUCT, "product", {
+    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "file", path: alien.path }]),
+    [`repos/${PRODUCT}/contents/${alien.path}?ref=main`]: ok(alien),
+  }));
+  assert.equal(byId(r2, "workflows-present").status, "fail");
+  assert.equal(byId(r2, "workflows-other-unpinned").status, "pass"); // pinned to a sha, but not harness
+});
+
+test("workflow scan: unscanned files and unclassifiable lines are warnings", async () => {
+  const listing = (files, extra = {}) => ({ [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok(files.map((f) => ({ type: "file", path: f.path, size: f.size }))), ...extra });
+  const good = file("studio-quality.yml", callerText(SHA_A, HARNESS));
+  const sec = file("studio-security.yml", callerText(SHA_A, HARNESS).replace("quality", "security"));
+  const base = [good, sec];
+  const fetchOf = (f) => ({ [`repos/${PRODUCT}/contents/${f.path}?ref=main`]: ok(f) });
+  const all = Object.assign({}, ...base.map(fetchOf));
+  // wrong encoding
+  let r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...listing([...base, { path: ".github/workflows/enc.yml" }]), ...all, [`repos/${PRODUCT}/contents/.github/workflows/enc.yml?ref=main`]: ok({ name: "enc.yml", encoding: "none", content: "" }) }));
+  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(r, "workflows-other-unpinned").detail, /workflows\/enc\.yml \(content not readable\)/);
+  assert.equal(byId(r, "workflows-present").status, "warn");
+  // fetch error
+  r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...listing([...base, { path: ".github/workflows/bad.yml" }]), ...all, [`repos/${PRODUCT}/contents/.github/workflows/bad.yml?ref=main`]: err("error", 500) }));
+  assert.match(byId(r, "workflows-other-unpinned").detail, /bad\.yml \(could not be read\)/);
+  // too large
+  r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...listing([...base, { path: ".github/workflows/big.yml", size: 5_000_000 }]), ...all }));
+  assert.match(byId(r, "workflows-other-unpinned").detail, /big\.yml \(too large\)/);
+  // more than 100 files: all beyond the cap are named, and a missing caller is only a warning
+  const many = Array.from({ length: 105 }, (_, i) => ({ path: `.github/workflows/w${i}.yml` }));
+  const manyRoutes = {};
+  for (const f of many) manyRoutes[`repos/${PRODUCT}/contents/${f.path}?ref=main`] = ok(file(f.path.split("/").pop(), PINNED_OTHER));
+  r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...listing(many), ...manyRoutes }));
+  assert.match(byId(r, "workflows-other-unpinned").detail, /over the 100 file limit/);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  assert.equal(byId(r, "workflows-present").status, "warn"); // callers missing, but not everything was read
+  // lines the parser cannot classify
+  const odd = file("odd.yml", `steps:\n  - {uses: actions/checkout@v4, with: {a: 1}}\n  - "uses": actions/x@v1\n  - uses:\n      actions/y@v1\n  # uses: ignored@main\n`);
+  r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...listing([...base, odd]), ...all, ...fetchOf(odd) }));
+  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(r, "workflows-other-unpinned").detail, /could not classify a uses line in: workflows\/odd\.yml \(3\)/);
+  assert.equal(R.scanWorkflow("steps:\n  - uses: 'actions/a@v1'  # tag\n", "f", [], "").unpinned, 1);
+});
+
+test("composite actions are scanned too", async () => {
+  const act = file("action.yml", `runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n`);
+  const routes = healthyRoutes(PRODUCT, "product", {
+    [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }, { type: "dir", path: ".github/actions/../x" }, null]),
+    [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: ok([{ type: "file", path: ".github/actions/setup/action.yml" }, { type: "file", path: ".github/actions/setup/readme.md" }]),
+    [`repos/${PRODUCT}/contents/.github/actions/setup/action.yml?ref=main`]: ok(act),
+  });
+  const c = byId(await run(PRODUCT, routes), "workflows-other-unpinned");
+  assert.equal(c.status, "fail");
+  assert.match(c.detail, /actions\/setup\/action\.yml \(1\)/);
+  const failList = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }]), [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: err("error", 500) }));
+  assert.match(byId(failList, "workflows-other-unpinned").detail, /actions\/setup \(listing failed\)/);
+  assert.equal(byId(failList, "workflows-other-unpinned").status, "warn");
+});
+
+test("workflow reading failures and odd entries", async () => {
+  const rl = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: err("ratelimit", 429) }));
+  assert.equal(byId(rl, "workflows-present").status, "warn");
+  const weird = await run(PRODUCT, healthyRoutes(PRODUCT, "product", {
+    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "dir", path: ".github/workflows/x" }, { type: "file", path: "../../etc/passwd.yml" }, null]),
+  }));
+  assert.equal(byId(weird, "workflows-present").status, "fail");
+  const text = R.scanWorkflow('uses: "actions/x@' + SHA_A + '"\n  uses: docker://img@sha256:' + "0".repeat(64) + "\n", "f.yml", [], "");
+  assert.equal(text.unpinned, 0);
+});
+
+test("default branch runs are those of the branch head only", async () => {
+  const P = PRODUCT;
+  const withRuns = (list, extra = {}) => run(P, healthyRoutes(P, "product", { [runsPath(P)]: ok(runsOf(P, list)), ...extra }));
+  const failing = await withRuns([
+    { name: "Tests", conclusion: "failure", html_url: `https://github.com/${P}/actions/runs/9` },
+    { name: "Tests", conclusion: "success" },
+    { name: "Fork", conclusion: "success", head_repository: { full_name: "someone/else" } },
+    { name: "Old", conclusion: "success", head_sha: SHA_B },
+    { name: "PR", conclusion: "success", event: "pull_request" },
+  ]);
+  const c = byId(failing, "main-runs");
+  assert.equal(c.status, "fail");
+  assert.match(c.detail, /Tests: failure/);
+  assert.doesNotMatch(c.detail, /Old|Fork|PR:/);
+  assert.equal(c.fix.links[0].url, `https://github.com/${P}/actions/runs/9`);
+  assert.equal(byId(await withRuns([{ name: "T", conclusion: "cancelled", html_url: "javascript:alert(1)" }]), "main-runs").status, "warn");
+  // newer commit with no completed run yet: the older commit's success is not used
+  const fresh = await withRuns([], {});
+  assert.equal(byId(fresh, "main-runs").status, "info");
+  assert.match(byId(fresh, "main-runs").detail, /No completed push run for the default branch head cccccc/);
+  assert.notEqual(byId(fresh, "main-runs").status, "pass");
+  const calls = [];
+  await R.checkRepo(P, { gh: fakeGh(healthyRoutes(P, "product"), calls), rules, catalogue, harness: HARNESS });
+  assert.ok(calls.includes(runsPath(P)));
+  assert.ok(calls.includes(`repos/${P}/commits/${HEAD}/check-runs?per_page=100`));
+  assert.equal(byId(await run(P, healthyRoutes(P, "product", { [runsPath(P)]: err("ratelimit", 403) })), "main-runs").status, "warn");
+  // head unreadable or malformed
+  assert.equal(byId(await run(P, healthyRoutes(P, "product", { [`repos/${P}/branches/main`]: err("timeout") })), "coverage").status, "warn");
+  assert.match(byId(await run(P, healthyRoutes(P, "product", { [`repos/${P}/branches/main`]: ok({ commit: { sha: "../x" } }) })), "main-runs").detail, /could not be read/);
+});
+
+test("coverage: only GitHub Actions check runs count", async () => {
+  const path = `repos/${PRODUCT}/commits/${HEAD}/check-runs?per_page=100`;
+  const cov = (v) => run(PRODUCT, healthyRoutes(PRODUCT, "product", { [path]: v }));
+  const N = "quality / coverage-check";
+  assert.equal(byId(await cov(ok(crOf({ name: N, conclusion: "failure" }))), "coverage").status, "fail");
+  assert.equal(byId(await cov(ok(crOf({ name: N, status: "in_progress", conclusion: null }))), "coverage").status, "info");
+  assert.equal(byId(await cov(ok(crOf())), "coverage").status, "info");
+  assert.equal(byId(await cov(ok({ total_count: 150, check_runs: [] })), "coverage").status, "warn");
+  assert.equal(byId(await cov(err("timeout")), "coverage").status, "warn");
+  const spoof = byId(await cov(ok(crOf({ name: N, app: { id: 999 } }))), "coverage");
+  assert.equal(spoof.status, "warn");
+  assert.match(spoof.detail, /not reported by GitHub Actions/);
+  assert.equal(byId(await cov(ok(crOf({ name: N, app: null }))), "coverage").status, "warn");
+});
+
+test("open pull requests: every PR is inspected, partial looks never pass", async () => {
+  const listPath = `repos/${PRODUCT}/pulls?state=open&per_page=100`;
+  const req = rules.kinds.product.requiredChecks;
+  const sha = (n) => String(n % 9 + 1).repeat(40);
+  const mkPr = (n, title = `Title ${n}`) => ({ number: n, title, head: { sha: sha(n) } });
+  const crp = (n) => `repos/${PRODUCT}/commits/${sha(n)}/check-runs?per_page=100`;
+  const allGood = crOf(...req.map((name) => ({ name })));
+  const routes = {
+    [listPath]: ok([mkPr(1), mkPr(2, "Title 2 <b>\u0007"), mkPr(3), mkPr(4), mkPr(5), mkPr(6)]),
+    [crp(1)]: ok(allGood),
+    [crp(2)]: ok(crOf({ name: req[0], conclusion: "failure" }, ...req.slice(1).map((name) => ({ name })))),
+    [crp(3)]: ok(crOf(...req.slice(1).map((name) => ({ name })))),
+    [crp(4)]: err("error", 500),
+    [crp(5)]: ok({ total_count: 300, check_runs: allGood.check_runs }),
+    [crp(6)]: ok(crOf(...req.map((name) => ({ name, app: { id: 999 } })))),
+  };
+  // distinct shas per PR: use different numbers that map to different shas
+  const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product", routes));
+  const c = byId(res, "open-prs");
+  assert.equal(c.status, "warn");
+  assert.match(c.detail, /#2 Title 2 <b> : failing 1/);
+  assert.match(c.detail, /#3 .*: 1 pending/);
+  assert.match(c.detail, /#4 .*checks unreadable/);
+  assert.match(c.detail, /#5 .*not fully inspected/);
+  assert.match(c.detail, /#6 .*: 6 pending/); // right names from the wrong app do not count
+  assert.doesNotMatch(c.detail, /#1 /);
+  // the 11th PR failing is found
+  // give every PR its own sha
+  const p = (n) => ({ number: n, title: `T${n}`, head: { sha: String(n).padStart(2, "0").repeat(20) } });
+  const own = Array.from({ length: 11 }, (_, i) => p(i + 1));
+  const ownRoutes = { [listPath]: ok(own) };
+  for (const x of own) ownRoutes[`repos/${PRODUCT}/commits/${x.head.sha}/check-runs?per_page=100`] = ok(x.number === 11 ? crOf({ name: req[0], conclusion: "failure" }, ...req.slice(1).map((name) => ({ name }))) : allGood);
+  const found = byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", ownRoutes)), "open-prs");
+  assert.equal(found.status, "warn");
+  assert.match(found.detail, /#11 T11: failing 1/);
+  const clean = { [listPath]: ok([own[0]]), [`repos/${PRODUCT}/commits/${own[0].head.sha}/check-runs?per_page=100`]: ok(allGood) };
+  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", clean)), "open-prs").status, "pass");
+  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: err("ratelimit", 403) })), "open-prs").status, "warn");
+  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: ok([{ number: 1, title: "x", head: { sha: "nope" } }]) })), "open-prs").status, "warn");
+  // a full page means there may be more: never a pass
+  const hundred = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: "t", head: { sha: own[0].head.sha } }));
+  const big = byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: ok(hundred), [`repos/${PRODUCT}/commits/${own[0].head.sha}/check-runs?per_page=100`]: ok(allGood) })), "open-prs");
+  assert.equal(big.status, "warn");
+  assert.match(big.detail, /^100\+ open.*only the first 100/);
+});
+
+test("rulesets: must be active, bypass list, integrations", async () => {
+  const rs = (extra = {}) => ({ [`repos/${PRODUCT}/rulesets/1`]: ok({ name: "main rules", enforcement: "active", bypass_actors: [], ...extra }) });
+  const go = (routes) => run(PRODUCT, healthyRoutes(PRODUCT, "product", routes));
+  let r = await go(rs());
+  assert.equal(byId(r, "ruleset-enforcement").status, "pass");
+  assert.equal(byId(r, "ruleset-bypass").status, "pass");
+  r = await go(rs({ enforcement: "evaluate" }));
+  assert.equal(byId(r, "ruleset-enforcement").status, "fail");
+  assert.match(byId(r, "ruleset-enforcement").detail, /main rules is evaluate/);
+  assert.equal(byId(r, "rules-pull-request").status, "fail"); // rules of an inactive ruleset do not count
+  assert.equal(byId(r, "rules-required-checks").status, "fail");
+  r = await go(rs({ bypass_actors: [{ actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" }] }));
+  assert.equal(byId(r, "ruleset-bypass").status, "warn");
+  assert.match(byId(r, "ruleset-bypass").detail, /RepositoryRole \(always\)/);
+  r = await go(rs({ bypass_actors: undefined }));
+  assert.equal(byId(r, "ruleset-bypass").status, "manual"); // GitHub hides the list from non-admins
+  assert.equal(byId(r, "ruleset-enforcement").status, "pass");
+  r = await go({ [`repos/${PRODUCT}/rulesets/1`]: err("forbidden", 403) });
+  assert.equal(byId(r, "ruleset-enforcement").status, "manual");
+  assert.equal(byId(r, "ruleset-bypass").status, "manual");
+  r = await go({ [`repos/${PRODUCT}/rulesets/1`]: err("ratelimit", 403) });
+  assert.equal(byId(r, "ruleset-enforcement").status, "warn");
+  r = await go({ [`repos/${PRODUCT}/rules/branches/main`]: ok(ruleSet(rules.kinds.product.requiredChecks).map((x) => ({ ...x, ruleset_id: undefined }))) });
+  assert.equal(byId(r, "ruleset-enforcement").status, "warn");
+  // integration ids
+  const req = rules.kinds.product.requiredChecks;
+  r = await go({ [`repos/${PRODUCT}/rules/branches/main`]: ok(ruleSet(req, { integration: null })) });
+  assert.equal(byId(r, "rules-required-checks").status, "warn");
+  assert.match(byId(r, "rules-required-checks").detail, /quality \/ test \(any app\)/);
+  r = await go({ [`repos/${PRODUCT}/rules/branches/main`]: ok(ruleSet(req, { integration: 999 })) });
+  assert.match(byId(r, "rules-required-checks").detail, /app 999/);
+  // the code scanning check CodeQL legitimately comes from its own app (57789); other names do not
+  const h = rules.kinds.harness.requiredChecks;
+  const hr = await run(HARNESS, healthyRoutes(HARNESS, "harness"));
+  assert.equal(byId(hr, "rules-required-checks").status, "pass");
+  assert.match(byId(hr, "rules-required-checks").detail, /code scanning for its own check/);
+  const wrong = ruleSet(h).map((x) => (x.type === "required_status_checks" ? { ...x, parameters: { required_status_checks: h.map((context) => ({ context, integration_id: SCANNING })) } } : x));
+  assert.equal(byId(await run(HARNESS, healthyRoutes(HARNESS, "harness", { [`repos/${HARNESS}/rules/branches/main`]: ok(wrong) })), "rules-required-checks").status, "warn");
+  assert.equal(ACTIONS, rules.actionsIntegrationId);
+});
+
+test("rate limits: skip the rest of a run, and stop below the floor", async () => {
+  const calls = [];
+  const base = { ...healthyRoutes("example-org/two", "product"), ...healthyRoutes("example-org/three", "product"), ...healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/dependency-graph/sbom`]: err("ratelimit", 403, "API rate limit exceeded") }) };
+  const gh = async (p) => { calls.push(p); return fakeGh(base)(p); };
+  const report = await R.checkAll([PRODUCT, "example-org/two", "example-org/three"], { gh, rules, catalogue, harness: HARNESS, concurrency: 1 });
+  const total = calls.length;
+  assert.ok(report.repos.every((r) => r.status !== "pass"));
+  assert.ok(report.repos[2].checks.some((c) => c.status === "warn" && /rate limit/.test(c.detail)));
+  assert.equal(byId(report.repos[0], "dependency-graph").status, "warn");
+  const skipped = report.repos[2].checks.find((c) => c.status === "warn");
+  assert.ok(skipped);
+  // a low budget stops everything before the first repository call
+  const low = [];
+  const lowGh = async (p) => { low.push(p); return p === "rate_limit" ? ok({ resources: { core: { remaining: 12, limit: 5000 } } }) : fakeGh(healthyRoutes(PRODUCT, "product"))(p); };
+  const rep2 = await R.checkAll([PRODUCT], { gh: lowGh, rules, catalogue, harness: HARNESS });
+  assert.equal(low.length, 1, "only the rate_limit call was made");
+  assert.equal(rep2.repos[0].checks[0].status, "warn");
+  assert.match(rep2.repos[0].checks[0].detail, /rate limit/);
+  assert.ok(total > 0);
+  const okGh = async (p) => (p === "rate_limit" ? ok({ resources: { core: { remaining: 4000 } } }) : fakeGh(healthyRoutes(PRODUCT, "product"))(p));
+  assert.equal((await R.checkAll([PRODUCT], { gh: okGh, rules, catalogue, harness: HARNESS })).repos[0].counts.fail, 0);
+});
+
+test("clean strips C0, C1, bidi and zero-width characters", () => {
+  const dirty = "a\u0000b\u0085c\u009fd\u200be\u200ff\u202eg\u2066h\u2069i\u202aj\ufeffk\nl";
+  assert.equal(R.clean(dirty), "a b c d e f g h i j k l");
+  assert.equal(R.clean(undefined), "");
+  assert.equal(R.clean("x".repeat(500), 10).length, 10);
+});
+
+test("cache is validated, coerced and written exclusively", () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-cache2-"));
+  const f = join(dir, "c.json");
+  writeFileSync(f, JSON.stringify({
+    at: "not a date",
+    repos: [
+      { repo: "a/b", kind: "weird", status: "warn", counts: { pass: "3", warn: -2, fail: "x", manual: 1.9 } },
+      { repo: "bad name", status: "pass" },
+      { repo: "c/d", status: "evil" },
+      { repo: "e/f", status: "fail" },
+      null,
+    ],
+  }));
+  const c = R.readCache(f);
+  assert.equal(c.at, "");
+  assert.equal(c.repos.length, 2);
+  assert.deepEqual(c.repos[0], { repo: "a/b", kind: "product", status: "warn", counts: { pass: 3, warn: 0, fail: 0, manual: 1, info: 0 } });
+  assert.deepEqual(c.repos[1].counts, { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 });
+  assert.match(R.doctorLines(["a/b"], c)[0], /checked at an unknown time/);
+  writeFileSync(f, JSON.stringify({ at: "2026-01-01T00:00:00Z", repos: "x" }));
+  assert.equal(R.readCache(f), null);
+  // written file is slim and mode 0600; never overwrites a planted temp file (exclusive create)
+  const report = { at: "2026-01-01T00:00:00.000Z", repos: [{ repo: "a/b", kind: "product", status: "pass", counts: { pass: 1 }, checks: [{ detail: "secret" }] }] };
+  R.writeCache(f, report);
+  const text = readFileSync(f, "utf8");
+  assert.doesNotMatch(text, /secret|checks/);
+  assert.equal(statSync(f).mode & 0o777, 0o600);
+});
+
+test("main refuses more than 20 repositories", async () => {
+  const list = Array.from({ length: 21 }, (_, i) => `example-org/r${i}`).join(",");
+  let e = "";
+  assert.equal(await R.main(["check"], { STUDIO_REPOS: list }, { out() {}, err: (s) => (e += s) }), 2);
+  assert.match(e, /limit is 20/);
 });

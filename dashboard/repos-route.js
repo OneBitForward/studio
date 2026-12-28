@@ -9,12 +9,14 @@ const CHECK_TIMEOUT_MS = 120_000;
 const CACHE_MS = 60_000;
 const CATALOGUE = join(dirname(fileURLToPath(import.meta.url)), "..", "config", "repo-checks.json");
 
-export function createRepoHealth({ studio, csrf, now = Date.now }) {
+export function createRepoHealth({ studio, csrf, now = Date.now, cacheMs = CACHE_MS, recheckMs = CACHE_MS }) {
   let cache = null; // { at, report }
   let flight = null;
 
   async function get(fresh) {
-    if (!fresh && cache && now() - cache.at < CACHE_MS) return { report: cache.report };
+    if (!fresh && cache && now() - cache.at < cacheMs) return { report: cache.report };
+    // A forced re-check is allowed once per minute; GitHub's rate limit is shared with every other tool.
+    if (fresh && cache && now() - cache.at < recheckMs) return { report: cache.report, throttled: true };
     if (!flight) {
       flight = studio(["repo", "check", "--json"], CHECK_TIMEOUT_MS)
         .then((r) => {
@@ -35,7 +37,7 @@ export function createRepoHealth({ studio, csrf, now = Date.now }) {
     return flight;
   }
 
-  async function page(html) {
+  async function page(html, { throttled = false } = {}) {
     const { report, timedOut } = await get(false);
     if (!report) {
       const why = timedOut ? "The repository check timed out." : "The repository check did not return a valid result.";
@@ -47,7 +49,7 @@ export function createRepoHealth({ studio, csrf, now = Date.now }) {
     } catch {
       // the page still renders without the explanations
     }
-    return html(200, reposPage(report, catalogue, csrf()));
+    return html(200, reposPage(report, catalogue, csrf(), { throttled }));
   }
 
   return { get, page };

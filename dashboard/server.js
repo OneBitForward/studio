@@ -43,7 +43,7 @@ function safeEqual(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, "bin", "studio"), cwd = REPO } = {}) {
+export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, "bin", "studio"), cwd = REPO, repoCacheMs, repoRecheckMs } = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
   const sessions = [];
@@ -116,7 +116,7 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
     return doctorFlight;
   }
 
-  const repoHealth = createRepoHealth({ studio, csrf: () => csrf });
+  const repoHealth = createRepoHealth({ studio, csrf: () => csrf, cacheMs: repoCacheMs, recheckMs: repoRecheckMs });
 
   function cookieValue(req) {
     for (const part of String(req.headers.cookie ?? "").split(";")) {
@@ -173,7 +173,7 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
       if (req.method === "GET") {
         const site = req.headers["sec-fetch-site"];
         if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
-        if (url.pathname === "/repos") return repoHealth.page(html);
+        if (url.pathname === "/repos") return repoHealth.page(html, { throttled: url.searchParams.get("notice") === "throttled" });
         return url.pathname === "/" ? health(html) : settings(html);
       }
 
@@ -187,8 +187,8 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
         return send(303, "text/plain; charset=utf-8", "", { Location: "/" });
       }
       if (url.pathname === "/repos/recheck") {
-        await repoHealth.get(true);
-        return send(303, "text/plain; charset=utf-8", "", { Location: "/repos" });
+        const { throttled } = await repoHealth.get(true);
+        return send(303, "text/plain; charset=utf-8", "", { Location: throttled ? "/repos?notice=throttled" : "/repos" });
       }
       return changeSetting(html, text, form);
     } catch (err) {

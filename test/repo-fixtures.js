@@ -10,12 +10,24 @@ export const HEAD = "c".repeat(40);
 export const ok = (data) => ({ ok: true, status: data === null ? 204 : 200, kind: "ok", data, message: "" });
 export const err = (kind, status = 0, message = "") => ({ ok: false, status, kind, data: null, message });
 
-export const ruleSet = (checks, { pr = true, threads = true, nff = true, del = true } = {}) => {
+export const ACTIONS = 15368;
+export const SCANNING = 57789;
+export const runsPath = (repo) => `repos/${repo}/actions/runs?branch=main&event=push&head_sha=${HEAD}&status=completed&per_page=100`;
+export const runsOf = (repo, list) => ({ workflow_runs: list.map((r) => ({ event: "push", head_sha: HEAD, head_repository: { full_name: repo }, ...r })) });
+export const crOf = (...list) => ({ total_count: list.length, check_runs: list.map((c) => ({ app: { id: ACTIONS }, status: "completed", conclusion: "success", ...c })) });
+
+export const ruleSet = (checks, { pr = true, threads = true, nff = true, del = true, id = 1, integration = ACTIONS } = {}) => {
   const out = [];
-  if (del) out.push({ type: "deletion" });
-  if (nff) out.push({ type: "non_fast_forward" });
-  if (pr) out.push({ type: "pull_request", parameters: { required_review_thread_resolution: threads } });
-  if (checks) out.push({ type: "required_status_checks", parameters: { required_status_checks: checks.map((context) => ({ context })) } });
+  const add = (r) => out.push({ ruleset_id: id, ...r });
+  if (del) add({ type: "deletion" });
+  if (nff) add({ type: "non_fast_forward" });
+  if (pr) add({ type: "pull_request", parameters: { required_review_thread_resolution: threads } });
+  if (checks) {
+    add({
+      type: "required_status_checks",
+      parameters: { required_status_checks: checks.map((context) => (integration === null ? { context } : { context, integration_id: context === "CodeQL" ? SCANNING : integration })) },
+    });
+  }
   return out;
 };
 
@@ -55,18 +67,18 @@ export function healthyRoutes(repo, kind, over = {}) {
     [`repos/${repo}`]: ok({ default_branch: "main", visibility: "public", private: false, security_and_analysis: null }),
     [`repos/${repo}/rules/branches/main`]: ok(ruleSet(required)),
     [`repos/${repo}/contents/.github/workflows?ref=main`]: ok(workflows.map((f) => ({ type: "file", path: f.path }))),
-    [`repos/${repo}/actions/runs?branch=main&status=completed&per_page=30`]: ok({
-      workflow_runs: [
-        { name: "Tests", conclusion: "success", head_sha: HEAD, html_url: `https://github.com/${repo}/actions/runs/1` },
-        { name: "Security", conclusion: "success", head_sha: HEAD, html_url: `https://github.com/${repo}/actions/runs/2` },
-      ],
-    }),
-    [`repos/${repo}/commits/${HEAD}/check-runs?per_page=100`]: ok({ check_runs: [{ name: required.find((n) => n.endsWith("coverage-check")), status: "completed", conclusion: "success" }] }),
-    [`repos/${repo}/pulls?state=open&per_page=20`]: ok([]),
+    [`repos/${repo}/rulesets/1`]: ok({ name: "main rules", enforcement: "active", bypass_actors: [] }),
+    [`repos/${repo}/branches/main`]: ok({ commit: { sha: HEAD } }),
+    [runsPath(repo)]: ok(runsOf(repo, [
+      { name: "Tests", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/1` },
+      { name: "Security", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/2` },
+    ])),
+    [`repos/${repo}/commits/${HEAD}/check-runs?per_page=100`]: ok(crOf({ name: required.find((n) => n.endsWith("coverage-check")) })),
+    [`repos/${repo}/pulls?state=open&per_page=100`]: ok([]),
     [`repos/${repo}/dependency-graph/sbom`]: ok({ sbom: {} }),
     [`repos/${repo}/vulnerability-alerts`]: ok(null),
     [`repos/${repo}/automated-security-fixes`]: ok({ enabled: true }),
-    [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 0, status: "identical" }),
+    [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 0, behind_by: 0, status: "identical" }),
   };
   for (const f of workflows) r[`repos/${repo}/contents/${f.path}?ref=main`] = ok(f);
   return { ...r, ...over };

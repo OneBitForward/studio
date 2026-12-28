@@ -10,7 +10,7 @@ repo_list() {
   local v
   v="$(config_effective STUDIO_REPOS)"
   [ -n "$v" ] || return 0
-  printf '%s\n' "$v" | tr ',' '\n' | grep -v '^[[:space:]]*$'
+  printf '%s\n' "$v" | tr ',' '\n' | grep -v -e '^[[:space:]]*$'
 }
 
 repo_set() {
@@ -42,14 +42,16 @@ cmd_repo() {
         [ "$item" = "$name" ] || next+=("$item")
       done
       if [ "$sub" = add ]; then
-        if printf '%s\n' "$cur" | grep -qxF "$name"; then say "already managed: $name"; return 0; fi
+        if printf '%s\n' "$cur" | grep -qxF -- "$name"; then say "already managed: $name"; return 0; fi
         next+=("$name")
+        if [ "${#next[@]}" -gt "$REPO_MAX" ]; then say "at most $REPO_MAX repositories can be managed"; return 2; fi
         repo_set "${next[@]}" || return 1
         say "added $name"
       else
-        if ! printf '%s\n' "$cur" | grep -qxF "$name"; then say "not managed: $name"; return 0; fi
+        if ! printf '%s\n' "$cur" | grep -qxF -- "$name"; then say "not managed: $name"; return 0; fi
         repo_set ${next[@]+"${next[@]}"} || return 1
         say "removed $name"
+        say "$name is no longer monitored: its health is not checked and it no longer appears in the dashboard."
       fi
       ;;
     check)

@@ -5,13 +5,15 @@ import { statusBadge, checkList, countsLine, STATUS_LABEL } from "./health-ui.js
 const anchor = (repo) => `r-${String(repo).replace(/[^A-Za-z0-9_.-]/g, "-")}`;
 const norm = (s) => (Object.hasOwn(STATUS_LABEL, s) ? s : "info");
 
-export function reposPage(report, catalogue, csrf) {
+export function reposPage(report, catalogue, csrf, { throttled = false } = {}) {
   const repos = Array.isArray(report.repos) ? report.repos : [];
   const total = { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 };
   for (const r of repos) total[norm(r.status) === "info" ? "pass" : norm(r.status)]++;
+  const notice = throttled ? `<div class="error" role="status"><p>The last check is less than a minute old, so it was not repeated. GitHub limits how often it can be asked. Try again in a minute.</p></div>` : "";
   const head = `<link rel="stylesheet" href="/repos.css">
 <div class="titlebar"><h1>Repositories</h1>
-<form method="post" action="/repos/recheck"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Re-check</button></form></div>`;
+<form method="post" action="/repos/recheck"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Re-check</button></form></div>
+${notice}`;
   if (!repos.length) {
     return layout({
       title: "Repositories",

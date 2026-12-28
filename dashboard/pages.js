@@ -104,7 +104,9 @@ function settingRow(row, csrf) {
     return `<tr>
 <th scope="row"><code>${esc(row.key)}</code><span class="desc">${esc(row.description)}</span></th>
 <td><code>${row.value === "" ? "(empty)" : esc(row.value)}</code>
-<p class="cli">Change with: <code>studio config set ${esc(row.key)} VALUE</code></p></td>
+${row.key === "STUDIO_REPOS"
+  ? `<p class="cli">Monitored repositories change only on the command line:</p><div class="fix"><pre><code>studio repo add owner/name</code></pre></div><div class="fix"><pre><code>studio repo remove owner/name</code></pre></div>`
+  : `<p class="cli">Change with: <code>studio config set ${esc(row.key)} VALUE</code></p>`}</td>
 <td class="default">${row.default === "" ? "(empty)" : esc(row.default)}</td>
 </tr>`;
   }

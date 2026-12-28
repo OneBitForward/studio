@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
+import { settingsPage } from "../dashboard/pages.js";
 import { reposPage } from "../dashboard/repos-page.js";
 import { checkList, checkDetails, statusIcon, countsLine, externalLink, STATUS_LABEL } from "../dashboard/health-ui.js";
 import { createRepoHealth } from "../dashboard/repos-route.js";
@@ -46,7 +47,7 @@ process.exit(9);
 `);
   chmodSync(stub, 0o755);
   setScenario({ report: REPORT });
-  server = createServer({ studioBin: stub });
+  server = createServer({ studioBin: stub, repoCacheMs: 0, repoRecheckMs: 0 });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -122,16 +123,10 @@ test("repos page escapes every dynamic string", async () => {
   assert.ok(b.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;q&#39;"));
 });
 
-test("static css is served and re-check is cached 60 s, single flight, fresh on POST", async () => {
+test("static css is served; POST re-check runs a fresh check", async () => {
   assert.equal((await request("/repos.css")).status, 200);
-  const before = checkCalls().length;
-  await request("/repos");
-  await request("/repos");
-  assert.ok(checkCalls().length - before <= 1);
-  const n = checkCalls().length;
-  await Promise.all([request("/repos"), request("/repos")]);
-  assert.equal(checkCalls().length, n, "cached");
   const token = /name="csrf" value="([0-9a-f]+)"/.exec((await request("/repos")).body)[1];
+  const n = checkCalls().length;
   const done = await postRecheck({ csrf: token });
   assert.equal(done.status, 303);
   assert.equal(done.headers.location, "/repos");
@@ -192,4 +187,61 @@ test("helpers: unknown status, missing catalogue, counts, links", () => {
   const page = reposPage({ repos: [{ repo: "a/b", kind: "product", status: "weird", counts: null, checks: [] }] }, {}, "t");
   assert.match(page, /1 repository:/);
   assert.match(reposPage({}, {}, "t"), /No repositories/);
+});
+
+test("forced re-check is allowed once per minute: cached result and a notice otherwise", async () => {
+  let t = 1000;
+  let n = 0;
+  const studio = async () => ({ code: 1, stdout: JSON.stringify({ at: "x", repos: [{ repo: "a/b", kind: "product", status: "pass", counts: {}, checks: [] }] }), stderr: "", timedOut: false, n: ++n });
+  const rh = createRepoHealth({ studio, csrf: () => "t", now: () => t });
+  assert.equal((await rh.get(true)).throttled, undefined);
+  assert.equal(n, 1);
+  t += 59_000;
+  assert.equal((await rh.get(true)).throttled, true);
+  assert.equal(n, 1);
+  assert.equal((await rh.get(false)).report.repos.length, 1);
+  t += 2_000;
+  assert.equal((await rh.get(true)).throttled, undefined);
+  assert.equal(n, 2);
+  let out;
+  await rh.page((status, body) => (out = body), { throttled: true });
+  assert.match(out, /less than a minute old/);
+});
+
+test("with default timings the server answers a quick second re-check with a notice redirect", async () => {
+  const s2 = createServer({ studioBin: join(dir, "studio") });
+  await new Promise((r) => s2.listen(0, "127.0.0.1", r));
+  const p2 = s2.address().port;
+  const req2 = (path, opts = {}) => new Promise((resolve, reject) => {
+    const r = http.request({ host: "127.0.0.1", port: p2, path, method: opts.method || "GET", headers: { Host: `127.0.0.1:${p2}`, ...(opts.cookie ? { Cookie: opts.cookie } : {}), Origin: `http://127.0.0.1:${p2}`, "Content-Type": "application/x-www-form-urlencoded" } }, (res) => {
+      let d = "";
+      res.setEncoding("utf8").on("data", (c) => (d += c)).on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: d }));
+    });
+    r.on("error", reject);
+    r.end(opts.body);
+  });
+  try {
+    const login = await req2(`/?k=${s2.launchKey}`);
+    const ck = login.headers["set-cookie"][0].split(";")[0];
+    const before = checkCalls().length;
+    const page = await req2("/repos", { cookie: ck });
+    await req2("/repos", { cookie: ck });
+    assert.equal(checkCalls().length, before + 1, "second view is served from the 60 s cache");
+    const token = /name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
+    const re = await req2("/repos/recheck", { method: "POST", cookie: ck, body: `csrf=${token}` });
+    assert.equal(re.status, 303);
+    assert.equal(re.headers.location, "/repos?notice=throttled");
+    assert.match((await req2("/repos?notice=throttled", { cookie: ck })).body, /less than a minute old/);
+  } finally {
+    s2.close();
+  }
+});
+
+test("Settings shows STUDIO_REPOS read-only with copyable repo commands", () => {
+  const row = { key: "STUDIO_REPOS", kind: "repos", value: "a/b,c/d", default: "", allowed: null, description: "Managed repos", cliOnly: true };
+  const html = settingsPage([row], "t");
+  assert.ok(!html.includes('name="value"'), "no input");
+  assert.match(html, /<div class="fix"><pre><code>studio repo add owner\/name<\/code><\/pre><\/div>/);
+  assert.match(html, /<div class="fix"><pre><code>studio repo remove owner\/name<\/code><\/pre><\/div>/);
+  assert.match(html, /<code>a\/b,c\/d<\/code>/);
 });

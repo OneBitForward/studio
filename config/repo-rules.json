@@ -1,7 +1,15 @@
 {
   "kinds": {
     "harness": {
-      "requiredChecks": ["test", "coverage-check", "secret-scan", "dependency-review", "workflow-lint", "codeql", "CodeQL"],
+      "requiredChecks": [
+        "test",
+        "coverage-check",
+        "secret-scan",
+        "dependency-review",
+        "workflow-lint",
+        "codeql",
+        "CodeQL"
+      ],
       "sharedWorkflows": false
     },
     "product": {
@@ -22,6 +30,18 @@
     "noForcePush": true,
     "noBranchDeletion": true
   },
-  "sharedWorkflowFiles": ["reusable-quality.yml", "reusable-security.yml"],
-  "coverageCheckNames": ["coverage-check", "quality / coverage-check"]
+  "sharedWorkflowFiles": [
+    "reusable-quality.yml",
+    "reusable-security.yml"
+  ],
+  "coverageCheckNames": [
+    "coverage-check",
+    "quality / coverage-check"
+  ],
+  "actionsIntegrationId": 15368,
+  "allowedIntegrations": {
+    "CodeQL": [
+      57789
+    ]
+  }
 }
