@@ -42,6 +42,11 @@ config_validate() {
         *) say "must be one of: $(config_allowed_display "$allowed")"; return 1 ;;
       esac
       ;;
+    digits)
+      case "$val" in
+        *[!0-9]*) say "may only contain digits"; return 1 ;;
+      esac
+      ;;
     ident)
       case "$val" in
         "" | *[!A-Za-z0-9_.-]*) say "may only contain letters, digits and _ . -"; return 1 ;;
@@ -104,6 +109,7 @@ config_allowed_for_list() {
     enum) config_allowed_display "$(schema_field "$1" 4)" ;;
     path) printf '<path>' ;;
     ident) printf '<name>' ;;
+    digits) printf '<digits>' ;;
     *) printf '<text>' ;;
   esac
 }

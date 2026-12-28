@@ -43,6 +43,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/secrets.sh"
 # shellcheck source=../lib/review.sh
 . "$REPO/lib/review.sh"
+# shellcheck source=../lib/doctor.sh
+. "$REPO/lib/doctor.sh"
 
 version_string() {
   local sha date
@@ -267,181 +269,23 @@ cmd_update() {
   return "$rc"
 }
 
-# ---------- doctor ----------
-
-pass() { say "PASS  $1"; }
-warn() { say "WARN  $1  -> $2"; }
-fail() { say "FAIL  $1  -> $2"; FAILS=$((FAILS + 1)); }
-info() { say "INFO  $1"; }
-
-check_cmd() {
-  if have "$1"; then pass "$1 on PATH"; else fail "$1 not on PATH" "$2"; fi
-}
-
-doctor_ollama() {
-  if ! ollama_up; then
-    fail "Ollama not reachable on 127.0.0.1:11434" "brew services start ollama"
-    return
-  fi
-  pass "Ollama reachable on 127.0.0.1:11434"
-  local bad
-  if bad="$(os_listeners 11434)"; then
-    bad="$(printf '%s\n' "$bad" | grep -v -e '^$' -e '^127\.0\.0\.1:' -e '^\[::1\]:' -e '^localhost:' || true)"
-    if [ -n "$bad" ]; then
-      fail "Ollama listens beyond loopback ($(printf '%s' "$bad" | tr '\n' ' '))" "unset OLLAMA_HOST or set it to 127.0.0.1:11434, then restart Ollama"
-    else
-      pass "Ollama listens on loopback only"
-    fi
-  else
-    warn "could not inspect listeners on 11434 (lsof or ss missing, failed, or found none)" "install lsof or iproute2, then run doctor again"
-  fi
-}
-
-doctor_ollama_cloud() {
-  # Only server.json counts: an env var in this shell does not reach a brew service.
-  local cfg="$OLLAMA_HOME/server.json"
-  if [ -f "$cfg" ] && ! have jq; then
-    warn "cannot read $cfg without jq" "brew install jq"
-  elif [ -f "$cfg" ] && [ "$(jq -r '.disable_ollama_cloud // false' "$cfg" 2>/dev/null)" = true ]; then
-    pass "Ollama cloud disabled (server.json)"
-  elif [ "${OLLAMA_NO_CLOUD:-}" = 1 ] || [ "${OLLAMA_NO_CLOUD:-}" = true ]; then
-    warn "OLLAMA_NO_CLOUD is set in this shell only; it does not reach the brew service" "bin/studio update (writes server.json)"
-  else
-    warn "Ollama cloud not confirmed disabled" "bin/studio update (writes server.json)"
-  fi
-}
-
-doctor_models() {
-  if [ -n "${STUDIO_SKIP_MODELS:-}" ]; then
-    info "models skipped (STUDIO_SKIP_MODELS is set)"
-    return
-  fi
-  if ! ollama_up; then
-    warn "model check skipped, Ollama is not running" "start Ollama first"
-    return
-  fi
-  local installed m
-  installed="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}')"
-  for m in $(manifest_models) "$DERIVED_MODEL"; do
-    if printf '%s\n' "$installed" | grep -qxF "$m"; then
-      pass "model $m installed"
-    else
-      fail "model $m missing" "bin/studio update"
-    fi
+cmd_dashboard() {
+  local port
+  port="$(config_effective STUDIO_DASHBOARD_PORT)"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --port)
+        [ $# -ge 2 ] || { say "usage: studio dashboard [--port N]"; return 2; }
+        port="$2"
+        shift
+        ;;
+      *) say "usage: studio dashboard [--port N]"; return 2 ;;
+    esac
+    shift
   done
-}
-
-doctor_links() {
-  local sub f dest bad=0
-  for sub in agents output-styles; do
-    for f in "$REPO/claude/$sub"/*.md; do
-      [ -f "$f" ] || continue
-      dest="$CLAUDE_HOME/$sub/$(basename "$f")"
-      if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$f" ]; then
-        bad=1
-        fail "Claude config not linked: $dest" "bin/studio link"
-      fi
-    done
-  done
-  dest="$CLAUDE_HOME/STUDIO.md"
-  if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$REPO/claude/STUDIO.md" ]; then
-    bad=1
-    fail "Claude config not linked: $dest" "bin/studio link"
-  fi
-  if ! grep -qxF "$IMPORT_LINE" "$CLAUDE_HOME/CLAUDE.md" 2>/dev/null; then
-    bad=1
-    fail "CLAUDE.md does not import STUDIO.md" "bin/studio link"
-  fi
-  [ "$bad" = 0 ] && pass "Claude config linked into this repo"
-  return 0
-}
-
-doctor_secrets() {
-  local backend
-  backend="$(secrets_backend)"
-  if [ "$backend" = 1password-service-account ]; then
-    if have op; then
-      pass "1Password CLI present"
-    else
-      warn "1Password CLI (op) not on PATH" "$(os_brew_install_hint 1password-cli 1password-cli)"
-      return
-    fi
-  fi
-  case "$(secrets_state)" in
-    ready) pass "secrets backend $backend ready" ;;
-    no-store-tool) warn "OS secret store tool $(secret_store_tool) not found" "$(secret_store_missing_msg)" ;;
-    no-token) warn "no 1Password service-account token found" "store one in the OS secret store under $OP_TOKEN_ITEM (studio secrets status)" ;;
-    rejected) fail "1Password rejected the service-account token" "store a valid token under $OP_TOKEN_ITEM (studio secrets status)" ;;
-    no-op) warn "1Password CLI (op) not on PATH" "$(os_brew_install_hint 1password-cli 1password-cli)" ;;
-  esac
-}
-
-doctor_config() {
-  local bad reviewer
-  bad="$(config_invalid)"
-  if [ -n "$bad" ]; then
-    while IFS= read -r line; do fail "invalid setting $line" "bin/studio config set KEY VALUE"; done <<EOF_BAD
-$bad
-EOF_BAD
-  else
-    pass "settings valid"
-  fi
-  reviewer="$(config_effective STUDIO_REVIEWER)"
-  info "reviewer: $reviewer"
-  case "$reviewer" in codex | both) check_cmd codex "$(os_cli_install_hint codex)" ;; esac
-  case "$reviewer" in claude | both) check_cmd claude "$(os_cli_install_hint claude-code)" ;; esac
-}
-
-cmd_doctor() {
-  FAILS=0
-  say "Studio doctor ($(version_string))"
-  info "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
-  if have brew; then
-    pass "Homebrew present"
-    if brew bundle check --file "$REPO/Brewfile" >/dev/null 2>&1; then
-      pass "brew bundle satisfied"
-    else
-      fail "brew bundle not satisfied" "bin/studio update"
-    fi
-  else
-    fail "Homebrew missing" "install from https://brew.sh"
-  fi
-  check_cmd node "brew install node"
-  check_cmd gh "brew install gh"
-  check_cmd uv "brew install uv"
-  check_cmd ollama "brew install ollama"
-  check_cmd claude "$(os_cli_install_hint claude-code)"
-  if have gh; then
-    if gh auth status >/dev/null 2>&1; then pass "gh authenticated"; else fail "gh not authenticated" "gh auth login"; fi
-  fi
-  if have ollama; then
-    doctor_ollama
-    doctor_ollama_cloud
-    doctor_models
-  fi
-  doctor_links
-  if [ -f "$CONFIG_FILE" ]; then
-    pass "machine.local.env present"
-  else
-    fail "machine.local.env missing" "bin/studio update"
-  fi
-  doctor_config
-  local ts
-  ts="$(os_tailscale_cli)"
-  if [ -n "$ts" ]; then
-    if "$ts" status >/dev/null 2>&1; then pass "Tailscale connected"; else warn "Tailscale installed but not connected" "open Tailscale and sign in"; fi
-  else
-    warn "Tailscale not installed" "$(os_brew_install_hint tailscale tailscale-app)"
-  fi
-  doctor_secrets
-  if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
-    info "nvm present (allowed for per-project Node versions)"
-  fi
-  if [ "$FAILS" -gt 0 ]; then
-    say "Result: $FAILS FAIL"
-    return 1
-  fi
-  say "Result: no FAIL"
+  case "$port" in "" | *[!0-9]*) say "port must be a number"; return 2 ;; esac
+  have node || { say "node is required: brew install node"; return 1; }
+  STUDIO_DASHBOARD_PORT="$port" exec node "$REPO/dashboard/server.js"
 }
 
 cmd_help() {
@@ -451,9 +295,10 @@ Usage: studio <command> [--dry-run]
 Commands:
   bootstrap   Install dependencies, link Claude config, start Ollama, pull models, run doctor
   update      Pull the latest repo, re-apply the steps above, run doctor
-  doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL
+  doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL; --json for machines
   link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
+  dashboard   Local web dashboard (health and settings): dashboard [--port N]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   secrets     Read secrets without showing them: status | get NAME [--show] | run -- COMMAND...
   version     Print the short git SHA and date
@@ -493,10 +338,11 @@ case "$CMD" in
   update) cmd_update ;;
   _apply) apply_all ;;
   _ollama_config) step_ollama_config ;;
-  doctor) cmd_doctor ;;
+  doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
+  dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;
   review)
     # --dry-run means --no-post for review.
     [ "$DRY_RUN" = 1 ] && ARGS+=(--no-post)

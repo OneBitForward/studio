@@ -18,7 +18,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), "studio-test-"));
 
 test("help lists all subcommands", () => {
   const out = run(tmp(), "help");
-  for (const c of ["bootstrap", "update", "doctor", "link", "config", "secrets", "review", "version", "help"]) {
+  for (const c of ["bootstrap", "update", "doctor", "link", "config", "secrets", "dashboard", "review", "version", "help"]) {
     assert.match(out, new RegExp(`^  ${c}\\b`, "m"));
   }
 });

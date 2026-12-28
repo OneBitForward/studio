@@ -1,0 +1,130 @@
+// Server-rendered HTML. Every dynamic value goes through esc().
+
+export function esc(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const GROUPS = [
+  ["machine", "Machine"],
+  ["agents", "Agents"],
+  ["local-models", "Local models"],
+  ["secrets", "Secrets"],
+  ["channel", "Channel"],
+  ["github", "GitHub"],
+  ["settings", "Settings"],
+];
+
+const STATUS = {
+  pass: ["\u2713", "Pass"],
+  warn: ["!", "Warning"],
+  fail: ["\u2715", "Fail"],
+  info: ["i", "Info"],
+};
+
+function layout({ title, current, body }) {
+  const link = (href, label, key) =>
+    `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${label}</a>`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>${esc(title)} - OneBit Studio</title>
+<link rel="stylesheet" href="/styles.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top"><strong>OneBit Studio</strong>
+<nav aria-label="Main">${link("/", "Health", "health")}${link("/settings", "Settings", "settings")}</nav></header>
+<main>
+${body}
+</main>
+</body>
+</html>
+`;
+}
+
+function checkItem(c) {
+  const status = Object.hasOwn(STATUS, c.status) ? c.status : "info";
+  const [icon, label] = STATUS[status];
+  const needsYou = c.manual === true && status !== "pass";
+  return `<li class="check ${status}">
+<div class="head"><span class="badge ${status}"><span aria-hidden="true">${icon}</span> ${label}</span>
+<h3>${esc(c.title)}</h3>${needsYou ? '<span class="needs">Needs you</span>' : ""}</div>
+${c.detail ? `<p>${esc(c.detail)}</p>` : ""}
+${c.fix ? `<div class="fix"><pre><code>${esc(c.fix)}</code></pre></div>` : ""}
+</li>`;
+}
+
+export function healthPage(report) {
+  const checks = Array.isArray(report.checks) ? report.checks : [];
+  const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
+  for (const c of checks) counts[Object.hasOwn(counts, c.status) ? c.status : "info"]++;
+  const needsYou = checks.filter((c) => c.manual === true && c.status !== "pass").length;
+  const known = new Set(GROUPS.map(([id]) => id));
+  const groups = [...GROUPS];
+  for (const c of checks) if (!known.has(c.group)) { known.add(c.group); groups.push([c.group, String(c.group)]); }
+  const sections = groups
+    .map(([id, label]) => {
+      const items = checks.filter((c) => c.group === id);
+      if (items.length === 0) return "";
+      return `<section aria-labelledby="g-${esc(id)}"><h2 id="g-${esc(id)}">${esc(label)}</h2><ul class="checks">${items.map(checkItem).join("\n")}</ul></section>`;
+    })
+    .join("\n");
+  const body = `<div class="titlebar"><h1>Health</h1>
+<form method="get" action="/"><button type="submit">Re-check</button></form></div>
+<p class="summary" role="status">${counts.pass} passed, ${counts.warn} warnings, ${counts.fail} failed, ${counts.info} info.
+${needsYou > 0 ? `<strong>${needsYou} need${needsYou === 1 ? "s" : ""} you.</strong>` : "Nothing needs you."}
+<span class="meta">${esc(report.version)} &middot; ${esc(report.os)}</span></p>
+${sections}`;
+  return layout({ title: "Health", current: "health", body });
+}
+
+export function errorPage(title, message) {
+  const body = `<div class="titlebar"><h1>${esc(title)}</h1>
+<form method="get" action="/"><button type="submit">Try again</button></form></div>
+<div class="error" role="alert"><p>${esc(message)}</p></div>`;
+  return layout({ title, current: "health", body });
+}
+
+function settingRow(row, csrf) {
+  const id = `v-${esc(row.key)}`;
+  let input;
+  if (Array.isArray(row.allowed)) {
+    const opts = row.allowed
+      .map((a) => `<option value="${esc(a)}"${a === row.value ? " selected" : ""}>${a === "" ? "(empty)" : esc(a)}</option>`)
+      .join("");
+    input = `<select id="${id}" name="value">${opts}</select>`;
+  } else {
+    input = `<input id="${id}" name="value" type="text" value="${esc(row.value)}" autocomplete="off" maxlength="500">`;
+  }
+  return `<tr>
+<th scope="row"><code>${esc(row.key)}</code><span class="desc">${esc(row.description)}</span></th>
+<td><form method="post" action="/settings" class="inline">
+<input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="key" value="${esc(row.key)}">
+<label class="sr" for="${id}">Value of ${esc(row.key)}</label>${input}
+<button type="submit">Save</button></form></td>
+<td class="default">${row.default === "" ? "(empty)" : esc(row.default)}</td>
+</tr>`;
+}
+
+export function settingsPage(rows, csrf, result) {
+  const banner = result
+    ? `<div class="${result.ok ? "ok" : "error"}" role="${result.ok ? "status" : "alert"}"><p>${esc(result.message)}</p></div>`
+    : "";
+  const body = `<div class="titlebar"><h1>Settings</h1></div>
+<p>Per-machine settings from <code>studio config</code>. Secrets are never kept here.</p>
+${banner}
+<div class="tablewrap"><table class="settings">
+<thead><tr><th scope="col">Setting</th><th scope="col">Value</th><th scope="col">Default</th></tr></thead>
+<tbody>
+${rows.map((r) => settingRow(r, csrf)).join("\n")}
+</tbody></table></div>`;
+  return layout({ title: "Settings", current: "settings", body });
+}
