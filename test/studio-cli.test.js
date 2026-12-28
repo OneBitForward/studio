@@ -9,7 +9,7 @@ const studio = resolve("bin/studio");
 
 function run(home, ...args) {
   return execFileSync(studio, args, {
-    env: { ...process.env, STUDIO_CLAUDE_HOME: home },
+    env: { ...process.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "no-such-machine.local.env") },
     encoding: "utf8",
   });
 }
@@ -18,7 +18,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), "studio-test-"));
 
 test("help lists all subcommands", () => {
   const out = run(tmp(), "help");
-  for (const c of ["bootstrap", "update", "doctor", "link", "version", "help"]) {
+  for (const c of ["bootstrap", "update", "doctor", "link", "config", "review", "version", "help"]) {
     assert.match(out, new RegExp(`^  ${c}\\b`, "m"));
   }
 });

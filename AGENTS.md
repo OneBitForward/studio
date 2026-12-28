@@ -1,10 +1,10 @@
 # Working on OneBit Studio
 
-The human Product Director approves scope and reviews outcomes. Roles follow [claude/STUDIO.md](claude/STUDIO.md): the top-tier model plans and decides, Opus and Sonnet subagents implement by difficulty, and Codex is the second reviewer on every PR. Start with the [README](README.md); the earlier pilot walkthrough is in [docs/legacy-forward-loop-readme.md](docs/legacy-forward-loop-readme.md). Build the first milestone with synthetic local inputs. Keep real credentials, production data and local databases outside Git.
+The human Product Director approves scope and reviews outcomes. Roles follow [claude/STUDIO.md](claude/STUDIO.md): the top-tier model plans and decides, Opus and Sonnet subagents implement by difficulty, and the configured second reviewer (Codex by default, run with `bin/studio review <pr-number>`) reviews every PR. Start with the [README](README.md); the earlier pilot walkthrough is in [docs/legacy-forward-loop-readme.md](docs/legacy-forward-loop-readme.md). Build the first milestone with synthetic local inputs. Keep real credentials, production data and local databases outside Git.
 
 This repository owns harness implementation. The platform monorepo owns product code and the shared design system.
 
-Develop on a feature branch and open a PR against `main`. Have the architecture and security gates and Codex review the diff, address actionable findings, and verify checks. Agents may auto-merge after checks and reviews pass. Production deploys, schema migrations, spending, public publishing and security exceptions need the Product Director.
+Develop on a feature branch and open a PR against `main`. Have the architecture and security gates and the second reviewer review the diff, address actionable findings, and verify checks. Agents may auto-merge after checks and reviews pass. Production deploys, schema migrations, spending, public publishing and security exceptions need the Product Director.
 
 Work through the agreed backlog in dependency order. Start the next ready task while capacity is available. Pause for decisions that need the Product Director and continue independent work where possible.
 

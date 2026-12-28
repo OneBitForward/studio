@@ -5,11 +5,12 @@ set -u
 
 SELF="${BASH_SOURCE[0]}"
 REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
-# Per-machine overrides (gitignored).
-if [ -f "$REPO/machine.local.env" ]; then
+# Per-machine overrides (gitignored). STUDIO_CONFIG_FILE selects another file (tests, wizards).
+CONFIG_FILE="${STUDIO_CONFIG_FILE:-$REPO/machine.local.env}"
+if [ -f "$CONFIG_FILE" ]; then
   set -a
-  # shellcheck disable=SC1091
-  . "$REPO/machine.local.env"
+  # shellcheck disable=SC1090
+  . "$CONFIG_FILE"
   set +a
 fi
 
@@ -33,6 +34,11 @@ run() {
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# shellcheck source=../lib/config.sh
+. "$REPO/lib/config.sh"
+# shellcheck source=../lib/review.sh
+. "$REPO/lib/review.sh"
 
 version_string() {
   local sha date
@@ -189,11 +195,11 @@ step_models() {
 }
 
 step_local_env() {
-  if [ -f "$REPO/machine.local.env" ]; then
+  if [ -f "$CONFIG_FILE" ]; then
     say "ok      machine.local.env"
   else
     say "create  machine.local.env from example"
-    run cp "$REPO/machine.local.env.example" "$REPO/machine.local.env"
+    run cp "$REPO/machine.local.env.example" "$CONFIG_FILE"
   fi
 }
 
@@ -341,6 +347,22 @@ doctor_1password() {
   fi
 }
 
+doctor_config() {
+  local bad reviewer
+  bad="$(config_invalid)"
+  if [ -n "$bad" ]; then
+    while IFS= read -r line; do fail "invalid setting $line" "bin/studio config set KEY VALUE"; done <<EOF_BAD
+$bad
+EOF_BAD
+  else
+    pass "settings valid"
+  fi
+  reviewer="$(config_effective STUDIO_REVIEWER)"
+  info "reviewer: $reviewer"
+  case "$reviewer" in codex | both) check_cmd codex "brew install --cask codex" ;; esac
+  case "$reviewer" in claude | both) check_cmd claude "brew install --cask claude-code" ;; esac
+}
+
 cmd_doctor() {
   FAILS=0
   say "Studio doctor ($(version_string))"
@@ -359,7 +381,6 @@ cmd_doctor() {
   check_cmd uv "brew install uv"
   check_cmd ollama "brew install ollama"
   check_cmd claude "brew install --cask claude-code"
-  check_cmd codex "brew install --cask codex"
   if have gh; then
     if gh auth status >/dev/null 2>&1; then pass "gh authenticated"; else fail "gh not authenticated" "gh auth login"; fi
   fi
@@ -369,11 +390,12 @@ cmd_doctor() {
     doctor_models
   fi
   doctor_links
-  if [ -f "$REPO/machine.local.env" ]; then
+  if [ -f "$CONFIG_FILE" ]; then
     pass "machine.local.env present"
   else
     fail "machine.local.env missing" "bin/studio update"
   fi
+  doctor_config
   local ts=""
   if have tailscale; then
     ts=tailscale
@@ -405,22 +427,29 @@ Commands:
   update      Pull the latest repo, re-apply the steps above, run doctor
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL
   link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
+  config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
+  review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   version     Print the short git SHA and date
   help        Show this help
 
 Environment:
   STUDIO_CLAUDE_HOME   Claude config directory (default ~/.claude)
   STUDIO_SKIP_MODELS   Skip model pulls (set in machine.local.env)
+  STUDIO_CONFIG_FILE   Settings file (default: machine.local.env in the repo)
+  Other settings: see "studio config list"
 USAGE
 }
 
 # ---------- main ----------
 
 CMD=""
+ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    *) [ -z "$CMD" ] && CMD="$arg" ;;
+    *)
+      if [ -z "$CMD" ]; then CMD="$arg"; else ARGS+=("$arg"); fi
+      ;;
   esac
 done
 
@@ -431,6 +460,12 @@ case "$CMD" in
   _ollama_config) step_ollama_config ;;
   doctor) cmd_doctor ;;
   link) cmd_link ;;
+  config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
+  review)
+    # --dry-run means --no-post for review.
+    [ "$DRY_RUN" = 1 ] && ARGS+=(--no-post)
+    cmd_review ${ARGS[@]+"${ARGS[@]}"}
+    ;;
   version) version_string ;;
   help | "" | -h | --help) cmd_help ;;
   *) say "Unknown command: $CMD"; cmd_help; exit 2 ;;
