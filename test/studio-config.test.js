@@ -54,6 +54,8 @@ test("invalid key and invalid values are rejected and write nothing", () => {
     ["STUDIO_REVIEWER", "gpt"],
     ["STUDIO_CLAUDE_REVIEW_MODEL", "haiku"],
     ["STUDIO_SKIP_MODELS", "2"],
+    ["STUDIO_REVIEWER", "codex|claude"],
+    ["STUDIO_CLAUDE_HOME", "~/My Studio"],
     ["STUDIO_CLAUDE_HOME", "relative/dir"],
     ["STUDIO_CODEX_MODEL", "it's"],
     ["STUDIO_CODEX_MODEL", "a\nb"],

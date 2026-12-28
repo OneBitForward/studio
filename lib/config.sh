@@ -36,6 +36,7 @@ config_validate() {
   fi
   case "$kind" in
     enum)
+      case "$val" in *"|"*) say "must be one of: $(config_allowed_display "$allowed")"; return 1 ;; esac
       case "|$allowed|" in
         *"|$val|"*) ;;
         *) say "must be one of: $(config_allowed_display "$allowed")"; return 1 ;;
@@ -46,6 +47,9 @@ config_validate() {
       case "$val" in
         /* | "~/"*) ;;
         *) say "must be an absolute path or start with ~/"; return 1 ;;
+      esac
+      case "$val" in
+        *[!A-Za-z0-9_./~+@:-]*) say "path may only contain letters, digits and _ . / ~ + @ : -"; return 1 ;;
       esac
       ;;
   esac

@@ -18,6 +18,8 @@ echo "gh $*" >> "$STUB_LOG/gh.log"
 if [ "$1" = pr ]; then
   printf '{"headRefOid":"%s","baseRefName":"main"}\\n' "$STUB_HEAD_SHA"
 elif [ "$1" = api ]; then
+  if [ -n "$STUB_422" ] && [ ! -e "$STUB_LOG/422.done" ]; then touch "$STUB_LOG/422.done"; echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1; fi
+  if [ -n "$STUB_500" ]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
   n=$(ls "$STUB_LOG" | grep -c '^payload-')
   while [ $# -gt 0 ]; do
     if [ "$1" = --input ]; then cp "$2" "$STUB_LOG/payload-$n.json"; fi
@@ -187,13 +189,15 @@ test("claude reviewer uses the configured model, read-only tools and no API key"
   const args = f.read("claude.log");
   assert.match(args, /-p /);
   assert.match(args, /--model sonnet/);
-  assert.match(args, /--tools Read,Grep,Glob,Bash/);
+  assert.match(args, /--tools Read,Grep,Glob /);
+  assert.doesNotMatch(args, /Bash/);
   assert.match(args, /--permission-mode dontAsk/);
   assert.doesNotMatch(args, /Edit|Write/);
   assert.match(f.read("claude.env"), /key=unset/);
   assert.match(f.payloads()[0].body, /^Second review by Claude \(model: sonnet\)/);
   assert.equal(existsSync(join(f.log, "codex.log")), false);
   assert.ok(f.read("claude.cwd").includes("wt"));
+  assert.match(f.read("claude.prompt"), /\.studio-pr\.diff/);
 });
 
 test("both runs both reviewers and posts one review each", opts, () => {
@@ -241,4 +245,21 @@ test("bad arguments are rejected", opts, () => {
   assert.equal(f.review().status, 2);
   assert.equal(f.review("abc").status, 2);
   assert.equal(f.review("7", "--force").status, 2);
+});
+
+test("a 422 on inline positions retries once with every finding in the body", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  const r = spawnSync(studio, ["review", "7"], { cwd: f.work, env: { ...f.env, STUB_422: "1" }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout);
+  const ps = f.payloads();
+  assert.equal(ps.length, 1);
+  assert.deepEqual(ps[0].comments, []);
+  for (const t of ["In diff", "Outside hunks", "New file"]) assert.match(ps[0].body, new RegExp(t));
+});
+
+test("other post failures are not retried (no duplicate reviews) and exit non-zero", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  const r = spawnSync(studio, ["review", "7"], { cwd: f.work, env: { ...f.env, STUB_500: "1" }, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.equal((f.read("gh.log").match(/^gh api/gm) || []).length, 1);
 });

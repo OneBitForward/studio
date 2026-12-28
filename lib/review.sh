@@ -46,6 +46,7 @@ review_prompt() {
 # review_run LABEL WORKTREE PROMPT_FILE OUT_FILE: run one reviewer. Output text lands in OUT_FILE.
 review_run() {
   local label="$1" wt="$2" prompt="$3" out="$4" model rc=0
+  [ "$label" = claude ] && prompt="$REVIEW_TMP/prompt.claude.md"
   if [ "$label" = codex ]; then
     model="${STUDIO_CODEX_MODEL:-}"
     local args=(exec --sandbox read-only --ephemeral --color never -C "$wt" -o "$out")
@@ -55,10 +56,12 @@ review_run() {
   else
     model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
     # Subscription login only: drop any API credentials from the environment.
+    # No shell tool: git diff and git log accept --output=<path>, which writes files.
+    # The diff is handed over as a file inside the worktree instead.
     (cd "$wt" && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude -p \
       --model "$model" \
-      --tools "Read,Grep,Glob,Bash" \
-      --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)" \
+      --tools "Read,Grep,Glob" \
+      --allowedTools "Read,Grep,Glob" \
       --permission-mode dontAsk --no-session-persistence --strict-mcp-config \
       <"$prompt" >"$out" 2>"$out.log") || rc=$?
   fi
@@ -123,15 +126,13 @@ review_payload_unparsed() {
      comments: []}'
 }
 
-# review_post PR PAYLOAD_FILE: post one review; on failure retry without inline comments.
+# review_post PR PAYLOAD_FILE FALLBACK_FILE: post one review. Only when GitHub rejects the
+# inline positions (HTTP 422) retry once with the FALLBACK_FILE, which has every finding in the body.
 review_post() {
-  local pr="$1" payload="$2" resp url
-  if ! resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$payload" 2>/dev/null)"; then
-    # Inline positions can be rejected. Retry with every finding in the review body.
-    local plain
-    plain="$payload.plain"
-    jq '.comments = []' "$payload" >"$plain"
-    resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$plain" 2>/dev/null)" || return 1
+  local pr="$1" payload="$2" fallback="$3" resp url errf="$2.err"
+  if ! resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$payload" 2>"$errf")"; then
+    grep -q 'HTTP 422' "$errf" 2>/dev/null || return 1
+    resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$fallback" 2>/dev/null)" || return 1
   fi
   url="$(printf '%s' "$resp" | jq -r '.html_url // empty' 2>/dev/null || true)"
   [ -n "$url" ] && say "posted  $url"
@@ -201,6 +202,10 @@ cmd_review() {
       header="Second review by Claude (model: $model) — automated, posted by studio review"
     fi
     local out="$REVIEW_TMP/$label.out" payload="$REVIEW_TMP/$label.json" findings summary
+    if [ "$label" = claude ]; then
+      git -C "$wt" diff --no-color "$basesha...HEAD" >"$wt/.studio-pr.diff"
+      { cat "$REVIEW_TMP/prompt.md"; printf '\nYou have no shell. The output of that git diff command is in the file .studio-pr.diff in the current directory. Read it, and read other files for context.\n'; } >"$REVIEW_TMP/prompt.claude.md"
+    fi
     if ! review_run "$label" "$wt" "$REVIEW_TMP/prompt.md" "$out"; then
       say "FAIL    $label reviewer did not complete"
       rc=3
@@ -213,16 +218,18 @@ cmd_review() {
     fi
     if findings="$(review_parse "$out")"; then
       review_payload "$header" "$sha" "$findings" "$valid" >"$payload"
+      review_payload "$header" "$sha" "$findings" "[]" >"$payload.plain"
       summary="$(printf '%s' "$findings" | jq -r '"\(map(select(.severity == "high")) | length) high, \(map(select(.severity == "medium")) | length) medium, \(map(select(.severity == "low")) | length) low"')"
     else
       review_payload_unparsed "$header" "$sha" "$out" >"$payload"
+      cp "$payload" "$payload.plain"
       summary="unparsed output"
     fi
     if [ "$post" = 0 ]; then
       say "would post to PR #$pr ($label):"
       jq . "$payload"
       say "review $label: $summary (not posted)"
-    elif review_post "$pr" "$payload"; then
+    elif review_post "$pr" "$payload" "$payload.plain"; then
       say "review $label: $summary (posted to PR #$pr)"
     else
       say "FAIL    could not post the $label review to PR #$pr"
