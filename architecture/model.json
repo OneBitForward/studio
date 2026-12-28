@@ -443,8 +443,8 @@
       "layer": "foundations",
       "name": "Local models (Ollama)",
       "short": "Local models",
-      "purpose": "Small AI models that run on the machine for summaries, drafts and routing.",
-      "description": "Ollama runs Qwen models on the machine itself. Setup switches Ollama's cloud features off, and the health check confirms they stay off; while they are off, nothing sent to these models leaves the machine. Agents use them for bounded routine work and always check the output. Small machines can skip them (STUDIO_SKIP_MODELS).",
+      "purpose": "Small AI models that run on the machine for summaries, drafts, classification, routing and search.",
+      "description": "Ollama runs Qwen models on the machine itself: a code helper, a prose model for summaries, drafts, classification and routing, and an embedding model for search. Setup switches Ollama's cloud features off, and the health check confirms they stay off; while they are off, nothing sent to these models leaves the machine. Agents use them for bounded routine work and always check the output. Small machines can skip them (STUDIO_SKIP_MODELS).",
       "status": "live",
       "evidence": [
         {
@@ -1549,6 +1549,10 @@
       {
         "value": "_ollama_config",
         "why": "Internal step used by tests and bootstrap to switch off Ollama cloud features. Covered by the Installed harness description."
+      },
+      {
+        "value": "_manifest_models",
+        "why": "Internal step used by tests to print the model names from the manifest. Not for people."
       },
       {
         "value": "_director_token",
