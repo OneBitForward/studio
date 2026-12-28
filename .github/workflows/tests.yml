@@ -26,12 +26,12 @@ jobs:
       - run: npm ci
       - run: shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh
       # The suite runs once per PR head, with coverage collected. The 90%
-      # threshold is enforced by the `coverage` job, so it is zeroed here and a
+      # thresholds are enforced by the `coverage` job, so they are zeroed here and a
       # coverage shortfall never fails `test`.
       - name: Run tests with coverage collection
         run: >
           npm run test:coverage --
-          --test-coverage-lines=0
+          --test-coverage-lines=0 --test-coverage-branches=0 --test-coverage-functions=0
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=lcov --test-reporter-destination=coverage-lcov.info
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,6 +59,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -66,11 +67,19 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-lcov
-      - name: Enforce the 90% line threshold and write the job summary
+      - name: Enforce coverage rules and write the job summary
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           node .github/scripts/coverage-report.selftest.mjs
+          args=(--lcov coverage-lcov.info --thresholds .github/coverage-thresholds.json --enforce)
+          # On a PR the checkout is the merge commit; its first parent is the base tip.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git diff -U0 --no-color --no-ext-diff HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
+            args+=(--diff "$RUNNER_TEMP/pr.diff")
+          fi
           set +e
-          node .github/scripts/coverage-report.mjs --lcov coverage-lcov.info --threshold 90 --enforce > "$RUNNER_TEMP/summary.md"
+          node .github/scripts/coverage-report.mjs "${args[@]}" > "$RUNNER_TEMP/summary.md"
           rc=$?
           set -e
           cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -90,6 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +117,7 @@ jobs:
         continue-on-error: true
         run: |
           npm ci
-          npm run test:coverage -- --test-coverage-lines=0 --test-reporter=lcov --test-reporter-destination="$GITHUB_WORKSPACE/base-lcov.info"
+          npm run test:coverage -- --test-coverage-lines=0 --test-coverage-branches=0 --test-coverage-functions=0 --test-reporter=lcov --test-reporter-destination="$GITHUB_WORKSPACE/base-lcov.info"
       - name: Build and post the comment
         continue-on-error: true
         env:
@@ -118,7 +128,8 @@ jobs:
           set -euo pipefail
           marker='<!-- studio-coverage-comment -->'
           gh pr diff "$PR" --repo "$REPO" --name-only > changed.txt || : > changed.txt
-          args=(--lcov coverage-lcov.info --threshold 90 --marker "$marker" --changed changed.txt)
+          git diff -U0 --no-color --no-ext-diff HEAD^1 HEAD > pr.diff
+          args=(--lcov coverage-lcov.info --thresholds .github/coverage-thresholds.json --diff pr.diff --marker "$marker" --changed changed.txt)
           if [ -s base-lcov.info ]; then args+=(--base base-lcov.info); fi
           node .github/scripts/coverage-report.mjs "${args[@]}" > comment.md
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
