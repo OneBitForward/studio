@@ -24,6 +24,8 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Dependency policy (allowlist, registry, sha512, no install scripts, installed from the lockfile)
+        run: node lib/harness-deps.js --policy
       - run: shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh
       # The suite runs once per PR head, with coverage collected. The 90%
       # thresholds are enforced by the `coverage-check` job, so they are zeroed here and a

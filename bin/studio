@@ -269,9 +269,14 @@ step_agent_clis() {
   return "$rc"
 }
 
-# step_harness_deps: install the harness's own npm packages from the lockfile only, scripts off.
+# step_harness_deps: install the harness's own npm packages from the lockfile only, scripts off. Skipped
+# when node_modules already matches the lockfile, so an offline update never removes a working install.
 step_harness_deps() {
   [ -f "$REPO/package-lock.json" ] || return 0
+  if have node && node "$REPO/lib/harness-deps.js" "$REPO" >/dev/null 2>&1; then
+    say "ok      harness dependencies match package-lock.json"
+    return 0
+  fi
   if [ "$DRY_RUN" = 0 ] && ! have npm; then
     say "warn    npm missing; cannot install the harness dependencies (brew install node)"
     return 1

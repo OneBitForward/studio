@@ -1,137 +1,14 @@
 // Self-test for check-pinned-actions.mjs. Run: node .github/scripts/check-pinned-actions.selftest.mjs
-// Also imported by test/workflow-pins.test.js, so the same cases run under node:test with coverage.
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { loadPins, runCheck } from "./check-pinned-actions.mjs";
-import * as F from "./pin-fixtures.mjs";
+// Runs unconditionally (no entry-point detection), and fails unless cases actually ran, so a path quirk
+// can never turn the self-test into a silent pass.
+import { loadPins } from "./check-pinned-actions.mjs";
+import { selftestText, selftestTree } from "./pin-selftest-cases.mjs";
 
-const CLI = fileURLToPath(new URL("./check-pinned-actions.mjs", import.meta.url));
-const { SHA } = F;
-const good = `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@${SHA}\n`;
-const bad = `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n`;
-const usesLocal = (p) => `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ${p}\n`;
-const composite = (inner) => `name: x\nruns:\n  using: composite\n  steps:\n${inner}\n`;
-
-function codes(r) {
-  return r.problems.map((p) => p.code);
+const pins = await loadPins();
+const t = selftestText(pins);
+const d = selftestTree(pins);
+if (!(t > 0 && d > 0)) {
+  console.error("check-pinned-actions self-test: no cases ran");
+  process.exit(1);
 }
-
-export function selftestText(pins) {
-  for (const f of F.pass) assert.deepEqual(pins.scanText(f.text, { kind: f.kind }).problems, [], `should pass: ${f.name}`);
-  for (const f of F.passBytes) assert.deepEqual(pins.scanText(f.bytes).problems, [], `should pass: ${f.name}`);
-  for (const f of [...F.fail, ...F.failBytes]) {
-    const c = codes(pins.scanText(f.text ?? f.bytes, { kind: f.kind }));
-    assert.ok(c.length > 0, `should fail: ${f.name}`);
-    if (f.code) assert.ok(c.includes(f.code), `should fail with ${f.code}: ${f.name} (got ${c.join(", ")})`);
-  }
-  return F.pass.length + F.passBytes.length + F.fail.length + F.failBytes.length;
-}
-
-// Directory cases: each builds a small repository and expects the listed problem codes (empty = clean).
-export function selftestTree(pins) {
-  const root = mkdtempSync(join(tmpdir(), "pinned-"));
-  let n = 0;
-  try {
-    const repo = (name, files, links = {}) => {
-      const r = join(root, name);
-      mkdirSync(r, { recursive: true });
-      for (const [rel, text] of Object.entries(files)) {
-        const p = join(r, rel);
-        mkdirSync(dirname(p), { recursive: true });
-        if (text !== null) writeFileSync(p, text);
-      }
-      for (const [rel, target] of Object.entries(links)) {
-        mkdirSync(dirname(join(r, rel)), { recursive: true });
-        symlinkSync(target, join(r, rel));
-      }
-      return r;
-    };
-    const expect = (r, want, why, opts) => {
-      const got = [...new Set(codes(pins.scanRepo(r, opts)))].sort();
-      assert.deepEqual(got, [...want].sort(), why);
-      n++;
-    };
-    expect(repo("clean", { ".github/workflows/a.yml": good, ".github/workflows/b.yaml": good, ".github/workflows/README.md": "uses: x@v1" }), [], "clean repository");
-    expect(repo("nested", { ".github/workflows/a.yml": good, ".github/workflows/sub/deeper/b.yaml": bad }), ["unpinned"], "nested workflow is scanned");
-    const notes = pins.scanRepo(join(root, "nested")).notes.map((x) => x.code);
-    assert.deepEqual(notes, ["nested-workflow"], "nested workflow is reported as a note");
-    expect(repo("comp", { ".github/workflows/a.yml": good, ".github/actions/x/action.yml": composite(`    - uses: actions/checkout@v4`) }), ["unpinned"], "action under .github/actions is scanned");
-    expect(repo("local-ok", { ".github/workflows/a.yml": usesLocal("./tools/act"), "tools/act/action.yaml": composite(`    - uses: actions/checkout@${SHA}`) }), [], "local action inside the repository");
-    expect(repo("local-bad-inner", { ".github/workflows/a.yml": usesLocal("./tools/act"), "tools/act/action.yml": composite(`    - uses: actions/checkout@main`) }), ["unpinned"], "local action with an unpinned inner step");
-    expect(repo("local-missing", { ".github/workflows/a.yml": usesLocal("./tools/none") }), ["local-target"], "missing local action");
-    expect(repo("local-no-meta", { ".github/workflows/a.yml": usesLocal("./tools/act"), "tools/act/index.js": "" }), ["local-target"], "local directory without action.yml");
-    expect(repo("local-file", { ".github/workflows/a.yml": usesLocal("./tools/act"), "tools/act": "x" }), ["local-target"], "local reference to a file");
-    expect(repo("local-meta-dir", { ".github/workflows/a.yml": usesLocal("./tools/act"), "tools/act/action.yml/x": "" }), ["local-target"], "action.yml that is a directory");
-    expect(repo("local-bad-bytes", { ".github/workflows/a.yml": usesLocal("./tools/act"), "tools/act/action.yml": "name: x\0" }), ["nul-byte"], "unscannable local action");
-    expect(repo("local-escape", { ".github/workflows/a.yml": usesLocal("./../x") }), ["unpinned"], "local reference escaping the repository");
-    expect(repo("cycle", {
-      ".github/workflows/a.yml": usesLocal("./a"),
-      "a/action.yml": composite("    - uses: ./b"),
-      "b/action.yml": composite(`    - uses: ./a\n    - uses: actions/checkout@${SHA}`),
-    }), [], "local action cycle terminates");
-    expect(repo("cycle-bad", {
-      ".github/workflows/a.yml": usesLocal("./a"),
-      "a/action.yml": composite("    - uses: ./b"),
-      "b/action.yml": composite("    - uses: ./a\n    - uses: actions/checkout@v4"),
-    }), ["unpinned"], "local action cycle still reports an unpinned step");
-    expect(repo("local-wf", {
-      ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/b.yml\n",
-      ".github/workflows/b.yml": "on: workflow_call\njobs:\n  b:\n    runs-on: x\n    steps:\n      - run: true\n",
-    }), [], "local reusable workflow");
-    expect(repo("local-wf-missing", { ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/none.yml\n" }), ["local-target"], "missing local reusable workflow");
-    expect(repo("local-wf-dir", { ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/d.yml\n", ".github/workflows/d.yml/x": "" }), ["local-target"], "local reusable workflow that is a directory");
-    // symbolic links and odd directories
-    const linked = repo("link-file", { ".github/workflows/a.yml": good });
-    symlinkSync(join(linked, ".github/workflows/a.yml"), join(linked, ".github/workflows/b.yml"));
-    expect(linked, ["symlink"], "symlinked workflow file");
-    const realActions = repo("elsewhere", { "x/action.yml": composite("    - uses: actions/checkout@v4") });
-    expect(repo("link-actions", { ".github/workflows/a.yml": good }, { ".github/actions": join(realActions, "") }), ["not-a-directory"], "symlinked .github/actions");
-    expect(repo("link-workflows", {}, { ".github/workflows": join(root, "clean/.github/workflows") }), ["not-a-directory"], "symlinked .github/workflows");
-    expect(repo("link-github", {}, { ".github": join(root, "clean/.github") }), ["not-a-directory"], "symlinked .github");
-    expect(repo("file-actions", { ".github/workflows/a.yml": good, ".github/actions": "x" }), ["not-a-directory"], "a .github/actions that is a file");
-    expect(repo("link-local", { ".github/workflows/a.yml": usesLocal("./tools/act") }, { "tools/act": join(root, "local-ok/tools/act") }), ["local-target"], "local action through a symlinked directory");
-    expect(repo("link-local-meta", { ".github/workflows/a.yml": usesLocal("./tools/act") }, { "tools/act/action.yml": join(root, "local-ok/tools/act/action.yaml") }), ["local-target"], "symlinked action.yml");
-    expect(repo("no-workflows", { "README.md": "" }), ["missing"], "repository without .github");
-    expect(repo("big", { ".github/workflows/a.yml": "# " + "x".repeat(1024 * 1024 + 1) }), ["too-large"], "oversized file");
-    expect(repo("deep", { [".github/workflows/" + "d/".repeat(pins.LIMITS.maxDepth + 1) + "a.yml"]: good }), ["too-deep"], "nesting limit fails closed");
-    const many = {};
-    for (let i = 0; i <= pins.LIMITS.maxFiles; i++) many[`.github/workflows/w${i}.yml`] = good;
-    expect(repo("many", many), ["too-many-files"], "file count limit fails closed");
-    // workflowsDir override (rendered templates outside the repository)
-    const out = repo("render", { "a.yml": good });
-    expect(join(root, "clean"), [], "workflowsDir override", { workflowsDir: out });
-    expect(join(root, "clean"), ["missing"], "missing workflowsDir", { workflowsDir: join(root, "none") });
-    // the command: exit codes and argument forms
-    const exit = (args, cwd) => {
-      try {
-        execFileSync(process.execPath, [CLI, ...args], { stdio: "pipe", cwd });
-        return 0;
-      } catch (e) {
-        return e.status;
-      }
-    };
-    assert.equal(exit([join(root, "clean/.github/workflows")]), 0, "cli: clean repository");
-    assert.equal(exit([join(root, "comp/.github/workflows")]), 1, "cli: bad composite action");
-    assert.equal(exit([join(root, "nested/.github/workflows")]), 1, "cli: bad nested workflow");
-    assert.equal(exit([], join(root, "clean")), 0, "cli: no argument scans the current directory");
-    assert.equal(exit([], join(root, "cycle-bad")), 1, "cli: no argument, bad repository");
-    assert.equal(exit([out], join(root, "clean")), 0, "cli: other directory");
-    assert.equal(runCheck(pins, ".github/workflows", join(root, "local-missing")).code, 1);
-    assert.match(runCheck(pins, undefined, join(root, "nested")).out[0], /^note: /);
-    n += 8;
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-  return n;
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const pins = await loadPins();
-  const t = selftestText(pins);
-  const d = selftestTree(pins);
-  console.log(`ok: ${t} file fixtures and ${d} repository and command cases`);
-}
+console.log(`ok: ${t} file fixtures and ${d} repository and command cases`);

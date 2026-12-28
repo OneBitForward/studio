@@ -18,7 +18,7 @@ Capture durable instructions and decisions from the Product Director when they a
 
 ## Dependencies
 
-The harness has one npm dependency, the `yaml` parser used by the pinned-actions check. A new dependency needs the Product Director's approval and a stated reason in the PR, zero transitive dependencies or ones that were each reviewed, an exact version pin, a release that has been public for at least 14 days, install scripts off (`.npmrc` and `--ignore-scripts`) and lockfile-only installs (`npm ci`, never `npm install` in CI or docs). Commit `package-lock.json` with its integrity hashes. Dependabot updates follow the same rules: check the age and the transitive dependencies before merging.
+The harness has one npm dependency, the `yaml` parser used by the pinned-actions check. A new dependency needs the Product Director's approval and a stated reason in the PR, zero transitive dependencies or ones that were each reviewed, an exact version pin, a release that has been public for at least 14 days, install scripts off (`.npmrc` and `--ignore-scripts`) and lockfile-only installs (`npm ci`, never `npm install` in CI or docs). Commit `package-lock.json` with its integrity hashes, and add the package to `config/dependencies.json` (name, exact version, reason, `approvedBy: "Product Director"`, date): CI (`node lib/harness-deps.js --policy`) fails on any locked package that is not listed there, is nested, is not from the npm registry with a sha512 hash, or has install scripts. Dependabot updates follow the same rules: check the age and the transitive dependencies before merging.
 
 ## Keeping the architecture current
 

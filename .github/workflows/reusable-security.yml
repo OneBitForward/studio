@@ -157,8 +157,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Clear the studio checkout directory
-        run: rm -rf -- .studio-ci
+      # actions/checkout only writes inside the workspace, so the studio scripts go to .studio-ci.
+      # A product repository that ships its own .studio-ci is refused, never cleaned up silently, and
+      # the pin check rejects local `./.studio-ci/...` references.
+      - name: Refuse a product checkout that already has .studio-ci
+        run: |
+          if [ -e .studio-ci ] || [ -L .studio-ci ]; then
+            echo "::error::the repository contains .studio-ci, which is reserved for the studio scripts"; exit 1
+          fi
       - name: Check out the studio scripts (same ref as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,12 +192,12 @@ jobs:
           jq -r '.packages | to_entries[] | select(.key != "") | [.key, (.value.resolved // ""), (.value.integrity // "")] | @tsv' "$lock" > "$RUNNER_TEMP/studio-deps.tsv"
           while IFS=$'\t' read -r key url integrity; do
             name="${key#node_modules/}"
-            if [ "$key" = "$name" ] || ! printf '%s' "$name" | grep -Eq '^(@[a-z0-9._-]+/)?[a-z0-9._-]+$'; then
+            if [ "$key" = "$name" ] || ! printf '%s' "$name" | grep -Eq '^(@[a-z0-9_-][a-z0-9._-]*/)?[a-z0-9_-][a-z0-9._-]*$'; then
               echo "::error::unexpected package-lock entry: $key"; exit 1
             fi
             case "$url" in https://registry.npmjs.org/*.tgz) ;; *) echo "::error::$name: not from the npm registry"; exit 1 ;; esac
             case "$integrity" in sha512-?*) ;; *) echo "::error::$name: no sha512 integrity hash"; exit 1 ;; esac
-            curl -fsSL --proto '=https' -o "$tgz" "$url"
+            curl -fsSL --proto '=https' --proto-redir '=https' -o "$tgz" "$url"
             got="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
             if [ "$got" != "$integrity" ]; then echo "::error::$name: integrity mismatch"; exit 1; fi
             mkdir -p "$nm/$name"

@@ -11,31 +11,12 @@
 //
 // Needs the harness's own dependencies: run `npm ci` (lockfile only, scripts off) in the harness folder.
 import { realpathSync } from "node:fs";
-import { createRequire } from "node:module";
-import { basename, dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { basename, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadWorkflowPins } from "../../lib/workflow-pins-loader.js";
 
-const HARNESS = fileURLToPath(new URL("../../", import.meta.url));
-const MODULE = join(HARNESS, "lib", "workflow-pins.js");
-
-// loadPins: import lib/workflow-pins.js only after proving that `yaml` resolves to the copy installed in
-// this harness folder, never to a package found further up (for example in a product repository).
-export async function loadPins() {
-  let where;
-  try {
-    where = realpathSync(createRequire(MODULE).resolve("yaml"));
-  } catch {
-    throw new Error(`the yaml package is not installed for the harness; run \`npm ci\` in ${HARNESS}`);
-  }
-  let expected = null;
-  try {
-    expected = realpathSync(join(HARNESS, "node_modules", "yaml")) + sep;
-  } catch {
-    /* not installed here: any resolved copy is foreign */
-  }
-  if (!expected || !where.startsWith(expected)) throw new Error(`yaml resolves outside the harness folder (${where}); refusing to run`);
-  return import(pathToFileURL(MODULE).href);
-}
+// loadPins: the scan module, after the loader has proven `yaml` is the harness's own copy.
+export const loadPins = loadWorkflowPins;
 
 export function runCheck(pins, arg, cwd = process.cwd()) {
   let report;

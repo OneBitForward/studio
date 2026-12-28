@@ -134,6 +134,40 @@ bumped. gitleaks and actionlint versions are pinned inside the reusable
 workflows (and duplicated in studio's own `security.yml`); bump them in both
 places together.
 
+## Upgrading to this harness version
+
+This version replaces the line-based pin check with a YAML parser. Moving the
+caller pin to it can make `security / workflow-lint` fail on files the old
+check passed:
+
+- Composite and other actions under `.github/actions/**` are scanned, and so
+  are workflow files in subdirectories of `.github/workflows` (reported with a
+  note, since GitHub does not run them).
+- A local `./path` in `uses` must stay inside the repository, must exist, must
+  not pass through a symbolic link, and its `action.yml` is checked too. A
+  local reusable workflow must be a file directly in `.github/workflows`.
+  `./.studio-ci/...` is refused (that folder is reserved for the studio
+  scripts, and a repository that contains `.studio-ci` fails the job).
+- Job `container` and `services` images must be pinned to a digest, whether
+  written as a string or as `image:`. For example
+  `image: postgres:16@sha256:<64 hex>` instead of `image: postgres:16`. Find the
+  digest with `docker buildx imagetools inspect postgres:16`.
+- `jobs`, a job, `steps`, a step, `services`, a service and `container` must be
+  written as mappings or lists; an expression in their place (for example
+  `services: ${{ fromJSON(vars.S) }}`) fails.
+
+Dry-run the check before bumping the pin. Check out the studio at the new
+commit, install its dependency and point the check at the product repository:
+
+```sh
+git clone https://github.com/OneBitForward/studio /tmp/studio-next
+git -C /tmp/studio-next checkout <new-sha>
+(cd /tmp/studio-next && npm ci --ignore-scripts)
+cd <product-repo> && node /tmp/studio-next/.github/scripts/check-pinned-actions.mjs .github/workflows
+```
+
+It prints `file:line: reason` for every problem and exits 1 if there is any.
+
 ## Fail-closed rules
 
 Required jobs that depend on others (`coverage-check`, `workflow-lint`) run with

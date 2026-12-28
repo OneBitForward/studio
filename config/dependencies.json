@@ -1,0 +1,11 @@
+{
+  "packages": [
+    {
+      "name": "yaml",
+      "version": "2.9.1",
+      "reason": "Parse GitHub workflow and action files for the pinned-actions check, so aliases, merge keys, tags and flow collections are read the way a YAML loader reads them. Zero dependencies, no install scripts.",
+      "approvedBy": "Product Director",
+      "approved": "2026-12-28"
+    }
+  ]
+}

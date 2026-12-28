@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as pins from "../lib/workflow-pins.js";
-import { selftestText, selftestTree } from "../.github/scripts/check-pinned-actions.selftest.mjs";
+import { HarnessDependencyError, loadWorkflowPins, yamlLocation } from "../lib/workflow-pins-loader.js";
+import { selftestText, selftestTree } from "../.github/scripts/pin-selftest-cases.mjs";
 import { SHA, DIGEST } from "../.github/scripts/pin-fixtures.mjs";
 
 const CLI = resolve(".github/scripts/check-pinned-actions.mjs");
@@ -91,11 +92,12 @@ test("the command refuses to run when yaml is not the harness's own copy", () =>
     mkdirSync(join(h, "lib"), { recursive: true });
     copyFileSync(CLI, join(h, ".github/scripts/check-pinned-actions.mjs"));
     copyFileSync("lib/workflow-pins.js", join(h, "lib/workflow-pins.js"));
+    copyFileSync("lib/workflow-pins-loader.js", join(h, "lib/workflow-pins-loader.js"));
     writeFileSync(join(h, "package.json"), '{"type":"module"}');
     const run = () => spawnSync(process.execPath, [join(h, ".github/scripts/check-pinned-actions.mjs")], { cwd: root, encoding: "utf8" });
     let r = run();
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /not installed for the harness/);
+    assert.match(r.stderr, /harness dependencies missing; run `npm ci`/);
     // A yaml package further up (for example committed to a product repository) is refused.
     mkdirSync(join(root, "node_modules/yaml"), { recursive: true });
     writeFileSync(join(root, "node_modules/yaml/package.json"), '{"name":"yaml","version":"9.9.9","main":"index.js"}');
@@ -104,6 +106,48 @@ test("the command refuses to run when yaml is not the harness's own copy", () =>
     assert.equal(r.status, 1);
     assert.match(r.stderr, /resolves outside the harness folder/);
     assert.doesNotMatch(r.stderr, /foreign yaml was loaded/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the loader proves yaml is the harness's own copy and reports a missing install as a catchable error", async () => {
+  const mod = await loadWorkflowPins();
+  assert.equal(typeof mod.scanRepo, "function");
+  assert.match(yamlLocation(), /node_modules[\\/]yaml[\\/]/);
+  const root = mkdtempSync(join(tmpdir(), "pins-loader-"));
+  try {
+    mkdirSync(join(root, "h/lib"), { recursive: true });
+    assert.throws(() => yamlLocation(join(root, "h")), (e) => e instanceof HarnessDependencyError && e.code === "HARNESS_DEPS_MISSING" && /not verified/.test(e.message));
+    mkdirSync(join(root, "node_modules/yaml"), { recursive: true });
+    writeFileSync(join(root, "node_modules/yaml/package.json"), '{"name":"yaml","main":"index.js"}');
+    writeFileSync(join(root, "node_modules/yaml/index.js"), "");
+    assert.throws(() => yamlLocation(join(root, "h")), (e) => e.code === "HARNESS_DEPS_FOREIGN");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("nothing the dashboard or the CLI loads at startup imports the scan module statically", () => {
+  const files = [...readdirSync("lib").map((f) => `lib/${f}`), ...readdirSync("dashboard").map((f) => `dashboard/${f}`)].filter((f) => /\.(m?js)$/.test(f) && f !== "lib/workflow-pins.js");
+  for (const f of files) {
+    const src = readFileSync(f, "utf8");
+    assert.doesNotMatch(src, /^\s*import\s[^;]*["'][^"']*workflow-pins\.js["']/m, `${f} must load workflow-pins.js through the loader`);
+    assert.doesNotMatch(src, /^\s*import\s[^;]*["']yaml["']/m, `${f} must not import yaml statically`);
+  }
+  assert.match(readFileSync(".github/scripts/check-pinned-actions.mjs", "utf8"), /workflow-pins-loader\.js/);
+});
+
+test("the self-test fails unless cases ran, and runs from a path reached through a symbolic link", () => {
+  const r = spawnSync(process.execPath, [".github/scripts/check-pinned-actions.selftest.mjs"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ok: [1-9]\d* file fixtures and [1-9]\d* repository/);
+  const root = mkdtempSync(join(tmpdir(), "pins-link-"));
+  try {
+    symlinkSync(resolve("."), join(root, "h"));
+    const l = spawnSync(process.execPath, [join(root, "h/.github/scripts/check-pinned-actions.mjs"), join(root, "h/.github/workflows")], { encoding: "utf8" });
+    assert.equal(l.status, 0, l.stderr);
+    assert.match(l.stdout, /all pinned/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

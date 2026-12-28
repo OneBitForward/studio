@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkInstalled } from "../lib/harness-deps.js";
+import { checkInstalled, checkNode, checkPolicy } from "../lib/harness-deps.js";
 
 function harness({ dep = "1.2.3", lockDep = "1.2.3", installed = "1.2.3", extra = false, integrity = true } = {}) {
   const d = mkdtempSync(join(tmpdir(), "harness-deps-"));
@@ -83,5 +83,120 @@ test("the command prints one line and exits by result", () => {
     assert.match(bad.stdout, /and \d+ more/);
   } finally {
     rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("a package with its own nested node_modules fails", () => {
+  const d = harness();
+  try {
+    mkdirSync(join(d, "node_modules/yaml/node_modules/hidden"), { recursive: true });
+    assert.match(checkInstalled(d).problems.join(" "), /yaml has its own nested node_modules/);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+const ENTRY = { version: "2.9.1", resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz", integrity: "sha512-3NxN8+78OdzbT7C/WjGs==" };
+const APPROVED = { name: "yaml", version: "2.9.1", reason: "parse workflow files", approvedBy: "Product Director", approved: "2026-12-28" };
+function policyDir(packages, allow = { packages: [APPROVED] }, lockfileVersion = 3) {
+  const d = mkdtempSync(join(tmpdir(), "harness-policy-"));
+  mkdirSync(join(d, "config"));
+  writeFileSync(join(d, "package-lock.json"), JSON.stringify({ lockfileVersion, packages: { "": {}, ...packages } }));
+  writeFileSync(join(d, "config/dependencies.json"), JSON.stringify(allow));
+  return d;
+}
+
+test("the dependency policy accepts the repository's own lockfile and allowlist", () => {
+  assert.deepEqual(checkPolicy(resolve(".")), { ok: true, count: 1, problems: [] });
+  const d = policyDir({ "node_modules/yaml": ENTRY });
+  try {
+    assert.equal(checkPolicy(d).ok, true);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("the dependency policy refuses anything the installer does not support or nobody approved", () => {
+  const cases = [
+    [{ "node_modules/yaml": ENTRY, "node_modules/yaml/node_modules/x": ENTRY }, undefined, /only flat top-level packages/],
+    [{ "node_modules/.bin-evil": ENTRY }, undefined, /only flat top-level packages/],
+    [{ "node_modules/yaml": { ...ENTRY, resolved: "https://evil.example/yaml-2.9.1.tgz" } }, undefined, /must be resolved from https:\/\/registry.npmjs.org/],
+    [{ "node_modules/yaml": { ...ENTRY, integrity: "sha1-abc" } }, undefined, /needs a sha512 integrity hash/],
+    [{ "node_modules/yaml": { ...ENTRY, hasInstallScript: true } }, undefined, /has install scripts/],
+    [{ "node_modules/yaml": { ...ENTRY, link: true } }, undefined, /linked packages/],
+    [{ "node_modules/yaml": ENTRY, "node_modules/left-pad": { ...ENTRY, resolved: "https://registry.npmjs.org/left-pad/-/left-pad-1.0.0.tgz" } }, undefined, /left-pad: not in config\/dependencies.json/],
+    [{ "node_modules/yaml": { ...ENTRY, version: "2.9.2" } }, undefined, /lockfile has 2.9.2, config\/dependencies.json approves 2.9.1/],
+    [{}, undefined, /listed in config\/dependencies.json but not in package-lock.json/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, approvedBy: "an agent" }] }, /approvedBy must be "Product Director"/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, reason: "" }] }, /needs a reason/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, version: "^2" }] }, /needs an exact version/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, approved: "soon" }] }, /approval date/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, name: ".x" }] }, /valid package name/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [APPROVED, APPROVED] }, /listed twice/],
+    [{ "node_modules/yaml": ENTRY }, {}, /needs a packages list/],
+  ];
+  for (const [pkgs, allow, re] of cases) {
+    const d = policyDir(pkgs, allow);
+    try {
+      const r = checkPolicy(d);
+      assert.equal(r.ok, false, String(re));
+      assert.ok(r.problems.some((p) => re.test(p)), `${re}: ${r.problems.join(" | ")}`);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }
+  const old = policyDir({ "node_modules/yaml": ENTRY }, undefined, 2);
+  try {
+    assert.match(checkPolicy(old).problems.join(" "), /lockfileVersion 3/);
+  } finally {
+    rmSync(old, { recursive: true, force: true });
+  }
+  const none = mkdtempSync(join(tmpdir(), "harness-policy-"));
+  try {
+    assert.match(checkPolicy(none).problems[0], /cannot read/);
+  } finally {
+    rmSync(none, { recursive: true, force: true });
+  }
+});
+
+test("the Node check compares the running version with engines", () => {
+  const d = mkdtempSync(join(tmpdir(), "harness-node-"));
+  try {
+    writeFileSync(join(d, "package.json"), JSON.stringify({ engines: { node: ">=24" } }));
+    assert.equal(checkNode(d, "24.0.0").ok, true);
+    assert.equal(checkNode(d, "26.15.1").ok, true);
+    assert.match(checkNode(d, "22.11.0").message, /older than the harness needs/);
+    writeFileSync(join(d, "package.json"), JSON.stringify({ engines: { node: ">=24.2.1" } }));
+    assert.equal(checkNode(d, "24.2.0").ok, false);
+    assert.equal(checkNode(d, "24.3.0").ok, true);
+    writeFileSync(join(d, "package.json"), JSON.stringify({ engines: { node: "^24" } }));
+    assert.match(checkNode(d).message, /must be ">=N"/);
+    rmSync(join(d, "package.json"));
+    assert.equal(checkNode(d).ok, false);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+  assert.equal(checkNode(resolve(".")).ok, true);
+});
+
+test("the command modes: --policy and --node, also through a symbolic link", () => {
+  const p = spawnSync(process.execPath, ["lib/harness-deps.js", "--policy"], { encoding: "utf8" });
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(p.stdout, /allowed by config\/dependencies.json/);
+  const n = spawnSync(process.execPath, ["lib/harness-deps.js", "--node"], { encoding: "utf8" });
+  assert.equal(n.status, 0);
+  const d = policyDir({ "node_modules/yaml": { ...ENTRY, hasInstallScript: true } });
+  const link = mkdtempSync(join(tmpdir(), "harness-link-"));
+  try {
+    writeFileSync(join(d, "package.json"), JSON.stringify({ dependencies: {} }));
+    symlinkSync(resolve("."), join(link, "h"));
+    const bad = spawnSync(process.execPath, [join(link, "h/lib/harness-deps.js"), "--policy", d], { encoding: "utf8" });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /has install scripts/);
+    const old = spawnSync(process.execPath, [join(link, "h/lib/harness-deps.js"), "--node", d], { encoding: "utf8" });
+    assert.equal(old.status, 1);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+    rmSync(link, { recursive: true, force: true });
   }
 });
