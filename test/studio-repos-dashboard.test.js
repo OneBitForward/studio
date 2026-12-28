@@ -186,7 +186,7 @@ test("helpers: unknown status, missing catalogue, counts, links", () => {
   assert.match(ext, /class="ext-link"[^>]*target="_blank" rel="noopener noreferrer">Open<svg class="ext"[^>]*aria-hidden="true"/);
   assert.match(ext, /\(opens in a new tab\)/);
   const t0 = Date.parse("2026-01-01T12:00:00Z");
-  const rel = (iso) => relativeTime(iso, t0).replace(/<[^>]+>/g, "");
+  const rel = (iso) => (/>([^<]*)<\/(?:time|span)>$/.exec(relativeTime(iso, t0)) || [])[1];
   assert.equal(rel("2026-01-01T11:59:50Z"), "just now");
   assert.equal(rel("2026-01-01T11:58:00Z"), "2 minutes ago");
   assert.equal(rel("2026-01-01T11:30:00Z"), "30 minutes ago");
