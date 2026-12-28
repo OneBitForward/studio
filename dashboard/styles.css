@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa; --fg: #1a1a1a; --muted: #5c5c5c; --card: #fff; --line: #d8d8d8;
+  --pass: #1b6e3a; --warn: #8a5a00; --fail: #b3261e; --info: #3b4a63; --accent: #1f4fd8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131416; --fg: #ececec; --muted: #a0a0a0; --card: #1c1d20; --line: #34363a;
+    --pass: #6fcf97; --warn: #f2c14e; --fail: #ff8a80; --info: #9db2d6; --accent: #8ab4ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.top { display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: .75rem 1rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.top nav { display: flex; gap: .25rem; }
+.top nav a { padding: .4rem .75rem; border-radius: .4rem; color: var(--fg); text-decoration: none; }
+.top nav a[aria-current="page"] { background: var(--bg); font-weight: 600; text-decoration: underline; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+.titlebar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+h1 { font-size: 1.5rem; margin: .5rem 0; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 0; flex: 1 1 14rem; overflow-wrap: anywhere; }
+button { font: inherit; min-height: 2.5rem; padding: .35rem .9rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+.summary { color: var(--fg); }
+.meta { display: block; color: var(--muted); font-size: .9rem; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.check { background: var(--card); border: 1px solid var(--line); border-left-width: .35rem; border-radius: .4rem; padding: .6rem .8rem; }
+.check.pass { border-left-color: var(--pass); } .check.warn { border-left-color: var(--warn); }
+.check.fail { border-left-color: var(--fail); } .check.info { border-left-color: var(--info); }
+.head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.badge { font-size: .85rem; font-weight: 600; padding: .1rem .5rem; border: 1px solid currentColor; border-radius: 1rem; white-space: nowrap; }
+.badge.pass { color: var(--pass); } .badge.warn { color: var(--warn); } .badge.fail { color: var(--fail); } .badge.info { color: var(--info); }
+.needs { font-size: .8rem; font-weight: 700; padding: .1rem .5rem; border-radius: .3rem; background: var(--fg); color: var(--bg); }
+.check p { margin: .4rem 0 0; color: var(--muted); }
+.fix { display: flex; gap: .5rem; align-items: flex-start; margin-top: .4rem; }
+.fix pre { flex: 1; margin: 0; padding: .5rem; overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: .3rem; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.error, .ok { padding: .6rem .8rem; border-radius: .4rem; border: 1px solid; margin: .75rem 0; }
+.error { color: var(--fail); } .ok { color: var(--pass); }
+.error p, .ok p { margin: 0; white-space: pre-wrap; }
+.tablewrap { overflow-x: auto; }
+table.settings { width: 100%; border-collapse: collapse; }
+table.settings th, table.settings td { text-align: left; vertical-align: top; padding: .6rem .4rem; border-bottom: 1px solid var(--line); }
+.desc { display: block; font-weight: 400; color: var(--muted); font-size: .9rem; }
+.default { color: var(--muted); overflow-wrap: anywhere; }
+form.inline { display: flex; gap: .4rem; flex-wrap: wrap; }
+input[type="text"], select { font: inherit; min-height: 2.5rem; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--fg); min-width: 10rem; max-width: 100%; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 40rem) {
+  table.settings thead { display: none; }
+  table.settings, table.settings tbody, table.settings tr, table.settings th, table.settings td { display: block; width: 100%; }
+  table.settings tr { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+  table.settings th, table.settings td { border: 0; padding: .2rem 0; }
+  .default::before { content: "Default: "; }
+}
+.cli { margin: .3rem 0 0; color: var(--muted); font-size: .9rem; }

@@ -1,0 +1,243 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const studio = resolve("bin/studio");
+const hasJq = spawnSync("sh", ["-c", "command -v jq"]).status === 0;
+const TOKEN = "T".repeat(300);
+const SECRET = "stub-secret-VALUE-5678";
+
+function which(cmd) {
+  const r = spawnSync("sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+function script(path, body) {
+  writeFileSync(path, `#!/bin/sh\n${body}\n`);
+  chmodSync(path, 0o755);
+}
+
+// A sandbox with a minimal PATH of real basic tools plus the stubs asked for.
+function sandbox({ stubs = {}, store = { "studio-op-service-account": TOKEN }, env = "" } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "studio-doctor-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq"]) {
+    const p = which(t);
+    if (p) symlinkSync(p, join(bin, t));
+  }
+  const storeDir = join(dir, "store");
+  mkdirSync(storeDir);
+  for (const [k, v] of Object.entries(store)) writeFileSync(join(storeDir, k), v);
+  script(join(bin, "security"), `
+name=""; want=0
+while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; shift; done
+[ -f "${storeDir}/$name" ] || exit 44
+[ "$want" = 1 ] && cat "${storeDir}/$name"; exit 0`);
+  script(join(bin, "op"), `
+[ "$OP_SERVICE_ACCOUNT_TOKEN" = "${TOKEN}" ] || exit 1
+case "$1" in
+  whoami) exit 0 ;;
+  read) [ -f "${dir}/no-telegram" ] && exit 1; printf '%s' "${SECRET}" ;;
+esac`);
+  for (const [name, body] of Object.entries(stubs)) script(join(bin, name), body);
+  const cfg = join(dir, "machine.local.env");
+  writeFileSync(cfg, env);
+  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos" };
+  const run = (extra, ...args) => spawnSync(studio, args, { env: { ...base, ...extra }, encoding: "utf8" });
+  const json = (extra = {}) => {
+    const r = run(extra, "doctor", "--json");
+    return { ...r, checks: JSON.parse(r.stdout).checks, doc: JSON.parse(r.stdout) };
+  };
+  return { dir, bin, run, json };
+}
+const byId = (r, id) => r.checks.find((c) => c.id === id);
+// rulesBody and classicBody are shell snippets for the ruleset and classic branch protection endpoints.
+const GH_OK = (rulesBody, classicBody = "echo '{}' >&2; exit 1") => `
+case "$1" in
+  auth) exit 0 ;;
+  repo) echo '{"nameWithOwner":"acme/widgets","visibility":"PUBLIC","defaultBranchRef":{"name":"main"}}' ;;
+  api) case "$2" in
+    */protection/required_status_checks) ${classicBody} ;;
+    */rules/branches/*) ${rulesBody} ;;
+  esac ;;
+esac`;
+
+test("doctor --json has the documented record shape", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  const r = sb.json();
+  assert.equal(typeof r.doc.version, "string");
+  assert.equal(r.doc.os, "macos");
+  const groups = ["machine", "agents", "local-models", "secrets", "channel", "github", "settings"];
+  const ids = new Set();
+  for (const c of r.checks) {
+    assert.deepEqual(Object.keys(c).sort(), ["detail", "fix", "group", "id", "manual", "status", "title"]);
+    assert.match(c.id, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(groups.includes(c.group), c.group);
+    assert.ok(["pass", "warn", "fail", "info"].includes(c.status));
+    assert.equal(typeof c.manual, "boolean");
+    assert.ok(!ids.has(c.id), `duplicate id ${c.id}`);
+    ids.add(c.id);
+  }
+  const fails = r.checks.filter((c) => c.status === "fail").length;
+  assert.equal(r.status === 0, fails === 0, "exit code follows FAIL");
+  assert.ok(!r.stdout.includes(SECRET) && !r.stdout.includes(TOKEN));
+});
+
+test("doctor text output keeps its format and matches the JSON records", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  const text = sb.run({}, "doctor").stdout;
+  assert.match(text, /^Studio doctor \(studio /);
+  assert.match(text, /^INFO {2}os: macos$/m);
+  assert.match(text, /^FAIL {2}Homebrew missing {2}-> install from https:\/\/brew\.sh$/m);
+  assert.match(text, /^Result: \d+ FAIL$/m);
+});
+
+test("doctor --json without jq says so and exits non-zero", () => {
+  const sb = sandbox();
+  spawnSync("rm", ["-f", join(sb.bin, "jq")]);
+  const out = sb.run({}, "doctor", "--json");
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /jq is required/);
+});
+
+test("telegram-bot-token: readable passes, missing warns with a manual fix, no values leak", { skip: !hasJq }, () => {
+  const ok = sandbox().json();
+  assert.equal(byId(ok, "telegram-bot-token").status, "pass");
+  const sb = sandbox();
+  writeFileSync(join(sb.dir, "no-telegram"), "");
+  const r = sb.json();
+  const c = byId(r, "telegram-bot-token");
+  assert.equal(c.status, "warn");
+  assert.equal(c.manual, true);
+  assert.match(c.fix, /telegram-bot-token/);
+  assert.match(c.fix, /credential/);
+  for (const out of [r.stdout, r.stderr, sb.run({}, "doctor").stdout]) {
+    assert.ok(!out.includes(SECRET));
+    assert.ok(!out.includes(TOKEN));
+  }
+});
+
+test("token shape: a short stored token FAILs without printing it", { skip: !hasJq }, () => {
+  const short = "S".repeat(128);
+  const sb = sandbox({ store: { "studio-op-service-account": short } });
+  const r = sb.json();
+  const c = byId(r, "op-token-shape");
+  assert.equal(c.status, "fail");
+  assert.equal(c.manual, true);
+  assert.match(c.detail, /128 characters/);
+  assert.match(c.fix, /^printf 'add-generic-password -U -s studio-op-service-account -a %s -w %s\\n' "\$USER" "\$\(pbpaste\)" \| security -i; pbcopy <\/dev\/null$/);
+  assert.ok(!/-w "/.test(c.fix), "token is not passed as an argv value to security");
+  assert.match(c.detail, /without pressing Enter\. Then copy the token/);
+  assert.notEqual(r.status, 0);
+  assert.ok(!r.stdout.includes(short));
+  assert.ok(!r.stderr.includes(short));
+  assert.equal(byId(sandbox().json(), "op-token-shape").status, "pass");
+  // Linux uses secret-tool, which reads the secret from stdin; no clipboard involved.
+  const lin = sandbox({ store: { "studio-op-service-account": short }, stubs: { "secret-tool": `[ "$1" = lookup ] && printf '%s' "${short}"; exit 0` } }).json({ STUDIO_OS: "linux" });
+  const lc = byId(lin, "op-token-shape");
+  assert.equal(lc.status, "fail");
+  assert.equal(lc.fix, "secret-tool store --label=studio-op-service-account service studio-op-service-account");
+  assert.ok(!/pbpaste|pbcopy/.test(lc.fix + lc.detail));
+});
+
+test("channel: director id, bun and a real tmux", { skip: !hasJq }, () => {
+  let r = sandbox().json();
+  assert.equal(byId(r, "director-telegram-id").status, "warn");
+  assert.equal(byId(r, "director-telegram-id").manual, true);
+  assert.equal(byId(r, "bun").status, "warn");
+  assert.equal(byId(r, "tmux").status, "warn");
+  const sb = sandbox({ env: "STUDIO_DIRECTOR_TELEGRAM_ID=123456789\n", stubs: { bun: "exit 0", tmux: "exit 0" } });
+  r = sb.json();
+  assert.equal(byId(r, "director-telegram-id").status, "pass");
+  assert.equal(byId(r, "bun").status, "pass");
+  assert.equal(byId(r, "tmux").status, "pass");
+  // A tmux that lives under a cmux path does not count.
+  const sb2 = sandbox({ stubs: { bun: "exit 0" } });
+  const shim = join(sb2.dir, "cmux-shims");
+  mkdirSync(shim);
+  script(join(shim, "tmux"), "exit 0");
+  r = sb2.json({ PATH: `${sb2.bin}:${shim}` });
+  assert.equal(byId(r, "tmux").status, "warn");
+});
+
+test("director id accepts digits only", () => {
+  const sb = sandbox();
+  assert.equal(sb.run({}, "config", "set", "STUDIO_DIRECTOR_TELEGRAM_ID", "12ab").status, 2);
+  assert.equal(sb.run({}, "config", "set", "STUDIO_DIRECTOR_TELEGRAM_ID", "42").status, 0);
+});
+
+test("agent logins use claude auth status and codex login status", { skip: !hasJq }, () => {
+  const logged = sandbox({ stubs: { claude: 'case "$*" in "auth status") exit 0;; esac; exit 9', codex: 'case "$*" in "login status") exit 0;; esac; exit 9' } });
+  let r = logged.json();
+  assert.equal(byId(r, "claude-login").status, "pass");
+  assert.equal(byId(r, "codex-login").status, "pass");
+  const out = sandbox({ stubs: { claude: "exit 1", codex: "exit 1" } }).json();
+  for (const id of ["claude-login", "codex-login"]) {
+    assert.equal(byId(out, id).status, "warn");
+    assert.equal(byId(out, id).manual, true);
+  }
+  r = sandbox().json();
+  assert.equal(byId(r, "claude-login").status, "info");
+  assert.equal(byId(r, "codex-login").status, "info");
+});
+
+test("github: visibility, and required status checks on the default branch", { skip: !hasJq }, () => {
+  const none = sandbox({ stubs: { gh: GH_OK("echo '[]'") } }).json();
+  assert.equal(byId(none, "repo-visibility").status, "info");
+  assert.match(byId(none, "repo-visibility").title, /acme\/widgets is public/);
+  const w = byId(none, "branch-required-checks");
+  assert.equal(w.status, "warn");
+  assert.equal(w.manual, true);
+  assert.match(w.fix, /test check as required/);
+  const empty = sandbox({ stubs: { gh: GH_OK(`echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[]}}]'`) } }).json();
+  assert.equal(byId(empty, "branch-required-checks").status, "warn");
+  const good = sandbox({ stubs: { gh: GH_OK(`echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"test"}]}}]'`) } }).json();
+  assert.equal(byId(good, "branch-required-checks").status, "pass");
+  // classic branch protection counts too (contexts or checks)
+  const classic = sandbox({ stubs: { gh: GH_OK("echo '[]'", `echo '{"contexts":["test"],"checks":[{"context":"test"}]}'`) } }).json();
+  assert.equal(byId(classic, "branch-required-checks").status, "pass");
+  const classicEmpty = sandbox({ stubs: { gh: GH_OK("echo '[]'", `echo '{"contexts":[],"checks":[]}'`) } }).json();
+  assert.equal(byId(classicEmpty, "branch-required-checks").status, "warn");
+  // classic 404/403 with a clean ruleset answer: still a warning; both failing: could not check
+  const classic404 = sandbox({ stubs: { gh: GH_OK("echo '[]'", "echo 'Not Found (HTTP 404)' >&2; exit 1") } }).json();
+  assert.equal(byId(classic404, "branch-required-checks").status, "warn");
+  const rulesFailClassicOk = sandbox({ stubs: { gh: GH_OK("exit 1", `echo '{"contexts":["test"]}'`) } }).json();
+  assert.equal(byId(rulesFailClassicOk, "branch-required-checks").status, "pass");
+  const bothFail = sandbox({ stubs: { gh: GH_OK("exit 1", "exit 1") } }).json();
+  assert.equal(byId(bothFail, "branch-required-checks").status, "info");
+  const err = sandbox({ stubs: { gh: GH_OK("echo boom >&2; exit 1") } }).json();
+  assert.equal(byId(err, "branch-required-checks").status, "info");
+  assert.match(byId(err, "branch-required-checks").title, /could not check/);
+  const noauth = sandbox({ stubs: { gh: 'case "$1" in auth) exit 1;; esac' } }).json();
+  assert.equal(byId(noauth, "repo-visibility"), undefined);
+});
+
+test("machine: automatic login is reported on macOS only", { skip: !hasJq }, () => {
+  const off = sandbox({ stubs: { defaults: "exit 1" } }).json();
+  const c = byId(off, "auto-login");
+  assert.equal(c.status, "info");
+  assert.equal(c.manual, true);
+  assert.match(c.detail, /after someone logs in/);
+  const on = sandbox({ stubs: { defaults: "echo someuser" } });
+  const r = on.json();
+  assert.match(byId(r, "auto-login").title, /is on/);
+  assert.ok(!r.stdout.includes("someuser"));
+  const linux = sandbox({ stubs: { defaults: "exit 1" } }).json({ STUDIO_OS: "linux" });
+  assert.equal(byId(linux, "auto-login"), undefined);
+});
+
+test("doctor removes its temp file when it is terminated", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { gh: "sleep 3" } });
+  const tmpd = join(sb.dir, "tmpd");
+  mkdirSync(tmpd);
+  // gh sleeps, so doctor is still running when it gets SIGTERM.
+  const r = spawnSync("sh", ["-c", `"${studio}" doctor >/dev/null 2>&1 & p=$!; sleep 1; kill -TERM $p; wait $p`], {
+    env: { PATH: sb.bin, HOME: sb.dir, STUDIO_CONFIG_FILE: join(sb.dir, "machine.local.env"), STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), STUDIO_OS: "linux", TMPDIR: tmpd },
+    encoding: "utf8",
+  });
+  assert.equal(r.error, undefined);
+  assert.deepEqual(readdirSync(tmpd), []);
+});

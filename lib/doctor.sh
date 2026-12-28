@@ -1,0 +1,376 @@
+# shellcheck shell=bash
+# studio doctor: read-only health check. Each check is recorded once and rendered as text or JSON.
+# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have and
+# the helpers from os.sh, config.sh, secrets.sh. Never prints secret values. Bash 3.2 compatible.
+#
+# Record (one tab-separated line): status id group title detail fix manual
+#   status: pass | warn | fail | info     group: machine agents local-models secrets channel github settings
+#   manual: true when only the human can do the step.
+
+DOCTOR_FILE=""
+
+# rec STATUS ID GROUP TITLE DETAIL FIX MANUAL
+rec() {
+  local f s out="" sep=""
+  for f in "$@"; do
+    s="${f//$'\n'/ }"
+    s="${s//$'\t'/ }"
+    out="$out$sep$s"
+    sep=$'\t'
+  done
+  printf '%s\n' "$out" >>"$DOCTOR_FILE"
+}
+
+# pass ID GROUP TITLE [DETAIL]
+pass() { rec pass "$1" "$2" "$3" "${4:-}" "" false; }
+# warn|fail ID GROUP TITLE FIX [MANUAL] [DETAIL]
+warn() { rec warn "$1" "$2" "$3" "${6:-}" "$4" "${5:-false}"; }
+fail() { rec fail "$1" "$2" "$3" "${6:-}" "$4" "${5:-false}"; }
+# info ID GROUP TITLE [DETAIL] [FIX] [MANUAL]
+info() { rec info "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-false}"; }
+
+# check_cmd ID GROUP CMD FIX
+check_cmd() {
+  if have "$3"; then pass "$1" "$2" "$3 on PATH"; else fail "$1" "$2" "$3 not on PATH" "$4"; fi
+}
+
+# slug TEXT: lowercase kebab-case for ids.
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]\{1,\}/-/g' -e 's/^-//' -e 's/-$//'; }
+
+doctor_ollama() {
+  if ! ollama_up; then
+    fail ollama-reachable local-models "Ollama not reachable on 127.0.0.1:11434" "brew services start ollama"
+    return
+  fi
+  pass ollama-reachable local-models "Ollama reachable on 127.0.0.1:11434"
+  local bad
+  if bad="$(os_listeners 11434)"; then
+    bad="$(printf '%s\n' "$bad" | grep -v -e '^$' -e '^127\.0\.0\.1:' -e '^\[::1\]:' -e '^localhost:' || true)"
+    if [ -n "$bad" ]; then
+      fail ollama-loopback local-models "Ollama listens beyond loopback ($(printf '%s' "$bad" | tr '\n' ' '))" "unset OLLAMA_HOST or set it to 127.0.0.1:11434, then restart Ollama"
+    else
+      pass ollama-loopback local-models "Ollama listens on loopback only"
+    fi
+  else
+    warn ollama-loopback local-models "could not inspect listeners on 11434 (lsof or ss missing, failed, or found none)" "install lsof or iproute2, then run doctor again"
+  fi
+}
+
+doctor_ollama_cloud() {
+  # Only server.json counts: an env var in this shell does not reach a brew service.
+  local cfg="$OLLAMA_HOME/server.json"
+  if [ -f "$cfg" ] && ! have jq; then
+    warn ollama-cloud local-models "cannot read $cfg without jq" "brew install jq"
+  elif [ -f "$cfg" ] && [ "$(jq -r '.disable_ollama_cloud // false' "$cfg" 2>/dev/null)" = true ]; then
+    pass ollama-cloud local-models "Ollama cloud disabled (server.json)"
+  elif [ "${OLLAMA_NO_CLOUD:-}" = 1 ] || [ "${OLLAMA_NO_CLOUD:-}" = true ]; then
+    warn ollama-cloud local-models "OLLAMA_NO_CLOUD is set in this shell only; it does not reach the brew service" "bin/studio update (writes server.json)"
+  else
+    warn ollama-cloud local-models "Ollama cloud not confirmed disabled" "bin/studio update (writes server.json)"
+  fi
+}
+
+doctor_models() {
+  if [ -n "${STUDIO_SKIP_MODELS:-}" ]; then
+    info models-skipped local-models "models skipped (STUDIO_SKIP_MODELS is set)"
+    return
+  fi
+  if ! ollama_up; then
+    warn models-check local-models "model check skipped, Ollama is not running" "start Ollama first"
+    return
+  fi
+  local installed m
+  installed="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}')"
+  for m in $(manifest_models) "$DERIVED_MODEL"; do
+    if printf '%s\n' "$installed" | grep -qxF "$m"; then
+      pass "model-$(slug "$m")" local-models "model $m installed"
+    else
+      fail "model-$(slug "$m")" local-models "model $m missing" "bin/studio update"
+    fi
+  done
+}
+
+doctor_links() {
+  local sub f dest bad=0
+  for sub in agents output-styles; do
+    for f in "$REPO/claude/$sub"/*.md; do
+      [ -f "$f" ] || continue
+      dest="$CLAUDE_HOME/$sub/$(basename "$f")"
+      if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$f" ]; then
+        bad=1
+        fail "claude-link-$(slug "$sub-$(basename "$f" .md)")" agents "Claude config not linked: $dest" "bin/studio link"
+      fi
+    done
+  done
+  dest="$CLAUDE_HOME/STUDIO.md"
+  if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$REPO/claude/STUDIO.md" ]; then
+    bad=1
+    fail claude-link-studio-md agents "Claude config not linked: $dest" "bin/studio link"
+  fi
+  if ! grep -qxF "$IMPORT_LINE" "$CLAUDE_HOME/CLAUDE.md" 2>/dev/null; then
+    bad=1
+    fail claude-md-import agents "CLAUDE.md does not import STUDIO.md" "bin/studio link"
+  fi
+  [ "$bad" = 0 ] && pass claude-config-linked agents "Claude config linked into this repo"
+  return 0
+}
+
+# doctor_token_shape: a stored service-account token that is far too short was truncated on entry.
+doctor_token_shape() {
+  [ "$(secrets_backend)" = 1password-service-account ] || return 0
+  local tok
+  tok="$(op_token 2>/dev/null)" || return 0
+  [ -n "$tok" ] || return 0
+  if [ "${#tok}" -lt 200 ]; then
+    local fix detail
+    detail="The stored token looks truncated (interactive 'security ... -w' prompts cut input at 128 characters)."
+    if os_is_macos; then
+      # shellcheck disable=SC2016 # the command is printed for the user, not expanded
+      fix='printf '"'"'add-generic-password -U -s studio-op-service-account -a %s -w %s\n'"'"' "$USER" "$(pbpaste)" | security -i; pbcopy </dev/null'
+      detail="$detail Copy this command and paste it into a terminal without pressing Enter. Then copy the token from 1Password and press Enter. The token goes through stdin, not the command line, and the clipboard is cleared afterwards."
+    else
+      fix='secret-tool store --label=studio-op-service-account service studio-op-service-account'
+      detail="$detail Run this command, paste the token at the prompt and press Enter. The token is read from stdin."
+    fi
+    fail op-token-shape secrets "1Password service-account token is too short" "$fix" true "$detail"
+  else
+    pass op-token-shape secrets "1Password service-account token has a plausible length"
+  fi
+  tok=""
+}
+
+doctor_secrets() {
+  local backend
+  backend="$(secrets_backend)"
+  if [ "$backend" = 1password-service-account ]; then
+    if have op; then
+      pass op-cli secrets "1Password CLI present"
+    else
+      warn op-cli secrets "1Password CLI (op) not on PATH" "$(os_brew_install_hint 1password-cli 1password-cli)"
+    fi
+  fi
+  if [ "$backend" = keychain ] || have op; then
+    case "$(secrets_state)" in
+      ready) pass secrets-backend secrets "secrets backend $backend ready" ;;
+      no-store-tool) warn secrets-backend secrets "OS secret store tool $(secret_store_tool) not found" "$(secret_store_missing_msg)" ;;
+      no-token) warn secrets-backend secrets "no 1Password service-account token found" "store one in the OS secret store under $OP_TOKEN_ITEM (studio secrets status)" true ;;
+      rejected) fail secrets-backend secrets "1Password rejected the service-account token" "store a valid token under $OP_TOKEN_ITEM (studio secrets status)" true ;;
+      no-op) warn secrets-backend secrets "1Password CLI (op) not on PATH" "$(os_brew_install_hint 1password-cli 1password-cli)" ;;
+    esac
+  fi
+  doctor_token_shape
+  if [ "$(config_effective STUDIO_CHANNEL)" = telegram ]; then
+    if secrets_fetch telegram-bot-token >/dev/null 2>&1; then
+      pass telegram-bot-token secrets "telegram-bot-token readable through $backend"
+    else
+      warn telegram-bot-token secrets "telegram-bot-token not readable through $backend" \
+        "create an item named telegram-bot-token with a credential field in the $(config_effective STUDIO_OP_VAULT) vault (keychain backend: item studio-telegram-bot-token)" true \
+        "The Telegram channel needs the bot token. Only its presence is checked; the value is never shown."
+    fi
+  fi
+}
+
+doctor_config() {
+  local bad reviewer line key
+  bad="$(config_invalid)"
+  if [ -n "$bad" ]; then
+    while IFS= read -r line; do
+      key="${line%%=*}"
+      fail "setting-invalid-$(slug "$key")" settings "invalid setting $line" "bin/studio config set KEY VALUE"
+    done <<EOF_BAD
+$bad
+EOF_BAD
+  else
+    pass settings-valid settings "settings valid"
+  fi
+  reviewer="$(config_effective STUDIO_REVIEWER)"
+  info reviewer agents "reviewer: $reviewer"
+  case "$reviewer" in codex | both) check_cmd reviewer-cli-codex agents codex "$(os_cli_install_hint codex)" ;; esac
+  case "$reviewer" in claude | both) check_cmd reviewer-cli-claude agents claude "$(os_cli_install_hint claude-code)" ;; esac
+}
+
+# doctor_logins: read-only login checks. `claude auth status` and `codex login status` exit non-zero when logged out.
+doctor_logins() {
+  if have claude; then
+    if claude auth status >/dev/null 2>&1; then
+      pass claude-login agents "Claude Code logged in" "" 
+    else
+      warn claude-login agents "Claude Code not logged in" "run: claude auth login" true "Login is done by you, in a browser."
+    fi
+  else
+    info claude-login agents "Claude Code login not checked (claude not installed)" "" "" true
+  fi
+  if have codex; then
+    if codex login status >/dev/null 2>&1; then
+      pass codex-login agents "Codex logged in"
+    else
+      warn codex-login agents "Codex not logged in" "run: codex login" true "Login is done by you, in a browser."
+    fi
+  else
+    info codex-login agents "Codex login not checked (codex not installed)" "" "" true
+  fi
+}
+
+doctor_channel() {
+  [ "$(config_effective STUDIO_CHANNEL)" = telegram ] || { info channel-disabled channel "channel is off (STUDIO_CHANNEL=none)"; return 0; }
+  if [ -n "$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)" ]; then
+    pass director-telegram-id channel "STUDIO_DIRECTOR_TELEGRAM_ID is set"
+  else
+    warn director-telegram-id channel "STUDIO_DIRECTOR_TELEGRAM_ID is not set" \
+      "bin/studio config set STUDIO_DIRECTOR_TELEGRAM_ID <your numeric Telegram user ID>" true \
+      "The harness needs your numeric Telegram user ID to know who may command it."
+  fi
+  if have bun; then
+    pass bun channel "bun on PATH"
+  else
+    warn bun channel "bun not on PATH" "brew install bun" false "The Telegram channel plugin runs on bun."
+  fi
+  local p real=""
+  for p in $(type -ap tmux 2>/dev/null); do
+    case "$p" in *cmux*) ;; *) real="$p"; break ;; esac
+  done
+  if [ -n "$real" ]; then
+    pass tmux channel "tmux on PATH"
+  else
+    warn tmux channel "tmux not on PATH (a cmux shim does not count)" "brew install tmux" false "Long-running sessions need a real tmux."
+  fi
+}
+
+# doctor_github: repository in the current directory, when it is a GitHub repo and gh is logged in.
+doctor_github() {
+  have gh && gh auth status >/dev/null 2>&1 || return 0
+  local view nwo vis branch rules
+  if ! have jq; then
+    info repo-visibility github "GitHub repository not checked (jq missing)"
+    return 0
+  fi
+  view="$(gh repo view --json nameWithOwner,visibility,defaultBranchRef 2>/dev/null \
+    | jq -r '[.nameWithOwner, .visibility, .defaultBranchRef.name] | @tsv' 2>/dev/null)" || view=""
+  [ -n "$view" ] || return 0
+  nwo="$(printf '%s' "$view" | cut -f1)"
+  vis="$(printf '%s' "$view" | cut -f2 | tr '[:upper:]' '[:lower:]')"
+  branch="$(printf '%s' "$view" | cut -f3)"
+  info repo-visibility github "repository $nwo is $vis"
+  case "$branch" in
+    "" | *[!A-Za-z0-9._/-]*) info branch-required-checks github "could not check required status checks (unusual default branch name)"; return 0 ;;
+  esac
+  # Required checks can come from a ruleset or from classic branch protection; either counts.
+  local rn="" cn=""
+  if rules="$(gh api "repos/$nwo/rules/branches/$branch" 2>/dev/null)"; then
+    rn="$(printf '%s' "$rules" | jq '[.[] | select(.type == "required_status_checks") | (.parameters.required_status_checks // []) | length] | add // 0' 2>/dev/null)" || rn=""
+  fi
+  if [ "${rn:-0}" -gt 0 ] 2>/dev/null; then
+    pass branch-required-checks github "default branch $branch requires status checks"
+    return 0
+  fi
+  # 404 (no classic protection) and 403 are normal here, so errors only mean "no answer".
+  if rules="$(gh api "repos/$nwo/branches/$branch/protection/required_status_checks" 2>/dev/null)"; then
+    cn="$(printf '%s' "$rules" | jq '[(.contexts // [] | length), (.checks // [] | length)] | max' 2>/dev/null)" || cn=""
+  fi
+  if [ "${cn:-0}" -gt 0 ] 2>/dev/null; then
+    pass branch-required-checks github "default branch $branch requires status checks (branch protection)"
+  elif [ -n "$rn" ]; then
+    warn branch-required-checks github "default branch $branch does not require a status check" \
+      "a repository admin adds the test check as required in the branch ruleset for $branch" true \
+      "Pull requests can be merged without CI passing."
+  else
+    info branch-required-checks github "could not check required status checks"
+  fi
+}
+
+doctor_machine_autologin() {
+  os_is_macos && have defaults || return 0
+  if defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
+    info auto-login machine "automatic login is on" "Studio services start after login, and automatic login makes that happen after a reboot." "" true
+  else
+    info auto-login machine "automatic login is off" "Studio services only start after someone logs in. After a reboot the studio stays down until then." \
+      "if this machine should recover alone after a reboot, enable automatic login in System Settings" true
+  fi
+}
+
+doctor_collect() {
+  info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
+  doctor_machine_autologin
+  if have brew; then
+    pass homebrew machine "Homebrew present"
+    if brew bundle check --file "$REPO/Brewfile" >/dev/null 2>&1; then
+      pass brew-bundle machine "brew bundle satisfied"
+    else
+      fail brew-bundle machine "brew bundle not satisfied" "bin/studio update"
+    fi
+  else
+    fail homebrew machine "Homebrew missing" "install from https://brew.sh"
+  fi
+  check_cmd cmd-node machine node "brew install node"
+  check_cmd cmd-gh github gh "brew install gh"
+  check_cmd cmd-uv machine uv "brew install uv"
+  check_cmd cmd-ollama local-models ollama "brew install ollama"
+  check_cmd cmd-claude agents claude "$(os_cli_install_hint claude-code)"
+  if have gh; then
+    if gh auth status >/dev/null 2>&1; then pass gh-auth github "gh authenticated"; else fail gh-auth github "gh not authenticated" "gh auth login" true; fi
+  fi
+  if have ollama; then
+    doctor_ollama
+    doctor_ollama_cloud
+    doctor_models
+  fi
+  doctor_links
+  if [ -f "$CONFIG_FILE" ]; then
+    pass machine-local-env settings "machine.local.env present"
+  else
+    fail machine-local-env settings "machine.local.env missing" "bin/studio update"
+  fi
+  doctor_config
+  doctor_logins
+  doctor_channel
+  local ts
+  ts="$(os_tailscale_cli)"
+  if [ -n "$ts" ]; then
+    if "$ts" status >/dev/null 2>&1; then pass tailscale machine "Tailscale connected"; else warn tailscale machine "Tailscale installed but not connected" "open Tailscale and sign in" true; fi
+  else
+    warn tailscale machine "Tailscale not installed" "$(os_brew_install_hint tailscale tailscale-app)"
+  fi
+  doctor_secrets
+  doctor_github
+  if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
+    info nvm machine "nvm present (allowed for per-project Node versions)"
+  fi
+}
+
+cmd_doctor() {
+  local json=0 a
+  for a in "$@"; do
+    case "$a" in
+      --json) json=1 ;;
+      *) say "usage: studio doctor [--json]" >&2; return 2 ;;
+    esac
+  done
+  if [ "$json" = 1 ] && ! have jq; then
+    say "jq is required for --json. Install it with: brew install jq" >&2
+    return 1
+  fi
+  DOCTOR_FILE="$(mktemp "${TMPDIR:-/tmp}/studio-doctor.XXXXXX")" || return 1
+  # Remove the temp file however doctor ends (exit, Ctrl-C, SIGTERM from a timeout).
+  trap 'rm -f "$DOCTOR_FILE"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  doctor_collect
+  FAILS="$(grep -c '^fail	' "$DOCTOR_FILE")"
+  if [ "$json" = 1 ]; then
+    jq -R -s --arg version "$(version_string)" --arg os "$(os_name)" '
+      split("\n") | map(select(length > 0) | split("\t") |
+        {id: .[1], group: .[2], status: .[0], title: .[3], detail: .[4], fix: .[5], manual: (.[6] == "true")}) |
+      {version: $version, os: $os, checks: .}' "$DOCTOR_FILE"
+  else
+    say "Studio doctor ($(version_string))"
+    awk -F'\t' '{
+      s = toupper($1)
+      if (s == "WARN" || s == "FAIL") printf "%s  %s  -> %s\n", s, $4, $6
+      else printf "%s  %s\n", s, $4
+    }' "$DOCTOR_FILE"
+    if [ "$FAILS" -gt 0 ]; then say "Result: $FAILS FAIL"; else say "Result: no FAIL"; fi
+  fi
+  rm -f "$DOCTOR_FILE"
+  trap - EXIT INT TERM HUP
+  [ "$FAILS" -eq 0 ]
+}

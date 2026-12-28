@@ -27,6 +27,7 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio config [list [--json] \| get KEY \| set KEY VALUE]` | Show or change per-machine settings |
 | `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured second reviewer on a GitHub PR and post its findings |
 | `bin/studio secrets status \| get NAME [--show] \| run -- COMMAND...` | Read agent secrets without showing or storing them (see Secrets) |
+| `bin/studio dashboard` | Local dashboard: health checks and settings |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
@@ -45,8 +46,25 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 | `STUDIO_CHANNEL` | `telegram` | `telegram`, `none` |
 | `STUDIO_SKIP_MODELS` | empty | empty, `1` (skip model pulls on small machines) |
 | `STUDIO_CLAUDE_HOME` | `~/.claude` | absolute path or `~/...` |
+| `STUDIO_DIRECTOR_TELEGRAM_ID` | empty | digits only (the Director's numeric Telegram user ID) |
+| `STUDIO_DASHBOARD_PORT` | `4317` | digits only |
 
 `doctor` prints the effective reviewer and fails when the CLI of a configured reviewer is not on PATH.
+
+## Doctor and dashboard
+
+`bin/studio doctor` is read-only. Every check is one record, shown as text (`PASS`/`WARN`/`FAIL`/`INFO` lines, non-zero exit on `FAIL`) or, with `--json` (needs `jq`), as `{"version", "os", "checks": [...]}`. Each check is `{id, group, status, title, detail, fix, manual}`: `id` is a stable kebab-case string, `group` is one of `machine`, `agents`, `local-models`, `secrets`, `channel`, `github`, `settings`, `status` is `pass`, `warn`, `fail` or `info`, and `manual` is true when only a human can do the step (log in, create a 1Password item, change a branch ruleset). Secret values are never printed. Login checks use `claude auth status` and `codex login status`, which exit non-zero when logged out.
+
+## Dashboard
+
+`bin/studio dashboard [--port N]` starts a local web app in the foreground (default port `STUDIO_DASHBOARD_PORT`, 4317). It binds to `127.0.0.1` only and uses Node built-ins only: no dependencies, no build step.
+
+- **Launch link.** On start it prints `http://127.0.0.1:<port>/?k=<key>` with a random key, to the terminal only. Opening that link sets a session cookie (`HttpOnly; SameSite=Strict`) and redirects to the page without the key. Every other request without a valid cookie gets a 401 page (only the CSS and JS assets are public). A new key is generated on every start.
+- `/` Health: every doctor check grouped by area, with status, detail, a copyable fix hint and a "Needs you" label on manual steps. Hints that use the clipboard have no Copy button. The doctor run is shared and cached for 60 seconds. "Re-check" is a POST that runs it again.
+- `/settings`: every key from `studio config list --json` with a form that runs `studio config set KEY VALUE`. Keys must come from the schema, and a short validation error from `studio` is shown.
+- **CLI-only keys.** Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_DIRECTOR_TELEGRAM_ID`, `STUDIO_REVIEWER`, `STUDIO_SECRETS`, `STUDIO_OP_VAULT`, `STUDIO_CLAUDE_HOME`) are shown read-only with "Change with: studio config set KEY VALUE", and the server refuses a POST for them (403). They stay that way until remote access with identity exists. `config list --json` has a `cliOnly` field.
+
+It is a local admin surface: exact `Host` check (421 otherwise), authenticated GET and POST, same-origin check on page loads (`Sec-Fetch-Site`), POST only for changes with a per-process CSRF token and a same-origin `Origin`, an 8 KiB body limit with short request timeouts, a strict Content-Security-Policy and no shell (commands run as argv arrays in their own process group, killed on timeout). `STUDIO_BIN` points the server at another `studio` script (tests).
 
 ## Secrets
 
@@ -71,7 +89,8 @@ The only secret the harness keeps is the 1Password service-account token. It liv
 ## Layout
 
 - `bin/studio`: the setup, update, doctor, config, secrets and review script (bash 3.2, shellchecked with `shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh`)
-- `lib/`: `os.sh`, `config.sh`, `secrets.sh` and `review.sh`, sourced by `bin/studio`, and `notification-policy.js` (quiet-hours rules)
+- `lib/`: `os.sh`, `config.sh`, `secrets.sh`, `review.sh` and `doctor.sh`, sourced by `bin/studio`, and `notification-policy.js` (quiet-hours rules)
+- `dashboard/`: the local dashboard (`server.js`, `pages.js`, `styles.css`, `app.js`)
 - `config/schema.txt`: the supported settings, their defaults and allowed values
 - `config/secrets.map`: environment variable to secret name mapping for `studio secrets run`
 - `review/prompt.md`: the versioned prompt for the second reviewer

@@ -1,11 +1,14 @@
 # Studio settings: single source of truth for `studio config`.
-# Fields (semicolon separated): KEY, kind, default, allowed, description.
-# kind: enum (allowed is a | separated list, an empty item means "empty is valid"), text, path, ident (letters, digits, _ . -).
-STUDIO_REVIEWER;enum;codex;codex|claude|both|none;Second reviewer for pull requests
-STUDIO_CODEX_MODEL;text;;;Codex model for reviews (empty = Codex's own configured model)
-STUDIO_CLAUDE_REVIEW_MODEL;enum;opus;opus|sonnet;Claude model for reviews
-STUDIO_SECRETS;enum;1password-service-account;1password-service-account|keychain;Where agents read secrets from
-STUDIO_OP_VAULT;ident;Studio;;1Password vault that holds the studio secrets
-STUDIO_CHANNEL;enum;telegram;telegram|none;Channel to the Product Director
-STUDIO_SKIP_MODELS;enum;;|1;Skip local model pulls (small machines)
-STUDIO_CLAUDE_HOME;path;~/.claude;;Claude Code config directory
+# Fields (semicolon separated): KEY, kind, default, allowed, description, flags.
+# flags: cli-only = the dashboard shows the value but never changes it (security-relevant keys until remote identity exists).
+# kind: enum (allowed is a | separated list, an empty item means "empty is valid"), text, path, digits (digits only, empty allowed), ident (letters, digits, _ . -).
+STUDIO_REVIEWER;enum;codex;codex|claude|both|none;Second reviewer for pull requests;cli-only
+STUDIO_CODEX_MODEL;text;;;Codex model for reviews (empty = Codex's own configured model);
+STUDIO_CLAUDE_REVIEW_MODEL;enum;opus;opus|sonnet;Claude model for reviews;
+STUDIO_SECRETS;enum;1password-service-account;1password-service-account|keychain;Where agents read secrets from;cli-only
+STUDIO_OP_VAULT;ident;Studio;;1Password vault that holds the studio secrets;cli-only
+STUDIO_CHANNEL;enum;telegram;telegram|none;Channel to the Product Director;
+STUDIO_SKIP_MODELS;enum;;|1;Skip local model pulls (small machines);
+STUDIO_CLAUDE_HOME;path;~/.claude;;Claude Code config directory;cli-only
+STUDIO_DIRECTOR_TELEGRAM_ID;digits;;;Numeric Telegram user ID of the Product Director;cli-only
+STUDIO_DASHBOARD_PORT;digits;4317;;Port of the local dashboard (127.0.0.1 only);
