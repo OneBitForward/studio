@@ -5,13 +5,6 @@ set -u
 
 SELF="${BASH_SOURCE[0]}"
 REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
-CLAUDE_HOME="${STUDIO_CLAUDE_HOME:-$HOME/.claude}"
-DRY_RUN=0
-FAILS=0
-OLLAMA_URL="http://127.0.0.1:11434"
-DERIVED_MODEL="qwen3-coder:30b-64k"
-IMPORT_LINE="@STUDIO.md"
-
 # Per-machine overrides (gitignored).
 if [ -f "$REPO/machine.local.env" ]; then
   set -a
@@ -19,6 +12,14 @@ if [ -f "$REPO/machine.local.env" ]; then
   . "$REPO/machine.local.env"
   set +a
 fi
+
+CLAUDE_HOME="${STUDIO_CLAUDE_HOME:-$HOME/.claude}"
+OLLAMA_HOME="${STUDIO_OLLAMA_HOME:-$HOME/.ollama}"
+DRY_RUN=0
+FAILS=0
+OLLAMA_URL="http://127.0.0.1:11434"
+DERIVED_MODEL="qwen3-coder:30b-64k"
+IMPORT_LINE="@STUDIO.md"
 
 say() { printf '%s\n' "$*"; }
 
@@ -52,6 +53,11 @@ link_file() {
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     local backup
     backup="$dest.bak.$(date +%Y%m%d%H%M%S)"
+    local n=1 base="$backup"
+    while [ -e "$backup" ] || [ -L "$backup" ]; do
+      backup="$base.$n"
+      n=$((n + 1))
+    done
     say "backup  $dest -> $backup"
     run mv "$dest" "$backup"
   fi
@@ -61,6 +67,10 @@ link_file() {
 
 ensure_import() {
   local file="$CLAUDE_HOME/CLAUDE.md"
+  if [ -L "$file" ]; then
+    say "WARN    $file is a symlink; not modified. Add $IMPORT_LINE to its target yourself."
+    return 0
+  fi
   if [ -f "$file" ] && grep -qxF "$IMPORT_LINE" "$file"; then
     say "ok      $file imports STUDIO.md"
     return 0
@@ -97,10 +107,34 @@ ollama_up() { curl -fsS --max-time 2 "$OLLAMA_URL/api/version" >/dev/null 2>&1; 
 step_brew() {
   if ! have brew; then
     say "Homebrew is missing. Install it from https://brew.sh with the official command, then run this again:"
+    # shellcheck disable=SC2016 # the command is printed for the user, not expanded
     say '  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
     exit 1
   fi
-  run brew bundle --file "$REPO/Brewfile"
+  run brew bundle --file "$REPO/Brewfile" || { say "brew bundle failed"; exit 1; }
+}
+
+# step_ollama_config: set disable_ollama_cloud=true in server.json, keeping other keys.
+step_ollama_config() {
+  local cfg="$OLLAMA_HOME/server.json" tmp
+  if ! have jq; then
+    say "warn    jq missing; cannot set disable_ollama_cloud in $cfg"
+    return 1
+  fi
+  if [ -f "$cfg" ] && [ "$(jq -r '.disable_ollama_cloud // false' "$cfg" 2>/dev/null)" = true ]; then
+    say "ok      $cfg disables Ollama cloud"
+    return 0
+  fi
+  say "set     disable_ollama_cloud=true in $cfg"
+  [ "$DRY_RUN" = 1 ] && { say "[dry-run] merge into $cfg"; return 0; }
+  mkdir -p "$OLLAMA_HOME" || return 1
+  tmp="$(mktemp "$OLLAMA_HOME/server.json.XXXXXX")" || return 1
+  if [ -s "$cfg" ]; then
+    jq '.disable_ollama_cloud = true' "$cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
+  else
+    printf '{"disable_ollama_cloud": true}\n' >"$tmp"
+  fi
+  mv "$tmp" "$cfg"
 }
 
 step_ollama_service() {
@@ -108,7 +142,8 @@ step_ollama_service() {
     say "ok      Ollama is running"
     return 0
   fi
-  run brew services start ollama
+  step_ollama_config || return 1
+  run brew services start ollama || return 1
   if [ "$DRY_RUN" = 0 ]; then
     local i=0
     while [ "$i" -lt 20 ] && ! ollama_up; do
@@ -162,22 +197,27 @@ step_local_env() {
   fi
 }
 
+# apply_all: run every step; return non-zero if any step failed.
 apply_all() {
-  step_brew
-  cmd_link
-  have brew && step_ollama_service
-  step_models
-  step_local_env
+  local rc=0
+  step_brew || exit 1
+  cmd_link || rc=1
+  if have brew; then step_ollama_service || rc=1; fi
+  step_models || rc=1
+  step_local_env || rc=1
+  return "$rc"
 }
 
 cmd_bootstrap() {
   say "Version: $(version_string)"
-  apply_all
+  local rc=0
+  apply_all || rc=1
   if [ "$DRY_RUN" = 1 ]; then
     say "[dry-run] studio doctor"
   else
-    cmd_doctor
+    cmd_doctor || rc=1
   fi
+  return "$rc"
 }
 
 cmd_update() {
@@ -185,13 +225,16 @@ cmd_update() {
   run git -C "$REPO" pull --ff-only || exit 1
   if [ "$DRY_RUN" = 1 ]; then
     apply_all
+    local rc=$?
     say "[dry-run] studio doctor"
-    return 0
+    return "$rc"
   fi
   # Re-run with the updated script so new steps apply.
-  "$SELF" _apply || true
+  local rc=0
+  "$SELF" _apply || rc=1
   say "After: $(version_string)"
-  cmd_doctor
+  cmd_doctor || rc=1
+  return "$rc"
 }
 
 # ---------- doctor ----------
@@ -225,16 +268,16 @@ doctor_ollama() {
 }
 
 doctor_ollama_cloud() {
-  # Ollama 0.40.x: OLLAMA_NO_CLOUD env var, or "disable_ollama_cloud" in ~/.ollama/server.json.
-  local cfg="$HOME/.ollama/server.json"
-  if [ "${OLLAMA_NO_CLOUD:-}" = 1 ] || [ "${OLLAMA_NO_CLOUD:-}" = true ]; then
-    pass "Ollama cloud disabled (OLLAMA_NO_CLOUD)"
-  elif [ -f "$cfg" ] && have jq && [ "$(jq -r '.disable_ollama_cloud // false' "$cfg" 2>/dev/null)" = true ]; then
-    pass "Ollama cloud disabled (server.json)"
-  elif [ -f "$cfg" ] && ! have jq; then
+  # Only server.json counts: an env var in this shell does not reach a brew service.
+  local cfg="$OLLAMA_HOME/server.json"
+  if [ -f "$cfg" ] && ! have jq; then
     warn "cannot read $cfg without jq" "brew install jq"
+  elif [ -f "$cfg" ] && [ "$(jq -r '.disable_ollama_cloud // false' "$cfg" 2>/dev/null)" = true ]; then
+    pass "Ollama cloud disabled (server.json)"
+  elif [ "${OLLAMA_NO_CLOUD:-}" = 1 ] || [ "${OLLAMA_NO_CLOUD:-}" = true ]; then
+    warn "OLLAMA_NO_CLOUD is set in this shell only; it does not reach the brew service" "bin/studio update (writes server.json)"
   else
-    warn "Ollama cloud not confirmed disabled" "set \"disable_ollama_cloud\": true in ~/.ollama/server.json or export OLLAMA_NO_CLOUD=1"
+    warn "Ollama cloud not confirmed disabled" "bin/studio update (writes server.json)"
   fi
 }
 
@@ -326,10 +369,21 @@ cmd_doctor() {
     doctor_models
   fi
   doctor_links
-  if have tailscale; then
-    if tailscale status >/dev/null 2>&1; then pass "Tailscale connected"; else warn "Tailscale installed but not connected" "open Tailscale and sign in"; fi
+  if [ -f "$REPO/machine.local.env" ]; then
+    pass "machine.local.env present"
   else
-    warn "Tailscale not installed" "brew install tailscale"
+    fail "machine.local.env missing" "bin/studio update"
+  fi
+  local ts=""
+  if have tailscale; then
+    ts=tailscale
+  elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+    ts=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+  fi
+  if [ -n "$ts" ]; then
+    if "$ts" status >/dev/null 2>&1; then pass "Tailscale connected"; else warn "Tailscale installed but not connected" "open Tailscale and sign in"; fi
+  else
+    warn "Tailscale not installed" "brew install --cask tailscale-app"
   fi
   doctor_1password
   if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
@@ -374,6 +428,7 @@ case "$CMD" in
   bootstrap) cmd_bootstrap ;;
   update) cmd_update ;;
   _apply) apply_all ;;
+  _ollama_config) step_ollama_config ;;
   doctor) cmd_doctor ;;
   link) cmd_link ;;
   version) version_string ;;

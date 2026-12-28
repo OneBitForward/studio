@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -69,4 +69,38 @@ test("settings.json is never touched", () => {
   writeFileSync(join(home, "settings.json"), "{}");
   run(home, "link");
   assert.equal(readFileSync(join(home, "settings.json"), "utf8"), "{}");
+});
+
+test("symlinked CLAUDE.md is left untouched with a warning", () => {
+  const home = tmp();
+  const real = join(tmp(), "real.md");
+  writeFileSync(real, "# Real\n");
+  symlinkSync(real, join(home, "CLAUDE.md"));
+  const out = run(home, "link");
+  assert.match(out, /WARN/);
+  assert.equal(readFileSync(real, "utf8"), "# Real\n");
+});
+
+test("backups never overwrite an existing backup", () => {
+  const home = tmp();
+  mkdirSync(join(home, "agents"), { recursive: true });
+  const target = join(home, "agents", "security-gate.md");
+  writeFileSync(target, "one\n");
+  run(home, "link");
+  rmSync(target);
+  writeFileSync(target, "two\n");
+  run(home, "link");
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  assert.equal(backups.length, 2);
+});
+
+test("ollama config merge sets disable_ollama_cloud and keeps other keys", { skip: spawnSync("jq", ["--version"]).error !== undefined }, () => {
+  const oh = tmp();
+  writeFileSync(join(oh, "server.json"), '{"other": 1}');
+  const env = { ...process.env, STUDIO_CLAUDE_HOME: tmp(), STUDIO_OLLAMA_HOME: oh };
+  const out = execFileSync(studio, ["_ollama_config"], { env, encoding: "utf8" });
+  assert.match(out, /disable_ollama_cloud/);
+  assert.deepEqual(JSON.parse(readFileSync(join(oh, "server.json"), "utf8")), { other: 1, disable_ollama_cloud: true });
+  execFileSync(studio, ["_ollama_config"], { env });
+  assert.equal(JSON.parse(readFileSync(join(oh, "server.json"), "utf8")).other, 1);
 });

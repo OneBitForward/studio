@@ -4,7 +4,6 @@ brew "gh"
 brew "node"
 brew "uv"
 brew "ollama"
-brew "tailscale"
 brew "shellcheck"
 brew "jq"
 
