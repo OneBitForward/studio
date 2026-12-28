@@ -28,6 +28,7 @@ jobs:
     with:
       install-command: "echo no dependencies"
       test-command: >-
+        mkdir -p coverage &&
         node --test --experimental-test-coverage
         --test-coverage-include='.github/fixtures/sample-product/src/*.js'
         --test-reporter=lcov --test-reporter-destination=coverage/lcov.info
