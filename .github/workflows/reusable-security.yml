@@ -13,7 +13,9 @@ on:
   workflow_call:
     inputs:
       codeql-languages:
-        description: Comma-separated CodeQL languages for this repository.
+        description: >
+          Comma-separated CodeQL languages. Must include `actions` and every
+          language present in the repository.
         type: string
         default: javascript-typescript,actions
 
@@ -47,7 +49,7 @@ jobs:
           path=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-security.yml@")) | .path' "$RUNNER_TEMP/ref.json")
           sha=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-security.yml@")) | .sha' "$RUNNER_TEMP/ref.json")
           repo=$(printf '%s' "$path" | cut -d/ -f1,2)
-          printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+          [ "$repo" = "OneBitForward/studio" ]
           printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
           echo "studio scripts: $repo@$sha"
           echo "repository=$repo" >> "$GITHUB_OUTPUT"
@@ -108,9 +110,16 @@ jobs:
     steps:
       - name: Validate the language list
         run: |
-          if ! printf '%s' "$LANGUAGES" | grep -Eq '^[a-z-]+(,[a-z-]+)*$'; then
-            echo "::error::codeql-languages must be a comma-separated list of language names"; exit 1
-          fi
+          has_actions=0
+          IFS=',' read -r -a langs <<< "$LANGUAGES"
+          for l in "${langs[@]}"; do
+            case "$l" in
+              actions) has_actions=1 ;;
+              c-cpp|csharp|go|java-kotlin|javascript-typescript|python|ruby|rust|swift) ;;
+              *) echo "::error::unknown CodeQL language '$l'"; exit 1 ;;
+            esac
+          done
+          if [ "$has_actions" != 1 ]; then echo "::error::codeql-languages must include 'actions'"; exit 1; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -122,11 +131,29 @@ jobs:
 
   workflow-lint:
     needs: resolve
+    # Run even if `resolve` fails, so this required check fails instead of being skipped.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      - name: Require needed jobs to have succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS_JSON" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null || {
+            echo "::error::a needed job did not succeed; failing this required check"
+            printf '%s' "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+            exit 1
+          }
+      - name: Validate the resolved studio ref
+        env:
+          STUDIO_REPO: ${{ needs.resolve.outputs.repository }}
+          STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
+          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -135,7 +162,7 @@ jobs:
       - name: Check out the studio scripts (same ref as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ needs.resolve.outputs.repository }}
+          repository: OneBitForward/studio
           ref: ${{ needs.resolve.outputs.sha }}
           path: .studio-ci
           persist-credentials: false

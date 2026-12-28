@@ -110,6 +110,15 @@ bumped. gitleaks and actionlint versions are pinned inside the reusable
 workflows (and duplicated in studio's own `security.yml`); bump them in both
 places together.
 
+## Fail-closed rules
+
+Required jobs that depend on others (`coverage-check`, `workflow-lint`) run with
+`if: !cancelled()` and fail unless every needed job succeeded, so a failed
+`resolve` never produces a skipped or passing check. The studio repository is
+hard-coded (`OneBitForward/studio`) and the commit must be 40 hex characters;
+the scripts are never taken from the caller. `.github/scripts/check-required-guards.mjs`
+enforces the guard on both reusable workflows.
+
 ## Self-test
 
 `.github/workflows/selftest-reusable.yml` calls the reusable workflows through

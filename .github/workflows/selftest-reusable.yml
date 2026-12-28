@@ -56,6 +56,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Required jobs with needs must be guarded (self-test first)
+        run: |
+          node .github/scripts/check-required-guards.selftest.mjs
+          node .github/scripts/check-required-guards.mjs
       - name: Render the templates with a dummy SHA and run the pin check
         run: |
           set -euo pipefail
