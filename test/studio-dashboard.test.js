@@ -20,11 +20,12 @@ const DOCTOR = {
   ],
 };
 const CONFIG = [
-  { key: "STUDIO_REVIEWER", kind: "enum", value: "codex", default: "codex", allowed: ["codex", "claude"], description: "Second reviewer" },
-  { key: "STUDIO_CODEX_MODEL", kind: "text", value: "", default: "", allowed: null, description: "Codex model" },
+  { key: "STUDIO_CLAUDE_REVIEW_MODEL", kind: "enum", value: "opus", default: "opus", allowed: ["opus", "sonnet"], description: "Review model", cliOnly: false },
+  { key: "STUDIO_CODEX_MODEL", kind: "text", value: "", default: "", allowed: null, description: "Codex model", cliOnly: false },
+  { key: "STUDIO_SECRETS", kind: "enum", value: "keychain", default: "keychain", allowed: ["keychain", "1password-service-account"], description: "Secret backend", cliOnly: true },
 ];
 
-let dir, log, server, port;
+let dir, log, server, port, cookie;
 
 // The stub studio is a node script: it logs argv as JSON and answers from scenario.json.
 function writeStub() {
@@ -58,12 +59,14 @@ before(async () => {
   server = createServer({ studioBin: writeStub() });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
+  const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
+  cookie = r.headers["set-cookie"][0].split(";")[0];
 });
 after(() => server.close());
 
 function request(path, { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const all = { Host: `127.0.0.1:${port}`, ...headers };
+    const all = { Host: `127.0.0.1:${port}`, Cookie: cookie, ...headers };
     for (const k of Object.keys(all)) if (all[k] === undefined) delete all[k];
     const req = http.request({ host: "127.0.0.1", port, path, method, headers: all }, (res) => {
       let data = "";
@@ -121,6 +124,8 @@ test("security headers are on every response", async () => {
     assert.equal(r.headers["referrer-policy"], "no-referrer");
     assert.equal(r.headers["cache-control"], "no-store");
   }
+  const anon = await request("/", { headers: { Cookie: undefined } });
+  assert.equal(anon.headers["content-security-policy"].startsWith("default-src"), true);
   assert.equal((await request("/nope")).status, 404);
 });
 
@@ -132,15 +137,15 @@ test("wrong Host is rejected with 421, localhost is accepted", async () => {
 });
 
 test("POST needs a valid CSRF token", async () => {
-  assert.equal((await post({ key: "STUDIO_REVIEWER", value: "claude" })).status, 403);
-  assert.equal((await post({ key: "STUDIO_REVIEWER", value: "claude", csrf: "wrong" })).status, 403);
-  assert.equal((await post({ key: "STUDIO_REVIEWER", value: "claude", csrf: "0".repeat(64) })).status, 403);
+  assert.equal((await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet" })).status, 403);
+  assert.equal((await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf: "wrong" })).status, 403);
+  assert.equal((await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf: "0".repeat(64) })).status, 403);
   assert.equal(sets().length, 0);
 });
 
 test("POST from another origin or without Origin is rejected", async () => {
   const csrf = await csrfToken();
-  const f = { key: "STUDIO_REVIEWER", value: "claude", csrf };
+  const f = { key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf };
   assert.equal((await post(f, { Origin: "http://evil.example" })).status, 403);
   assert.equal((await post(f, { Origin: origin(), "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal((await post(f, { Origin: "null" })).status, 403);
@@ -166,11 +171,11 @@ test("unknown key is rejected without calling studio set", async () => {
 });
 
 test("validation error from studio is shown, escaped", async () => {
-  setScenario({ doctor: DOCTOR, config: CONFIG, setError: `invalid value for STUDIO_REVIEWER: ${HOSTILE}\n` });
+  setScenario({ doctor: DOCTOR, config: CONFIG, setError: `invalid value for STUDIO_CLAUDE_REVIEW_MODEL: ${HOSTILE}\n` });
   const csrf = await csrfToken();
-  const r = await post({ key: "STUDIO_REVIEWER", value: "nope", csrf });
+  const r = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "nope", csrf });
   assert.equal(r.status, 422);
-  assert.match(r.body, /invalid value for STUDIO_REVIEWER/);
+  assert.match(r.body, /invalid value for STUDIO_CLAUDE_REVIEW_MODEL/);
   assert.ok(!r.body.includes("<script>alert"));
   setScenario({ doctor: DOCTOR, config: CONFIG });
 });
@@ -178,8 +183,8 @@ test("validation error from studio is shown, escaped", async () => {
 test("settings page renders enums as select and other keys as text inputs", async () => {
   const r = await request("/settings");
   assert.equal(r.status, 200);
-  assert.match(r.body, /<select id="v-STUDIO_REVIEWER" name="value">/);
-  assert.match(r.body, /<option value="codex" selected>/);
+  assert.match(r.body, /<select id="v-STUDIO_CLAUDE_REVIEW_MODEL" name="value">/);
+  assert.match(r.body, /<option value="opus" selected>/);
   assert.match(r.body, /<input id="v-STUDIO_CODEX_MODEL" name="value" type="text"/);
 });
 
@@ -192,10 +197,127 @@ test("oversized body is refused and other methods are not allowed", async () => 
 });
 
 test("doctor failure shows the error state", async () => {
+  const csrf = await csrfToken();
   setScenario({ doctor: DOCTOR, config: CONFIG, doctorBroken: true });
+  assert.equal((await recheck(csrf)).status, 303);
   const r = await request("/");
   assert.equal(r.status, 502);
   assert.match(r.body, /Health check failed/);
   assert.match(r.body, /role="alert"/);
   setScenario({ doctor: DOCTOR, config: CONFIG });
+  await recheck(csrf);
+});
+
+const doctorRuns = () => calls().filter((c) => c[0] === "doctor").length;
+function recheck(csrf, headers = {}) {
+  const body = new URLSearchParams({ csrf }).toString();
+  return request("/recheck", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin(), ...headers },
+    body,
+  });
+}
+
+test("unauthenticated requests get 401 and never see the CSRF token", async () => {
+  const anon = { Cookie: undefined };
+  for (const p of ["/", "/settings", "/recheck", "/nope"]) {
+    const r = await request(p, { headers: anon });
+    assert.equal(r.status, 401, p);
+    assert.ok(!/csrf|[0-9a-f]{64}/.test(r.body));
+    assert.match(r.body, /studio dashboard/);
+  }
+  assert.equal((await request("/settings", { headers: { Cookie: "studio_session=forged" } })).status, 401);
+  assert.equal((await request("/", { headers: { Cookie: "studio_session=" } })).status, 401);
+  assert.equal((await request("/styles.css", { headers: anon })).status, 200);
+});
+
+test("launch key: wrong key is refused, valid key sets a hardened cookie and redirects", async () => {
+  const anon = { Cookie: undefined };
+  assert.equal((await request("/?k=wrong", { headers: anon })).status, 401);
+  assert.equal((await request(`/?k=${"0".repeat(48)}`, { headers: anon })).status, 401);
+  const ok = await request(`/settings?k=${server.launchKey}`, { headers: anon });
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers.location, "/settings");
+  const c = ok.headers["set-cookie"][0];
+  assert.match(c, /^studio_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/);
+  assert.equal((await request("/settings", { headers: { Cookie: c.split(";")[0] } })).status, 200);
+});
+
+test("POST without a session cookie is 401 and calls nothing", async () => {
+  const before = sets().length;
+  const csrf = await csrfToken();
+  const r = await post({ key: "STUDIO_CODEX_MODEL", value: "x", csrf }, { Cookie: undefined });
+  assert.equal(r.status, 401);
+  assert.equal((await recheck(csrf, { Cookie: undefined })).status, 401);
+  assert.equal(sets().length, before);
+});
+
+test("cli-only keys have no form and a hand-crafted POST gets 403", async () => {
+  const before = sets().length;
+  const page = await request("/settings");
+  assert.match(page.body, /Change with: <code>studio config set STUDIO_SECRETS VALUE<\/code>/);
+  assert.ok(!page.body.includes('name="key" value="STUDIO_SECRETS"'));
+  assert.match(page.body, /name="key" value="STUDIO_CODEX_MODEL"/);
+  const csrf = await csrfToken();
+  const r = await post({ key: "STUDIO_SECRETS", value: "keychain", csrf });
+  assert.equal(r.status, 403);
+  assert.equal(sets().length, before);
+});
+
+test("doctor results are cached for a minute and single-flight; re-check bypasses the cache", async () => {
+  const csrf = await csrfToken();
+  await recheck(csrf);
+  const base = doctorRuns();
+  await Promise.all([request("/"), request("/"), request("/")]);
+  await request("/");
+  assert.equal(doctorRuns(), base, "served from cache");
+  await recheck(csrf);
+  assert.equal(doctorRuns(), base + 1, "re-check runs doctor once");
+  // single flight: concurrent re-checks share one run
+  const mid = doctorRuns();
+  await Promise.all([recheck(csrf), recheck(csrf), recheck(csrf)]);
+  assert.ok(doctorRuns() - mid <= 2, "concurrent runs are joined");
+  const redirect = await recheck(csrf);
+  assert.equal(redirect.status, 303);
+  assert.equal(redirect.headers.location, "/");
+});
+
+test("re-check is a protected POST", async () => {
+  const csrf = await csrfToken();
+  const before = doctorRuns();
+  assert.equal((await recheck("wrong")).status, 403);
+  assert.equal((await recheck(csrf, { Origin: "http://evil.example" })).status, 403);
+  assert.equal((await request("/recheck")).status, 405);
+  assert.equal(doctorRuns(), before);
+  assert.match((await request("/")).body, /action="\/recheck"/);
+});
+
+test("cross-site GET of a page is rejected, same-origin and direct navigation are allowed", async () => {
+  for (const site of ["cross-site", "same-site"]) {
+    for (const p of ["/", "/settings"]) assert.equal((await request(p, { headers: { "Sec-Fetch-Site": site } })).status, 403, `${site} ${p}`);
+  }
+  for (const site of ["same-origin", "none"]) assert.equal((await request("/", { headers: { "Sec-Fetch-Site": site } })).status, 200);
+});
+
+test("error banner shows only the first line of an expected studio error", async () => {
+  const csrf = await csrfToken();
+  setScenario({ doctor: DOCTOR, config: CONFIG, setError: "invalid value for STUDIO_CODEX_MODEL: too odd\nsecondary detail /Users/x/secret\n" });
+  let r = await post({ key: "STUDIO_CODEX_MODEL", value: "v", csrf });
+  assert.match(r.body, /invalid value for STUDIO_CODEX_MODEL: too odd/);
+  assert.ok(!r.body.includes("secondary detail"));
+  setScenario({ doctor: DOCTOR, config: CONFIG, setError: "Traceback: something internal at /Users/x\n" });
+  r = await post({ key: "STUDIO_CODEX_MODEL", value: "v", csrf });
+  assert.match(r.body, /studio rejected the change\./);
+  assert.ok(!r.body.includes("Traceback"));
+  setScenario({ doctor: DOCTOR, config: CONFIG });
+});
+
+test("fix hints that use the clipboard get no Copy button", async () => {
+  setScenario({ doctor: { ...DOCTOR, checks: [{ id: "t", group: "secrets", status: "fail", title: "t", detail: "", fix: 'printf x "$(pbpaste)" | security -i', manual: true }, DOCTOR.checks[3]] }, config: CONFIG });
+  await recheck(await csrfToken());
+  const r = await request("/");
+  assert.match(r.body, /<div class="fix noclip"><pre><code>printf x/);
+  assert.match(r.body, /<div class="fix"><pre><code>gh auth login/);
+  setScenario({ doctor: DOCTOR, config: CONFIG });
+  await recheck(await csrfToken());
 });

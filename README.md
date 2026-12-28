@@ -59,10 +59,12 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 
 `bin/studio dashboard [--port N]` starts a local web app in the foreground (default port `STUDIO_DASHBOARD_PORT`, 4317). It binds to `127.0.0.1` only and uses Node built-ins only: no dependencies, no build step.
 
-- `/` Health: every doctor check grouped by area, with status, detail, a copyable fix hint and a "Needs you" label on manual steps. "Re-check" runs `studio doctor --json` again.
-- `/settings`: every key from `studio config list --json` with a form that runs `studio config set KEY VALUE`. Keys must come from the schema, and the validation error from `studio` is shown as is.
+- **Launch link.** On start it prints `http://127.0.0.1:<port>/?k=<key>` with a random key, to the terminal only. Opening that link sets a session cookie (`HttpOnly; SameSite=Strict`) and redirects to the page without the key. Every other request without a valid cookie gets a 401 page (only the CSS and JS assets are public). A new key is generated on every start.
+- `/` Health: every doctor check grouped by area, with status, detail, a copyable fix hint and a "Needs you" label on manual steps. Hints that use the clipboard have no Copy button. The doctor run is shared and cached for 60 seconds. "Re-check" is a POST that runs it again.
+- `/settings`: every key from `studio config list --json` with a form that runs `studio config set KEY VALUE`. Keys must come from the schema, and a short validation error from `studio` is shown.
+- **CLI-only keys.** Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_DIRECTOR_TELEGRAM_ID`, `STUDIO_REVIEWER`, `STUDIO_SECRETS`, `STUDIO_OP_VAULT`, `STUDIO_CLAUDE_HOME`) are shown read-only with "Change with: studio config set KEY VALUE", and the server refuses a POST for them (403). They stay that way until remote access with identity exists. `config list --json` has a `cliOnly` field.
 
-It is a local admin surface: exact `Host` check (421 otherwise), POST only for changes with a per-process CSRF token and a same-origin `Origin`, a request size limit, a strict Content-Security-Policy and no shell (commands run with argv arrays). `STUDIO_BIN` points the server at another `studio` script (tests).
+It is a local admin surface: exact `Host` check (421 otherwise), authenticated GET and POST, same-origin check on page loads (`Sec-Fetch-Site`), POST only for changes with a per-process CSRF token and a same-origin `Origin`, an 8 KiB body limit with short request timeouts, a strict Content-Security-Policy and no shell (commands run as argv arrays in their own process group, killed on timeout). `STUDIO_BIN` points the server at another `studio` script (tests).
 
 ## Secrets
 

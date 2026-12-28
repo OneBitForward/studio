@@ -9,7 +9,7 @@ schema_keys() { grep -v -e '^#' -e '^[[:space:]]*$' "$SCHEMA_FILE" | cut -d';' -
 
 schema_has() { schema_keys | grep -qxF "$1"; }
 
-# schema_field KEY N: field N of the schema row (2 kind, 3 default, 4 allowed, 5 description).
+# schema_field KEY N: field N of the schema row (2 kind, 3 default, 4 allowed, 5 description, 6 flags).
 schema_field() {
   awk -F';' -v k="$1" -v n="$2" '$1 == k { print $n; exit }' "$SCHEMA_FILE"
 }
@@ -121,13 +121,13 @@ config_list_json() {
   fi
   local key
   for key in $(schema_keys); do
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$key" "$(schema_field "$key" 2)" "$(config_effective "$key")" \
-      "$(schema_field "$key" 3)" "$(schema_field "$key" 4)" "$(schema_field "$key" 5)"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$key" "$(schema_field "$key" 2)" "$(config_effective "$key")" \
+      "$(schema_field "$key" 3)" "$(schema_field "$key" 4)" "$(schema_field "$key" 5)" "$(schema_field "$key" 6)"
   done | jq -R -s '
     split("\n") | map(select(length > 0) | split("\t")) |
     map({key: .[0], kind: .[1], value: .[2], default: .[3],
          allowed: (if .[1] == "enum" then (.[4] | split("|")) else null end),
-         description: .[5]})'
+         description: .[5], cliOnly: (.[6] == "cli-only")})'
 }
 
 # config_invalid: print "KEY=value (reason)" for every effective value that fails validation.

@@ -122,10 +122,17 @@ doctor_token_shape() {
   tok="$(op_token 2>/dev/null)" || return 0
   [ -n "$tok" ] || return 0
   if [ "${#tok}" -lt 200 ]; then
-    # shellcheck disable=SC2016 # the command is printed for the user, not expanded
-    fail op-token-shape secrets "1Password service-account token is too short" \
-      'copy the token, then: security add-generic-password -U -s studio-op-service-account -a "$USER" -w "$(pbpaste)"' true \
-      "The stored token looks truncated. Interactive 'security ... -w' prompts cut input at 128 characters."
+    local fix detail
+    detail="The stored token looks truncated (interactive 'security ... -w' prompts cut input at 128 characters)."
+    if os_is_macos; then
+      # shellcheck disable=SC2016 # the command is printed for the user, not expanded
+      fix='printf '"'"'add-generic-password -U -s studio-op-service-account -a %s -w %s\n'"'"' "$USER" "$(pbpaste)" | security -i; pbcopy </dev/null'
+      detail="$detail Copy this command and paste it into a terminal without pressing Enter. Then copy the token from 1Password and press Enter. The token goes through stdin, not the command line, and the clipboard is cleared afterwards."
+    else
+      fix='secret-tool store --label=studio-op-service-account service studio-op-service-account'
+      detail="$detail Run this command, paste the token at the prompt and press Enter. The token is read from stdin."
+    fi
+    fail op-token-shape secrets "1Password service-account token is too short" "$fix" true "$detail"
   else
     pass op-token-shape secrets "1Password service-account token has a plausible length"
   fi
@@ -232,7 +239,7 @@ doctor_channel() {
 # doctor_github: repository in the current directory, when it is a GitHub repo and gh is logged in.
 doctor_github() {
   have gh && gh auth status >/dev/null 2>&1 || return 0
-  local view nwo vis branch rules n
+  local view nwo vis branch rules
   if ! have jq; then
     info repo-visibility github "GitHub repository not checked (jq missing)"
     return 0
@@ -247,16 +254,25 @@ doctor_github() {
   case "$branch" in
     "" | *[!A-Za-z0-9._/-]*) info branch-required-checks github "could not check required status checks (unusual default branch name)"; return 0 ;;
   esac
-  if rules="$(gh api "repos/$nwo/rules/branches/$branch" 2>/dev/null)" \
-    && n="$(printf '%s' "$rules" | jq '[.[] | select(.type == "required_status_checks") | (.parameters.required_status_checks // []) | length] | add // 0' 2>/dev/null)" \
-    && [ -n "$n" ]; then
-    if [ "$n" -gt 0 ]; then
-      pass branch-required-checks github "default branch $branch requires status checks"
-    else
-      warn branch-required-checks github "default branch $branch does not require a status check" \
-        "a repository admin adds the test check as required in the branch ruleset for $branch" true \
-        "Pull requests can be merged without CI passing."
-    fi
+  # Required checks can come from a ruleset or from classic branch protection; either counts.
+  local rn="" cn=""
+  if rules="$(gh api "repos/$nwo/rules/branches/$branch" 2>/dev/null)"; then
+    rn="$(printf '%s' "$rules" | jq '[.[] | select(.type == "required_status_checks") | (.parameters.required_status_checks // []) | length] | add // 0' 2>/dev/null)" || rn=""
+  fi
+  if [ "${rn:-0}" -gt 0 ] 2>/dev/null; then
+    pass branch-required-checks github "default branch $branch requires status checks"
+    return 0
+  fi
+  # 404 (no classic protection) and 403 are normal here, so errors only mean "no answer".
+  if rules="$(gh api "repos/$nwo/branches/$branch/protection/required_status_checks" 2>/dev/null)"; then
+    cn="$(printf '%s' "$rules" | jq '[(.contexts // [] | length), (.checks // [] | length)] | max' 2>/dev/null)" || cn=""
+  fi
+  if [ "${cn:-0}" -gt 0 ] 2>/dev/null; then
+    pass branch-required-checks github "default branch $branch requires status checks (branch protection)"
+  elif [ -n "$rn" ]; then
+    warn branch-required-checks github "default branch $branch does not require a status check" \
+      "a repository admin adds the test check as required in the branch ruleset for $branch" true \
+      "Pull requests can be merged without CI passing."
   else
     info branch-required-checks github "could not check required status checks"
   fi
@@ -334,6 +350,10 @@ cmd_doctor() {
     return 1
   fi
   DOCTOR_FILE="$(mktemp "${TMPDIR:-/tmp}/studio-doctor.XXXXXX")" || return 1
+  # Remove the temp file however doctor ends (exit, Ctrl-C, SIGTERM from a timeout).
+  trap 'rm -f "$DOCTOR_FILE"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
   doctor_collect
   FAILS="$(grep -c '^fail	' "$DOCTOR_FILE")"
   if [ "$json" = 1 ]; then
@@ -351,5 +371,6 @@ cmd_doctor() {
     if [ "$FAILS" -gt 0 ]; then say "Result: $FAILS FAIL"; else say "Result: no FAIL"; fi
   fi
   rm -f "$DOCTOR_FILE"
+  trap - EXIT INT TERM HUP
   [ "$FAILS" -eq 0 ]
 }

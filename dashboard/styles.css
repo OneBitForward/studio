@@ -54,3 +54,4 @@ input[type="text"], select { font: inherit; min-height: 2.5rem; padding: .3rem .
   table.settings th, table.settings td { border: 0; padding: .2rem 0; }
   .default::before { content: "Default: "; }
 }
+.cli { margin: .3rem 0 0; color: var(--muted); font-size: .9rem; }

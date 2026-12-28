@@ -26,7 +26,7 @@ const STATUS = {
   info: ["i", "Info"],
 };
 
-function layout({ title, current, body }) {
+function layout({ title, current, body, nav = true }) {
   const link = (href, label, key) =>
     `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${label}</a>`;
   return `<!doctype html>
@@ -41,7 +41,7 @@ function layout({ title, current, body }) {
 </head>
 <body>
 <header class="top"><strong>OneBit Studio</strong>
-<nav aria-label="Main">${link("/", "Health", "health")}${link("/settings", "Settings", "settings")}</nav></header>
+${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/settings", "Settings", "settings")}</nav>` : ""}</header>
 <main>
 ${body}
 </main>
@@ -58,11 +58,11 @@ function checkItem(c) {
 <div class="head"><span class="badge ${status}"><span aria-hidden="true">${icon}</span> ${label}</span>
 <h3>${esc(c.title)}</h3>${needsYou ? '<span class="needs">Needs you</span>' : ""}</div>
 ${c.detail ? `<p>${esc(c.detail)}</p>` : ""}
-${c.fix ? `<div class="fix"><pre><code>${esc(c.fix)}</code></pre></div>` : ""}
+${c.fix ? `<div class="fix${/pbpaste|pbcopy|wl-paste|xclip|xsel/.test(c.fix) ? " noclip" : ""}"><pre><code>${esc(c.fix)}</code></pre></div>` : ""}
 </li>`;
 }
 
-export function healthPage(report) {
+export function healthPage(report, csrf) {
   const checks = Array.isArray(report.checks) ? report.checks : [];
   const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
   for (const c of checks) counts[Object.hasOwn(counts, c.status) ? c.status : "info"]++;
@@ -78,12 +78,18 @@ export function healthPage(report) {
     })
     .join("\n");
   const body = `<div class="titlebar"><h1>Health</h1>
-<form method="get" action="/"><button type="submit">Re-check</button></form></div>
+<form method="post" action="/recheck"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Re-check</button></form></div>
 <p class="summary" role="status">${counts.pass} passed, ${counts.warn} warnings, ${counts.fail} failed, ${counts.info} info.
 ${needsYou > 0 ? `<strong>${needsYou} need${needsYou === 1 ? "s" : ""} you.</strong>` : "Nothing needs you."}
 <span class="meta">${esc(report.version)} &middot; ${esc(report.os)}</span></p>
 ${sections}`;
   return layout({ title: "Health", current: "health", body });
+}
+
+export function unauthorizedPage() {
+  const body = `<h1>Open the dashboard link</h1>
+<div class="error" role="alert"><p>This page needs a session. Open the link printed by <code>studio dashboard</code> in the terminal where it is running.</p></div>`;
+  return layout({ title: "Sign in needed", current: "", body, nav: false });
 }
 
 export function errorPage(title, message) {
@@ -94,6 +100,14 @@ export function errorPage(title, message) {
 }
 
 function settingRow(row, csrf) {
+  if (row.cliOnly !== false) {
+    return `<tr>
+<th scope="row"><code>${esc(row.key)}</code><span class="desc">${esc(row.description)}</span></th>
+<td><code>${row.value === "" ? "(empty)" : esc(row.value)}</code>
+<p class="cli">Change with: <code>studio config set ${esc(row.key)} VALUE</code></p></td>
+<td class="default">${row.default === "" ? "(empty)" : esc(row.default)}</td>
+</tr>`;
+  }
   const id = `v-${esc(row.key)}`;
   let input;
   if (Array.isArray(row.allowed)) {
