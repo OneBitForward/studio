@@ -54,12 +54,61 @@ director_exec() {
   )
 }
 
+# dir_real_path PATH: PATH with its directory resolved (no symlinks in the directory part).
+dir_real_path() {
+  local d
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s' "$d" "$(basename "$1")"
+}
+
+# director_recorded_config: the config path recorded in the installed supervisor unit, if any.
+director_recorded_config() {
+  local svc
+  svc="$(channel_paths && printf '%s' "$CH_SERVICE_FILE")" || return 0
+  [ -f "$svc" ] || return 0
+  if os_is_macos; then
+    sed -n 's|.*<key>STUDIO_CONFIG_FILE</key><string>\(.*\)</string>.*|\1|p' "$svc" | head -n 1
+  else
+    sed -n 's/^Environment=STUDIO_CONFIG_FILE=//p' "$svc" | head -n 1
+  fi
+}
+
+# director_pinned: true when the token step runs with the harness's own settings file (or the one the
+# installed supervisor records), its own secrets map and the state directory those settings name. The
+# caller's environment cannot redirect where the real bot token goes. Tests are the one exception, and
+# only with the fixed fake token: see STUDIO_PIN_RELAXED in lib/notify.js.
+director_pinned() {
+  local cfg rec want got
+  cfg="$(dir_real_path "$CONFIG_FILE")" || return 1
+  if [ "$cfg" != "$(dir_real_path "$REPO/machine.local.env")" ]; then
+    rec="$(director_recorded_config)"
+    [ -n "$rec" ] && [ "$cfg" = "$(dir_real_path "$rec")" ] || return 1
+  fi
+  [ "$(dir_real_path "$SECRETS_MAP")" = "$(dir_real_path "$REPO/config/secrets.map")" ] || return 1
+  want="$(config_file_value STUDIO_STATE_DIR)"
+  [ -n "$want" ] || want="$(schema_field STUDIO_STATE_DIR 3)"
+  # shellcheck disable=SC2088
+  case "$want" in "~/"*) want="$HOME/${want#\~/}" ;; esac
+  got="$(state_dir)"
+  [ "$got" = "$want" ]
+}
+
 # director_token_step -- ARGS...: `studio _director_token`, run only by director_exec through
 # lib/clean-exec.sh. Adds the bot token (never in argv) and runs the sender.
 director_token_step() {
   [ "${1:-}" = "--" ] && shift
   [ -z "${STUDIO_TEST_MODE:-}" ] || { say "refusing: STUDIO_TEST_MODE is set; the bot token is not read" >&2; return 6; }
   have node || { say "node is required: brew install node" >&2; return 1; }
+  unset STUDIO_PIN_RELAXED
+  if ! director_pinned; then
+    # Only a test (loopback API override) may use other settings, and lib/notify.js then refuses to
+    # send unless the token is the fixed fake one. Anything else is refused before the secret is read.
+    if [ -z "${STUDIO_TELEGRAM_API_BASE:-}" ]; then
+      say "refusing: the settings file, secrets map or state directory is not the harness's own; the bot token is not read" >&2
+      return 6
+    fi
+    export STUDIO_PIN_RELAXED=1
+  fi
   # Where the message goes comes from the settings file only: this step starts from an empty
   # environment (clean-exec.sh), so nothing inherited from the caller can pick the chat or the channel.
   STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"

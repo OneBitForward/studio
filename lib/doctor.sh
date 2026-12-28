@@ -347,7 +347,7 @@ doctor_channel_runtime() {
 
   local ob
   if have jq && ob="$(director_exec outbox-status 2>/dev/null)"; then
-    local queued parked brk urgentq cap total limit refu
+    local queued parked brk urgentq cap total limit refu stale
     queued="$(printf '%s' "$ob" | jq -r '.queued' 2>/dev/null)"
     parked="$(printf '%s' "$ob" | jq -r '.parked' 2>/dev/null)"
     brk="$(printf '%s' "$ob" | jq -r '.broken.status // empty' 2>/dev/null)"
@@ -356,6 +356,7 @@ doctor_channel_runtime() {
     total="$(printf '%s' "$ob" | jq -r '.total' 2>/dev/null)"
     limit="$(printf '%s' "$ob" | jq -r '.limit' 2>/dev/null)"
     refu="$(printf '%s' "$ob" | jq -r '.refusedLastHour.urgent' 2>/dev/null)"
+    stale="$(printf '%s' "$ob" | jq -r '.oldestUrgentSeconds' 2>/dev/null)"
     case "$brk" in
       401) warn channel-telegram-auth channel "Telegram rejects the bot token" \
         "replace TELEGRAM_BOT_TOKEN in the secret store (BotFather: /token), then run: bin/studio notify --retry" false \
@@ -368,6 +369,11 @@ doctor_channel_runtime() {
       warn channel-urgent-waiting channel "$urgentq urgent Director message(s) are waiting behind the hourly send limit" \
         "wait for the next hour; if this keeps happening, find the project that is sending too many blockers (studio questions --open)" false \
         "At most 20 blockers and approvals are sent an hour across all projects, so a flood cannot be used against the channel. They stay queued and go out when the hour turns."
+    fi
+    if [ "${stale:-0}" -gt 1800 ] 2>/dev/null; then
+      warn channel-urgent-stale channel "a blocker or approval has been waiting $((stale / 60)) minutes to be sent" \
+        "run bin/studio doctor for the cause (rejected bot, hourly limit, no token), fix it, then run: bin/studio notify --retry" false \
+        "Blockers and approvals should go out at once. One waiting more than 30 minutes means the channel is not delivering."
     fi
     if [ "${limit:-0}" -gt 0 ] 2>/dev/null && [ $((${total:-0} * 100)) -gt $((limit * 80)) ] 2>/dev/null; then
       warn channel-outbox-full channel "the Director outbox is above 80% ($total of $limit messages)" \

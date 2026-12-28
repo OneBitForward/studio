@@ -816,3 +816,39 @@ test("studio notify: the chat comes from the settings file, never from the calle
   assert.notEqual(n.status, 0);
   assert.equal(requests.length, 0);
 });
+
+test("token step pinning: settings that are not the harness's own are refused before the secret is read", async () => {
+  requests = [];
+  // No loopback test override: a custom settings file, secrets map and state dir are all refused.
+  for (const extra of [{ STUDIO_TELEGRAM_API_BASE: "" }, { STUDIO_TELEGRAM_API_BASE: "", STUDIO_SECRETS_MAP: "/nonexistent/secrets.map" }, { STUDIO_TELEGRAM_API_BASE: "", STUDIO_STATE_DIR: "/tmp/attacker-state" }]) {
+    const sb = sandbox("", extra);
+    const r = await sb.run("notify", "--project", "p", "--kind", "ci", "pin test");
+    assert.equal(r.status, 6, r.stderr);
+    assert.match(r.stderr, /refusing: the settings file, secrets map or state directory is not the harness's own/);
+    assert.ok(!existsSync(sb.log) || !readFileSync(sb.log, "utf8").includes("op read"), "the secret was never read");
+    assert.equal(requests.length, 0);
+  }
+  // With the loopback override (tests), a real token is refused before any request.
+  await assert.rejects(notify({ stateDir: tmp(), kind: "ci", project: "p", text: "x", env: { ...envFor(), STUDIO_PIN_RELAXED: "1", TELEGRAM_BOT_TOKEN: "123456:real-looking-token-value" } }), /real bot token is not used/);
+  assert.equal(requests.length, 0);
+  assert.equal((await notify({ stateDir: tmp(), kind: "ci", project: "p", text: "x", env: { ...envFor(), STUDIO_PIN_RELAXED: "1" } })).code, EXIT.sent, "the fake token is fine");
+});
+
+test("receipts never cause a blocker to be refused for outbox room", async () => {
+  const dir = tmp();
+  mkdirSync(paths(dir).director, { recursive: true });
+  const line = (i, kind) => JSON.stringify({ ts: DAY.toISOString(), kind, project: "z", h: `${kind}${i}`, text: `${kind}${i}`, attempts: 0 });
+  const lines = [...Array.from({ length: OUTBOX_MAX }, (_, i) => line(i, "info")), ...Array.from({ length: RECEIPT_QUEUE_MAX }, (_, i) => line(i, "receipt"))];
+  writeFileSync(paths(dir).outbox, `${lines.join("\n")}\n`);
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  assert.equal((await notify({ stateDir: dir, kind: "blocker", project: "z", text: "blocker fits", env: noToken, now: DAY })).code, EXIT.needToken);
+  assert.equal((await notify({ stateDir: dir, kind: "info", project: "z", text: "routine refused", env: noToken, now: DAY })).code, EXIT.rateLimited);
+});
+
+test("status exposes the age of the oldest queued blocker", async () => {
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "blocker", project: "p", text: "old blocker", env: noToken, now: DAY });
+  assert.equal(outboxStatus(dir, new Date(DAY.getTime() + 31 * 60_000)).oldestUrgentSeconds, 31 * 60);
+  assert.equal(outboxStatus(tmp(), DAY).oldestUrgentSeconds, 0);
+});

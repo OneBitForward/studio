@@ -628,6 +628,8 @@ test("doctor channel: a hook that cannot run fails; parked messages warn; channe
   assert.equal(byId(c, "channel-urgent-refused").status, "warn");
   assert.equal(byId(c, "channel-urgent-waiting").status, "warn");
   assert.equal(byId(c, "channel-outbox-full").status, "warn");
+  // The blocker at the head of that outbox is from 2026-01-01: far older than 30 minutes.
+  assert.equal(byId(c, "channel-urgent-stale").status, "warn");
   const l = sb.run({}, "channel", "login", "--dry-run");
   assert.equal(l.status, 0);
   assert.ok(l.stdout.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`));
