@@ -29,12 +29,12 @@ flowchart TB
   end
   subgraph zone_machine["The Studio machine (stays local)"]
     subgraph layer_doors["Ways in"]
-      front_desk["Telegram front desk (In review)"]
+      front_desk["Telegram front desk"]
       dashboard["Dashboard"]
       studio_cli["studio command"]
     end
     subgraph layer_foundations["Foundations"]
-      director_inbox["Questions for you (In review)"]
+      director_inbox["Questions for you"]
       health_check["Health check"]
       settings["Machine settings"]
       secrets["Secrets on demand"]
@@ -95,7 +95,6 @@ flowchart TB
   repo_health -->|"reports on"| product_repos
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class front_desk,director_inbox inreview
   class setup_wizard,remote_access,passkey_approvals,costs,learning_loop planned
 ```
 
@@ -126,7 +125,7 @@ How you and the agents reach the harness.
 
 | Part | What it does | Status |
 | --- | --- | --- |
-| Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | In review (PR #44) |
+| Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | Live |
 | Dashboard | A private web page on the machine for health, settings and this map. | Live |
 | The studio command | One command line tool that does every harness job. | Live |
 
@@ -136,7 +135,7 @@ What the agents stand on: settings, secrets, health checks, local models.
 
 | Part | What it does | Status |
 | --- | --- | --- |
-| Questions for you | The record of every question an agent asks you and every answer you give. | In review (PR #44) |
+| Questions for you | The record of every question an agent asks you and every answer you give. | Live |
 | Health check (doctor) | A read-only check of everything the studio needs, with a fix for each problem. | Live |
 | Machine settings | A small list of per-machine choices, such as which reviewer to use. | Live |
 | Secrets on demand | Hands a secret to one program for one run, without showing or saving it. | Live |
@@ -198,21 +197,21 @@ Leaves the machine:
 
 - Code and task text, to the Claude and Codex subscriptions the agents run on.
 - Commits, pull requests and review comments, to GitHub.
-- Short summaries and links, to you in Telegram. By working agreement never secrets, customer data or code; PR \#44 adds a secret filter in code.
+- Short summaries and links, to you in Telegram. By working agreement never secrets, customer data or code; a secret filter in code is an accident guard.
 - Requests for one secret at a time, to 1Password.
 
 ### Decisions that need you
 
-Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. Today that is a working agreement; PR \#44 adds refusals in code, and passkey-signed approval is planned. _By working agreement._
+Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned. _Enforced in code and by working agreement._
 
 ## Decisions and where they are made
 
 | Decision | Who | Where | How it is enforced | Status |
 | --- | --- | --- | --- | --- |
 | Merging a reviewed pull request | Agents | GitHub, after the required checks pass | Enforced by GitHub and by working agreement | Live |
-| Routine choices and feedback | You | Telegram, or the terminal | Enforced in code | In review (PR #44) |
+| Routine choices and feedback | You | Telegram, or the terminal | Enforced in code | Live |
 | Deploys, migrations, spending, publishing, security exceptions, harness rules | You | Wherever you answer the question | By working agreement | Live |
-| Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | In review (PR #44) |
+| Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | Live |
 | Passkey-signed approvals | You | The dashboard, with your passkey | Enforced in code | Planned |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
 
@@ -232,15 +231,15 @@ From your direction to merged, checked code.
 
 ### How a question reaches you and how your answer comes back
 
-Agents ask only through the studio. The commands and the front desk are in review (PR \#44). **In review (PR #44).**
+Agents ask only through the studio.
 
-1. An agent runs studio ask with a short summary, and says what the question is about. **By working agreement — in review (PR #44).** _(Lead agent (the brain), The studio command, Questions for you)_
-2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. **Enforced in code — in review (PR #44).** _(Questions for you)_
-3. The studio fetches the bot token for that one send and pings you in Telegram. **Enforced in code — in review (PR #44).** _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
-4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. **Enforced in code — in review (PR #44).** _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
-5. High-stakes question: the harness does not accept a Telegram answer. You confirm at the machine's terminal by typing the question's reference. **Enforced in code — in review (PR #44).** _(You, at the Studio machine, The studio command, Questions for you)_
-6. The harness checks the answer, records it and sends you a receipt. **Enforced in code — in review (PR #44).** _(Questions for you, Telegram, You, on your phone)_
-7. The waiting agent reads the answer with studio answer get and carries on. **In review (PR #44).** _(The studio command, Lead agent (the brain))_
+1. An agent runs studio ask with a short summary, and says what the question is about. **By working agreement.** _(Lead agent (the brain), The studio command, Questions for you)_
+2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. **Enforced in code.** _(Questions for you)_
+3. The studio fetches the bot token for that one send and pings you in Telegram. **Enforced in code.** _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
+4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. **Enforced in code.** _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
+5. High-stakes question: the harness does not accept a Telegram answer. You confirm at the machine's terminal by typing the question's reference. **Enforced in code.** _(You, at the Studio machine, The studio command, Questions for you)_
+6. The harness checks the answer, records it and sends you a receipt. **Enforced in code.** _(Questions for you, Telegram, You, on your phone)_
+7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent (the brain))_
 
 ### How a secret is used
 

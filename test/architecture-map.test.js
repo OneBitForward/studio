@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { asInReview } from "./architecture-in-review.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
@@ -128,8 +129,10 @@ test("SVG map: accessible, keyboard reachable, status by label and style, hostil
   assert.match(svg, /^<svg class="map-svg" viewBox="0 0 1120 \d+"/);
   assert.match(svg, /role="group" aria-labelledby="map-h" aria-describedby="map-desc"/);
   assert.equal((svg.match(/<a class="node /g) || []).length, MODEL.components.length);
-  assert.match(svg, /<a class="node s-in-review" href="#c-front-desk" data-id="front-desk" aria-label="Telegram front desk, In review">/);
-  assert.match(svg, />In review<\/text>/);
+  assert.match(svg, /<a class="node s-live" href="#c-front-desk" data-id="front-desk" aria-label="Telegram front desk, Live">/);
+  const pending = renderMapSvg(asInReview(MODEL));
+  assert.match(pending, /<a class="node s-in-review" href="#c-front-desk" data-id="front-desk" aria-label="Telegram front desk, In review">/);
+  assert.match(pending, />In review<\/text>/);
   assert.match(svg, />Planned<\/text>/);
   assert.match(svg, /class="zone k-machine"/);
   assert.match(svg, />THE STUDIO MACHINE</);

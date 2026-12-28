@@ -45,7 +45,7 @@ esac`);
   for (const [name, body] of Object.entries(stubs)) script(join(bin, name), body);
   const cfg = join(dir, "machine.local.env");
   writeFileSync(cfg, env);
-  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos" };
+  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos", STUDIO_BIN_DIRS: "" };
   const run = (extra, ...args) => spawnSync(studio, args, { env: { ...base, ...extra }, encoding: "utf8" });
   const json = (extra = {}) => {
     const r = run(extra, "doctor", "--json");
@@ -235,7 +235,7 @@ test("doctor removes its temp file when it is terminated", { skip: !hasJq }, () 
   mkdirSync(tmpd);
   // gh sleeps, so doctor is still running when it gets SIGTERM.
   const r = spawnSync("sh", ["-c", `"${studio}" doctor >/dev/null 2>&1 & p=$!; sleep 1; kill -TERM $p; wait $p`], {
-    env: { PATH: sb.bin, HOME: sb.dir, STUDIO_CONFIG_FILE: join(sb.dir, "machine.local.env"), STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), STUDIO_OS: "linux", TMPDIR: tmpd },
+    env: { PATH: sb.bin, HOME: sb.dir, STUDIO_CONFIG_FILE: join(sb.dir, "machine.local.env"), STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), STUDIO_OS: "linux", STUDIO_BIN_DIRS: "", TMPDIR: tmpd },
     encoding: "utf8",
   });
   assert.equal(r.error, undefined);

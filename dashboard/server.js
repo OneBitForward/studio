@@ -13,7 +13,7 @@ import { validateModel } from "../lib/architecture.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { createRepoHealth } from "./repos-route.js";
-import { healthPage, settingsPage, errorPage, unauthorizedPage } from "./pages.js";
+import { healthPage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage } from "./pages.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..");
@@ -21,6 +21,7 @@ const MAX_BODY = 8 * 1024;
 const MAX_OUTPUT = 4 * 1024 * 1024;
 const DOCTOR_TIMEOUT_MS = 30_000;
 const CONFIG_TIMEOUT_MS = 10_000;
+const QUESTIONS_TIMEOUT_MS = 10_000;
 const DOCTOR_CACHE_MS = 60_000;
 const COOKIE = "studio_session";
 const MAX_SESSIONS = 50;
@@ -28,7 +29,9 @@ const MAX_SESSIONS = 50;
 const HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
+  // same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on same-origin form
+  // POSTs, which the Origin check (correctly) refuses. Cross-origin requests still get no referrer.
+  "Referrer-Policy": "same-origin",
   "Cache-Control": "no-store",
 };
 
@@ -150,6 +153,8 @@ export function createServer({
       res.end(body);
     };
     const text = (status, msg, extra) => send(status, "text/plain; charset=utf-8", `${msg}\n`, extra);
+    const page = (status, title, msg, extra) => html(status, statusPage(title, msg), extra);
+    const FORBIDDEN = ["Request refused", "This request did not come from a dashboard page. Go back to Health and try again."];
     const html = (status, body, extra) => send(status, "text/html; charset=utf-8", body, extra);
     try {
       const port = server.address().port;
@@ -169,30 +174,31 @@ export function createServer({
         sessions.push(sid);
         if (sessions.length > MAX_SESSIONS) sessions.shift();
         return send(303, "text/plain; charset=utf-8", "", {
-          Location: url.pathname === "/settings" ? "/settings" : "/",
+          Location: ["/settings", "/questions"].includes(url.pathname) ? url.pathname : "/",
           "Set-Cookie": `${COOKIE}=${sid}; HttpOnly; SameSite=Strict; Path=/`,
         });
       }
       if (!authenticated(req)) return html(401, unauthorizedPage());
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
 
-      const known = { "/": "GET", "/settings": "GET, POST", "/recheck": "POST", "/repos": "GET", "/repos/recheck": "POST" };
+      const known = { "/": "GET", "/settings": "GET, POST", "/questions": "GET", "/recheck": "POST", "/repos": "GET", "/repos/recheck": "POST" };
       const allowed = known[url.pathname];
-      if (!allowed) return text(404, "Not found");
-      if (!allowed.split(", ").includes(req.method)) return text(405, "Method not allowed", { Allow: allowed });
+      if (!allowed) return page(404, "Not found", "There is no dashboard page at this address.");
+      if (!allowed.split(", ").includes(req.method)) return page(405, "Method not allowed", "This page cannot be used that way.", { Allow: allowed });
 
       if (req.method === "GET") {
         const site = req.headers["sec-fetch-site"];
-        if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+        if (site !== undefined && site !== "same-origin" && site !== "none") return page(403, ...FORBIDDEN);
+        if (url.pathname === "/questions") return questions(html);
         if (url.pathname === "/repos") return repoHealth.page(html, { throttled: url.searchParams.get("notice") === "throttled" });
         return url.pathname === "/" ? health(html) : settings(html);
       }
 
       // POST: same-origin, bounded body, CSRF token.
-      if (!sameOrigin(req, hosts)) return text(403, "Forbidden");
+      if (!sameOrigin(req, hosts)) return page(403, ...FORBIDDEN);
       const form = await readForm(req, res, send);
       if (!form) return;
-      if (!safeEqual(form.get("csrf"), csrf)) return text(403, "Forbidden");
+      if (!safeEqual(form.get("csrf"), csrf)) return page(403, ...FORBIDDEN);
       if (url.pathname === "/recheck") {
         await doctor(true);
         return send(303, "text/plain; charset=utf-8", "", { Location: "/" });
@@ -201,7 +207,7 @@ export function createServer({
         const { throttled } = await repoHealth.get(true);
         return send(303, "text/plain; charset=utf-8", "", { Location: throttled ? "/repos?notice=throttled" : "/repos" });
       }
-      return changeSetting(html, text, form);
+      return changeSetting(html, form);
     } catch (err) {
       console.error("dashboard error:", err && err.message);
       if (!res.headersSent) send(500, "text/plain; charset=utf-8", "Internal error\n");
@@ -281,6 +287,20 @@ export function createServer({
     return null;
   }
 
+  // questions: read-only list of open questions. Answering comes with remote identity (separate PR).
+  async function questions(html) {
+    const r = await studio(["questions", "--open", "--json"], QUESTIONS_TIMEOUT_MS);
+    let list = null;
+    try {
+      const parsed = JSON.parse(r.stdout);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      // stays null
+    }
+    if (!list) return html(502, errorPage("Questions unavailable", 'Could not read the Director questions. Run "studio questions" in a terminal.'));
+    return html(200, questionsPage(list));
+  }
+
   const UNAVAILABLE = ["Settings unavailable", 'Could not read settings. Run "studio config list" in a terminal.'];
 
   async function settings(html) {
@@ -295,7 +315,7 @@ export function createServer({
     return /^(invalid value for |unknown key: )/.test(first) && first.length <= 300 ? first : "studio rejected the change.";
   }
 
-  async function changeSetting(html, text, form) {
+  async function changeSetting(html, form) {
     const key = form.get("key") ?? "";
     const value = form.get("value") ?? "";
     const rows = await loadSettings();
@@ -304,7 +324,7 @@ export function createServer({
     const row = rows.find((r) => r.key === key);
     if (!row) return html(400, settingsPage(rows, csrf, { ok: false, message: "Unknown setting." }));
     // Security-relevant keys stay on the command line until remote identity exists.
-    if (row.cliOnly !== false) return text(403, "This setting can only be changed with the studio command line.");
+    if (row.cliOnly !== false) return html(403, statusPage("Command line only", `${key} can only be changed with: studio config set ${key} VALUE`));
     if (value.length > 500 || value.includes("\0")) {
       return html(422, settingsPage(rows, csrf, { ok: false, message: `Invalid value for ${key}.` }));
     }

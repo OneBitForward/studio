@@ -8,10 +8,36 @@ REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
 # Per-machine overrides (gitignored). STUDIO_CONFIG_FILE selects another file (tests, wizards).
 CONFIG_FILE="${STUDIO_CONFIG_FILE:-$REPO/machine.local.env}"
 if [ -f "$CONFIG_FILE" ]; then
+  # Test-only switches never take effect from the settings file (doctor reports them): remember
+  # which were set in the environment before sourcing, then restore exactly that afterwards. This
+  # does not depend on how the file spells them (one line, export, ;, eval).
+  TEST_ONLY_VARS="STUDIO_TEST_MODE STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE"
+  TEST_ONLY_SAVED=""
+  for _v in $TEST_ONLY_VARS; do
+    if eval "[ -n \"\${$_v+x}\" ]"; then
+      eval "_val=\"\${$_v}\""
+      TEST_ONLY_SAVED="$TEST_ONLY_SAVED $_v"
+      eval "TEST_ONLY_WAS_$_v=\"\$_val\""
+      readonly "TEST_ONLY_WAS_$_v"
+    fi
+  done
+  # Read-only, so the file cannot rewrite what was set before it.
+  readonly TEST_ONLY_VARS TEST_ONLY_SAVED
   set -a
   # shellcheck disable=SC1090
   . "$CONFIG_FILE"
   set +a
+  TEST_ONLY_IGNORED=""
+  for _v in $TEST_ONLY_VARS; do
+    case " $TEST_ONLY_SAVED " in
+      *" $_v "*) eval "export $_v=\"\${TEST_ONLY_WAS_$_v}\"" ;;
+      *) if eval "[ -n \"\${$_v+x}\" ]"; then TEST_ONLY_IGNORED="$TEST_ONLY_IGNORED$_v "; unset "$_v"; fi ;;
+    esac
+  done
+  if [ -n "$TEST_ONLY_IGNORED" ]; then
+    printf 'warning: test-only settings in %s are ignored; remove them (see studio doctor)\n' "$CONFIG_FILE" >&2
+  fi
+  unset _v _val
 fi
 
 CLAUDE_HOME="${STUDIO_CLAUDE_HOME:-$HOME/.claude}"
@@ -45,6 +71,10 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/review.sh"
 # shellcheck source=../lib/repos.sh
 . "$REPO/lib/repos.sh"
+# shellcheck source=../lib/director.sh
+. "$REPO/lib/director.sh"
+# shellcheck source=../lib/channel.sh
+. "$REPO/lib/channel.sh"
 # shellcheck source=../lib/doctor.sh
 . "$REPO/lib/doctor.sh"
 
@@ -302,7 +332,17 @@ Commands:
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
   dashboard   Local web dashboard (health and settings): dashboard [--port N]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
-  secrets     Read secrets without showing them: status | get NAME [--show] | run -- COMMAND...
+  secrets     Read secrets without showing them: status | get NAME [--show] | run [--only VAR,...] -- COMMAND...
+  ask         Ask the Director and print the ref (Q-n):
+                ask --project P --action ACTION [--kind question|blocker|approval] [--tier chat|dashboard]
+                    "summary" [--option A --option B ...] [--link URL]
+              ACTION: question | feedback | proposal-low-risk (chat allowed), or
+                      deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
+  answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet)
+              answer set REF VALUE --source cli (dashboard-tier: type the ref on the terminal to confirm)
+  questions   List questions for the Director: questions [--open] [--json]
+  notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]
+  channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
   version     Print the short git SHA and date
   help        Show this help
@@ -347,6 +387,12 @@ case "$CMD" in
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;
+  ask) cmd_ask ${ARGS[@]+"${ARGS[@]}"} ;;
+  answer) cmd_answer ${ARGS[@]+"${ARGS[@]}"} ;;
+  questions) cmd_questions ${ARGS[@]+"${ARGS[@]}"} ;;
+  notify) cmd_notify ${ARGS[@]+"${ARGS[@]}"} ;;
+  channel) cmd_channel ${ARGS[@]+"${ARGS[@]}"} ;;
+  _director_token) director_token_step ${ARGS[@]+"${ARGS[@]}"} ;;
   review)
     # --dry-run means --no-post for review.
     [ "$DRY_RUN" = 1 ] && ARGS+=(--no-post)
