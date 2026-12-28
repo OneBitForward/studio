@@ -213,15 +213,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
-      - name: Clear the studio checkout directory
-        run: rm -rf -- .studio-ci
-      - name: Check out the studio scripts (same ref as this workflow)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ needs.resolve.outputs.repository }}
-          ref: ${{ needs.resolve.outputs.sha }}
-          path: .studio-ci
-          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ${{ inputs.node-version-file }}
@@ -238,6 +229,15 @@ jobs:
           bash -c "$INSTALL_COMMAND"
           bash -c "$TEST_COMMAND"
           if [ -s "$LCOV_PATH" ] && [ ! -L "$LCOV_PATH" ]; then cp -- "$LCOV_PATH" "$GITHUB_WORKSPACE/base-lcov.info"; fi
+      - name: Clear the studio checkout directory
+        run: rm -rf -- .studio-ci
+      - name: Check out the studio scripts (same ref as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.resolve.outputs.repository }}
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: .studio-ci
+          persist-credentials: false
       - name: Render the comment (data only; nothing is posted here)
         run: |
           set -euo pipefail
