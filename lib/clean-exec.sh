@@ -6,8 +6,8 @@
 #   tmux     the tmux server and its panes
 #   session  `studio channel _claude`: studio settings to find the config and the secret store,
 #            plus the telegram and Claude settings for the concierge
-#   director `studio _director_token`: the token-holding sender of ask and notify, with the
-#            Director channel settings
+#   director `studio _director_token`: the token-holding sender of ask and notify (its Director
+#            settings come from the settings file, not from the caller)
 # Bash 3.2 compatible.
 set -u
 mode="${1:-}"
@@ -20,7 +20,9 @@ STUDIO="STUDIO_CONFIG_FILE STUDIO_STATE_DIR STUDIO_SECRETS_MAP STUDIO_OS STUDIO_
 KEYRING="XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS"
 CONCIERGE="TELEGRAM_STATE_DIR TELEGRAM_ACCESS_MODE CLAUDE_CONFIG_DIR CLAUDE_CODE_DISABLE_AUTO_MEMORY ENABLE_CLAUDEAI_MCP_SERVERS"
 # STUDIO_TELEGRAM_API_BASE is honoured only with the fixed test token and a loopback URL (lib/notify.js).
-DIRECTOR="STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL STUDIO_TELEGRAM_API_BASE"
+# The Director chat, channel and quiet hours are NOT passed: the token step reads them from the settings
+# file itself (lib/director.sh director_token_step), so a caller cannot choose where a message goes.
+DIRECTOR="STUDIO_TELEGRAM_API_BASE"
 case "$mode" in
   tmux) NAMES="$BASE $STUDIO $KEYRING" ;;
   director) NAMES="$BASE $STUDIO $KEYRING $DIRECTOR" ;;

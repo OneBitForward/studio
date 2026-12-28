@@ -27,6 +27,14 @@ config_effective() {
   printf '%s' "$v"
 }
 
+# config_file_value KEY: the value the settings file itself gives KEY (nothing inherited from the
+# environment), or empty.
+config_file_value() {
+  [ -f "$CONFIG_FILE" ] || return 0
+  # shellcheck disable=SC2016 # the script is single-quoted on purpose: the inner shell expands it
+  env -i HOME="$HOME" PATH="$PATH" bash -c 'set -a; . "$1" >/dev/null 2>&1; printf "%s" "${!2-}"' _ "$CONFIG_FILE" "$1"
+}
+
 # config_validate KEY VALUE: print a reason and return 1 when VALUE is not allowed.
 config_validate() {
   local key="$1" val="$2" kind allowed
