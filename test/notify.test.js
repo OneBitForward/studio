@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { EXIT, TEST_TOKEN, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS, URGENT_SEND_MAX, GLOBAL_SEND_MAX, GLOBAL_URGENT_MAX, GLOBAL_RECEIPT_MAX, GLOBAL_ACCEPT_MAX, REFUND_MAX, OUTBOX_MAX, OUTBOX_HARD_MAX } from "../lib/notify.js";
+import { EXIT, TEST_TOKEN, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS, URGENT_SEND_MAX, GLOBAL_SEND_MAX, GLOBAL_URGENT_MAX, GLOBAL_RECEIPT_MAX, GLOBAL_ACCEPT_MAX, OUTBOX_MAX, OUTBOX_HARD_MAX, RECEIPT_QUEUE_MAX } from "../lib/notify.js";
 import { ask, paths, readLines, LIMITS } from "../lib/director.js";
 import { main } from "../lib/director-cli.js";
 import { mayBypassQuietHours } from "../lib/notification-policy.js";
@@ -143,8 +143,8 @@ test("send failure: queued for retry, exit 6, the token is redacted from the err
     assert.ok(!r.message.includes(TOKEN));
     assert.match(r.message, /HTTP 401/);
     assert.equal(readLines(paths(dir).outbox).length, 1);
-    assert.equal(readLines(paths(dir).outbox)[0].parked, true, "401 parks the message");
-    assert.deepEqual(outboxStatus(dir).broken, { status: 401 });
+    assert.ok(!readLines(paths(dir).outbox)[0].parked, "401 follows normal backoff, no special parking");
+    assert.equal(outboxStatus(dir).broken.status, 401);
     errs.push(r.message);
   } finally {
     reply = () => ({ status: 200, body: { ok: true } });
@@ -388,7 +388,7 @@ test("flush: exponential backoff, then parked after the maximum attempts; parked
   assert.deepEqual(delays.slice(0, 4), [60_000, 120_000, 240_000, 480_000]);
   assert.equal(Math.max(...delays), 3_600_000, "capped at one hour");
   assert.equal(readLines(paths(dir).outbox)[0].parked, true);
-  assert.deepEqual(outboxStatus(dir), { queued: 0, parked: 1, broken: null });
+  assert.deepEqual([outboxStatus(dir).queued, outboxStatus(dir).parked, outboxStatus(dir).broken], [0, 1, null]);
   const before = requests.length;
   assert.equal((await flush({ stateDir: dir, env: noToken, now: new Date(t + 10 * 3_600_000) })).message, "nothing to send", "parked is never retried");
   assert.equal(requests.length, before);
@@ -538,7 +538,7 @@ const sendSlots = (dir, bucket) => JSON.parse(readFileSync(paths(dir).sent, "utf
 
 test("failed send: the slot is given back only when Telegram definitely did not deliver; backoff always applies", async () => {
   const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
-  for (const [status, refunded] of [[400, true], [403, true], [429, false], [502, false]]) {
+  for (const [status, refunded] of [[400, false], [403, false], [429, false], [502, false]]) {
     requests = [];
     const dir = tmp();
     await notify({ stateDir: dir, kind: "info", project: "p", text: "flaky", env: noToken, now: DAY });
@@ -671,30 +671,97 @@ test("a paced message names the cap that was hit", async () => {
   for (let i = 0; i < RATE_MAX; i++) await notify({ stateDir: dir, kind: "ci", project: "solo", text: `s${i}`, env: noToken, now: DAY });
 });
 
-test("bounded failures: refused sends are capped, 401 parks and pauses direct sends until a retry, status shows it", async () => {
+test("attack 1: induced HTTP failures keep their slots and never pause other lanes, blockers still go out", async () => {
   const dir = tmp();
+  const bad = async () => new Response(JSON.stringify({ ok: false, description: "Bad Request: chat not found" }), { status: 400 });
+  const good = async () => new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
+  for (let i = 0; i < 12; i++) await notify({ stateDir: dir, kind: "info", project: "evil", text: `x${i}`, env: envFor(), now: DAY, fetchImpl: bad });
+  const r = await notify({ stateDir: dir, kind: "blocker", project: "realapp", text: "[realapp] BLOCKER real", env: envFor(), now: DAY, fetchImpl: good });
+  assert.equal(r.code, EXIT.sent, "no global pause");
+  assert.equal(sendSlots(dir, "send:evil"), 12, "an HTTP answer keeps its slot");
+});
+
+test("attack 2: a failing flush with a bad token does not park older messages; backoff and MAX_ATTEMPTS apply", async () => {
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "blocker", project: "real", text: "[real] BLOCKER old", env: noToken, now: DAY });
+  const unauthorized = async () => new Response(JSON.stringify({ ok: false, description: "Unauthorized" }), { status: 401 });
+  const f = await flush({ stateDir: dir, env: envFor(), now: DAY, fetchImpl: unauthorized });
+  assert.equal(f.code, EXIT.failed);
+  const e = readLines(paths(dir).outbox)[0];
+  assert.ok(!e.parked, "one failure does not park");
+  assert.equal(e.attempts, 1);
+  assert.equal(outboxStatus(dir).broken.status, 401, "only recorded, for visibility");
+  // Direct sends stop while broken, including the CLI's token-bearing second call for a queued message.
   let calls = 0;
-  const fetchImpl = async () => { calls += 1; throw Object.assign(new Error("x"), { cause: { code: "ECONNREFUSED" } }); };
-  for (let i = 0; i < 30; i++) await notify({ stateDir: dir, kind: "info", project: `p${i}`, text: `m${i}`, env: envFor(), now: DAY, fetchImpl });
-  assert.equal(calls, REFUND_MAX, "after REFUND_MAX refused sends in an hour no more direct sends are tried");
-  assert.equal(outboxStatus(dir).queued, 30);
-  // 401: parked, channel marked broken, direct sends stop, retry clears it.
-  requests = [];
-  const d2 = tmp();
-  reply = () => ({ status: 401, body: { ok: false, description: "Unauthorized" } });
-  try {
-    await notify({ stateDir: d2, kind: "blocker", project: "p", text: "first", env: envFor(), now: DAY });
-    assert.deepEqual(outboxStatus(d2), { queued: 0, parked: 1, broken: { status: 401 } });
-    const n = requests.length;
-    const again = await notify({ stateDir: d2, kind: "blocker", project: "p", text: "second", env: envFor(), now: DAY });
-    assert.equal(requests.length, n, "no direct send while broken");
-    assert.match(again.message, /rejected the bot/);
-  } finally {
-    reply = () => ({ status: 200, body: { ok: true } });
+  const counting = async () => { calls += 1; return unauthorized(); };
+  const later = new Date(DAY.getTime() + 61_000);
+  const again = await notify({ stateDir: dir, kind: "blocker", project: "real", text: "[real] BLOCKER old", env: envFor(), now: later, fetchImpl: counting });
+  assert.equal(calls, 0);
+  assert.match(again.message, /Telegram is rejecting the bot/);
+  const fresh = await notify({ stateDir: dir, kind: "info", project: "real", text: "new", env: envFor(), now: later, fetchImpl: counting });
+  assert.equal(calls, 0);
+  assert.equal(fresh.code, EXIT.failed);
+  // The supervised flush keeps trying with backoff, and a success clears the mark.
+  assert.equal((await flush({ stateDir: dir, env: envFor(), now: later })).sent, 2, "both are sent once the channel works");
+  assert.equal(outboxStatus(dir).broken, null);
+});
+
+test("flush --retry clears the broken mark, un-parks and resets backoff, and sends each message once", async () => {
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "info", project: "p", text: "stuck", env: noToken, now: DAY });
+  const unauthorized = async () => new Response(JSON.stringify({ ok: false }), { status: 403 });
+  let t = DAY.getTime();
+  for (let i = 0; i < MAX_ATTEMPTS; i++) {
+    await flush({ stateDir: dir, env: envFor(), now: new Date(t), fetchImpl: unauthorized });
+    t = Date.parse(readLines(paths(dir).outbox)[0].nextAt);
   }
-  const f = await flush({ stateDir: d2, env: envFor(), now: DAY, retry: true });
-  assert.equal(f.sent, 2);
-  assert.equal(outboxStatus(d2).broken, null);
+  assert.equal(outboxStatus(dir).parked, 1);
+  assert.equal(outboxStatus(dir).broken.status, 403);
+  requests = [];
+  const r = await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + 1000), retry: true });
+  assert.equal(r.sent, 1, "it can actually send afterwards");
+  assert.equal(requests.length, 1);
+  assert.equal(outboxStatus(dir).broken, null);
+  assert.equal(outboxStatus(dir).parked, 0);
+});
+
+test("priority: blockers and approvals first, then receipts, then routine", async () => {
+  requests = [];
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "info", project: "p", text: "routine", env: noToken, now: new Date(DAY.getTime() + 1000) });
+  queueReceipt(dir, { ok: true, ref: "Q-1", project: "p", answer: "A" }, new Date(DAY.getTime() + 2000));
+  await notify({ stateDir: dir, kind: "blocker", project: "p", text: "blocker last", env: noToken, now: new Date(DAY.getTime() + 3000) });
+  await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + 10_000) });
+  assert.deepEqual(texts(0), ["blocker last", "[p] Q-1 recorded via Telegram: A", "routine"]);
+});
+
+test("queued receipts are bounded: the oldest are merged into one summary, never dropped silently", () => {
+  const dir = tmp();
+  for (let i = 0; i < RECEIPT_QUEUE_MAX + 30; i++) queueReceipt(dir, { ok: true, ref: `Q-${i}`, project: "p", answer: "A", key: `k${i}` }, new Date(DAY.getTime() + i * 1000));
+  const list = readLines(paths(dir).outbox);
+  assert.equal(list.length, RECEIPT_QUEUE_MAX);
+  const summary = list.filter((e) => /earlier answers were processed; see the dashboard/.test(e.text));
+  assert.equal(summary.length, 1);
+  assert.match(summary[0].text, /^\[studio\] 31 earlier answers were processed/);
+  assert.equal(queueReceipt(dir, { ok: true, ref: "Q-0", project: "p", answer: "A", key: "k0" }, new Date(DAY.getTime() + 999_000)), "duplicate", "a merged receipt is not queued again");
+});
+
+test("status shows classes, caps, refusals; refusals are recorded", async () => {
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "blocker", project: "p", text: "b", env: noToken, now: DAY });
+  await notify({ stateDir: dir, kind: "info", project: "p", text: "i", env: noToken, now: DAY });
+  for (let i = 0; i < RATE_MAX + 1; i++) await notify({ stateDir: dir, kind: "info", project: "r", text: `r${i}`, env: noToken, now: DAY });
+  const st = outboxStatus(dir, DAY);
+  assert.equal(st.byClass.urgent, 1);
+  assert.equal(st.byClass.routine, 1 + RATE_MAX);
+  assert.equal(st.refusedLastHour.routine, 1);
+  assert.equal(st.refusedLastHour.urgent, 0);
+  assert.equal(st.limit, OUTBOX_MAX);
+  assert.deepEqual(st.capsFull, []);
 });
 
 test("global accept cap and outbox size limit refuse new messages with an error", async () => {
@@ -733,4 +800,19 @@ test("priority lane: within a class messages go out oldest first, urgent before 
   await notify({ stateDir: dir, kind: "approval", project: "p", text: "approval2", env: noToken, now: at(4) });
   await flush({ stateDir: dir, env: envFor(), now: at(10) });
   assert.deepEqual(texts(0), ["blocker1", "approval2", "info1", "digest2"]);
+});
+
+test("studio notify: the chat comes from the settings file, never from the caller's environment", async () => {
+  requests = [];
+  const sb = sandbox("", { STUDIO_DIRECTOR_TELEGRAM_ID: "1" });
+  const r = await sb.run("notify", "--project", "p", "--kind", "ci", "env chat test");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(requests.at(-1).body).chat_id, CHAT, "the configured chat, not the inherited one");
+  // With no chat in the settings file, an inherited one is not used either.
+  requests = [];
+  const nb = sandbox("", { STUDIO_DIRECTOR_TELEGRAM_ID: "1" });
+  writeFileSync(join(nb.dir, "machine.local.env"), `STUDIO_STATE_DIR=${nb.state}\n`);
+  const n = await nb.run("notify", "--project", "p", "--kind", "ci", "no chat");
+  assert.notEqual(n.status, 0);
+  assert.equal(requests.length, 0);
 });

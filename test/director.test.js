@@ -536,7 +536,9 @@ test("cli: usage errors, unknown commands and options, init, ingest receipts and
   assert.equal(outbox[0].text, "[p] Q-1 recorded via Telegram: fine");
   on.reset();
   await on.run("outbox-status");
-  assert.deepEqual(JSON.parse(on.out()), { queued: 1, parked: 0, broken: null });
+  const st = JSON.parse(on.out());
+  assert.deepEqual([st.queued, st.parked, st.broken], [1, 0, null]);
+  assert.equal(st.byClass.receipts, 1);
   assert.equal(await c.run("ask", "--project", "p", "--action", "question", "--", "-- dashes are text"), 0);
   writeFileSync(join(dir, "file"), "");
   const broken = cli(join(dir, "file"));
@@ -627,7 +629,7 @@ test("receipts: queued before the reply file is removed, once per reply even aft
   const fetchImpl = async () => { sends += 1; return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
   const env = { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111", TELEGRAM_BOT_TOKEN: "x" };
   assert.equal((await flush({ stateDir: many, env, now: T0, fetchImpl })).sent, 10);
-  assert.deepEqual(outboxStatus(many), { queued: 15, parked: 0, broken: null }, "over the cap: still queued");
+  assert.equal(outboxStatus(many).queued, 15, "over the cap: still queued");
   assert.equal((await flush({ stateDir: many, env: { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111" }, now: T0, fetchImpl })).message, "nothing to send", "capped receipts are not due, so no token is needed");
   assert.equal((await flush({ stateDir: many, env, now: new Date(T0.getTime() + 3_600_001), fetchImpl })).sent, 10);
   assert.equal((await flush({ stateDir: many, env, now: new Date(T0.getTime() + 2 * 3_600_002), fetchImpl })).sent, 5);

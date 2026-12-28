@@ -34,11 +34,14 @@ director_exec() {
     unset TELEGRAM_BOT_TOKEN
     [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ] || unset OP_SERVICE_ACCOUNT_TOKEN
     STUDIO_STATE_DIR="$(state_dir)"
-    STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
-    STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
-    STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
-    STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
-    export STUDIO_STATE_DIR STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+    export STUDIO_STATE_DIR
+    if [ "${DIRECTOR_WITH_TOKEN:-0}" != 1 ]; then
+      STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
+      STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
+      STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
+      STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
+      export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+    fi
     if [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ]; then
       # The token-holding step starts from an empty environment with only listed variables, so
       # NODE_OPTIONS, NODE_EXTRA_CA_CERTS, proxy variables and the like from the caller never reach
@@ -57,6 +60,13 @@ director_token_step() {
   [ "${1:-}" = "--" ] && shift
   [ -z "${STUDIO_TEST_MODE:-}" ] || { say "refusing: STUDIO_TEST_MODE is set; the bot token is not read" >&2; return 6; }
   have node || { say "node is required: brew install node" >&2; return 1; }
+  # Where the message goes comes from the settings file only: this step starts from an empty
+  # environment (clean-exec.sh), so nothing inherited from the caller can pick the chat or the channel.
+  STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
+  STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
+  STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
+  STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
+  export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
   secrets_run --only TELEGRAM_BOT_TOKEN -- node "$REPO/lib/director-cli.js" "$@"
 }
 

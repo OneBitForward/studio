@@ -618,6 +618,16 @@ test("doctor channel: a hook that cannot run fails; parked messages warn; channe
     assert.equal(bc.title, title);
     assert.match(bc.fix, /notify --retry/);
   }
+  // Urgent messages refused, urgent messages waiting behind a full cap, and an outbox above 80%.
+  const nowIso = new Date().toISOString();
+  const rate = [{ p: "refused-urgent:studio", ts: nowIso }, ...Array.from({ length: 20 }, () => ({ p: "urgent:p", ts: nowIso }))];
+  writeFileSync(join(sb.state, "director", "sent.json"), JSON.stringify({ entries: [], rate }), { mode: 0o600 });
+  const many = Array.from({ length: 420 }, (_, i) => JSON.stringify({ ts: "2026-01-01T00:00:00Z", kind: i === 0 ? "blocker" : "info", project: "p", h: `h${i}`, text: `t${i}`, attempts: 0 })).join("\n");
+  writeFileSync(join(sb.state, "director", "outbox.jsonl"), `${many}\n`, { mode: 0o600 });
+  c = doctorJson(sb);
+  assert.equal(byId(c, "channel-urgent-refused").status, "warn");
+  assert.equal(byId(c, "channel-urgent-waiting").status, "warn");
+  assert.equal(byId(c, "channel-outbox-full").status, "warn");
   const l = sb.run({}, "channel", "login", "--dry-run");
   assert.equal(l.status, 0);
   assert.ok(l.stdout.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`));
