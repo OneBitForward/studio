@@ -39,3 +39,4 @@ select { padding-right: 2.25rem; }
 .check details[open] > summary::after { transform: rotate(-135deg); top: .8rem; }
 @media (prefers-reduced-motion: reduce) { .check details > summary::after { transition: none; } }
 .cbody ol + p { margin-top: .7rem; }
+.cbody a, .cbody a:visited { color: var(--accent); }
