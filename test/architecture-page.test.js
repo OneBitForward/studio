@@ -148,7 +148,7 @@ test("route: renders the page from the model file with the security headers", as
   assert.match(r.body, /data-tour-start="1"/);
   // Every page links to it.
   const settingsNav = (await request("/architecture")).body;
-  assert.match(settingsNav, /<nav aria-label="Main"><a href="\/">Health<\/a><a href="\/questions">Questions<\/a><a href="\/settings">Settings<\/a><a href="\/architecture" aria-current="page">Architecture<\/a><\/nav>/);
+  assert.match(settingsNav, /<nav aria-label="Main"><a href="\/">Health<\/a><a href="\/repos">Repositories<\/a><a href="\/questions">Questions<\/a><a href="\/settings">Settings<\/a><a href="\/architecture" aria-current="page">Architecture<\/a><\/nav>/);
 });
 
 test("route: only GET, only same-origin page loads", async () => {

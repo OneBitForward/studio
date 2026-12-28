@@ -1,5 +1,8 @@
 // Server-rendered HTML. Every dynamic value goes through esc().
 
+// One place for "1 warning" / "2 warnings".
+export const plural = (n, one, many = `${one}s`) => `${Number(n) || 0} ${Number(n) === 1 ? one : many}`;
+
 export function esc(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -41,7 +44,7 @@ export function layout({ title, current, body, nav = true }) {
 </head>
 <body>
 <header class="top"><strong>OneBit Studio</strong>
-${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/questions", "Questions", "questions")}${link("/settings", "Settings", "settings")}${link("/architecture", "Architecture", "architecture")}</nav>` : ""}</header>
+${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/repos", "Repositories", "repos")}${link("/questions", "Questions", "questions")}${link("/settings", "Settings", "settings")}${link("/architecture", "Architecture", "architecture")}</nav>` : ""}</header>
 <main>
 ${body}
 </main>
@@ -79,7 +82,7 @@ export function healthPage(report, csrf) {
     .join("\n");
   const body = `<div class="titlebar"><h1>Health</h1>
 <form method="post" action="/recheck"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Re-check</button></form></div>
-<p class="summary" role="status">${counts.pass} passed, ${counts.warn} warnings, ${counts.fail} failed, ${counts.info} info.
+<p class="summary" role="status">${counts.pass} passed, ${plural(counts.warn, "warning")}, ${counts.fail} failed, ${counts.info} info.
 ${needsYou > 0 ? `<strong>${needsYou} need${needsYou === 1 ? "s" : ""} you.</strong>` : "Nothing needs you."}
 <span class="meta">${esc(report.version)} &middot; ${esc(report.os)}</span></p>
 ${sections}`;
@@ -112,7 +115,9 @@ function settingRow(row, csrf) {
     return `<tr>
 <th scope="row"><code>${esc(row.key)}</code><span class="desc">${esc(row.description)}</span></th>
 <td><code>${row.value === "" ? "(empty)" : esc(row.value)}</code>
-<p class="cli">Change with: <code>studio config set ${esc(row.key)} VALUE</code></p></td>
+${row.key === "STUDIO_REPOS"
+  ? `<p class="cli">Monitored repositories change only on the command line:</p><div class="fix"><pre><code>studio repo add owner/name</code></pre></div><div class="fix"><pre><code>studio repo remove owner/name</code></pre></div>`
+  : `<p class="cli">Change with: <code>studio config set ${esc(row.key)} VALUE</code></p>`}</td>
 <td class="default">${row.default === "" ? "(empty)" : esc(row.default)}</td>
 </tr>`;
   }
