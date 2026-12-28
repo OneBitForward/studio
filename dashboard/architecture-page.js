@@ -2,6 +2,7 @@
 // Everything is readable without JavaScript. dashboard/app.js (with architecture-client.js)
 // only adds the details panel, flow highlighting, playback and the guided tour.
 import { esc, layout } from "./pages.js";
+import { enforcementText } from "../lib/architecture.js";
 import { layoutMap, renderMapSvg, renderStackMap, mapDescription, statusBadge, statusIcon, STATUS_TEXT } from "./architecture-map.js";
 
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -53,12 +54,31 @@ ${talks ? `<h4>Talks to</h4><ul class="talks">${talks}</ul>` : ""}
 </article>`;
 }
 
+// enforced: a plain label saying how a rule is enforced ("Enforced by GitHub", "By working agreement", ...).
+export function enforced(enforcedBy, status, pr) {
+  const text = enforcementText(enforcedBy, status, pr);
+  if (!text) return "";
+  const kind = Array.isArray(enforcedBy) && enforcedBy.length === 1 ? enforcedBy[0] : "mixed";
+  return `<span class="enforced e-${esc(kind)}">${esc(text)}</span>`;
+}
+
+// stepTag: how a flow step is enforced, or its status when it has no enforcement but is not live.
+function stepTag(f, s) {
+  const status = s.status ?? f.status ?? "live";
+  const pr = s.pr ?? f.pr;
+  return enforced(s.enforcedBy, status, pr) || (status === "live" ? "" : statusBadge(status, pr));
+}
+
+function flowHead(f) {
+  return f.status && f.status !== "live" ? statusBadge(f.status, f.pr) : "";
+}
+
 function flowArticle(f, names) {
   const steps = f.steps
-    .map((s) => `<li>${esc(s.text)} <span class="step-parts">${s.nodes.map((n) => `<a href="#c-${esc(n)}" data-select="${esc(n)}">${esc(names[n] ?? n)}</a>`).join(", ")}</span></li>`)
+    .map((s) => `<li>${esc(s.text)} ${stepTag(f, s)}<span class="step-parts">${s.nodes.map((n) => `<a href="#c-${esc(n)}" data-select="${esc(n)}">${esc(names[n] ?? n)}</a>`).join(", ")}</span></li>`)
     .join("");
   return `<article class="flow" id="f-${esc(f.id)}" aria-labelledby="f-${esc(f.id)}-h">
-<h3 id="f-${esc(f.id)}-h">${esc(f.name)}</h3>
+<div class="card-head"><h3 id="f-${esc(f.id)}-h">${esc(f.name)}</h3>${flowHead(f)}</div>
 <p>${esc(f.purpose)}</p>
 <ol class="flow-steps">${steps}</ol>
 <p class="js-only"><button type="button" class="ghost" data-show-flow="${esc(f.id)}">Show on the map</button></p>
@@ -71,8 +91,8 @@ function panel(model) {
   const options = flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
   const flowPanes = flows
     .map((f) => `<div class="pane" data-pane="flow:${esc(f.id)}" hidden>
-<h2 class="pane-title">${esc(f.name)}</h2><p class="muted">${esc(f.purpose)}</p>
-<ol class="steps">${f.steps.map((s, i) => `<li data-step="${i}"><button type="button" data-goto="${i}"><span class="num">${i + 1}</span><span>${esc(s.text)}</span></button></li>`).join("")}</ol>
+<h2 class="pane-title">${esc(f.name)}</h2>${flowHead(f)}<p class="muted">${esc(f.purpose)}</p>
+<ol class="steps">${f.steps.map((s, i) => `<li data-step="${i}"><button type="button" data-goto="${i}"><span class="num">${i + 1}</span><span>${esc(s.text)} ${stepTag(f, s)}</span></button></li>`).join("")}</ol>
 </div>`)
     .join("\n");
   const tour = list(model.tour);
@@ -161,7 +181,7 @@ export function architecturePage(model, { tour = false } = {}) {
     .map((b) => {
       const stays = list(b.stays);
       const leaves = list(b.leaves);
-      return `<article class="boundary" aria-labelledby="b-${esc(b.id)}"><div class="card-head"><h3 id="b-${esc(b.id)}">${esc(b.name)}</h3>${statusBadge(b.status, b.pr)}</div><p>${esc(b.description)}</p>
+      return `<article class="boundary" aria-labelledby="b-${esc(b.id)}"><div class="card-head"><h3 id="b-${esc(b.id)}">${esc(b.name)}</h3>${statusBadge(b.status, b.pr)}</div><p>${esc(b.description)}</p><p>${enforced(b.enforcedBy, b.status, b.pr)}</p>
 ${stays.length || leaves.length ? `<div class="two">
 <div class="stays"><h4>${trustIcon("lock")} Stays on the machine</h4><ul>${stays.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
 <div class="leaves"><h4>${trustIcon("out")} Leaves the machine</h4><ul>${leaves.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
@@ -169,7 +189,7 @@ ${stays.length || leaves.length ? `<div class="two">
     })
     .join("\n");
   const decisions = list(model.decisions)
-    .map((d) => `<tr><th scope="row">${esc(d.name)}<span class="desc">${esc(d.description)}</span></th><td>${esc(d.who)}</td><td>${esc(d.where)}</td><td>${statusBadge(d.status, d.pr)}</td></tr>`)
+    .map((d) => `<tr><th scope="row">${esc(d.name)}<span class="desc">${esc(d.description)}</span></th><td>${esc(d.who)}</td><td>${esc(d.where)}</td><td>${enforced(d.enforcedBy)}</td><td>${statusBadge(d.status, d.pr)}</td></tr>`)
     .join("");
   const tourSteps = list(model.tour).map((t) => `<li><strong>${esc(t.title)}.</strong> ${esc(t.text)}</li>`).join("");
 
@@ -196,7 +216,7 @@ ${panel(model)}
 <section class="trust" id="trust" aria-labelledby="trust-h"><h2 id="trust-h">Trust: what leaves the machine, and who decides</h2>
 ${boundaries}
 <div class="tablewrap"><table class="decisions"><caption>Decisions and where they are made</caption>
-<thead><tr><th scope="col">Decision</th><th scope="col">Who</th><th scope="col">Where</th><th scope="col">Status</th></tr></thead><tbody>${decisions}</tbody></table></div>
+<thead><tr><th scope="col">Decision</th><th scope="col">Who</th><th scope="col">Where</th><th scope="col">How it is enforced</th><th scope="col">Status</th></tr></thead><tbody>${decisions}</tbody></table></div>
 </section>
 <section class="parts" id="parts" aria-labelledby="parts-h"><h2 id="parts-h">Every part, layer by layer</h2>
 ${parts}

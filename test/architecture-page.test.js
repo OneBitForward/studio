@@ -75,6 +75,24 @@ test("page: hostile model text is escaped everywhere, including the JSON data bl
   assert.ok(!clientData(m).includes("<"));
 });
 
+test("page: says plainly how each rule is enforced, and what is only in review", () => {
+  const html = architecturePage(MODEL);
+  assert.match(html, /<th scope="col">How it is enforced<\/th>/);
+  assert.match(html, /<span class="enforced e-github">Enforced by GitHub<\/span>/);
+  assert.match(html, /<span class="enforced e-agreement">By working agreement<\/span>/);
+  assert.match(html, /<span class="enforced e-mixed">Enforced by GitHub and by working agreement<\/span>/);
+  assert.match(html, /<span class="enforced e-code">Enforced in code \u2014 in review \(PR #44\)<\/span>/);
+  assert.match(html, /<span class="enforced e-mixed">Enforced in code and by working agreement<\/span>/, "machine boundary");
+  // The question flow carries its in-review status in the list and in the panel.
+  const flow = /<article class="flow" id="f-question"[\s\S]*?<\/article>/.exec(html)[0];
+  assert.match(flow, /<div class="card-head"><h3 id="f-question-h">[^<]+<\/h3><span class="status s-in-review">/);
+  assert.match(html, /data-pane="flow:question" hidden>\n<h2 class="pane-title">[^<]+<\/h2><span class="status s-in-review">/);
+  // A non-live step without enforcement shows its status instead.
+  const m = clone(MODEL);
+  m.flows[0].steps[0].status = "planned";
+  assert.match(architecturePage(m), /You give direction[^<]*<span class="status s-planned">/);
+});
+
 test("page: works with a minimal model", () => {
   const m = { title: "T", intro: "I", zones: [], layers: [], components: [{ id: "a", layer: "x", name: "A", short: "A", purpose: "p", description: "d", status: "live" }], flows: [], tour: [] };
   const html = architecturePage(m);
@@ -149,6 +167,17 @@ test("route: an unreadable model is a 502 with a hint, not a crash", async () =>
   } finally {
     writeFileSync(join(dir, "model.json"), JSON.stringify(MODEL));
   }
+});
+
+test("route: a model that fails the schema gets the friendly error page, not a 500", async () => {
+  for (const broken of [{ ...MODEL, components: "nope" }, { ...MODEL, title: "" }, [], null, { ...MODEL, tour: [] }]) {
+    writeFileSync(join(dir, "model.json"), JSON.stringify(broken));
+    const r = await request("/architecture");
+    assert.equal(r.status, 502, JSON.stringify(broken)?.slice(0, 40));
+    assert.match(r.body, /Architecture unavailable/);
+  }
+  writeFileSync(join(dir, "model.json"), JSON.stringify(MODEL));
+  assert.equal((await request("/architecture")).status, 200);
 });
 
 test("route: the page's own assets are served without a session", async () => {

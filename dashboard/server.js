@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { architecturePage } from "./architecture-page.js";
+import { validateModel } from "../lib/architecture.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { healthPage, settingsPage, errorPage, unauthorizedPage } from "./pages.js";
@@ -212,12 +213,16 @@ export function createServer({
     if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
     const site = req.headers["sec-fetch-site"];
     if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const unavailable = () =>
+      html(502, errorPage("Architecture unavailable", "Could not read architecture/model.json. Run \"npm run architecture:check\" in the studio folder."));
     let model;
     try {
       model = JSON.parse(await readFile(architectureFile, "utf8"));
     } catch {
-      return html(502, errorPage("Architecture unavailable", "Could not read architecture/model.json. Run \"npm run architecture:check\" in the studio folder."));
+      return unavailable();
     }
+    // Render only a model that passes the schema; a broken one gets the same friendly page, never a 500.
+    if (validateModel(model).length > 0) return unavailable();
     return html(200, architecturePage(model, { tour: url.searchParams.get("tour") === "1" }));
   }
 

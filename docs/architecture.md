@@ -8,6 +8,8 @@ The same model drives the dashboard's Architecture page (`bin/studio dashboard`,
 
 Status: **Live** is in the repository now. **In review** is in an open pull request. **Planned** is agreed but not built.
 
+Enforcement: **Enforced in code** means the harness itself refuses otherwise. **Enforced by GitHub** means branch rules and required checks. **By working agreement** means agents are instructed to follow the rule; nothing technical stops them.
+
 ## System map
 
 ```mermaid
@@ -181,13 +183,13 @@ Agreed pieces that are not built yet.
 
 ### The machine boundary
 
-The dashboard, settings, local models, the vault key and the record of your questions stay on the machine. The dashboard answers only on the machine itself, with a one-time link and a session cookie.
+The dashboard, settings, local models, the vault key and the record of your questions stay on the machine. The dashboard answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements. _Enforced in code and by working agreement._
 
 Stays on the machine:
 
-- Prompts to the local models (Ollama cloud features are switched off).
+- Prompts to the local models, while the health check confirms Ollama's cloud features are off.
 - The key to the 1Password vault, in the OS secret store.
-- Secret values: never written to disk, the command line or chat.
+- Secret values passed by studio secrets run: never written to disk or put on the command line.
 - Machine settings (machine.local.env is never committed).
 - The dashboard: it listens on 127.0.0.1 only.
 
@@ -195,21 +197,23 @@ Leaves the machine:
 
 - Code and task text, to the Claude and Codex subscriptions the agents run on.
 - Commits, pull requests and review comments, to GitHub.
-- Short summaries and links, to you in Telegram. Never secrets, customer data or code.
+- Short summaries and links, to you in Telegram. By working agreement never secrets, customer data or code; PR \#44 adds a secret filter in code.
 - Requests for one secret at a time, to 1Password.
 
 ### Decisions that need you
 
-Agents may merge a pull request on their own once every check and agent review passes. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you.
+Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. Today that is a working agreement; PR \#44 adds refusals in code, and passkey-signed approval is planned. _By working agreement._
 
 ## Decisions and where they are made
 
-| Decision | Who | Where | Status |
-| --- | --- | --- | --- |
-| Merging a reviewed pull request | Agents | GitHub, after the required checks pass | Live |
-| Routine choices and feedback | You | Telegram, or the terminal | In review (PR #44) |
-| Deploys, migrations, spending, publishing, security exceptions, harness rules | You | The machine's terminal today; the dashboard with a passkey later | In review (PR #44) |
-| GitHub branch rules and admin settings | You | GitHub repository settings | Live |
+| Decision | Who | Where | How it is enforced | Status |
+| --- | --- | --- | --- | --- |
+| Merging a reviewed pull request | Agents | GitHub, after the required checks pass | Enforced by GitHub and by working agreement | Live |
+| Routine choices and feedback | You | Telegram, or the terminal | Enforced in code | In review (PR #44) |
+| Deploys, migrations, spending, publishing, security exceptions, harness rules | You | Wherever you answer the question | By working agreement | Live |
+| Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | In review (PR #44) |
+| Passkey-signed approvals | You | The dashboard, with your passkey | Enforced in code | Planned |
+| GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
 
 ## Flows
 
@@ -220,31 +224,31 @@ From your direction to merged, checked code.
 1. You give direction. The lead agent turns it into a task and picks a builder by difficulty. _(You, at the Studio machine, Lead agent (the brain))_
 2. A builder works in its own copy of the code and may use the local models for routine drafts. _(Lead agent (the brain), Builders (Opus and Sonnet), Local models (Ollama))_
 3. The builder opens a pull request on GitHub. _(Builders (Opus and Sonnet), Studio repository, Product repositories)_
-4. The automatic checks run: tests, coverage and security scans. The branch rules make them mandatory. _(Automatic checks (CI), Branch rules, Studio repository)_
-5. The second reviewer posts findings; the architecture and security gates review the change too. _(Second reviewer, Architecture gate, Security gate, Studio repository)_
-6. The lead agent addresses the findings and merges when everything is green. Deploys and other high-stakes steps still wait for you. _(Lead agent (the brain), Studio repository)_
+4. The automatic checks run: tests, coverage and security scans. The branch rules make them mandatory. **Enforced by GitHub.** _(Automatic checks (CI), Branch rules, Studio repository)_
+5. The second reviewer posts findings; the architecture and security gates review the change too. **By working agreement.** _(Second reviewer, Architecture gate, Security gate, Studio repository)_
+6. The lead agent addresses the findings and merges when the required checks are green. Deploys and other high-stakes steps still wait for you. **Enforced by GitHub and by working agreement.** _(Lead agent (the brain), Studio repository)_
 7. Each machine picks up the merged harness with studio update. _(Studio repository, Installed harness)_
 
 ### How a question reaches you and how your answer comes back
 
-Agents never ask through other channels. This part is in review (PR #44).
+Agents ask only through the studio. The commands and the front desk are in review (PR \#44). **In review (PR #44).**
 
-1. An agent runs studio ask with a short summary, and says what the question is about. _(Lead agent (the brain), The studio command, Questions for you)_
-2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. _(Questions for you)_
-3. The studio fetches the bot token for that one send and pings you in Telegram. _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
-4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
-5. High-stakes question: Telegram is not accepted. You approve at the machine's terminal. _(You, at the Studio machine, The studio command, Questions for you)_
-6. The harness checks the answer, records it and sends you a receipt. _(Questions for you, Telegram, You, on your phone)_
-7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent (the brain))_
+1. An agent runs studio ask with a short summary, and says what the question is about. **By working agreement — in review (PR #44).** _(Lead agent (the brain), The studio command, Questions for you)_
+2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. **Enforced in code — in review (PR #44).** _(Questions for you)_
+3. The studio fetches the bot token for that one send and pings you in Telegram. **Enforced in code — in review (PR #44).** _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
+4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. **Enforced in code — in review (PR #44).** _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
+5. High-stakes question: the harness does not accept a Telegram answer. You confirm at the machine's terminal by typing the question's reference. **Enforced in code — in review (PR #44).** _(You, at the Studio machine, The studio command, Questions for you)_
+6. The harness checks the answer, records it and sends you a receipt. **Enforced in code — in review (PR #44).** _(Questions for you, Telegram, You, on your phone)_
+7. The waiting agent reads the answer with studio answer get and carries on. **In review (PR #44).** _(The studio command, Lead agent (the brain))_
 
 ### How a secret is used
 
 A secret is used once and never stored or shown.
 
 1. A program needs a secret, for example the Telegram bot token. It is started through studio secrets run. _(Lead agent (the brain), The studio command, Secrets on demand)_
-2. The studio reads the vault key from the machine's OS secret store. _(Secrets on demand)_
-3. With that key, only the named secret is read from the 1Password vault. _(Secrets on demand, 1Password vault)_
-4. The program gets the secret as an environment variable, for that run only. Nothing is written to disk, the command line or chat. _(Secrets on demand)_
+2. The studio reads the vault key from the machine's OS secret store. **Enforced in code.** _(Secrets on demand)_
+3. With that key, only the named secret is read from the 1Password vault. **Enforced in code.** _(Secrets on demand, 1Password vault)_
+4. The program gets the secret as an environment variable, for that run only. Nothing is written to disk, the command line or chat. **Enforced in code.** _(Secrets on demand)_
 5. The health check confirms the vault key works, without printing any value. _(Health check (doctor), Secrets on demand)_
 
 ### How a new machine is set up
@@ -262,7 +266,7 @@ One command installs the same harness on any supported machine.
 
 Every product repo gets the same gates, and cannot weaken them.
 
-1. Copy the product repo templates. They call the studio's shared gates, pinned to an exact version. _(Shared gates and templates, Product repositories)_
-2. Every pull request in the product repo runs the shared tests, coverage and security checks. _(Product repositories, Shared gates and templates)_
-3. You set the branch rules in GitHub so those checks are required and workflow files need your review. _(You, at the Studio machine, Branch rules, Product repositories)_
+1. Copy the product repo templates. They call the studio's shared gates, pinned to an exact version, and offer no input that lowers a gate. **Enforced in code.** _(Shared gates and templates, Product repositories)_
+2. Every pull request in the product repo runs the shared tests, coverage and security checks. **Enforced in code.** _(Product repositories, Shared gates and templates)_
+3. You set the branch rules in GitHub so those checks are required and workflow files need your review. **Enforced by GitHub.** _(You, at the Studio machine, Branch rules, Product repositories)_
 4. When the studio improves a gate, Dependabot proposes the upgrade in each product repo as a pull request. _(Studio repository, Shared gates and templates, Product repositories)_

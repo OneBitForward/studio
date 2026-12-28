@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   loadModel, validateModel, checkModel, inventory, renderDocs, mermaid, main,
   studioCommands, dashboardRoutes, schemaKeys, safeRepoPath, exists, DOCS_PATH, MODEL_PATH,
+  enforcementText, tryCommand, filePath, TRY_OTHER,
 } from "../lib/architecture.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -254,4 +255,133 @@ test("main: --check, --write-docs and usage", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("file evidence with a #fragment or ./ still counts as a reference to the file", () => {
+  const m = clone(model());
+  const hc = m.components.find((c) => c.id === "health-check");
+  hc.evidence = hc.evidence.map((e) => (e.value === "lib/doctor.sh" ? { type: "file", value: "lib/doctor.sh#doctor_collect" } : e));
+  const sr = m.components.find((c) => c.id === "second-reviewer");
+  sr.evidence = sr.evidence.map((e) => (e.value === "lib/review.sh" ? { type: "file", value: "./lib/review.sh" } : e));
+  assert.deepEqual(checkModel(ROOT, m), []);
+  assert.equal(filePath("lib/x.js#fn"), "lib/x.js");
+  // A fragment on a missing file is still missing.
+  hc.evidence.push({ type: "file", value: "lib/gone.sh#fn" });
+  assert.deepEqual(checkModel(ROOT, m), ["health-check: evidence file lib/gone.sh#fn does not exist in the repo"]);
+});
+
+test("enforcement: boundaries, decisions and flow steps say how they are enforced, truthfully", () => {
+  assert.equal(enforcementText(["github"]), "Enforced by GitHub");
+  assert.equal(enforcementText(["agreement"]), "By working agreement");
+  assert.equal(enforcementText(["code"], "in-review", 44), "Enforced in code \u2014 in review (PR #44)");
+  assert.equal(enforcementText(["code"], "in-review"), "Enforced in code \u2014 in review");
+  assert.equal(enforcementText(["code"], "planned"), "Enforced in code \u2014 planned");
+  assert.equal(enforcementText(["github", "agreement"]), "Enforced by GitHub and by working agreement");
+  assert.equal(enforcementText(undefined), "");
+  const m = model();
+  const d = Object.fromEntries(m.decisions.map((x) => [x.id, x]));
+  assert.deepEqual(d["decide-merge"].enforcedBy, ["github", "agreement"], "required checks: GitHub; agent reviews: agreement");
+  assert.deepEqual([d["decide-high-stakes"].status, d["decide-high-stakes"].enforcedBy], ["live", ["agreement"]], "needing the Director is an agreement today");
+  assert.deepEqual([d["refuse-telegram-approval"].status, d["refuse-telegram-approval"].pr, d["refuse-telegram-approval"].enforcedBy], ["in-review", 44, ["code"]]);
+  assert.deepEqual([d["passkey-signed-approval"].status, d["passkey-signed-approval"].enforcedBy], ["planned", ["code"]]);
+  assert.deepEqual(m.boundaries.find((b) => b.id === "director-boundary").enforcedBy, ["agreement"]);
+  const q = m.flows.find((f) => f.id === "question");
+  assert.deepEqual([q.status, q.pr], ["in-review", 44], "the question flow is only in review");
+  assert.deepEqual(m.flows.find((f) => f.id === "change").steps[3].enforcedBy, ["github"]);
+  // The local-model claim is conditional on the health check.
+  const lm = m.components.find((c) => c.id === "local-models");
+  assert.match(lm.description, /health check confirms/);
+  assert.match(m.boundaries[0].stays[0], /while the health check confirms/);
+  const docs = renderDocs(m);
+  assert.match(docs, /\| Telegram answers never count for high-stakes questions \| You \| The machine's terminal \| Enforced in code \| In review \(PR #44\) \|/);
+  assert.match(docs, /The automatic checks run: .* \*\*Enforced by GitHub\.\*\*/);
+  assert.match(docs, /\*\*Enforced in code \u2014 in review \(PR #44\)\.\*\*/);
+  assert.match(docs, /Agents ask only through the studio.* \*\*In review \(PR #44\)\.\*\*/);
+});
+
+test("enforcement and status fields are validated", () => {
+  const cases = [
+    [(m) => { delete m.boundaries[0].enforcedBy; }, /item machine-boundary: enforcedBy must list how it is enforced/],
+    [(m) => { m.decisions[0].enforcedBy = []; }, /item decide-merge: enforcedBy must list/],
+    [(m) => { m.decisions[0].enforcedBy = ["hope"]; }, /item decide-merge: enforcedBy must list/],
+    [(m) => { m.decisions[0].enforcedBy = ["code", "code"]; }, /item decide-merge: enforcedBy must list/],
+    [(m) => { delete m.decisions[0].who; }, /item decide-merge: needs a who/],
+    [(m) => { m.flows[0].steps[0].enforcedBy = "github"; }, /flow change step 1: enforcedBy must list/],
+    [(m) => { m.flows[0].steps[0].status = "soon"; }, /flow change step 1: status must be one of/],
+    [(m) => { m.flows[0].steps[0].status = "in-review"; }, /flow change step 1: an in-review item needs its pull request number/],
+    [(m) => { delete m.flows.find((f) => f.id === "question").pr; }, /flow question: an in-review item needs its pull request number/],
+    [(m) => { m.flows[0].status = "beta"; }, /flow change: status must be one of/],
+  ];
+  for (const [mutate, expected] of cases) {
+    const m = clone(model());
+    mutate(m);
+    assert.match(validateModel(m).join("\n"), expected, String(expected));
+  }
+  // A step inherits the flow's pull request number.
+  const m = clone(model());
+  m.flows.find((f) => f.id === "question").steps[0].status = "in-review";
+  assert.deepEqual(validateModel(m), []);
+});
+
+test("single-line fields refuse line breaks and markup characters", () => {
+  const bad = ["two\nlines", "a <b>", "a [link]", "a `code`", "a | b", "cr\rhere"];
+  const fields = [
+    (m, v) => { m.components[0].name = v; },
+    (m, v) => { m.components[0].short = v; },
+    (m, v) => { m.links[0].label = v; },
+    (m, v) => { m.flows[0].name = v; },
+    (m, v) => { m.tour[0].title = v; },
+    (m, v) => { m.decisions[0].who = v; },
+    (m, v) => { m.decisions[0].where = v; },
+    (m, v) => { m.title = v; },
+    (m, v) => { m.zones[0].name = v; },
+    (m, v) => { m.layers[0].name = v; },
+    (m, v) => { m.components[0].evidence[0].value = v; },
+  ];
+  for (const set of fields) {
+    for (const v of bad) {
+      const m = clone(model());
+      set(m, v);
+      assert.match(validateModel(m).join("\n"), /must be one line without < > \[ \] \| or backticks/, `${set} ${JSON.stringify(v)}`);
+    }
+  }
+});
+
+test("generated Markdown and Mermaid neutralise markup in model text", () => {
+  const m = clone(model());
+  m.intro = "Intro with *stars*, _under_, `ticks`, [link](x), <b>, # hash \\ and\na break";
+  m.components[0].purpose = "<img src=x onerror=alert(1)>";
+  m.flows[0].steps[0].text = "Step with `code` and\r\nbreak";
+  m.links[0].label = "label";
+  const docs = renderDocs(m);
+  assert.ok(docs.includes("Intro with \\*stars\\*, \\_under\\_, \\`ticks\\`, \\[link\\](x), \\<b\\>, \\# hash \\\\ and a break"));
+  assert.ok(docs.includes("\\<img src=x onerror=alert(1)\\>"));
+  assert.ok(docs.includes("1. Step with \\`code\\` and break"));
+  assert.ok(!/(^|[^\\])<(img|b>)/m.test(docs), "no unescaped HTML from the model");
+  // Mermaid labels: one line, no backticks, no angle brackets, no quotes.
+  const mm = clone(model());
+  mm.components[0].short = "multi\nline `tick` <x> \"q\"";
+  mm.links[0].label = "l1\r\nl2`";
+  const chart = mermaid(mm);
+  assert.match(chart, /director_phone\["multi line tick x #quot;q#quot;"\]/);
+  assert.match(chart, /\|"l1 l2"\|/);
+});
+
+test("try commands: bin/studio with a real subcommand and plain arguments, or an allowlisted command", () => {
+  assert.equal(tryCommand("bin/studio doctor"), "doctor");
+  assert.equal(tryCommand("bin/studio review PR-NUMBER --no-post"), "review");
+  assert.equal(tryCommand("bin/studio config get STUDIO_CHANNEL"), "config");
+  assert.equal(tryCommand("ollama list"), "");
+  assert.deepEqual(TRY_OTHER, ["ollama list"]);
+  for (const bad of ["bin/studio doctor; rm -rf ~", "bin/studio doctor | cat", "bin/studio doctor && x", "bin/studio $(id)", "bin/studio `id`",
+    "bin/studio doctor > out", "bin/studio review <pr-number>", "bin/studio config get ../x", "curl https://example.com", "ollama run x",
+    "bin/studio", "bin/studio Doctor", " bin/studio doctor", "bin/studio doctor\nrm x", "bin/studio secrets get \"x\"", 42]) {
+    assert.equal(tryCommand(bad), null, JSON.stringify(bad));
+  }
+  const m = clone(model());
+  m.components[0].try = ["bin/studio doctor; rm -rf ~"];
+  assert.match(validateModel(m).join("\n"), /director-phone: try command "bin\/studio doctor; rm -rf ~" must be bin\/studio <subcommand> with plain arguments/);
+  const unknown = clone(model());
+  unknown.components[0].try = ["bin/studio frobnicate"];
+  assert.deepEqual(checkModel(ROOT, unknown), ['director-phone: try command "bin/studio frobnicate" uses studio frobnicate, which does not exist']);
 });

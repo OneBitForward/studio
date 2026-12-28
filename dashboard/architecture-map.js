@@ -293,8 +293,16 @@ export function layoutMap(model, g = GEOMETRY) {
       n.h = g.nodeH;
     }
     y += g.nodeH;
-    if (ri === rows.length - 1) return;
     const lanes = laneCount.get(ri) ?? 0;
+    if (ri === rows.length - 1) {
+      // The last row has no row below it, but a loop between two of its parts still needs a channel.
+      if (lanes > 0) {
+        channelTop.set(ri, y);
+        channelSize.set(ri, lanes * g.lane + 16);
+        y += lanes * g.lane + 16;
+      }
+      return;
+    }
     const change = rows[ri + 1].zone.id !== row.zone.id;
     const room = Math.max(change ? 18 : 30, lanes * g.lane + 16);
     if (change) {

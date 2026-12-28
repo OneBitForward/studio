@@ -175,3 +175,70 @@ test("a layer whose zone is missing still renders", () => {
   assert.equal(layout.rows[0].zone.kind, "outside");
   assert.ok(renderMapSvg(m, layout).includes("You, on your"));
 });
+
+// Every coordinate of every routed link is a finite number inside the drawing, and every piece is straight.
+function assertSaneLayout(layout, label) {
+  for (const e of layout.edges) {
+    assert.ok(Array.isArray(e.points) && e.points.length >= 2, `${label}: ${e.from}>${e.to} has no points`);
+    for (const [x, y] of e.points) {
+      assert.ok(Number.isFinite(x) && Number.isFinite(y), `${label}: ${e.from}>${e.to} has a non-finite point`);
+      assert.ok(x >= 0 && x <= layout.width && y >= 0 && y <= layout.height, `${label}: ${e.from}>${e.to} leaves the drawing`);
+    }
+    const d = roundedPath(e.points);
+    assert.ok(!/NaN|undefined|Infinity/.test(d), `${label}: ${e.from}>${e.to} path is ${d}`);
+  }
+  for (const s of segments(layout)) assert.ok(s.a[0] === s.b[0] || s.a[1] === s.b[1], `${label}: ${s.edge} has a diagonal piece`);
+}
+
+test("a loop between two parts of the last row gets its own channel (no NaN)", () => {
+  const m = clone(MODEL);
+  m.components = m.components.filter((c) => c.status !== "planned");
+  m.layers = m.layers.filter((l) => l.id !== "planned");
+  m.links.push({ from: "shared-workflows", to: "harness-repo", label: "same row, not neighbours" });
+  const layout = layoutMap(m);
+  const loop = layout.edges.find((e) => e.from === "shared-workflows" && e.to === "harness-repo");
+  assert.equal(loop.kind, "below");
+  assertSaneLayout(layout, "last-row loop");
+  const last = layout.rows[layout.rows.length - 1];
+  assert.ok(loop.points.some((p) => p[1] > last.y + GEOMETRY.nodeH), "the loop runs below the last row");
+  const zone = layout.zones[layout.zones.length - 1];
+  assert.ok(Math.max(...loop.points.map((p) => p[1])) < zone.bottom, "and stays inside its zone");
+  assert.match(renderMapSvg(m, layout), /data-from="shared-workflows" data-to="harness-repo"/);
+});
+
+test("generated layouts: no NaN or undefined in any path, whatever the shape", () => {
+  let seed = 7;
+  const rand = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  for (let round = 0; round < 60; round++) {
+    const zones = [{ id: "a", name: "A", kind: "outside" }, { id: "m", name: "M", kind: "machine" }, { id: "b", name: "B", kind: "outside" }];
+    const layerCount = 1 + rand(6);
+    const layers = Array.from({ length: layerCount }, (_, i) => ({ id: `l${i}`, zone: zones[Math.min(2, Math.floor((i * 3) / layerCount))].id, name: `Layer ${i}`, purpose: "p" }));
+    const components = [];
+    for (const l of layers) {
+      const n = 1 + rand(8); // more than six wraps into a second row
+      const useCols = rand(2) === 0 && n <= 6;
+      const cols = [0, 1, 2, 3, 4, 5].sort(() => rand(3) - 1).slice(0, n);
+      for (let i = 0; i < n; i++) {
+        components.push({ id: `${l.id}-c${i}`, layer: l.id, name: `Part ${i}`, short: `Part ${i}`, status: ["live", "in-review", "live"][rand(3)], ...(useCols ? { col: cols[i] } : {}) });
+      }
+    }
+    const links = [];
+    const seen = new Set();
+    for (let k = 0; k < rand(30); k++) {
+      const a = components[rand(components.length)].id;
+      const b = components[rand(components.length)].id;
+      const key = [a, b].sort().join("|");
+      if (a === b || seen.has(key)) continue;
+      seen.add(key);
+      links.push({ from: a, to: b, label: "x", both: rand(4) === 0 });
+    }
+    const model = { zones, layers, components, links };
+    const layout = layoutMap(model);
+    assert.equal(layout.edges.length, links.length, `round ${round}: every link is drawn`);
+    assertSaneLayout(layout, `round ${round}`);
+    assert.ok(!/NaN|undefined/.test(renderMapSvg(model, layout)), `round ${round}: SVG`);
+  }
+});

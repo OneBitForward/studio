@@ -50,6 +50,13 @@ main:has(.arch) { max-width: 86rem; }
 .lg.s-planned .swatch { border: 1.5px dotted var(--planned); background: transparent; }
 .swatch.machine { border: 1.5px dashed var(--accent); background: var(--tint); }
 
+/* How a rule is enforced: a plain text label, styled by kind (the words carry the meaning) */
+.enforced { display: inline-block; font-size: .78rem; font-weight: 600; padding: .05rem .45rem; border-radius: .3rem; border: 1px solid var(--line-strong); color: var(--muted); white-space: normal; vertical-align: .05em; }
+.enforced.e-code { border-color: var(--live); color: var(--live); }
+.enforced.e-github { border-color: var(--info); color: var(--info); }
+.enforced.e-agreement { border-style: dashed; }
+.flow .card-head, .pane .status { margin-bottom: .25rem; }
+
 /* Status pill */
 .status { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 600; padding: .1rem .55rem .1rem .4rem; border: 1px solid currentColor; border-radius: 1rem; white-space: nowrap; }
 .status.s-live { color: var(--live); }
