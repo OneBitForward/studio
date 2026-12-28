@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  BenchError, DEFAULT_DATASET, assertLoopbackSocket, checkOutDir, refuseProxy, writeResult, SCHEMA_VERSION, buildResult, compare, createClient, embedPrefixes, factHits, formatTable, loadDataset, main,
+  BenchError, DEFAULT_DATASET, regexBatch, assertLoopbackSocket, checkOutDir, refuseProxy, writeResult, SCHEMA_VERSION, buildResult, compare, createClient, embedPrefixes, factHits, formatTable, loadDataset, main,
   parseArgs, parseRouting, rankOf, resolveHost, resultPath, retrievalMetrics, routingSummary, rowsOf, scoreDraft, scoreRetrieval, thinkSetting,
   unsupportedNumbers, validateModelName, validateResult, wordCount, mean, machineClass,
 } from "../lib/bench.js";
@@ -164,7 +164,7 @@ test("datasets: the shipped default loads and bad ones are refused", () => {
 });
 
 // A stand-in for Ollama on loopback.
-async function fakeOllama({ missing = [], caps = ["completion"], calls = [], showExtra = {}, tagExtra = {}, failChat = false } = {}) {
+async function fakeOllama({ missing = [], caps = ["completion"], calls = [], showExtra = {}, tagExtra = {}, failChat = false, chatText = null } = {}) {
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -192,7 +192,7 @@ async function fakeOllama({ missing = [], caps = ["completion"], calls = [], sho
       if (req.url === "/api/chat" && failChat) return send({ error: "boom" }, 500);
       if (req.url === "/api/chat") {
         const user = j.messages.at(-1).content;
-        let text = "Summary: redis 38 percent.";
+        let text = chatText ?? "Summary: redis 38 percent.";
         if (j.messages[0].role === "system") text = user.includes("crash") ? '{"category": "bug"}' : 'Sure {"category": "ask"}';
         else if (user.startsWith("Draft")) text = "short green note";
         res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -545,4 +545,74 @@ test("compare skips unusable files and reads the committed baseline", () => {
   const rows = compare([join(DEFAULT_DATASET, "../../baseline-2026-12-28/embed_qwen3-embedding_4b.json")], { err: () => assert.fail("valid") });
   assert.equal(rows.length, 2);
   assert.equal(rows[0].r1, 1);
+});
+
+test("checkOutDir resolves symlinked parents", () => {
+  const base = tmp();
+  const inside = join(DEFAULT_DATASET, "../../baseline-2026-12-28");
+  const viaLink = join(base, "lnk");
+  symlinkSync(inside, viaLink);
+  assert.throws(() => checkOutDir(join(viaLink, "new")), /symbolic link/, "a link in the middle of the path");
+  assert.throws(() => checkOutDir(join(viaLink, "new"), { allowBaseline: true }), /symbolic link/, "links are refused even with --allow-baseline");
+  const other = tmp();
+  const link2 = join(base, "other");
+  symlinkSync(other, link2);
+  assert.throws(() => checkOutDir(join(link2, "x", "y")), /symbolic link/, "a link above a folder that does not exist yet");
+  const ok = join(base, "plain", "deeper");
+  assert.equal(checkOutDir(ok).endsWith(join("plain", "deeper")), true);
+});
+
+test("oversized responses stop the run and the model is unloaded", async () => {
+  const calls = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      calls.push({ url: req.url, body: body ? JSON.parse(body) : {} });
+      res.writeHead(200, { "content-type": "application/json" });
+      if (req.url === "/api/show") return res.end(JSON.stringify({ capabilities: [] }));
+      if (req.url === "/api/tags") return res.end(JSON.stringify({ models: [] }));
+      if (req.url === "/api/version") return res.end('{"version":"x"}');
+      if (req.url === "/api/embed") return res.end(JSON.stringify({ embeddings: [[1]], pad: "x".repeat(5000) }));
+      res.end("{}");
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const env = { OLLAMA_HOST: `127.0.0.1:${server.address().port}` };
+  const c = capture();
+  try {
+    const code = await main(["embed", "m:1", "--out", tmp(), "--dataset", tinyDataset()], { env, io: c.io, makeClient: ({ host }) => createClient({ host, maxBytes: 1000 }) });
+    assert.equal(code, 1);
+    assert.match(c.errs.join(""), /more than 1000 bytes/);
+    assert.ok(calls.some((x) => x.url === "/api/generate" && x.body.keep_alive === 0), "unloaded in finally");
+    // a streamed chat response is capped too
+    const client = createClient({ host: env.OLLAMA_HOST, maxBytes: 1 });
+    await assert.rejects(client.chat({ model: "m" }), /more than 1 bytes/);
+  } finally {
+    server.close();
+  }
+});
+
+test("a pattern that backtracks forever is stopped and reported as invalid", async () => {
+  const evil = "(a|aa)+$";
+  const t0 = Date.now();
+  assert.throws(() => regexBatch([[evil, `${"a".repeat(40)}!`]], 300), (e) => e instanceof BenchError && e.code === 2 && /invalid dataset/.test(e.message));
+  assert.ok(Date.now() - t0 < 5000);
+  assert.throws(() => factHits(`${"a".repeat(40)}!`, [["x", evil]], 300), /took longer/);
+  // normal patterns still work, in batch and individually
+  assert.deepEqual(regexBatch([["b+", "abbc"], ["z", "abbc"]]), [true, false]);
+  assert.deepEqual(regexBatch([]), []);
+  // through the whole command: exit 2 and the model is unloaded
+  const d = tinyDataset();
+  writeFileSync(join(d, "facts.json"), JSON.stringify({ "1_x.txt": { kind: "note", facts: [["n", evil]] } }));
+  writeFileSync(join(d, "docs", "1_x.txt"), "x");
+  const fake = await fakeOllama({ chatText: `${"a".repeat(40)}!` });
+  const c = capture();
+  try {
+    assert.equal(await main(["prose", "m:1", "--out", tmp(), "--dataset", d], { env: fake.env, io: c.io }), 2);
+    assert.match(c.errs.join(""), /took longer/);
+    assert.ok(fake.calls.some((x) => x.url === "/api/generate" && x.body.keep_alive === 0));
+  } finally {
+    fake.close();
+  }
 });
