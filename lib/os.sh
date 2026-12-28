@@ -33,12 +33,17 @@ os_brew_install_hint() {
 }
 
 # os_file_mode FILE: octal permission bits, for BSD and GNU stat.
+# GNU stat accepts -f with another meaning, so the output is checked, not just the exit code.
 os_file_mode() {
-  if os_is_macos; then
-    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
-  else
-    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
-  fi
+  local m flag first=-c second=-f
+  os_is_macos && { first=-f; second=-c; }
+  for flag in "$first" "$second"; do
+    if [ "$flag" = -f ]; then m="$(stat -f '%Lp' "$1" 2>/dev/null)"; else m="$(stat -c '%a' "$1" 2>/dev/null)"; fi
+    case "$m" in "" | *[!0-7]*) continue ;; esac
+    printf '%s\n' "$m"
+    return 0
+  done
+  return 1
 }
 
 # os_listeners PORT: print the local address of every TCP listener on PORT, one per line.
