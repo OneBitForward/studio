@@ -170,19 +170,35 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      # The pin check parses YAML with the studio's one dependency. npm sees only the studio's
-      # package.json, lockfile and .npmrc, copied to an empty folder: lockfile only, exact versions,
-      # integrity hashes, install scripts off. A failed install fails this job.
-      - name: Install the studio script dependencies (lockfile only, install scripts off)
+      # The pin check parses YAML with the studio's one dependency. Install exactly what the studio
+      # lockfile lists, as data: each tarball comes from the npm registry and must match the lockfile's
+      # sha512 integrity hash. Nothing from the checkout is executed and no install scripts exist on
+      # this path. Any mismatch or failed download fails this job.
+      - name: Install the studio script dependencies (lockfile only, integrity checked, no scripts)
         run: |
           set -euo pipefail
-          d="$RUNNER_TEMP/studio-deps"
-          rm -rf -- "$d"
-          mkdir "$d"
-          cp .studio-ci/package.json .studio-ci/package-lock.json .studio-ci/.npmrc "$d/"
-          npm ci --prefix "$d" --ignore-scripts --no-audit --no-fund
-          rm -rf -- .studio-ci/node_modules
-          mv "$d/node_modules" .studio-ci/node_modules
+          lock=.studio-ci/package-lock.json
+          nm=.studio-ci/node_modules
+          tgz="$RUNNER_TEMP/studio-pkg.tgz"
+          jq -e '.lockfileVersion == 3 and (.packages | type == "object")' "$lock" > /dev/null
+          rm -rf -- "$nm"
+          mkdir "$nm"
+          jq -r '.packages | to_entries[] | select(.key != "") | [.key, (.value.resolved // ""), (.value.integrity // "")] | @tsv' "$lock" > "$RUNNER_TEMP/studio-deps.tsv"
+          while IFS=$'\t' read -r key url integrity; do
+            name="${key#node_modules/}"
+            if [ "$key" = "$name" ] || ! printf '%s' "$name" | grep -Eq '^(@[a-z0-9._-]+/)?[a-z0-9._-]+$'; then
+              echo "::error::unexpected package-lock entry: $key"; exit 1
+            fi
+            case "$url" in https://registry.npmjs.org/*.tgz) ;; *) echo "::error::$name: not from the npm registry"; exit 1 ;; esac
+            case "$integrity" in sha512-?*) ;; *) echo "::error::$name: no sha512 integrity hash"; exit 1 ;; esac
+            curl -fsSL --proto '=https' -o "$tgz" "$url"
+            got="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
+            if [ "$got" != "$integrity" ]; then echo "::error::$name: integrity mismatch"; exit 1; fi
+            mkdir -p "$nm/$name"
+            tar -xzf "$tgz" -C "$nm/$name" --strip-components=1 --no-same-owner --no-same-permissions
+            rm -f -- "$tgz"
+            echo "installed $name from the lockfile"
+          done < "$RUNNER_TEMP/studio-deps.tsv"
       - name: Check every action is pinned to a full commit SHA (self-test first)
         run: |
           node .studio-ci/.github/scripts/check-pinned-actions.selftest.mjs
