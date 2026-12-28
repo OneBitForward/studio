@@ -16,6 +16,10 @@ Agents and reviewers can open Chrome to test local changes.
 
 Capture durable instructions and decisions from the Product Director when they are given. Update this file for working agreements and the relevant plan, specification or backlog for product decisions. When a correction exposes a recurring failure, record the rule that prevents it and add a regression check when the behavior can be tested. Replace superseded guidance and leave private details and conversation transcripts out of Git.
 
+## Keeping the architecture current
+
+`architecture/model.json` is the single source of truth for the dashboard's Architecture page and `docs/architecture.md`. A change that adds or removes a `studio` command, a `lib/` module, a workflow, a config key in `config/schema.txt`, a dashboard page or an agent under `claude/agents` updates the model in the same PR, then runs `npm run architecture:docs`. When planned or in-review work lands, move its `wouldBe` entries to `evidence` and set it to `live`. Tests fail otherwise. Write the model in plain language for the Product Director.
+
 ## Browser development
 
 Use [Chrome for Developers Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance) when changing HTML, CSS or browser behavior. Search for the relevant use case and retrieve the guide before choosing the implementation.

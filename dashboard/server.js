@@ -8,6 +8,8 @@ import { createServer as createHttpServer } from "node:http";
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { architecturePage } from "./architecture-page.js";
+import { validateModel } from "../lib/architecture.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { healthPage, settingsPage, errorPage, unauthorizedPage } from "./pages.js";
@@ -32,6 +34,8 @@ const HEADERS = {
 const STATIC = {
   "/styles.css": ["styles.css", "text/css; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/architecture.css": ["architecture.css", "text/css; charset=utf-8"],
+  "/architecture-client.js": ["architecture-client.js", "text/javascript; charset=utf-8"],
 };
 
 // Constant-time string compare (false for different lengths).
@@ -41,7 +45,11 @@ function safeEqual(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, "bin", "studio"), cwd = REPO } = {}) {
+export function createServer({
+  studioBin = process.env.STUDIO_BIN || join(REPO, "bin", "studio"),
+  cwd = REPO,
+  architectureFile = join(REPO, "architecture", "model.json"),
+} = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
   const sessions = [];
@@ -160,6 +168,7 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
         });
       }
       if (!authenticated(req)) return html(401, unauthorizedPage());
+      if (url.pathname === "/architecture") return architecture(req, url, html, text);
 
       const known = { "/": "GET", "/settings": "GET, POST", "/recheck": "POST" };
       const allowed = known[url.pathname];
@@ -197,6 +206,24 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
     if (site !== undefined && site !== "same-origin") return false;
     const origin = req.headers.origin;
     return typeof origin === "string" && hosts.some((h) => origin === `http://${h}`);
+  }
+
+  // architecture: the read-only Architecture page, rendered from the model file on every request.
+  async function architecture(req, url, html, text) {
+    if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const unavailable = () =>
+      html(502, errorPage("Architecture unavailable", "Could not read architecture/model.json. Run \"npm run architecture:check\" in the studio folder."));
+    let model;
+    try {
+      model = JSON.parse(await readFile(architectureFile, "utf8"));
+    } catch {
+      return unavailable();
+    }
+    // Render only a model that passes the schema; a broken one gets the same friendly page, never a 500.
+    if (validateModel(model).length > 0) return unavailable();
+    return html(200, architecturePage(model, { tour: url.searchParams.get("tour") === "1" }));
   }
 
   // readForm: parse a small urlencoded body. Too large: answer 413 at once, drop the connection, return null.

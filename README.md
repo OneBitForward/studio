@@ -4,6 +4,10 @@ OneBit Studio is an autonomous product studio harness for macOS and Linux. Windo
 
 The same harness installs on any supported machine with one command and stays in sync with `update`.
 
+## Architecture
+
+New here? Start with the picture of how the studio is built: every part, who talks to whom, what never leaves the machine and which decisions need the Director. Read it in [docs/architecture.md](docs/architecture.md), or open the dashboard's **Architecture** page (`bin/studio dashboard`, then `/architecture`; `/architecture?tour=1` starts a short guided tour). Both come from one file, [`architecture/model.json`](architecture/model.json), and tests fail when the harness changes without it.
+
 ## Quick start (new machine)
 
 ```sh
@@ -100,6 +104,7 @@ The only secret the harness keeps is the 1Password service-account token. It liv
   - `agents/`: implementer and review-gate subagents
   - `output-styles/ste.md`: Simplified Technical English for agent prose
 - `models/`: Ollama model manifest and Modelfile
+- `architecture/model.json`: the architecture model behind the dashboard's Architecture page and `docs/architecture.md`. `lib/architecture.js` validates it against the repository (`npm run architecture:check`) and regenerates the doc (`npm run architecture:docs`)
 - `test/`: tests (`npm test`)
 
 `bin/studio link` never overwrites `~/.claude/settings.json`. It backs up any existing file it would replace and appends one import line to `~/.claude/CLAUDE.md`.
