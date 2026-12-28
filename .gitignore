@@ -3,5 +3,11 @@ node_modules/
 *.sqlite
 *.sqlite-*
 machine.local.env
+.repo-health.json
 .claude/
+<<<<<<< HEAD
 benchmarks/results/
+=======
+*.orig
+*.rej
+>>>>>>> origin/main

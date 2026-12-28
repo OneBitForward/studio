@@ -804,13 +804,55 @@
     },
     {
       "id": "repo-health",
-      "layer": "planned",
+      "layer": "repos",
       "name": "Repository health",
       "short": "Repository health",
-      "purpose": "A dashboard page with the state of every product repository.",
-      "description": "It will show, per product repository, whether the checks are green, the branch rules are in place and the shared gates are on the latest version.",
-      "status": "planned",
-      "evidence": []
+      "purpose": "A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules.",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, branch cleanup and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "repo"
+        },
+        {
+          "type": "file",
+          "value": "lib/repos.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/repos.sh"
+        },
+        {
+          "type": "file",
+          "value": "config/repo-rules.json"
+        },
+        {
+          "type": "file",
+          "value": "config/repo-checks.json"
+        },
+        {
+          "type": "file",
+          "value": "docs/repo-health.md"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_REPOS"
+        },
+        {
+          "type": "route",
+          "value": "/repos"
+        },
+        {
+          "type": "route",
+          "value": "/repos/recheck"
+        }
+      ],
+      "col": 0,
+      "try": [
+        "bin/studio repo list",
+        "bin/studio repo check"
+      ]
     },
     {
       "id": "costs",
@@ -961,6 +1003,11 @@
       "from": "product-repos",
       "to": "shared-workflows",
       "label": "call the shared gates"
+    },
+    {
+      "from": "repo-health",
+      "to": "product-repos",
+      "label": "reports on"
     }
   ],
   "boundaries": [
@@ -1422,6 +1469,14 @@
             "shared-workflows",
             "product-repos"
           ]
+        },
+        {
+          "text": "Repository health reads each managed repository from GitHub and lists what is off, with the steps for you to fix it.",
+          "nodes": [
+            "repo-health",
+            "product-repos",
+            "branch-rules"
+          ]
         }
       ]
     }
@@ -1488,12 +1543,11 @@
     },
     {
       "title": "What comes next",
-      "text": "Pieces with a dotted outline are planned: remote access, passkey approvals, a setup wizard, repository health, costs and the learning Loop. Pick a flow below to see how the parts work together.",
+      "text": "Pieces with a dotted outline are planned: remote access, passkey approvals, a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
       "nodes": [
         "setup-wizard",
         "remote-access",
         "passkey-approvals",
-        "repo-health",
         "costs",
         "learning-loop"
       ]
