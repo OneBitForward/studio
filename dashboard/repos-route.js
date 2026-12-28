@@ -1,0 +1,54 @@
+// Cached, single-flight access to `studio repo check --json` for the dashboard (same pattern as doctor).
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { reposPage } from "./repos-page.js";
+import { errorPage } from "./pages.js";
+
+const CHECK_TIMEOUT_MS = 120_000;
+const CACHE_MS = 60_000;
+const CATALOGUE = join(dirname(fileURLToPath(import.meta.url)), "..", "config", "repo-checks.json");
+
+export function createRepoHealth({ studio, csrf, now = Date.now }) {
+  let cache = null; // { at, report }
+  let flight = null;
+
+  async function get(fresh) {
+    if (!fresh && cache && now() - cache.at < CACHE_MS) return { report: cache.report };
+    if (!flight) {
+      flight = studio(["repo", "check", "--json"], CHECK_TIMEOUT_MS)
+        .then((r) => {
+          let report = null;
+          try {
+            const parsed = JSON.parse(r.stdout);
+            if (parsed && Array.isArray(parsed.repos)) report = parsed;
+          } catch {
+            // report stays null
+          }
+          cache = report ? { at: now(), report } : null;
+          return { report, timedOut: r.timedOut };
+        })
+        .finally(() => {
+          flight = null;
+        });
+    }
+    return flight;
+  }
+
+  async function page(html) {
+    const { report, timedOut } = await get(false);
+    if (!report) {
+      const why = timedOut ? "The repository check timed out." : "The repository check did not return a valid result.";
+      return html(502, errorPage("Repository check failed", `${why} Run "studio repo check" in a terminal to see why.`));
+    }
+    let catalogue = {};
+    try {
+      catalogue = JSON.parse(readFileSync(CATALOGUE, "utf8"));
+    } catch {
+      // the page still renders without the explanations
+    }
+    return html(200, reposPage(report, catalogue, csrf()));
+  }
+
+  return { get, page };
+}

@@ -10,6 +10,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { createRepoHealth } from "./repos-route.js";
 import { healthPage, settingsPage, errorPage, unauthorizedPage } from "./pages.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,7 @@ const HEADERS = {
 const STATIC = {
   "/styles.css": ["styles.css", "text/css; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/repos.css": ["repos.css", "text/css; charset=utf-8"],
 };
 
 // Constant-time string compare (false for different lengths).
@@ -114,6 +116,8 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
     return doctorFlight;
   }
 
+  const repoHealth = createRepoHealth({ studio, csrf: () => csrf });
+
   function cookieValue(req) {
     for (const part of String(req.headers.cookie ?? "").split(";")) {
       const i = part.indexOf("=");
@@ -161,7 +165,7 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
       }
       if (!authenticated(req)) return html(401, unauthorizedPage());
 
-      const known = { "/": "GET", "/settings": "GET, POST", "/recheck": "POST" };
+      const known = { "/": "GET", "/settings": "GET, POST", "/recheck": "POST", "/repos": "GET", "/repos/recheck": "POST" };
       const allowed = known[url.pathname];
       if (!allowed) return text(404, "Not found");
       if (!allowed.split(", ").includes(req.method)) return text(405, "Method not allowed", { Allow: allowed });
@@ -169,6 +173,7 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
       if (req.method === "GET") {
         const site = req.headers["sec-fetch-site"];
         if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+        if (url.pathname === "/repos") return repoHealth.page(html);
         return url.pathname === "/" ? health(html) : settings(html);
       }
 
@@ -180,6 +185,10 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
       if (url.pathname === "/recheck") {
         await doctor(true);
         return send(303, "text/plain; charset=utf-8", "", { Location: "/" });
+      }
+      if (url.pathname === "/repos/recheck") {
+        await repoHealth.get(true);
+        return send(303, "text/plain; charset=utf-8", "", { Location: "/repos" });
       }
       return changeSetting(html, text, form);
     } catch (err) {

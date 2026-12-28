@@ -52,6 +52,9 @@ config_validate() {
         "" | *[!A-Za-z0-9_.-]*) say "may only contain letters, digits and _ . -"; return 1 ;;
       esac
       ;;
+    repos)
+      config_validate_repos "$val" || return 1
+      ;;
     path)
       # shellcheck disable=SC2088 # a literal "~/" prefix is what we accept
       case "$val" in
@@ -63,6 +66,21 @@ config_validate() {
       esac
       ;;
   esac
+  return 0
+}
+
+# config_validate_repos VALUE: comma-separated owner/name list (empty is valid).
+config_validate_repos() {
+  local rest="$1" item
+  [ -n "$rest" ] || return 0
+  while :; do
+    item="${rest%%,*}"
+    if ! printf '%s' "$item" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+      say "each entry must be owner/name (letters, digits, _ . -), comma-separated"
+      return 1
+    fi
+    case "$rest" in *,*) rest="${rest#*,}" ;; *) break ;; esac
+  done
   return 0
 }
 

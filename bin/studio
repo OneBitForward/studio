@@ -43,6 +43,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/secrets.sh"
 # shellcheck source=../lib/review.sh
 . "$REPO/lib/review.sh"
+# shellcheck source=../lib/repos.sh
+. "$REPO/lib/repos.sh"
 # shellcheck source=../lib/doctor.sh
 . "$REPO/lib/doctor.sh"
 
@@ -301,6 +303,7 @@ Commands:
   dashboard   Local web dashboard (health and settings): dashboard [--port N]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   secrets     Read secrets without showing them: status | get NAME [--show] | run -- COMMAND...
+  repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
   version     Print the short git SHA and date
   help        Show this help
 
@@ -340,6 +343,7 @@ case "$CMD" in
   _ollama_config) step_ollama_config ;;
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
+  repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;

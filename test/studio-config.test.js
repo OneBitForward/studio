@@ -92,7 +92,7 @@ test("--json is valid and matches the schema", { skip: !hasJq }, () => {
   const r = cfg("list", "--json");
   assert.equal(r.status, 0);
   const rows = JSON.parse(r.stdout);
-  assert.equal(rows.length, 10);
+  assert.equal(rows.length, 11);
   const channel = rows.find((x) => x.key === "STUDIO_CHANNEL");
   assert.equal(channel.value, "none");
   assert.equal(channel.default, "telegram");

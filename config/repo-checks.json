@@ -1,0 +1,201 @@
+{
+  "access": {
+    "title": "Repository access",
+    "what": "The GitHub account signed in to gh on this machine can read the repository.",
+    "why": "Every other check reads through that account. Without access nothing can be verified.",
+    "steps": [
+      "Run gh auth status and make sure the right account is active.",
+      "Ask a repository admin to give that account at least read access (write for agents that open pull requests).",
+      "Check that the name in STUDIO_REPOS is spelled owner/name exactly."
+    ],
+    "settings": "/settings/access"
+  },
+  "rules-pull-request": {
+    "title": "Pull request required",
+    "what": "A ruleset on the default branch requires changes to arrive through a pull request.",
+    "why": "Without it anyone with write access can push straight to the default branch and skip CI and review.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Edit the ruleset that targets the default branch (or create one with Enforcement status set to Active).",
+      "Turn on Require a pull request before merging, then save."
+    ],
+    "settings": "/settings/rules"
+  },
+  "rules-required-checks": {
+    "title": "Required status checks",
+    "what": "The ruleset on the default branch requires every CI check the harness defines for this kind of repository, by exact name.",
+    "why": "A check that is not required can fail or never run and the pull request can still merge.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Edit the ruleset for the default branch and open Require status checks to pass.",
+      "Add each missing check by its exact name (copy it from the list on this page). A check can only be added after it has run once, so open or re-run a pull request first if it is not offered.",
+      "Remove names that do not exist any more, since a required check that never reports blocks every merge, then save."
+    ],
+    "settings": "/settings/rules"
+  },
+  "rules-thread-resolution": {
+    "title": "Review threads must be resolved",
+    "what": "The pull request rule requires all review conversations to be resolved before merging.",
+    "why": "Otherwise review findings can be left open and merged by accident.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Edit the ruleset for the default branch, open Require a pull request before merging.",
+      "Turn on Require conversation resolution before merging, then save."
+    ],
+    "settings": "/settings/rules"
+  },
+  "rules-no-force-push": {
+    "title": "Force pushes blocked",
+    "what": "The ruleset blocks force pushes (non-fast-forward updates) on the default branch.",
+    "why": "A force push rewrites history and can erase reviewed work or hide a change.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Edit the ruleset for the default branch and turn on Block force pushes, then save."
+    ],
+    "settings": "/settings/rules"
+  },
+  "rules-no-deletion": {
+    "title": "Branch deletion blocked",
+    "what": "The ruleset stops the default branch from being deleted.",
+    "why": "Deleting the default branch breaks every pull request and deploy that depends on it.",
+    "steps": [
+      "Open the repository rulesets page with the link below.",
+      "Edit the ruleset for the default branch and turn on Restrict deletions, then save."
+    ],
+    "settings": "/settings/rules"
+  },
+  "workflows-present": {
+    "title": "Shared workflows called",
+    "what": "The repository has caller workflow files that use the harness reusable quality and security workflows on the default branch.",
+    "why": "The reusable workflows carry the harness gates (tests, coverage, secret scan, dependency review, CodeQL, workflow lint). Without callers none of them run.",
+    "steps": [
+      "Copy the templates in templates/product-repo/.github/workflows from the studio repository into the product repository.",
+      "Replace the SHA placeholder with the 40-character commit SHA of the studio release and the version placeholder with its tag.",
+      "Open a pull request, let CI run, and merge it."
+    ],
+    "settings": "/actions"
+  },
+  "workflows-pinned": {
+    "title": "Shared workflows pinned to a commit",
+    "what": "Each call to a harness reusable workflow names a full 40-character commit SHA.",
+    "why": "A branch or tag can be moved. A SHA cannot, so the gate cannot be swapped under the repository.",
+    "steps": [
+      "Open the caller workflow file named in the detail.",
+      "Replace the text after the at sign in the uses line with the 40-character SHA of the studio commit you want, keeping the version in the trailing comment.",
+      "Open a pull request and merge it after CI passes."
+    ],
+    "settings": "/actions"
+  },
+  "workflows-current": {
+    "title": "Shared workflows up to date",
+    "what": "The pinned studio commit is the current default branch of the studio repository, or only slightly behind.",
+    "why": "A product that keeps an old pin misses new gates and security fixes in the standards.",
+    "steps": [
+      "Merge the Dependabot pull request that bumps the studio SHA, or edit the pin by hand to the SHA shown below.",
+      "Review the studio changes between the two commits (the compare link below), then merge after CI passes."
+    ],
+    "settings": "/pulls"
+  },
+  "workflows-other-unpinned": {
+    "title": "Other workflows pinned",
+    "what": "Every action used by the other workflow files is pinned to a full commit SHA.",
+    "why": "Unpinned actions run whatever code the tag points to today, which is a supply-chain risk.",
+    "steps": [
+      "For each file listed, find the uses lines that end in a tag or branch.",
+      "Replace each with the action's commit SHA and keep the old tag in a trailing comment.",
+      "Or move the file onto the shared workflows. Then open a pull request."
+    ],
+    "settings": "/actions"
+  },
+  "main-runs": {
+    "title": "Default branch CI",
+    "what": "The latest completed workflow runs on the head of the default branch succeeded.",
+    "why": "A red default branch means the code everyone builds on is broken.",
+    "steps": [
+      "Open the failing run with the link below and read the failing job log.",
+      "Fix the cause in a pull request, or revert the change that broke it."
+    ],
+    "settings": "/actions"
+  },
+  "dependency-graph": {
+    "title": "Dependency graph",
+    "what": "GitHub's dependency graph is on. This is read from the SBOM endpoint, which answers only when the graph is enabled.",
+    "why": "The dependency-review check fails with a permission error until the graph is on.",
+    "steps": [
+      "Open the code security settings with the link below (needs an admin).",
+      "Find Dependency graph and click Enable.",
+      "Re-run this check. Add dependency-review as a required check only after it has passed once."
+    ],
+    "settings": "/settings/security_analysis"
+  },
+  "secret-scanning": {
+    "title": "Secret scanning",
+    "what": "GitHub secret scanning is enabled. It is read from the repository settings when the account may see them.",
+    "why": "It finds committed credentials, including ones pushed before a leak was noticed.",
+    "steps": [
+      "Open the code security settings with the link below (needs an admin).",
+      "Under Secret protection find Secret scanning and make sure it says Enabled."
+    ],
+    "settings": "/settings/security_analysis"
+  },
+  "push-protection": {
+    "title": "Push protection",
+    "what": "Secret scanning push protection is enabled.",
+    "why": "It blocks a push that contains a credential before it reaches the repository.",
+    "steps": [
+      "Open the code security settings with the link below (needs an admin).",
+      "Under Secret protection find Push protection and make sure it says Enabled."
+    ],
+    "settings": "/settings/security_analysis"
+  },
+  "dependabot-alerts": {
+    "title": "Dependabot alerts",
+    "what": "Dependabot alerts are enabled. The API answers 204 when on; a 404 can mean off or no permission to see it.",
+    "why": "Alerts tell you when a dependency has a known vulnerability.",
+    "steps": [
+      "Open the code security settings with the link below (needs an admin).",
+      "Under Dependabot find Dependabot alerts and make sure it says Enabled."
+    ],
+    "settings": "/settings/security_analysis"
+  },
+  "dependabot-updates": {
+    "title": "Dependabot security updates",
+    "what": "Dependabot security updates are enabled.",
+    "why": "They open pull requests that fix vulnerable dependencies for you.",
+    "steps": [
+      "Open the code security settings with the link below (needs an admin).",
+      "Under Dependabot find Dependabot security updates and make sure it says Enabled."
+    ],
+    "settings": "/settings/security_analysis"
+  },
+  "open-prs": {
+    "title": "Open pull requests",
+    "what": "Open pull requests whose required checks are failing or still pending. Review-thread state is not readable with read-only requests and is not checked here.",
+    "why": "Pull requests with red or missing checks cannot merge and may be stuck.",
+    "steps": [
+      "Open each pull request listed and look at its checks.",
+      "Fix or re-run failing checks. A required check that never reports usually means a workflow file is missing or its name changed."
+    ],
+    "settings": "/pulls"
+  },
+  "coverage": {
+    "title": "Coverage gate",
+    "what": "The latest coverage-check run on the default branch head.",
+    "why": "The coverage gate keeps test coverage from slipping.",
+    "steps": [
+      "Open the coverage-check run from the Actions page with the link below.",
+      "Add tests for the files named in the job summary, then open a pull request."
+    ],
+    "settings": "/actions"
+  },
+  "gh": {
+    "title": "GitHub CLI",
+    "what": "The gh command is installed and signed in, so the harness can read GitHub.",
+    "why": "Without it no repository can be checked.",
+    "steps": [
+      "Install the GitHub CLI (brew install gh).",
+      "Run gh auth login and finish the browser sign-in."
+    ],
+    "settings": ""
+  }
+}
