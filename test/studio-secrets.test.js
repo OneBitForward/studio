@@ -236,7 +236,7 @@ test("doctor install hints use --cask only on macOS", () => {
   const lin = sb.studioRun({ STUDIO_OS: "linux" }, "doctor").stdout;
   assert.match(mac, /brew install --cask claude-code/);
   assert.ok(!/--cask/.test(lin));
-  assert.match(lin, /brew install claude-code/);
+  assert.match(lin, /npm install -g @anthropic-ai\/claude-code/);
 });
 
 test("doctor loopback check falls back to ss when lsof is absent", () => {
@@ -249,4 +249,50 @@ test("doctor loopback check falls back to ss when lsof is absent", () => {
     const r = sb.studioRun({ STUDIO_OS: "linux" }, "doctor");
     assert.match(r.stdout, expected);
   }
+});
+
+test("run strips a token that came from the environment fallback", () => {
+  const sb = sandbox();
+  const out = join(sb.dir, "child-env.txt");
+  const map = join(sb.dir, "secrets.map");
+  writeFileSync(map, "TELEGRAM_BOT_TOKEN=telegram-bot-token\n");
+  const r = sb.studioRun(
+    { STUDIO_OS: "linux", STUDIO_SECRETS_MAP: map, OP_SERVICE_ACCOUNT_TOKEN: GOOD },
+    "secrets", "run", "--", "sh", "-c", `env > "${out}"`,
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const env = readFileSync(out, "utf8");
+  assert.ok(!env.includes("OP_SERVICE_ACCOUNT_TOKEN"));
+  assert.ok(!env.includes(GOOD));
+  assert.ok(env.includes(`TELEGRAM_BOT_TOKEN=${SECRET}`));
+});
+
+test("doctor warns when listener inspection fails or finds nothing", () => {
+  for (const body of ["exit 1", "echo 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME'"]) {
+    const sb = sandbox();
+    const bin = join(sb.dir, "bin");
+    script(join(bin, "lsof"), body);
+    script(join(bin, "ollama"), `case "$1" in list) echo "NAME";; esac`);
+    script(join(bin, "curl"), "exit 0");
+    const r = sb.studioRun({ STUDIO_OS: "linux" }, "doctor");
+    assert.match(r.stdout, /WARN  could not inspect listeners/);
+    assert.ok(!/PASS  Ollama listens on loopback only/.test(r.stdout));
+  }
+});
+
+test("bootstrap --dry-run on Linux plans npm installs for claude and codex", () => {
+  const sb = sandbox({ tools: [] });
+  const bin = join(sb.dir, "bin");
+  script(join(bin, "brew"), "exit 0");
+  const r = sb.studioRun({ STUDIO_OS: "linux" }, "bootstrap", "--dry-run");
+  assert.match(r.stdout, /\[dry-run\] npm install -g @anthropic-ai\/claude-code/);
+  assert.match(r.stdout, /\[dry-run\] npm install -g @openai\/codex/);
+  const mac = sb.studioRun({ STUDIO_OS: "macos" }, "bootstrap", "--dry-run");
+  assert.ok(!/npm install/.test(mac.stdout));
+});
+
+test("Brewfile has tmux and bun", () => {
+  const b = readFileSync("Brewfile", "utf8");
+  assert.match(b, /^brew "tmux"$/m);
+  assert.match(b, /^brew "bun"$/m);
 });

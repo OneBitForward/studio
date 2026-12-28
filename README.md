@@ -12,7 +12,7 @@ cd studio
 bin/studio bootstrap
 ```
 
-`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS), links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
+`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS; on Linux `bootstrap` installs the `claude` and `codex` CLIs with `npm install -g`, since Homebrew has them as casks only), links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
 
 Add `--dry-run` to any of `bootstrap` or `update` to see the actions without running them.
 

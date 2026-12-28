@@ -42,16 +42,33 @@ os_file_mode() {
 }
 
 # os_listeners PORT: print the local address of every TCP listener on PORT, one per line.
-# Uses lsof when present, else ss. Returns 1 when neither exists.
+# Uses lsof when present, else ss. Returns 1 when neither exists, the tool fails,
+# or no listener is found (the caller cannot tell "safe" from "not inspected").
 os_listeners() {
-  local port="$1"
+  local port="$1" raw out
   if have lsof; then
-    lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}'
+    raw="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null)" || return 1
+    out="$(printf '%s\n' "$raw" | awk 'NR>1 {print $9}')"
   elif have ss; then
-    ss -ltn 2>/dev/null | awk -v p=":$port" 'NR>1 && substr($4, length($4) - length(p) + 1) == p {print $4}'
+    raw="$(ss -ltn 2>/dev/null)" || return 1
+    out="$(printf '%s\n' "$raw" | awk -v p=":$port" 'NR>1 && substr($4, length($4) - length(p) + 1) == p {print $4}')"
   else
     return 1
   fi
+  [ -n "$out" ] || return 1
+  printf '%s\n' "$out"
+}
+
+# os_cli_install_hint NAME: how bootstrap installs the claude or codex CLI on this OS.
+os_cli_install_hint() {
+  if os_is_macos; then
+    printf 'brew install --cask %s' "$1"
+    return
+  fi
+  case "$1" in
+    claude-code) printf 'npm install -g @anthropic-ai/claude-code' ;;
+    codex) printf 'npm install -g @openai/codex' ;;
+  esac
 }
 
 # os_tailscale_cli: print the Tailscale CLI path, or nothing when it is not installed.

@@ -207,10 +207,30 @@ step_local_env() {
   fi
 }
 
+# step_agent_clis: Linux has no Homebrew casks for these, so install them with npm.
+step_agent_clis() {
+  os_is_macos && return 0
+  local pair cmd pkg rc=0
+  for pair in claude:@anthropic-ai/claude-code codex:@openai/codex; do
+    cmd="${pair%%:*}"
+    pkg="${pair#*:}"
+    if have "$cmd"; then
+      say "ok      $cmd"
+    elif [ "$DRY_RUN" = 0 ] && ! have npm; then
+      say "warn    npm missing; cannot install $pkg"
+      rc=1
+    else
+      run npm install -g "$pkg" || rc=1
+    fi
+  done
+  return "$rc"
+}
+
 # apply_all: run every step; return non-zero if any step failed.
 apply_all() {
   local rc=0
   step_brew || exit 1
+  step_agent_clis || rc=1
   cmd_link || rc=1
   if have brew; then step_ollama_service || rc=1; fi
   step_models || rc=1
@@ -273,7 +293,7 @@ doctor_ollama() {
       pass "Ollama listens on loopback only"
     fi
   else
-    warn "neither lsof nor ss found, cannot check Ollama bind address" "install lsof or iproute2"
+    warn "could not inspect listeners on 11434 (lsof or ss missing, failed, or found none)" "install lsof or iproute2, then run doctor again"
   fi
 }
 
@@ -368,8 +388,8 @@ EOF_BAD
   fi
   reviewer="$(config_effective STUDIO_REVIEWER)"
   info "reviewer: $reviewer"
-  case "$reviewer" in codex | both) check_cmd codex "$(os_brew_install_hint codex codex)" ;; esac
-  case "$reviewer" in claude | both) check_cmd claude "$(os_brew_install_hint claude-code claude-code)" ;; esac
+  case "$reviewer" in codex | both) check_cmd codex "$(os_cli_install_hint codex)" ;; esac
+  case "$reviewer" in claude | both) check_cmd claude "$(os_cli_install_hint claude-code)" ;; esac
 }
 
 cmd_doctor() {
@@ -390,7 +410,7 @@ cmd_doctor() {
   check_cmd gh "brew install gh"
   check_cmd uv "brew install uv"
   check_cmd ollama "brew install ollama"
-  check_cmd claude "$(os_brew_install_hint claude-code claude-code)"
+  check_cmd claude "$(os_cli_install_hint claude-code)"
   if have gh; then
     if gh auth status >/dev/null 2>&1; then pass "gh authenticated"; else fail "gh not authenticated" "gh auth login"; fi
   fi

@@ -177,6 +177,7 @@ secrets_run() {
   done <"$SECRETS_MAP"
   # Subshell: variables exist only for the command. export is a builtin, so no values reach argv.
   (
+    unset OP_SERVICE_ACCOUNT_TOKEN
     i=0
     while [ "$i" -lt "${#vars[@]}" ]; do
       export "${vars[$i]}=${vals[$i]}"
