@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OneBit Studio: bootstrap, update and health check for a Mac.
+# OneBit Studio: bootstrap, update and health check for macOS and Linux (Windows through WSL2).
 # Runs on macOS stock bash 3.2.
 set -u
 
@@ -35,8 +35,12 @@ run() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# shellcheck source=../lib/os.sh
+. "$REPO/lib/os.sh"
 # shellcheck source=../lib/config.sh
 . "$REPO/lib/config.sh"
+# shellcheck source=../lib/secrets.sh
+. "$REPO/lib/secrets.sh"
 # shellcheck source=../lib/review.sh
 . "$REPO/lib/review.sh"
 
@@ -260,16 +264,16 @@ doctor_ollama() {
     return
   fi
   pass "Ollama reachable on 127.0.0.1:11434"
-  if have lsof; then
-    local bad
-    bad="$(lsof -nP -iTCP:11434 -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}' | grep -v -e '^127\.0\.0\.1:' -e '^\[::1\]:' -e '^localhost:' || true)"
+  local bad
+  if bad="$(os_listeners 11434)"; then
+    bad="$(printf '%s\n' "$bad" | grep -v -e '^$' -e '^127\.0\.0\.1:' -e '^\[::1\]:' -e '^localhost:' || true)"
     if [ -n "$bad" ]; then
       fail "Ollama listens beyond loopback ($(printf '%s' "$bad" | tr '\n' ' '))" "unset OLLAMA_HOST or set it to 127.0.0.1:11434, then restart Ollama"
     else
       pass "Ollama listens on loopback only"
     fi
   else
-    warn "lsof not found, cannot check Ollama bind address" "install lsof"
+    warn "neither lsof nor ss found, cannot check Ollama bind address" "install lsof or iproute2"
   fi
 }
 
@@ -332,19 +336,24 @@ doctor_links() {
   return 0
 }
 
-doctor_1password() {
-  if ! have op; then
-    warn "1Password CLI (op) not on PATH" "brew install --cask 1password-cli"
-    return
+doctor_secrets() {
+  local backend
+  backend="$(secrets_backend)"
+  if [ "$backend" = 1password-service-account ]; then
+    if have op; then
+      pass "1Password CLI present"
+    else
+      warn "1Password CLI (op) not on PATH" "$(os_brew_install_hint 1password-cli 1password-cli)"
+      return
+    fi
   fi
-  pass "1Password CLI present"
-  if [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
-    pass "service-account token available in environment"
-  elif have security && security find-generic-password -s studio-op-service-account >/dev/null 2>&1; then
-    pass "service-account token found in macOS Keychain"
-  else
-    warn "no 1Password service-account token found" "store one in Keychain under service studio-op-service-account"
-  fi
+  case "$(secrets_state)" in
+    ready) pass "secrets backend $backend ready" ;;
+    no-store-tool) warn "OS secret store tool $(secret_store_tool) not found" "$(secret_store_missing_msg)" ;;
+    no-token) warn "no 1Password service-account token found" "store one in the OS secret store under $OP_TOKEN_ITEM (studio secrets status)" ;;
+    rejected) fail "1Password rejected the service-account token" "store a valid token under $OP_TOKEN_ITEM (studio secrets status)" ;;
+    no-op) warn "1Password CLI (op) not on PATH" "$(os_brew_install_hint 1password-cli 1password-cli)" ;;
+  esac
 }
 
 doctor_config() {
@@ -359,13 +368,14 @@ EOF_BAD
   fi
   reviewer="$(config_effective STUDIO_REVIEWER)"
   info "reviewer: $reviewer"
-  case "$reviewer" in codex | both) check_cmd codex "brew install --cask codex" ;; esac
-  case "$reviewer" in claude | both) check_cmd claude "brew install --cask claude-code" ;; esac
+  case "$reviewer" in codex | both) check_cmd codex "$(os_brew_install_hint codex codex)" ;; esac
+  case "$reviewer" in claude | both) check_cmd claude "$(os_brew_install_hint claude-code claude-code)" ;; esac
 }
 
 cmd_doctor() {
   FAILS=0
   say "Studio doctor ($(version_string))"
+  info "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   if have brew; then
     pass "Homebrew present"
     if brew bundle check --file "$REPO/Brewfile" >/dev/null 2>&1; then
@@ -380,7 +390,7 @@ cmd_doctor() {
   check_cmd gh "brew install gh"
   check_cmd uv "brew install uv"
   check_cmd ollama "brew install ollama"
-  check_cmd claude "brew install --cask claude-code"
+  check_cmd claude "$(os_brew_install_hint claude-code claude-code)"
   if have gh; then
     if gh auth status >/dev/null 2>&1; then pass "gh authenticated"; else fail "gh not authenticated" "gh auth login"; fi
   fi
@@ -396,18 +406,14 @@ cmd_doctor() {
     fail "machine.local.env missing" "bin/studio update"
   fi
   doctor_config
-  local ts=""
-  if have tailscale; then
-    ts=tailscale
-  elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
-    ts=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-  fi
+  local ts
+  ts="$(os_tailscale_cli)"
   if [ -n "$ts" ]; then
     if "$ts" status >/dev/null 2>&1; then pass "Tailscale connected"; else warn "Tailscale installed but not connected" "open Tailscale and sign in"; fi
   else
-    warn "Tailscale not installed" "brew install --cask tailscale-app"
+    warn "Tailscale not installed" "$(os_brew_install_hint tailscale tailscale-app)"
   fi
-  doctor_1password
+  doctor_secrets
   if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
     info "nvm present (allowed for per-project Node versions)"
   fi
@@ -429,6 +435,7 @@ Commands:
   link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
+  secrets     Read secrets without showing them: status | get NAME [--show] | run -- COMMAND...
   version     Print the short git SHA and date
   help        Show this help
 
@@ -444,9 +451,17 @@ USAGE
 
 CMD=""
 ARGS=()
+PASSTHRU=0
 for arg in "$@"; do
   case "$arg" in
-    --dry-run) DRY_RUN=1 ;;
+    --)
+      PASSTHRU=1
+      if [ -z "$CMD" ]; then CMD="$arg"; else ARGS+=("$arg"); fi
+      ;;
+    --dry-run)
+      # After "--" the rest belongs to the command being run.
+      if [ "$PASSTHRU" = 1 ]; then ARGS+=("$arg"); else DRY_RUN=1; fi
+      ;;
     *)
       if [ -z "$CMD" ]; then CMD="$arg"; else ARGS+=("$arg"); fi
       ;;
@@ -460,6 +475,7 @@ case "$CMD" in
   _ollama_config) step_ollama_config ;;
   doctor) cmd_doctor ;;
   link) cmd_link ;;
+  secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   review)
     # --dry-run means --no-post for review.

@@ -163,8 +163,8 @@ cmd_review() {
   for a in git gh jq; do
     have "$a" || { say "$a not on PATH. Install it with: brew install $a"; return 1; }
   done
-  case "$reviewer" in codex | both) have codex || { say "codex not on PATH. Install it with: brew install --cask codex"; return 1; } ;; esac
-  case "$reviewer" in claude | both) have claude || { say "claude not on PATH. Install it with: brew install --cask claude-code"; return 1; } ;; esac
+  case "$reviewer" in codex | both) have codex || { say "codex not on PATH. Install it with: $(os_brew_install_hint codex codex)"; return 1; } ;; esac
+  case "$reviewer" in claude | both) have claude || { say "claude not on PATH. Install it with: $(os_brew_install_hint claude-code claude-code)"; return 1; } ;; esac
 
   REVIEW_TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || { say "not inside a git repository"; return 1; }
   info="$(gh pr view "$pr" --json headRefOid,baseRefName 2>/dev/null)" || { say "could not read PR #$pr with gh (is gh authenticated, and is this the right repository?)"; return 1; }

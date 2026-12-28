@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { duringQuietHours, readyNotifications } from '../src/messaging/notification-policy.js';
+import { duringQuietHours, readyNotifications } from '../lib/notification-policy.js';
 
 const policy = { timeZone: 'Europe/Bucharest', start: '22:00', end: '08:00' };
 

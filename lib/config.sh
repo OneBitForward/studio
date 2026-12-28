@@ -42,6 +42,11 @@ config_validate() {
         *) say "must be one of: $(config_allowed_display "$allowed")"; return 1 ;;
       esac
       ;;
+    ident)
+      case "$val" in
+        "" | *[!A-Za-z0-9_.-]*) say "may only contain letters, digits and _ . -"; return 1 ;;
+      esac
+      ;;
     path)
       # shellcheck disable=SC2088 # a literal "~/" prefix is what we accept
       case "$val" in
@@ -82,7 +87,7 @@ config_write() {
     rm -f "$tmp"
     return 1
   fi
-  if [ -f "$CONFIG_FILE" ]; then chmod "$(stat -f '%Lp' "$CONFIG_FILE" 2>/dev/null || stat -c '%a' "$CONFIG_FILE")" "$tmp" 2>/dev/null || true; else chmod 644 "$tmp"; fi
+  if [ -f "$CONFIG_FILE" ]; then chmod "$(os_file_mode "$CONFIG_FILE")" "$tmp" 2>/dev/null || true; else chmod 644 "$tmp"; fi
   mv "$tmp" "$CONFIG_FILE"
 }
 
@@ -98,6 +103,7 @@ config_allowed_for_list() {
   case "$(schema_field "$1" 2)" in
     enum) config_allowed_display "$(schema_field "$1" 4)" ;;
     path) printf '<path>' ;;
+    ident) printf '<name>' ;;
     *) printf '<text>' ;;
   esac
 }

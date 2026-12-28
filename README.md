@@ -1,10 +1,10 @@
 # OneBit Studio
 
-OneBit Studio is an autonomous product studio harness for macOS (Apple Silicon). Agents plan, build, review and ship products. The human is the Product Director: they set direction, review architecture and approve the gates that matter (production deploys, schema migrations, spending, public publishing, security exceptions).
+OneBit Studio is an autonomous product studio harness for macOS and Linux. Windows is supported through WSL2, which is Linux. Agents plan, build, review and ship products. The human is the Product Director: they set direction, review architecture and approve the gates that matter (production deploys, schema migrations, spending, public publishing, security exceptions).
 
-The same harness installs on any Mac with one command and stays in sync with `update`.
+The same harness installs on any supported machine with one command and stays in sync with `update`.
 
-## Quick start (new Mac)
+## Quick start (new machine)
 
 ```sh
 git clone <this repo> studio
@@ -12,7 +12,7 @@ cd studio
 bin/studio bootstrap
 ```
 
-`bootstrap` is idempotent. It installs Homebrew dependencies from the `Brewfile`, links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
+`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS), links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
 
 Add `--dry-run` to any of `bootstrap` or `update` to see the actions without running them.
 
@@ -26,6 +26,7 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio link` | Link Claude config only |
 | `bin/studio config [list [--json] \| get KEY \| set KEY VALUE]` | Show or change per-machine settings |
 | `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured second reviewer on a GitHub PR and post its findings |
+| `bin/studio secrets status \| get NAME [--show] \| run -- COMMAND...` | Read agent secrets without showing or storing them (see Secrets) |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
@@ -40,11 +41,23 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 | `STUDIO_CODEX_MODEL` | empty (Codex's own model) | free text |
 | `STUDIO_CLAUDE_REVIEW_MODEL` | `opus` | `opus`, `sonnet` |
 | `STUDIO_SECRETS` | `1password-service-account` | `1password-service-account`, `keychain` |
+| `STUDIO_OP_VAULT` | `Studio` | letters, digits, `_ . -` (1Password vault for `studio secrets`) |
 | `STUDIO_CHANNEL` | `telegram` | `telegram`, `none` |
 | `STUDIO_SKIP_MODELS` | empty | empty, `1` (skip model pulls on small machines) |
 | `STUDIO_CLAUDE_HOME` | `~/.claude` | absolute path or `~/...` |
 
 `doctor` prints the effective reviewer and fails when the CLI of a configured reviewer is not on PATH.
+
+## Secrets
+
+The only secret the harness keeps is the 1Password service-account token. It lives in the OS secret store under the item `studio-op-service-account`: macOS Keychain (`security`) or libsecret on Linux and WSL2 (`secret-tool`, package `libsecret-tools`). Every other secret is read from 1Password at the moment it is needed.
+
+- `studio secrets status` shows the backend (`STUDIO_SECRETS`), the vault, whether the token is present and whether `op whoami` accepts it. It prints no secret values.
+- `studio secrets get NAME` prints one secret for command substitution. With `1password-service-account` it runs `op read "op://<STUDIO_OP_VAULT>/NAME/credential"` with the token set only in that child process. With `keychain` it reads `studio-NAME` from the OS store. It refuses to print to a terminal unless you pass `--show`.
+- `studio secrets run -- COMMAND...` starts the command with the secrets in `config/secrets.map` (`ENV_VAR=secret-name`) as environment variables. Values are never written to disk or put in argv. The command does not start if any secret cannot be read.
+- `doctor` warns when the token is missing and fails when `op` rejects it.
+
+`STUDIO_OS=macos|linux` overrides OS detection (used by tests).
 
 ## Second review
 
@@ -57,9 +70,10 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 
 ## Layout
 
-- `bin/studio`: the setup, update, doctor, config and review script (bash 3.2, shellchecked with `shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh`)
-- `lib/`: `config.sh` and `review.sh`, sourced by `bin/studio`
+- `bin/studio`: the setup, update, doctor, config, secrets and review script (bash 3.2, shellchecked with `shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh`)
+- `lib/`: `os.sh`, `config.sh`, `secrets.sh` and `review.sh`, sourced by `bin/studio`, and `notification-policy.js` (quiet-hours rules)
 - `config/schema.txt`: the supported settings, their defaults and allowed values
+- `config/secrets.map`: environment variable to secret name mapping for `studio secrets run`
 - `review/prompt.md`: the versioned prompt for the second reviewer
 - `Brewfile`: machine-level dependencies. Homebrew is the single mechanism
 - `claude/`: versioned Claude Code config, symlinked per file into `~/.claude`
@@ -70,7 +84,3 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 - `test/`: tests (`npm test`)
 
 `bin/studio link` never overwrites `~/.claude/settings.json`. It backs up any existing file it would replace and appends one import line to `~/.claude/CLAUDE.md`.
-
-## Legacy
-
-`src/`, `docs/` and parts of `test/` still hold the earlier Forward Loop pilot (evidence store, Telegram bridge, review dashboard). A later change prunes them. The old README is kept in `docs/legacy-forward-loop-readme.md`.
