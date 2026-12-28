@@ -92,4 +92,4 @@ jobs:
           mkdir "$RUNNER_TEMP/al"
           tar -xzf actionlint.tgz -C "$RUNNER_TEMP/al" actionlint
           rm actionlint.tgz
-      - run: "$RUNNER_TEMP/al/actionlint -color"
+      - run: '"$RUNNER_TEMP/al/actionlint" -color'
