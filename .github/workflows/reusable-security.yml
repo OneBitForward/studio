@@ -170,11 +170,19 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      # The pin check parses YAML with the studio's one dependency. Install it from the studio
-      # lockfile only, with install scripts off; a failed install fails this job.
+      # The pin check parses YAML with the studio's one dependency. npm sees only the studio's
+      # package.json, lockfile and .npmrc, copied to an empty folder: lockfile only, exact versions,
+      # integrity hashes, install scripts off. A failed install fails this job.
       - name: Install the studio script dependencies (lockfile only, install scripts off)
-        working-directory: .studio-ci
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/studio-deps"
+          rm -rf -- "$d"
+          mkdir "$d"
+          cp .studio-ci/package.json .studio-ci/package-lock.json .studio-ci/.npmrc "$d/"
+          npm ci --prefix "$d" --ignore-scripts --no-audit --no-fund
+          rm -rf -- .studio-ci/node_modules
+          mv "$d/node_modules" .studio-ci/node_modules
       - name: Check every action is pinned to a full commit SHA (self-test first)
         run: |
           node .studio-ci/.github/scripts/check-pinned-actions.selftest.mjs

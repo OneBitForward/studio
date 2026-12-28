@@ -30,7 +30,7 @@ export const pass = [
   { name: "uses: inside quoted run text", text: step(`      - run: "echo uses: not a key"`) },
   { name: "uses: inside a block scalar", text: step(`      - run: |\n          uses: not a key\n          - uses: actions/checkout@v4\n      - uses: actions/checkout@${SHA}`) },
   { name: "name mentioning uses", text: step(`      - name: 'reusing uses: here'`) },
-  { name: "anchor and alias as values", text: `x: &ref actions/checkout@${SHA}\n` + step(`      - uses: *ref`).replace("on: push\n", "on: push\n") },
+  { name: "anchor and alias as values", text: `x: &ref actions/checkout@${SHA}\n` + step(`      - uses: *ref`) },
   { name: "alias as key resolving to uses", text: `k: &u uses\n` + step(`      - *u : actions/checkout@${SHA}`) },
   { name: "merge key with pinned uses", text: step(`      - &b {uses: actions/checkout@${SHA}}\n      - <<: *b\n        name: x`) },
   { name: "explicit key", text: step(`      - ? uses\n        : actions/checkout@${SHA}`) },

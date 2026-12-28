@@ -32,8 +32,9 @@ LF and CRLF), files over 1 MB, more than one YAML document, and any YAML error
 or warning.
 
 The check needs the studio's one npm package (`yaml`). `workflow-lint`
-installs it in `.studio-ci` with `npm ci --ignore-scripts` from the studio
-lockfile; a failed install fails the job, and the check refuses to start if
+installs it with `npm ci --ignore-scripts` in an empty folder that holds only
+the studio's `package.json`, lockfile and `.npmrc`, then moves it into
+`.studio-ci`; a failed install fails the job, and the check refuses to start if
 `yaml` resolves to any copy outside `.studio-ci`.
 
 Trust separation: product code runs only in `test` and `coverage-report`, with a
