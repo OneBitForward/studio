@@ -95,8 +95,11 @@ Only things that make the gate stricter or describe the project:
   `perFileLines`, `changedLines`. A value below the studio default, an unknown
   key or a value above 100 fails the job. Raising is allowed.
 
-No input disables a job or lowers a gate. `codeql-languages` should keep
-`actions` when the repo has workflows.
+No input disables a job or lowers a gate. `codeql-languages` must include
+`actions` and every language present in the repo. The job fails on a list without
+`actions` or with an unknown identifier (`actions`, `c-cpp`, `csharp`, `go`,
+`java-kotlin`, `javascript-typescript`, `python`, `ruby`, `rust`, `swift`). The
+gate cannot detect a language you leave out, so keep the list complete.
 
 ## Updating
 
