@@ -22,7 +22,7 @@ const model = () => loadModel(ROOT);
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "studio-arch-"));
   for (const p of ["bin", "lib", "config", "dashboard", "claude", "channel", "templates", ".github", "architecture", "docs", "models", "review", "benchmarks",
-    "README.md", "AGENTS.md", "Brewfile", "machine.local.env.example", "package.json"]) {
+    "README.md", "AGENTS.md", "Brewfile", "machine.local.env.example", "package.json", "package-lock.json", ".npmrc"]) {
     cpSync(join(ROOT, p), join(dir, p), { recursive: true });
   }
   return dir;

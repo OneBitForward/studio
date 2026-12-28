@@ -363,7 +363,7 @@
       "name": "Health check (doctor)",
       "short": "Health check",
       "purpose": "A read-only check of everything the studio needs, with a fix for each problem.",
-      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
+      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules, that the harness's own packages match its lockfile by name and version, and that Node is new enough. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
       "status": "live",
       "evidence": [
         {
@@ -373,6 +373,10 @@
         {
           "type": "file",
           "value": "lib/doctor.sh"
+        },
+        {
+          "type": "file",
+          "value": "lib/harness-deps.js"
         }
       ],
       "try": [
@@ -484,7 +488,7 @@
       "name": "Installed harness",
       "short": "Installed harness",
       "purpose": "This repository on the machine, kept current with one command.",
-      "description": "bootstrap sets up a new machine: Homebrew packages, the Claude configuration links, Ollama and the models, then a health check. update pulls the latest main branch and applies the same steps again, so every machine runs the same harness. By working agreement, agents never edit this folder; they work in their own copies.",
+      "description": "bootstrap sets up a new machine: Homebrew packages, the harness's npm packages from its lockfile, the Claude configuration links, Ollama and the models, then a health check. update pulls the latest main branch and applies the same steps again, so every machine runs the same harness. By working agreement, agents never edit this folder; they work in their own copies.",
       "status": "live",
       "evidence": [
         {
@@ -514,6 +518,10 @@
         {
           "type": "config",
           "value": "STUDIO_CLAUDE_HOME"
+        },
+        {
+          "type": "file",
+          "value": "package-lock.json"
         }
       ],
       "try": [
@@ -714,7 +722,7 @@
       "name": "Automatic checks (CI)",
       "short": "Automatic checks",
       "purpose": "Tests, coverage and security scans that run on every pull request.",
-      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. With the branch rules on, a failing check blocks the merge.",
+      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. The pin check reads workflows with a real YAML parser and fails on anything it cannot classify for certain, including local actions it cannot follow. Docker actions must use a published image pinned by digest; building from a Dockerfile is refused. With the branch rules on, a failing check blocks the merge.",
       "status": "live",
       "evidence": [
         {
@@ -732,6 +740,18 @@
         {
           "type": "file",
           "value": ".github/dependabot.yml"
+        },
+        {
+          "type": "file",
+          "value": "lib/workflow-pins.js"
+        },
+        {
+          "type": "file",
+          "value": ".github/scripts/check-pinned-actions.mjs"
+        },
+        {
+          "type": "file",
+          "value": "lib/workflow-pins-loader.js"
         }
       ],
       "col": 4
@@ -1063,6 +1083,40 @@
         "code",
         "agreement"
       ]
+    },
+    {
+      "id": "dependency-boundary",
+      "name": "Third-party code in the harness",
+      "purpose": "Which outside packages the harness runs, and how they get in.",
+      "description": "The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json, at exact versions whose sha512 integrity hashes are checked when they are installed (npm ci, or the reusable gate's own installer), and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package means editing the allowlist in config/dependencies.json, which CI enforces, and npm refuses releases younger than 14 days. Who approved an entry is recorded as text, not verified; your approval, the stated reason and no unreviewed packages underneath it are a working agreement.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "package-lock.json"
+        },
+        {
+          "type": "file",
+          "value": ".github/scripts/check-pinned-actions.mjs"
+        },
+        {
+          "type": "file",
+          "value": "lib/harness-deps.js"
+        },
+        {
+          "type": "file",
+          "value": "config/dependencies.json"
+        }
+      ],
+      "stays": [
+        "Only the packages listed in package-lock.json and approved in config/dependencies.json, at exact versions with sha512 integrity hashes checked at install.",
+        "No install scripts: switched off in .npmrc and on every npm ci command line; the policy check refuses packages that declare them."
+      ],
+      "leaves": [],
+      "enforcedBy": [
+        "code",
+        "agreement"
+      ]
     }
   ],
   "decisions": [
@@ -1171,6 +1225,37 @@
         {
           "type": "file",
           "value": "docs/github-setup.md"
+        }
+      ]
+    },
+    {
+      "id": "decide-dependency",
+      "name": "Adding a harness dependency",
+      "purpose": "You approve each new package; the rules for it are fixed.",
+      "description": "A new npm package for the harness needs your approval, a stated reason, zero or reviewed packages underneath it, an exact version pin, a release at least 14 days old, install scripts off and installs from the lockfile only. In CI, npm ci fails when package.json and the lockfile disagree, and the dependency policy check fails unless every locked package is listed with its exact version in config/dependencies.json (approved by you), comes from the exact registry tarball for its name and version with the sha512 hash approved there, sits at the top level and has no install scripts. The health check fails when an installed package is missing, extra, or its version differs from the lockfile, or a pin is not exact; it compares names and versions, not file contents. npm refuses releases younger than 14 days when the lockfile changes (min-release-age in .npmrc), and Dependabot waits 14 days before proposing an update. The allowlist's approved-by field is only text: the check makes every addition explicit and reviewed, not proof of who approved it, so your approval, the stated reason and the review of the packages underneath are a working agreement.",
+      "status": "live",
+      "who": "You, on an agent's proposal",
+      "where": "The pull request that adds the package",
+      "enforcedBy": [
+        "agreement",
+        "code"
+      ],
+      "evidence": [
+        {
+          "type": "file",
+          "value": "AGENTS.md"
+        },
+        {
+          "type": "file",
+          "value": ".npmrc"
+        },
+        {
+          "type": "file",
+          "value": "lib/harness-deps.js"
+        },
+        {
+          "type": "file",
+          "value": "config/dependencies.json"
         }
       ]
     }

@@ -23,7 +23,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - run: npm ci
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Dependency policy (allowlist, registry, sha512, no install scripts, installed from the lockfile)
+        run: node lib/harness-deps.js --policy
       - run: shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh
       # The suite runs once per PR head, with coverage collected. The 90%
       # thresholds are enforced by the `coverage-check` job, so they are zeroed here and a
@@ -116,7 +118,7 @@ jobs:
         working-directory: base
         continue-on-error: true
         run: |
-          npm ci
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run test:coverage -- --test-coverage-lines=0 --test-coverage-branches=0 --test-coverage-functions=0 --test-reporter=lcov --test-reporter-destination="$GITHUB_WORKSPACE/base-lcov.info"
       - name: Render the comment (data only; nothing is posted here)
         run: |

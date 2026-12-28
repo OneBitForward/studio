@@ -2,10 +2,16 @@
   "name": "studio",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "test": "node --test",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='lib/*.js' --test-coverage-include='dashboard/**/*.js' --test-coverage-exclude='dashboard/app.js' --test-coverage-include-all --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=85",
     "architecture:docs": "node lib/architecture.js --write-docs",
     "architecture:check": "node lib/architecture.js --check"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
   }
 }

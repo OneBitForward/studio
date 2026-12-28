@@ -17,6 +17,39 @@ Rules in force (same as studio's own): total lines 90%, branches 80%, functions
 dependency review failing on high severity; CodeQL; actionlint plus the check
 that every `uses:` is pinned to a 40-character commit SHA.
 
+The pin check parses YAML with a real parser (aliases, merge keys, tags, flow
+collections and every document in a file are resolved) and fails on anything
+it cannot classify for certain. It scans `.github/workflows/**` (nested files
+too), every `action.yml` under `.github/actions`, and every local `./` action a
+workflow reaches. Pinned means `owner/repo[/path]@<40 lowercase hex>`,
+`docker://...@sha256:<64 hex>`, or a local `./path` inside the repository whose
+`action.yml` exists, is not reached through a symbolic link and is itself
+clean. Job `container` and `services` images must be pinned to a digest too.
+In a Docker action, `runs.image` must be `docker://<image>@sha256:<64 hex>`
+(lowercase prefix). Local actions that build from a Dockerfile are refused
+(code `dockerfile-action`), and so is `runs.using: docker` without an image.
+Proving what a Dockerfile pulls would take a second parser for its own grammar
+(build stages, heredocs, mounts, frontends), which is the same trap the old
+text check fell into. Build and publish the image instead, then pin it by
+digest.
+The check covers references only: a pinned action or image can still download
+other code when it runs.
+
+It fails on: tags, branches, short or uppercase SHAs, expressions in `uses`, a
+`uses` key anywhere GitHub does not read it, symbolic links, files that are not
+plain UTF-8 text (NUL bytes, UTF-16/32, invalid UTF-8, line breaks other than
+LF and CRLF), files over 1 MB, more than one YAML document, and any YAML error
+or warning.
+
+The check needs the studio's one npm package (`yaml`). `workflow-lint`
+installs exactly what the studio lockfile lists into `.studio-ci/node_modules`:
+each tarball is downloaded from its exact canonical npm registry URL for the
+locked name and version, must match the lockfile's sha512 integrity hash, and
+its `package.json` must name that package and version; nothing is executed (so
+no install scripts). A
+failed download or a mismatch fails the job, and the check refuses to start if
+`yaml` resolves to any copy outside `.studio-ci`.
+
 Trust separation: product code runs only in `test` and `coverage-report`, with a
 read-only token and no secrets. The scripts that judge coverage and lint come
 from this repository at the same commit as the called workflow (checked out
@@ -112,6 +145,47 @@ fix in the standards should be followed by a manual check that every product
 bumped. gitleaks and actionlint versions are pinned inside the reusable
 workflows (and duplicated in studio's own `security.yml`); bump them in both
 places together.
+
+## Upgrading to this harness version
+
+This version replaces the line-based pin check with a YAML parser. Moving the
+caller pin to it can make `security / workflow-lint` fail on files the old
+check passed:
+
+- Composite and other actions under `.github/actions/**` are scanned, and so
+  are workflow files in subdirectories of `.github/workflows` (reported with a
+  note, since GitHub does not run them).
+- A local `./path` in `uses` must stay inside the repository, must exist, must
+  not pass through a symbolic link, and its `action.yml` is checked too. A
+  local reusable workflow must be a file directly in `.github/workflows`.
+  `./.studio-ci/...` is refused (that folder is reserved for the studio
+  scripts, and a repository that contains `.studio-ci` fails the job).
+- Job `container` and `services` images must be pinned to a digest, whether
+  written as a string or as `image:`. For example
+  `image: postgres:16@sha256:<64 hex>` instead of `image: postgres:16`. Find the
+  digest with `docker buildx imagetools inspect postgres:16`.
+- Local Docker actions that build from a Dockerfile (`runs.image: Dockerfile`,
+  or `runs.using: docker` without an image) are refused. Publish the image to
+  a registry and set `runs.image: docker://<image>@sha256:<64 hex>`.
+- A key that reads as `jobs`, `steps`, `container`, `services`, `image`,
+  `runs`, `uses` or `using` but is spelled differently (`Container:`,
+  `Image:`, fullwidth letters) fails. Free-form maps such as `env` and `with`
+  are exempt, except for `uses`.
+- `jobs`, a job, `steps`, a step, `services`, a service and `container` must be
+  written as mappings or lists; an expression in their place (for example
+  `services: ${{ fromJSON(vars.S) }}`) fails.
+
+Dry-run the check before bumping the pin. Check out the studio at the new
+commit, install its dependency and point the check at the product repository:
+
+```sh
+git clone https://github.com/OneBitForward/studio /tmp/studio-next
+git -C /tmp/studio-next checkout <new-sha>
+(cd /tmp/studio-next && npm ci --ignore-scripts)
+cd <product-repo> && node /tmp/studio-next/.github/scripts/check-pinned-actions.mjs .github/workflows
+```
+
+It prints `file:line: reason` for every problem and exits 1 if there is any.
 
 ## Fail-closed rules
 

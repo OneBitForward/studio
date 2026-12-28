@@ -502,6 +502,25 @@ doctor_checkout() {
   fi
 }
 
+# doctor_harness_deps: the harness's npm packages (the YAML parser of the pin check) match package-lock.json
+# by name and version, and the running Node meets package.json engines.
+doctor_harness_deps() {
+  [ -f "$REPO/package-lock.json" ] && have node || return 0
+  local out
+  if out="$(node "$REPO/lib/harness-deps.js" "$REPO" 2>&1)"; then
+    pass harness-deps machine "harness dependencies installed from the lockfile" "$out"
+  else
+    fail harness-deps machine "harness dependencies do not match the lockfile" "cd $REPO && npm ci" false \
+      "The pinned-actions check parses workflows with the packages in package-lock.json, installed with npm ci (exact versions, integrity hashes checked at install, install scripts off). This check compares package names and versions, not file contents. Found: $out"
+  fi
+  if out="$(node "$REPO/lib/harness-deps.js" --node "$REPO" 2>&1)"; then
+    pass node-version machine "$out"
+  else
+    warn node-version machine "$out" "brew upgrade node" false \
+      "The harness is tested on the Node versions in package.json engines; an older Node may fail in ways the tests do not cover."
+  fi
+}
+
 # doctor_test_overrides: test-only switches must never come from machine.local.env.
 doctor_test_overrides() {
   [ -f "$CONFIG_FILE" ] || return 0
@@ -534,6 +553,7 @@ doctor_timezone() {
 doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
+  doctor_harness_deps
   doctor_test_overrides
   doctor_timezone
   doctor_machine_autologin
