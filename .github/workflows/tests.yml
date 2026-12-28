@@ -26,7 +26,7 @@ jobs:
       - run: npm ci
       - run: shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh
       # The suite runs once per PR head, with coverage collected. The 90%
-      # thresholds are enforced by the `coverage` job, so they are zeroed here and a
+      # thresholds are enforced by the `coverage-check` job, so they are zeroed here and a
       # coverage shortfall never fails `test`.
       - name: Run tests with coverage collection
         run: >
@@ -41,7 +41,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  coverage:
+  coverage-check:
     needs: test
     permissions:
       contents: read
