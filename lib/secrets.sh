@@ -148,9 +148,19 @@ secrets_get() {
   secrets_fetch "$name"
 }
 
+# secrets_run [--only VAR[,VAR...]] -- COMMAND...: with --only, only those variables are read and
+# passed, so a new entry in the secrets map never reaches a command that does not need it.
 secrets_run() {
+  local only="" want
+  if [ "${1:-}" = "--only" ]; then
+    only="${2:-}"
+    case "$only" in
+      "" | *[!A-Za-z0-9_,]* | ,* | *, | *,,*) say "usage: studio secrets run [--only VAR[,VAR...]] -- COMMAND [ARGS...]" >&2; return 2 ;;
+    esac
+    shift 2
+  fi
   if [ "${1:-}" != "--" ] || [ $# -lt 2 ]; then
-    say "usage: studio secrets run -- COMMAND [ARGS...]" >&2
+    say "usage: studio secrets run [--only VAR[,VAR...]] -- COMMAND [ARGS...]" >&2
     return 2
   fi
   shift
@@ -168,6 +178,9 @@ secrets_run() {
       [A-Za-z_]*) case "$var" in *[!A-Za-z0-9_]*) say "invalid variable name in secrets map: $var" >&2; return 1 ;; esac ;;
       *) say "invalid variable name in secrets map: $var" >&2; return 1 ;;
     esac
+    if [ -n "$only" ]; then
+      case ",$only," in *",$var,"*) ;; *) continue ;; esac
+    fi
     if ! val="$(secrets_fetch "$name")"; then
       say "could not read secret '$name' for $var; command not started" >&2
       return 1
@@ -175,6 +188,16 @@ secrets_run() {
     vars+=("$var")
     vals+=("$val")
   done <"$SECRETS_MAP"
+  if [ -n "$only" ]; then
+    local found rest="$only,"
+    while [ -n "$rest" ]; do
+      want="${rest%%,*}"
+      rest="${rest#*,}"
+      found=0
+      for var in ${vars[@]+"${vars[@]}"}; do [ "$var" = "$want" ] && found=1; done
+      [ "$found" = 1 ] || { say "$want is not in the secrets map; command not started" >&2; return 1; }
+    done
+  fi
   # Subshell: variables exist only for the command. export is a builtin, so no values reach argv.
   (
     unset OP_SERVICE_ACCOUNT_TOKEN
@@ -194,6 +217,6 @@ cmd_secrets() {
     status) secrets_status ;;
     get) secrets_get "$@" ;;
     run) secrets_run "$@" ;;
-    *) say "usage: studio secrets status | get NAME [--show] | run -- COMMAND..." >&2; return 2 ;;
+    *) say "usage: studio secrets status | get NAME [--show] | run [--only VAR[,VAR...]] -- COMMAND..." >&2; return 2 ;;
   esac
 }

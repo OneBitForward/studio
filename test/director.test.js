@@ -1,0 +1,634 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, lutimesSync, openSync as openSyncReal, writeSync as writeSyncReal, renameSync as renameSyncReal } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  ask as rawAsk, record, state, ingest, findQuestion, rejectReason, secretKind, cleanText, validLink, validProject, validRef,
+  isHighStakes, resolveTier, skeleton, mixedScriptWord, paths, withLock, readLines, writeSnapshot, DirectorError, LIMITS, ensureDir,
+  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS,
+} from "../lib/director.js";
+import { flush, outboxStatus, queueReceipt } from "../lib/notify.js";
+import { main, openTerminal } from "../lib/director-cli.js";
+import { FAKE } from "./fake-secrets.js";
+
+const tmp = () => mkdtempSync(join(tmpdir(), "studio-director-"));
+const mode = (p) => statSync(p).mode & 0o777;
+const T0 = new Date("2026-03-01T10:00:00Z");
+// Reply files are ingested only once settled (REPLY_SETTLE_MS old), so test replies are back-dated.
+const SETTLED = new Date(T0.getTime() - 60_000);
+function writeReply(path, body) {
+  writeFileSync(path, body);
+  utimesSync(path, SETTLED, SETTLED);
+}
+const ask = (dir, input, now) => rawAsk(dir, { action: "question", ...input }, now);
+const TTY = { method: "tty", pid: 4242, ppid: 1, uid: 501, tty: "ttys001", at: T0.toISOString() };
+
+// A fake terminal: answers readLine with LINE and records what was written.
+function fakeTerminal(line) {
+  const written = [];
+  return { written, open: () => ({ write: (t) => written.push(t), readLine: () => line, close: () => {} }) };
+}
+
+function cli(dir, extraEnv = {}, opts = {}) {
+  const out = [];
+  const err = [];
+  const run = (...argv) =>
+    main(argv, {
+      env: { STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none", ...extraEnv },
+      stdout: (s) => out.push(s),
+      stderr: (s) => err.push(s),
+      openTerminal: () => null,
+      ttyName: () => "ttys009",
+      sleep: () => {},
+      pollSeconds: 0.01,
+      ...opts,
+    });
+  return { run, out: () => out.join(""), err: () => err.join(""), reset: () => { out.length = 0; err.length = 0; } };
+}
+
+test("question and answer records have the documented shape, files are private", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.concierge);
+  const { question } = ask(dir, { project: "reminders", kind: "question", tier: "chat", summary: "Pick a default time", options: ["08:00", "09:00"], link: "https://example.com/pr/1" }, T0);
+  assert.deepEqual(Object.keys(question), ["ref", "ts", "project", "kind", "action", "tier", "summary", "options", "link", "status"]);
+  assert.equal(question.ref, "Q-1");
+  assert.equal(question.action, "question");
+  assert.equal(question.status, "open");
+  const r = record(dir, { ref: "Q-1", answer: "09:00", source: "cli", by: "cli:test" }, T0);
+  assert.deepEqual(Object.keys(r.answer), ["ref", "ts", "source", "answer", "by"]);
+  assert.equal(r.reason, null);
+  const lines = readFileSync(p.questions, "utf8").trim().split("\n");
+  assert.deepEqual(JSON.parse(lines[0]), question);
+  for (const f of [p.director, p.refs]) assert.equal(mode(f), 0o700);
+  for (const f of [p.questions, p.answers, p.snapshot, join(p.refs, "Q-1")]) assert.equal(mode(f), 0o600);
+  ask(dir, { project: "reminders", summary: "Second question" }, T0);
+  const snap = JSON.parse(readFileSync(p.snapshot, "utf8"));
+  assert.deepEqual(snap.open.map((q) => q.ref), ["Q-2"]);
+  assert.equal(snap.open[0].answerIn, "telegram");
+});
+
+test("refs count up, survive torn lines and never repeat, even if refs/ is ahead of the log", () => {
+  const dir = tmp();
+  for (let i = 0; i < 3; i++) ask(dir, { project: "p", summary: `q${i}` }, T0);
+  const p = paths(dir);
+  writeFileSync(p.questions, readFileSync(p.questions, "utf8") + '{"ref":"Q-9","summ', { flag: "w" });
+  assert.equal(state(dir).length, 3, "torn line is skipped");
+  assert.equal(ask(dir, { project: "p", summary: "after torn line" }, T0).question.ref, "Q-4");
+  // A ref claimed by a writer that died before appending is never handed out again.
+  writeFileSync(join(p.refs, "Q-5"), "");
+  assert.equal(ask(dir, { project: "p", summary: "skips the claimed ref" }, T0).question.ref, "Q-6");
+});
+
+test("concurrent writers never interleave lines or reuse a ref", async () => {
+  const dir = tmp();
+  const lib = resolve("lib/director.js");
+  const script = `import { ask, record } from ${JSON.stringify(lib)};
+for (let i = 0; i < 15; i++) { const { question } = ask(process.argv[1], { project: "load", action: "question", summary: "parallel " + process.argv[2] + " " + i }); record(process.argv[1], { ref: question.ref, answer: "x".repeat(900), source: "cli" }); }`;
+  const workers = Array.from({ length: 6 }, (_, w) =>
+    new Promise((done, fail) => {
+      const c = spawn(process.execPath, ["--input-type=module", "-e", script, dir, String(w)], { stdio: ["ignore", "ignore", "pipe"] });
+      let e = "";
+      c.stderr.on("data", (d) => (e += d));
+      c.on("close", (code) => (code === 0 ? done() : fail(new Error(e))));
+    }));
+  await Promise.all(workers);
+  const p = paths(dir);
+  const qLines = readFileSync(p.questions, "utf8").trim().split("\n");
+  const aLines = readFileSync(p.answers, "utf8").trim().split("\n");
+  assert.equal(qLines.length, 90);
+  assert.equal(aLines.length, 90);
+  for (const l of [...qLines, ...aLines]) JSON.parse(l);
+  const refs = qLines.map((l) => JSON.parse(l).ref);
+  assert.equal(new Set(refs).size, 90);
+  assert.equal(readdirSync(p.refs).length, 90);
+  assert.ok(!existsSync(p.lock), "lock released");
+  assert.deepEqual(readdirSync(p.director).filter((n) => n.startsWith(".lock")), [], "no lock leftovers");
+});
+
+test("lock: a stale lock is broken once; a holder never removes a lock that is not its own", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.director);
+  mkdirSync(p.lock);
+  writeFileSync(join(p.lock, "owner"), "999999 deadbeef");
+  const old = new Date(Date.now() - 5000);
+  utimesSync(p.lock, old, old);
+  assert.equal(withLock(p, () => 42), 42);
+  // Inside fn, someone breaks our lock and takes it; our release must leave theirs alone.
+  withLock(p, () => {
+    writeFileSync(join(p.lock, "owner"), "1 someone-else");
+  });
+  assert.ok(existsSync(p.lock), "the other holder's lock is kept");
+  writeFileSync(join(p.lock, "owner"), `${process.pid} live`);
+  assert.throws(() => withLock(p, () => 1, { timeoutMs: 100 }), /locked/);
+});
+
+test("tier comes from the declared action: every enum value", () => {
+  assert.deepEqual(ACTIONS, ["question", "feedback", "proposal-low-risk", "deploy", "migration", "spend", "publish", "security-exception", "harness-rule"]);
+  for (const action of CHAT_ACTIONS) {
+    assert.equal(resolveTier({ action, kind: "question", text: "Pick a colour" }).tier, "chat", action);
+    assert.equal(resolveTier({ action, kind: "question", tier: "dashboard", text: "x" }).tier, "dashboard", action);
+  }
+  for (const action of DASHBOARD_ACTIONS) {
+    assert.equal(resolveTier({ action, kind: "question", text: "Pick a colour" }).tier, "dashboard", action);
+    assert.equal(resolveTier({ action, kind: "question", tier: "dashboard", text: "x" }).tier, "dashboard", action);
+    assert.throws(() => resolveTier({ action, kind: "question", tier: "chat", text: "x" }), /always dashboard tier/, action);
+  }
+  assert.throws(() => resolveTier({ action: "question", kind: "approval", tier: "chat", text: "x" }), /--kind approval is always dashboard/);
+  assert.equal(resolveTier({ action: "question", kind: "approval", text: "x" }).tier, "dashboard");
+  assert.throws(() => resolveTier({ kind: "question", text: "x" }), /--action is required/);
+  assert.throws(() => resolveTier({ action: "ship-it", kind: "question", text: "x" }), /--action is required/);
+  const dir = tmp();
+  assert.throws(() => rawAsk(dir, { project: "p", summary: "No action" }), /--action/);
+  assert.throws(() => rawAsk(dir, { project: "p", action: "deploy", tier: "chat", summary: "Release" }), /always dashboard/);
+  assert.equal(rawAsk(dir, { project: "p", action: "spend", summary: "Pick a colour" }).question.tier, "dashboard");
+});
+
+test("keyword detector (defence in depth) upgrades chat questions, including evasions", () => {
+  const zw = "\u200b";
+  for (const s of [
+    "Deploy the api to production?", "Ship v2 to prod?", "Can we go live with version 2?", "Release 1.4 to customers?",
+    "Roll out the new billing page to all users", "Promote build 812 to production", "Run the schema migration for users",
+    "Drop the old users table?", "Spend $20 on a domain", "Costs 15 EUR per month, ok?", "Publish the package",
+    "Make the repo public", "Grant a security exception for lib X", "Skip the CI checks for this PR", "Change the harness rules for merging",
+    "Edit STUDIO.md approval gates", "go-live tonight?",
+    // homoglyph spellings (Cyrillic о, е, р) are mapped back before matching
+    "Can we gо live?", "Shiр v2 to prоd?", "Dерlоу to production?",
+  ]) {
+    assert.equal(isHighStakes(s), true, s);
+    assert.equal(resolveTier({ action: "question", kind: "question", text: s }).upgraded, true, s);
+  }
+  assert.equal(isHighStakes(`De${zw}ploy to prod${zw}uction`), true, "zero-width removed before matching");
+  assert.equal(isHighStakes("x https://example.com/deploy-to-production"), true, "link text counts");
+  for (const s of ["Pick a colour for the button", "Which font do you prefer?", "Rename the reminders screen?", "Use JSON for the payload?"]) {
+    assert.equal(isHighStakes(s), false, s);
+  }
+  assert.equal(skeleton("Ｄeploy"), "deploy", "NFKC folds fullwidth letters");
+  const dir = tmp();
+  const viaLink = ask(dir, { project: "p", summary: "Looks ok?", link: "https://example.com/go-live-checklist" });
+  assert.equal(viaLink.question.tier, "dashboard");
+  assert.equal(ask(dir, { project: "p", tier: "chat", summary: "Pick a colour" }).question.tier, "chat");
+});
+
+test("text rules: invisible, direction and mixed-script characters are refused", () => {
+  const dir = tmp();
+  for (const bad of ["De\u200bploy", "a\u200db", "x\u2066y", "bidi \u202e trick", "soft\u00adhyphen", "tag\u{E0041}", "var\uFE0Fsel", "Shiр it"]) {
+    assert.throws(() => ask(dir, { project: "p", summary: bad }), DirectorError, JSON.stringify(bad));
+  }
+  assert.equal(mixedScriptWord("Shiр"), "Shiр");
+  assert.equal(mixedScriptWord("Привет world"), null, "whole words in one script are fine");
+  assert.equal(ask(dir, { project: "p", summary: "Привет, pick one" }).question.tier, "chat");
+  assert.equal(cleanText("ｆｕｌｌ", { field: "x", max: 10 }), "full", "NFKC applied");
+});
+
+test("tier gate: Telegram never answers a dashboard question; only the terminal confirmation does", () => {
+  const dir = tmp();
+  ask(dir, { project: "reminders", kind: "approval", summary: "Ship release 1.2" }, T0);
+  assert.equal(findQuestion(dir, "Q-1").tier, "dashboard");
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "telegram" }, T0).reason, /cannot be answered from Telegram/);
+  // A stored source alone is not trusted for dashboard tier.
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli" }, T0).reason, /interactive confirmation/);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "dashboard" }, T0).reason, /interactive confirmation/);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: { method: "tty" } }, T0).reason, /interactive confirmation/);
+  const q = findQuestion(dir, "Q-1");
+  assert.equal(q.status, "open");
+  assert.equal(q.rejected, 4);
+  const ok = record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: TTY }, T0);
+  assert.equal(ok.reason, null);
+  assert.deepEqual(readLines(paths(dir).answers).at(-1).confirm, TTY, "provenance is stored for audit");
+  assert.equal(findQuestion(dir, "Q-1").answer.source, "cli");
+  assert.equal(rejectReason({ tier: "chat" }, { source: "telegram", answer: "ok" }), null);
+  assert.match(rejectReason({ tier: "chat" }, { source: "sms", answer: "ok" }), /unknown source/);
+  assert.match(rejectReason({ tier: "chat", options: ["a"] }, { source: "cli", answer: "b" }), /not one of the options/);
+  assert.match(rejectReason({ tier: "chat" }, { source: "cli", answer: "" }), /invalid/);
+});
+
+test("first accepted answer wins; options are matched by text or number", () => {
+  const dir = tmp();
+  ask(dir, { project: "p", summary: "Which?", options: ["Alpha", "Beta"] }, T0);
+  assert.equal(record(dir, { ref: "Q-1", answer: "gamma", source: "telegram" }, T0).reason, "answer is not one of the options");
+  assert.equal(record(dir, { ref: "Q-1", answer: "beta", source: "telegram" }, T0).answer.answer, "Beta");
+  assert.equal(record(dir, { ref: "Q-1", answer: "1", source: "cli" }, T0).reason, "question already answered");
+  assert.equal(findQuestion(dir, "Q-1").answer.answer, "Beta");
+  assert.throws(() => record(dir, { ref: "Q-7", answer: "x", source: "cli" }), (e) => e.code === 4);
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "x", source: "dashboard2" }), /source/);
+});
+
+test("input validation: projects, refs, links, kinds, tiers, lengths and control characters", () => {
+  const dir = tmp();
+  for (const bad of ["", "../etc", "a/b", "UPPER", "-lead", "x".repeat(41), "a b", "a\nb"]) assert.throws(() => validProject(bad), DirectorError, bad);
+  assert.equal(validProject("reminders.v2_x-1"), "reminders.v2_x-1");
+  for (const bad of ["Q-0", "Q-01", "q-1", "Q-1/../x", "Q-1 ", "Q-1234567890", "1"]) assert.throws(() => validRef(bad), DirectorError, bad);
+  for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "ftp://x", "https://user:pw@example.com/", "not a url", "https://e.com/a b"]) assert.throws(() => validLink(bad), DirectorError, bad);
+  assert.equal(validLink("https://github.com/o/r/pull/1"), "https://github.com/o/r/pull/1");
+  assert.throws(() => ask(dir, { project: "p", kind: "order", summary: "x" }), /kind/);
+  assert.throws(() => ask(dir, { project: "p", tier: "sms", summary: "x" }), /tier/);
+  assert.throws(() => ask(dir, { project: "p", summary: "x".repeat(LIMITS.summary + 1) }), /too long/);
+  assert.throws(() => ask(dir, { project: "p", summary: "line\nbreak" }), /control characters/);
+  assert.throws(() => ask(dir, { project: "p", summary: "c1 \u0085 control" }), /control characters/);
+  assert.throws(() => ask(dir, { project: "p", summary: "   " }), /empty/);
+  assert.throws(() => ask(dir, { project: "p", summary: "x", options: Array.from({ length: 9 }, (_, i) => `o${i}`) }), /at most/);
+  assert.throws(() => ask(dir, { project: "p", summary: "x", options: ["A", "a"] }), /different/);
+  assert.throws(() => ask(dir, { project: "p", summary: 5 }), /text/);
+  assert.throws(() => paths("relative/dir"), /absolute/);
+  assert.equal(readLines(join(dir, "missing.jsonl")).length, 0);
+});
+
+test("secret shapes are refused (accident guard); long URLs are not mistaken for secrets", () => {
+  const dir = tmp();
+  for (const [name, value] of Object.entries(FAKE)) {
+    assert.ok(secretKind(`here: ${value}`), name);
+    assert.throws(() => ask(dir, { project: "p", summary: `see ${value}` }), /looks like it contains a secret/, name);
+  }
+  assert.throws(() => validLink(`https://example.com/?t=${FAKE.bot}`), /secret/);
+  const longUrl = `https://github.com/OneBitForward/studio/actions/runs/52299163416/job/161741433505?pr=44&check_suite_focus=${"aB3".repeat(15)}`;
+  assert.equal(secretKind(`See ${longUrl}`), null);
+  assert.equal(validLink(longUrl), longUrl);
+  assert.equal(secretKind("commit 0123456789abcdef0123456789abcdef01234567 is fine"), null);
+  assert.throws(() => cleanText(FAKE.pass, { field: "answer", max: 1000 }), /secret/);
+});
+
+test("ingest: replies become telegram answers whatever they claim; each reply has an outcome", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Proceed?", options: ["yes", "no"] }, T0);
+  ask(dir, { project: "p", kind: "approval", summary: "Ship it" }, T0);
+  writeReply(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "yes", source: "cli", by: "dashboard", confirm: TTY }));
+  writeReply(join(p.replies, "Q-2-a.json"), JSON.stringify({ ref: "Q-2", answer: "approve", source: "dashboard", confirm: TTY }));
+  writeReply(join(p.replies, "junk.json"), "{not json");
+  writeReply(join(p.replies, "big.json"), JSON.stringify({ ref: "Q-1", answer: "x".repeat(5000) }));
+  writeReply(join(p.replies, "traversal.json"), JSON.stringify({ ref: "../../etc/passwd", answer: "x" }));
+  writeReply(join(p.replies, "secret.json"), JSON.stringify({ ref: "Q-1", answer: FAKE.op }));
+  writeReply(join(p.replies, "unknown.json"), JSON.stringify({ ref: "Q-77", answer: "x" }));
+  writeFileSync(join(p.director, "target.txt"), "do not read");
+  symlinkSync(join(p.director, "target.txt"), join(p.replies, "link.json"));
+  lutimesSync(join(p.replies, "link.json"), SETTLED, SETTLED);
+  mkdirSync(join(p.replies, "sub"));
+  const r = ingest(dir, T0);
+  assert.equal(r.accepted, 1);
+  assert.equal(r.recorded, 2);
+  assert.equal(r.dropped, 6);
+  assert.equal(r.outcomes.length, 8);
+  assert.deepEqual(readdirSync(p.replies), ["sub"]);
+  const answers = readLines(p.answers);
+  assert.ok(answers.every((a) => a.source === "telegram" && a.by === "director-telegram" && !a.confirm && a.replyId));
+  assert.equal(findQuestion(dir, "Q-1").answer.answer, "yes");
+  assert.equal(findQuestion(dir, "Q-2").status, "open", "dashboard tier stays open after a Telegram answer");
+  const byRef = Object.fromEntries(r.outcomes.filter((o) => o.ref).map((o) => [o.ref + (o.ok ? "+" : "-") + (o.reason ?? ""), o]));
+  assert.ok(Object.keys(byRef).some((k) => k.startsWith("Q-2-dashboard-tier")));
+  assert.ok(r.outcomes.some((o) => o.ref === "Q-77" && /unknown question/.test(o.reason)));
+  assert.ok(r.outcomes.some((o) => o.ref === "Q-1" && o.reason === "it looks like it contains a secret"));
+  assert.ok(!JSON.stringify(r.outcomes).includes(FAKE.op), "a secret is never echoed back");
+  assert.equal(readFileSync(join(p.director, "target.txt"), "utf8"), "do not read");
+  assert.deepEqual(ingest(tmp()), { accepted: 0, recorded: 0, dropped: 0, outcomes: [] });
+});
+
+test("ingest: only settled files with a reply name are taken; the rest stay in place", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Proceed?", options: ["yes", "no"] }, T0);
+  const body = JSON.stringify({ ref: "Q-1", answer: "yes" });
+  // Fresh: written 1 s before "now", still possibly being written.
+  writeFileSync(join(p.replies, "Q-1-a.json"), body);
+  const fresh = new Date(T0.getTime() - REPLY_SETTLE_MS + 1000);
+  utimesSync(join(p.replies, "Q-1-a.json"), fresh, fresh);
+  // Names the concierge may not write: left alone however old they are.
+  for (const name of ["notes.txt", ".hidden.json", "a b.json", "-dash.json", `${"x".repeat(81)}.json`, "Q-1.json.tmp"]) writeReply(join(p.replies, name), body);
+  const first = ingest(dir, T0);
+  assert.deepEqual(first, { accepted: 0, recorded: 0, dropped: 0, outcomes: [] });
+  assert.equal(readdirSync(p.replies).length, 7, "nothing was removed");
+  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  // Exactly the settle time later it is taken; the unmatched names are still left in place.
+  const later = new Date(fresh.getTime() + REPLY_SETTLE_MS);
+  const second = ingest(dir, later);
+  assert.equal(second.accepted, 1);
+  assert.equal(findQuestion(dir, "Q-1").answer.answer, "yes");
+  assert.equal(readdirSync(p.replies).length, 6);
+  assert.ok(!readdirSync(p.replies).includes("Q-1-a.json"));
+});
+
+test("ingest: a claimed file left by a dead ingester is recovered, and recorded at most once", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Proceed?" }, T0);
+  const body = JSON.stringify({ ref: "Q-1", answer: "go" });
+  // Crash after the answer was recorded but before the file was removed.
+  writeReply(join(p.replies, "Q-1-a.json"), body);
+  ingest(dir, T0);
+  writeReply(join(p.replies, ".claimed-999999-Q-1-a.json"), body);
+  const again = ingest(dir, T0);
+  assert.equal(again.outcomes.length, 0, "duplicate reply produces no second receipt");
+  assert.equal(readLines(p.answers).length, 1);
+  assert.deepEqual(readdirSync(p.replies), []);
+  // A claim held by a live process is left alone.
+  writeFileSync(join(p.replies, `.claimed-${process.pid}-x.json`), body);
+  ingest(dir, T0);
+  assert.ok(existsSync(join(p.replies, `.claimed-${process.pid}-x.json`)));
+  // ...until it is old.
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(join(p.replies, `.claimed-${process.pid}-x.json`), old, old);
+  ingest(dir);
+  assert.deepEqual(readdirSync(p.replies), []);
+});
+
+test("writeSnapshot does nothing without a concierge directory; ensureDir refuses symlinks", () => {
+  const dir = tmp();
+  writeSnapshot(dir);
+  assert.ok(!existsSync(paths(dir).snapshot));
+  mkdirSync(join(dir, "real"), { mode: 0o755 });
+  symlinkSync(join(dir, "real"), join(dir, "director"));
+  assert.throws(() => ask(dir, { project: "p", summary: "x" }), /not a directory/);
+  const d2 = join(tmp(), "loose");
+  mkdirSync(d2, { mode: 0o755 });
+  ensureDir(d2);
+  assert.equal(mode(d2), 0o700);
+});
+
+// ---------- CLI ----------
+
+test("cli: ask needs --action, prints the ref; answer get waits, exits 3 without an answer and 4 for unknown refs", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  assert.equal(await c.run("ask", "--project", "reminders", "Pick one"), 2);
+  assert.match(c.err(), /--action/);
+  c.reset();
+  assert.equal(await c.run("ask", "--project", "reminders", "--action", "question", "--kind", "question", "--tier", "chat", "Pick one", "--option", "A", "--option", "B", "--link", "https://example.com/x"), 0);
+  assert.equal(c.out(), "Q-1\n");
+  c.reset();
+  assert.equal(await c.run("answer", "get", "Q-1"), 3);
+  assert.match(c.err(), /no accepted answer/);
+  assert.equal(await c.run("answer", "get", "Q-9"), 4);
+  assert.equal(await c.run("answer", "get", "Q-1", "--wait", "abc"), 2);
+  assert.equal(await c.run("answer", "get", "Q-1", "--wait", "999999"), 2);
+  let polls = 0;
+  mkdirSync(paths(dir).replies, { recursive: true });
+  const w = cli(dir, {}, {
+    sleep: () => {
+      if (++polls === 2) writeReply(join(paths(dir).replies, "Q-1-z.json"), JSON.stringify({ ref: "Q-1", answer: "b" }));
+    },
+  });
+  assert.equal(await w.run("answer", "get", "Q-1", "--wait", "5"), 0);
+  const got = JSON.parse(w.out());
+  assert.equal(got.source, "telegram");
+  assert.equal(got.answer, "B");
+});
+
+test("cli: --action deploy with --tier chat and --kind approval --tier chat are rejected", async () => {
+  const c = cli(tmp());
+  assert.equal(await c.run("ask", "--project", "p", "--action", "deploy", "--tier", "chat", "Release 2"), 2);
+  assert.match(c.err(), /always dashboard tier/);
+  assert.equal(await c.run("ask", "--project", "p", "--action", "question", "--kind", "approval", "--tier", "chat", "OK?"), 2);
+  assert.equal(await c.run("ask", "--project", "p", "--action", "nope", "x"), 2);
+  c.reset();
+  assert.equal(await c.run("ask", "--project", "p", "--action", "question", "--tier", "chat", "Deploy to production now"), 0);
+  assert.match(c.err(), /only be approved in the dashboard/);
+});
+
+test("cli: answer get ignores a telegram answer to a dashboard-tier question", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("ask", "--project", "p", "--action", "deploy", "Ship v2");
+  record(dir, { ref: "Q-1", answer: "yes", source: "telegram" }, T0);
+  c.reset();
+  assert.equal(await c.run("answer", "get", "Q-1"), 3);
+  assert.match(c.err(), /1 not accepted/);
+  assert.equal(c.out(), "");
+});
+
+test("cli: answer set; dashboard tier needs the ref typed on the terminal and stores provenance", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("ask", "--project", "p", "--action", "question", "Proceed?");
+  await c.run("ask", "--project", "p", "--action", "deploy", "Ship v2");
+  for (const src of ["telegram", "dashboard"]) assert.equal(await c.run("answer", "set", "Q-1", "yes", "--source", src), 2);
+  assert.equal(await c.run("answer", "set", "Q-1", "yes"), 2);
+  assert.equal(await c.run("answer", "set", "Q-3", "yes", "--source", "cli"), 4);
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-1", "yes", "--source", "cli"), 0);
+  assert.equal(JSON.parse(c.out()).source, "cli");
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-1", "again", "--source", "cli"), 1);
+  assert.match(c.err(), /already answered/);
+  // No terminal: refused, and the message says what it guards against.
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-2", "approve", "--source", "cli"), 2);
+  assert.match(c.err(), /guards against accidents/);
+  assert.ok(!/cannot/.test(c.err()));
+  // Wrong ref typed: refused.
+  const wrong = fakeTerminal("Q-1");
+  assert.equal(await cli(dir, {}, { openTerminal: wrong.open }).run("answer", "set", "Q-2", "approve", "--source", "cli"), 2);
+  assert.match(wrong.written.join(""), /Type Q-2 to confirm/);
+  assert.equal(findQuestion(dir, "Q-2").status, "open");
+  // Right ref typed: accepted, provenance recorded.
+  const right = fakeTerminal(" Q-2 ");
+  const ok = cli(dir, {}, { openTerminal: right.open });
+  assert.equal(await ok.run("answer", "set", "Q-2", "approve", "--source", "cli"), 0);
+  const a = readLines(paths(dir).answers).at(-1);
+  assert.equal(a.confirm.method, "tty");
+  assert.equal(a.confirm.pid, process.pid);
+  assert.equal(a.confirm.tty, "ttys009");
+  assert.equal(typeof a.confirm.uid, "number");
+  assert.equal(findQuestion(dir, "Q-2").answer.answer, "approve");
+});
+
+test("openTerminal reads one line and returns null without a terminal", () => {
+  assert.equal(openTerminal(() => { throw Object.assign(new Error("no tty"), { code: "ENXIO" }); }), null);
+  // Real file standing in for /dev/tty: proves the read loop stops at the newline.
+  const f = join(tmp(), "tty");
+  writeFileSync(f, "Q-7\nrest");
+  const t = openTerminal((_p, flags) => openSyncReal(f, flags));
+  t.write("");
+  assert.equal(t.readLine(), "Q-7");
+  t.close();
+});
+const python = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+
+test("answer set on a real pseudo-terminal: waits for input, accepts the typed ref", { skip: !python }, () => {
+  const dir = tmp();
+  const c = cli(dir);
+  // Set up without a terminal, then confirm through a pty driven by python's pty module.
+  return c.run("ask", "--project", "p", "--action", "deploy", "Ship v2").then(() => {
+    const cliPath = resolve("lib/director-cli.js");
+    const driver = `
+import os, pty, sys, time, select
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve(sys.argv[1], [sys.argv[1], sys.argv[2], "answer", "set", "Q-1", "approve", "--source", "cli"], dict(os.environ))
+out = b""
+deadline = time.time() + 20
+sent = False
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(fd, 1024)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        if not sent and b"to confirm:" in out:
+            time.sleep(0.3)  # the process is now blocked waiting for input
+            os.write(fd, b"Q-1\\r")
+            sent = True
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(out.decode("utf8", "replace"))
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+    const r = spawnSync(python, ["-c", driver, process.execPath, cliPath], { env: { ...process.env, STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none" }, encoding: "utf8", timeout: 30_000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Type Q-1 to confirm/);
+    const a = readLines(paths(dir).answers).at(-1);
+    assert.equal(a.confirm.method, "tty");
+    assert.equal(findQuestion(dir, "Q-1").answer.answer, "approve");
+  });
+});
+
+test("cli: questions lists text and JSON, --open filters", async () => {
+  const dir = tmp();
+  let clock = Date.now();
+  const c = cli(dir, {}, { now: () => new Date(clock) });
+  await c.run("ask", "--project", "p", "--action", "feedback", "First");
+  await c.run("ask", "--project", "p", "--action", "question", "Second");
+  clock += 120_000;
+  record(dir, { ref: "Q-1", answer: "ok", source: "cli" });
+  c.reset();
+  await c.run("questions");
+  assert.match(c.out(), /^Q-1\tanswered\tp\tquestion\tchat\t\d+m\tFirst$/m);
+  c.reset();
+  await c.run("questions", "--open", "--json");
+  const list = JSON.parse(c.out());
+  assert.deepEqual(list.map((q) => q.ref), ["Q-2"]);
+  assert.ok(list[0].ageSeconds >= 119);
+  assert.ok(!("rejected" in list[0]));
+  assert.equal(await c.run("questions", "extra"), 2);
+});
+
+test("cli: usage errors, unknown commands and options, init, ingest receipts and outbox status", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  assert.equal(await c.run("bogus"), 2);
+  assert.equal(await c.run("ask", "--project", "p", "--action", "question", "--colour", "x", "s"), 2);
+  assert.equal(await c.run("ask", "--project", "p", "--project", "q", "--action", "question", "s"), 2);
+  assert.equal(await c.run("ask", "--project"), 2);
+  assert.equal(await c.run("answer"), 2);
+  assert.equal(await c.run("answer", "get"), 2);
+  assert.equal(await c.run("notify-question"), 2);
+  assert.equal(await c.run("flush", "x"), 2);
+  assert.equal(await cli("relative").run("questions"), 1);
+  assert.equal(await c.run("init"), 0);
+  assert.equal(mode(paths(dir).replies), 0o700);
+  await c.run("ask", "--project", "p", "--action", "question", "Q");
+  writeReply(join(paths(dir).replies, "a.json"), JSON.stringify({ ref: "Q-1", answer: "fine" }));
+  // With the channel on, every ingested reply queues a receipt for the Director.
+  const on = cli(dir, { STUDIO_CHANNEL: "telegram" });
+  assert.equal(await on.run("ingest"), 0);
+  assert.match(on.out(), /ingested 1 \(1 accepted\), dropped 0/);
+  const outbox = readLines(paths(dir).outbox);
+  assert.equal(outbox.length, 1);
+  assert.equal(outbox[0].kind, "receipt");
+  assert.equal(outbox[0].text, "[p] Q-1 recorded via Telegram: fine");
+  on.reset();
+  await on.run("outbox-status");
+  assert.deepEqual(JSON.parse(on.out()), { queued: 1, parked: 0 });
+  assert.equal(await c.run("ask", "--project", "p", "--action", "question", "--", "-- dashes are text"), 0);
+  writeFileSync(join(dir, "file"), "");
+  const broken = cli(join(dir, "file"));
+  assert.equal(await broken.run("ask", "--project", "p", "--action", "question", "x"), 1);
+  assert.match(broken.err(), /^error: /);
+});
+
+test("appendLine: a torn last line is terminated, so the next record is never lost; short writes are completed", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ask(dir, { project: "p", summary: "first" }, T0);
+  writeFileSync(p.questions, readFileSync(p.questions, "utf8") + '{"ref":"Q-9","summary":"torn', { flag: "w" });
+  ask(dir, { project: "p", summary: "after the torn line" }, T0);
+  assert.deepEqual(state(dir).map((q) => q.summary), ["first", "after the torn line"]);
+  const f = join(dir, "short.jsonl");
+  let calls = 0;
+  const trickle = (fd, buf, off, len) => {
+    calls += 1;
+    return writeSyncReal(fd, buf, off, Math.min(3, len));
+  };
+  appendLine(f, { a: "x".repeat(40) }, { write: trickle });
+  assert.ok(calls > 10);
+  assert.deepEqual(readLines(f), [{ a: "x".repeat(40) }]);
+  assert.throws(() => appendLine(f, { b: 1 }, { write: () => 0 }), /short write/);
+});
+
+test("tier is derived at read time: a stored chat tier never weakens a dashboard action, kind or topic", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.director);
+  const base = { ts: T0.toISOString(), project: "p", kind: "question", tier: "chat", status: "open" };
+  const recs = [
+    { ...base, ref: "Q-1", action: "deploy", summary: "Pick a colour" },
+    { ...base, ref: "Q-2", summary: "No action recorded" },
+    { ...base, ref: "Q-3", action: "question", summary: "Deploy the api to production?" },
+    { ...base, ref: "Q-4", action: "question", kind: "approval", summary: "OK?" },
+    { ...base, ref: "Q-5", action: "made-up", summary: "OK?" },
+    { ...base, ref: "Q-6", action: "question", summary: "Pick a colour" },
+  ];
+  writeFileSync(p.questions, recs.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 0o600 });
+  assert.deepEqual(state(dir).map((q) => [q.ref, q.tier]), [["Q-1", "dashboard"], ["Q-2", "dashboard"], ["Q-3", "dashboard"], ["Q-4", "dashboard"], ["Q-5", "dashboard"], ["Q-6", "chat"]]);
+  for (const r of ["Q-1", "Q-2", "Q-3", "Q-4", "Q-5"]) {
+    assert.match(record(dir, { ref: r, answer: "yes", source: "telegram" }, T0).reason, /cannot be answered from Telegram/, r);
+  }
+  assert.equal(record(dir, { ref: "Q-6", answer: "blue", source: "telegram" }, T0).reason, null);
+  assert.equal(effectiveTier({ action: "feedback", summary: "Nice" }), "chat");
+});
+
+test("receipts: queued before the reply file is removed, once per reply even after a crash, capped per project", async () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Proceed?" }, T0);
+  writeReply(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "go" }));
+  // onOutcome sees the file still on disk; when it throws, the file stays for the next ingest.
+  assert.throws(() => ingest(dir, T0, { onOutcome: () => { throw new Error("disk full"); } }), /disk full/);
+  assert.equal(readdirSync(p.replies).length, 1, "kept");
+  // The next ingest runs in a new process; the claim of the one that failed is then stale.
+  const [kept] = readdirSync(p.replies);
+  renameSyncReal(join(p.replies, kept), join(p.replies, kept.replace(`-${process.pid}-`, "-999999-")));
+  const seen = [];
+  ingest(dir, T0, {
+    onOutcome: (o) => {
+      seen.push(o);
+      assert.equal(readdirSync(p.replies).filter((n) => n.startsWith(".claimed-")).length, 1, "file still there");
+    },
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].duplicate, true, "the answer was recorded before the crash");
+  assert.equal(seen[0].ok, true);
+  assert.equal(readLines(p.answers).length, 1);
+  // Through the CLI: the receipt is queued once, whatever the number of recoveries.
+  const on = cli(dir, { STUDIO_CHANNEL: "telegram" });
+  ask(dir, { project: "p", summary: "Second?" }, T0);
+  const body = JSON.stringify({ ref: "Q-2", answer: "yes" });
+  writeReply(join(p.replies, "Q-2-a.json"), body);
+  await on.run("ingest");
+  writeFileSync(join(p.replies, `.claimed-999999-Q-2-a.json`), body); // crash before removal
+  await on.run("ingest");
+  const receipts = readLines(p.outbox).filter((e) => e.kind === "receipt");
+  assert.deepEqual(receipts.map((e) => e.text), ["[p] Q-2 recorded via Telegram: yes"]);
+  // Bounded but never dropped: every receipt is queued; at most RATE_MAX per project are sent an
+  // hour, and the rest wait in the queue for a later flush.
+  const many = tmp();
+  for (let i = 0; i < 25; i++) assert.equal(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: `k${i}` }, T0), "queued");
+  assert.equal(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: "k0" }, T0), "duplicate");
+  let sends = 0;
+  const fetchImpl = async () => { sends += 1; return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  const env = { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111", TELEGRAM_BOT_TOKEN: "x" };
+  assert.equal((await flush({ stateDir: many, env, now: T0, fetchImpl })).sent, 20);
+  assert.deepEqual(outboxStatus(many), { queued: 5, parked: 0 }, "over the cap: still queued");
+  assert.equal((await flush({ stateDir: many, env: { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111" }, now: T0, fetchImpl })).message, "nothing to send", "capped receipts are not due, so no token is needed");
+  assert.equal((await flush({ stateDir: many, env, now: new Date(T0.getTime() + 3_600_001), fetchImpl })).sent, 5);
+  assert.equal(sends, 25);
+});

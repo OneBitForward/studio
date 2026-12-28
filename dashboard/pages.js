@@ -41,7 +41,7 @@ export function layout({ title, current, body, nav = true }) {
 </head>
 <body>
 <header class="top"><strong>OneBit Studio</strong>
-${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/settings", "Settings", "settings")}${link("/architecture", "Architecture", "architecture")}</nav>` : ""}</header>
+${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/questions", "Questions", "questions")}${link("/settings", "Settings", "settings")}${link("/architecture", "Architecture", "architecture")}</nav>` : ""}</header>
 <main>
 ${body}
 </main>
@@ -90,6 +90,14 @@ export function unauthorizedPage() {
   const body = `<h1>Open the dashboard link</h1>
 <div class="error" role="alert"><p>This page needs a session. Open the link printed by <code>studio dashboard</code> in the terminal where it is running.</p></div>`;
   return layout({ title: "Sign in needed", current: "", body, nav: false });
+}
+
+// statusPage: a small page for refused or unknown requests, with a way back to Health.
+export function statusPage(title, message) {
+  const body = `<div class="titlebar"><h1>${esc(title)}</h1></div>
+<div class="error" role="alert"><p>${esc(message)}</p></div>
+<p><a href="/">Back to Health</a></p>`;
+  return layout({ title, current: "", body });
 }
 
 export function errorPage(title, message) {
@@ -141,4 +149,41 @@ ${banner}
 ${rows.map((r) => settingRow(r, csrf)).join("\n")}
 </tbody></table></div>`;
   return layout({ title: "Settings", current: "settings", body });
+}
+
+// age SECONDS: short human age such as "5 min" or "3 h".
+export function age(seconds) {
+  const s = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
+}
+
+const KIND_LABEL = { question: "Question", blocker: "Blocker", approval: "Approval" };
+
+function questionItem(q) {
+  const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
+  const dashboardTier = q.tier === "dashboard";
+  const options = Array.isArray(q.options) && q.options.length
+    ? `<ol class="options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol>`
+    : "";
+  const how = dashboardTier
+    ? `<p class="tier dashboard"><strong>Approve at the Studio machine's terminal for now:</strong> <code>studio answer set ${esc(q.ref)} ANSWER --source cli</code> (you type the ref to confirm). Approving here comes later. Telegram answers are not accepted for this question.</p>`
+    : `<p class="tier chat">Answer in Telegram: <code>${esc(q.ref)} &lt;answer&gt;</code>, or in a terminal: <code>studio answer set ${esc(q.ref)} VALUE --source cli</code></p>`;
+  return `<li class="question ${kind}">
+<div class="head"><span class="badge ${kind === "question" ? "info" : "warn"}">${KIND_LABEL[kind]}</span>
+<h3><code>${esc(q.ref)}</code> ${esc(q.summary)}</h3></div>
+<p class="meta">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(age(q.ageSeconds))}${age(q.ageSeconds) === "just now" ? "" : " ago"}</p>
+${options}
+${how}
+</li>`;
+}
+
+export function questionsPage(list) {
+  const open = list.filter((q) => q && q.status === "open");
+  const body = `<div class="titlebar"><h1>Questions</h1></div>
+<p>Open questions from agents for the Product Director. Routine questions can be answered in Telegram; high-stakes ones only here, once approvals arrive in the dashboard.</p>
+${open.length === 0 ? '<p class="summary" role="status">No open questions.</p>' : `<p class="summary" role="status">${open.length} open.</p><ul class="checks questions">${open.map(questionItem).join("\n")}</ul>`}`;
+  return layout({ title: "Questions", current: "questions", body });
 }

@@ -80,7 +80,7 @@
       "name": "You, on your phone",
       "short": "You, on your phone",
       "purpose": "You get pings and answer routine questions in Telegram.",
-      "description": "Agents ask you when they need a choice or feedback. With the Director channel (in review, PR #44) you get those pings in Telegram and can answer routine questions there; the harness refuses Telegram answers to high-stakes questions, and only your numeric Telegram user ID can reach the studio.",
+      "description": "Agents ask you when they need a choice or feedback. With the Director channel you get those pings in Telegram and can answer routine questions there; the harness refuses Telegram answers to high-stakes questions, and only your numeric Telegram user ID can reach the studio.",
       "status": "live",
       "evidence": [
         {
@@ -99,7 +99,7 @@
       "name": "You, at the Studio machine",
       "short": "You, at the machine",
       "purpose": "You check health, change settings and approve high-stakes decisions.",
-      "description": "At the machine you open the dashboard in a browser and use the terminal. With PR #44, high-stakes approvals such as production deploys or spending are confirmed at the machine's terminal until passkey approvals exist. Your role is to review architecture and outcomes, not code.",
+      "description": "At the machine you open the dashboard in a browser and use the terminal. High-stakes approvals such as production deploys or spending are confirmed at the machine's terminal until passkey approvals exist. Your role is to review architecture and outcomes, not code.",
       "status": "live",
       "evidence": [
         {
@@ -118,7 +118,7 @@
       "name": "Telegram",
       "short": "Telegram",
       "purpose": "The chat app that carries short messages between you and the studio.",
-      "description": "One Studio bot serves every product. By working agreement, messages are short summaries and links, never secrets, customer data or code; PR #44 adds a filter in code that refuses text that looks like a secret. The bot token is a secret and is read from 1Password only for a send. Set STUDIO_CHANNEL to none to switch the channel off.",
+      "description": "One Studio bot serves every product. By working agreement, messages are short summaries and links, never secrets, customer data or code; a filter in code also refuses text that looks like a secret, as an accident guard. The bot token is a secret and is read from 1Password only for a send. Set STUDIO_CHANNEL to none to switch the channel off.",
       "status": "live",
       "evidence": [
         {
@@ -187,11 +187,9 @@
       "name": "Telegram front desk",
       "short": "Telegram front desk",
       "purpose": "A narrow Claude session whose only job is to record your Telegram answers.",
-      "description": "The front desk (also called the concierge) reads the list of open questions and writes your answer as a small reply file. It has no shell, no web access and no other tools, and a tool guard blocks everything else. It cannot approve high-stakes decisions. The harness checks every reply again and sends you its own receipt.",
-      "status": "in-review",
-      "pr": 44,
-      "evidence": [],
-      "wouldBe": [
+      "description": "The front desk (also called the concierge) is a Claude session with its own config folder, holding only the Telegram plugin. It reads the list of open questions and writes your answer as a small reply file. It has no shell, no web access and no other tools: a deny-by-default tool guard allows only those two files and replies to you, with no file uploads. It starts only from the merged main checkout, with settings that match what install generated, an access list of only your Telegram ID, a clean environment and your Claude subscription login; the supervisor re-checks every ten seconds and stops it otherwise. It cannot approve high-stakes decisions. The harness checks every reply again and sends you its own receipt.",
+      "status": "live",
+      "evidence": [
         {
           "type": "command",
           "value": "channel"
@@ -213,7 +211,10 @@
           "value": "lib/clean-exec.sh"
         }
       ],
-      "col": 0
+      "col": 0,
+      "try": [
+        "bin/studio channel status"
+      ]
     },
     {
       "id": "dashboard",
@@ -295,16 +296,13 @@
       "name": "Questions for you",
       "short": "Questions for you",
       "purpose": "The record of every question an agent asks you and every answer you give.",
-      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). With PR #44 the tier comes from what the question is about and is enforced in code. Quiet hours hold routine pings; blockers and approvals still reach you. The quiet-hours rules are already in the repository.",
-      "status": "in-review",
-      "pr": 44,
+      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The open questions are also on the dashboard's Questions page.",
+      "status": "live",
       "evidence": [
         {
           "type": "file",
           "value": "lib/notification-policy.js"
-        }
-      ],
-      "wouldBe": [
+        },
         {
           "type": "command",
           "value": "ask"
@@ -354,7 +352,10 @@
           "value": "STUDIO_TIMEZONE"
         }
       ],
-      "col": 0
+      "col": 0,
+      "try": [
+        "bin/studio questions --open"
+      ]
     },
     {
       "id": "health-check",
@@ -976,7 +977,7 @@
       "leaves": [
         "Code and task text, to the Claude and Codex subscriptions the agents run on.",
         "Commits, pull requests and review comments, to GitHub.",
-        "Short summaries and links, to you in Telegram. By working agreement never secrets, customer data or code; PR #44 adds a secret filter in code.",
+        "Short summaries and links, to you in Telegram. By working agreement never secrets, customer data or code; a secret filter in code is an accident guard.",
         "Requests for one secret at a time, to 1Password."
       ],
       "enforcedBy": [
@@ -988,17 +989,18 @@
       "id": "director-boundary",
       "name": "Decisions that need you",
       "purpose": "Some decisions are never made by an agent.",
-      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. Today that is a working agreement; PR #44 adds refusals in code, and passkey-signed approval is planned.",
+      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned.",
       "status": "live",
       "evidence": [
         {
           "type": "file",
-          "value": "claude/STUDIO.md"
+          "value": "lib/director.js"
         }
       ],
       "stays": [],
       "leaves": [],
       "enforcedBy": [
+        "code",
         "agreement"
       ]
     }
@@ -1032,15 +1034,13 @@
       "name": "Routine choices and feedback",
       "purpose": "You answer in Telegram or at the terminal.",
       "description": "Picking an option, giving feedback, proceed or hold, a low-risk proposal. These are chat-tier questions; the harness records the first accepted answer.",
-      "status": "in-review",
-      "pr": 44,
+      "status": "live",
       "who": "You",
       "where": "Telegram, or the terminal",
       "enforcedBy": [
         "code"
       ],
-      "evidence": [],
-      "wouldBe": [
+      "evidence": [
         {
           "type": "command",
           "value": "answer"
@@ -1069,16 +1069,14 @@
       "id": "refuse-telegram-approval",
       "name": "Telegram answers never count for high-stakes questions",
       "purpose": "The harness refuses them, whatever the chat says.",
-      "description": "High-stakes questions are dashboard tier. studio answer get ignores a Telegram answer to them, and you confirm at the machine's terminal by typing the question's reference. On a machine where agents run as the same user this stops accidents, not a misbehaving agent.",
-      "status": "in-review",
-      "pr": 44,
+      "description": "High-stakes questions are dashboard tier. studio answer get ignores a Telegram answer to them, and only an answer confirmed at the machine's terminal counts: you type the question's reference, and the answer records where it was confirmed. On a machine where agents run as the same user this stops accidents, not a misbehaving agent: a same-user process could still forge the confirmation or the files. Passkey-signed approval in the dashboard is planned as the real boundary.",
+      "status": "live",
       "who": "You",
       "where": "The machine's terminal",
       "enforcedBy": [
         "code"
       ],
-      "evidence": [],
-      "wouldBe": [
+      "evidence": [
         {
           "type": "command",
           "value": "answer"
@@ -1192,7 +1190,7 @@
     {
       "id": "question",
       "name": "How a question reaches you and how your answer comes back",
-      "purpose": "Agents ask only through the studio. The commands and the front desk are in review (PR #44).",
+      "purpose": "Agents ask only through the studio.",
       "steps": [
         {
           "text": "An agent runs studio ask with a short summary, and says what the question is about.",
@@ -1267,9 +1265,7 @@
             "brain"
           ]
         }
-      ],
-      "status": "in-review",
-      "pr": 44
+      ]
     },
     {
       "id": "secret",
@@ -1461,7 +1457,7 @@
     },
     {
       "title": "Agents ask you, never guess",
-      "text": "When an agent needs you, it asks through the studio and waits. With the Director channel (in review, PR #44), routine answers can come from Telegram, and the harness accepts high-stakes approvals only from you at the machine.",
+      "text": "When an agent needs you, it asks through the studio and waits. With the Director channel, routine answers can come from Telegram, and the harness accepts high-stakes approvals only from you at the machine.",
       "nodes": [
         "director-inbox",
         "front-desk",
@@ -1499,6 +1495,10 @@
       {
         "value": "_ollama_config",
         "why": "Internal step used by tests and bootstrap to switch off Ollama cloud features. Covered by the Installed harness description."
+      },
+      {
+        "value": "_director_token",
+        "why": "Internal step: ask and notify send through it, in a cleaned environment, once a message is ready. Not for people."
       }
     ],
     "modules": [],
