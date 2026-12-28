@@ -1,0 +1,1564 @@
+{
+  "version": 1,
+  "title": "How the studio is built",
+  "intro": "OneBit Studio is a team of AI agents that runs on one computer, the Studio machine. You set direction and approve the decisions that matter. The agents plan, build, review and ship. This page shows every part, who talks to whom, and what never leaves the machine.",
+  "zones": [
+    {
+      "id": "you",
+      "name": "You",
+      "kind": "outside"
+    },
+    {
+      "id": "internet",
+      "name": "Internet",
+      "kind": "outside"
+    },
+    {
+      "id": "machine",
+      "name": "The Studio machine",
+      "kind": "machine"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "kind": "outside"
+    },
+    {
+      "id": "next",
+      "name": "Coming next",
+      "kind": "next"
+    }
+  ],
+  "layers": [
+    {
+      "id": "people",
+      "zone": "you",
+      "name": "You",
+      "purpose": "The Product Director: on a phone, or at the Studio machine."
+    },
+    {
+      "id": "services",
+      "zone": "internet",
+      "name": "Online services",
+      "purpose": "Services on the internet that the studio uses."
+    },
+    {
+      "id": "doors",
+      "zone": "machine",
+      "name": "Ways in",
+      "purpose": "How you and the agents reach the harness."
+    },
+    {
+      "id": "foundations",
+      "zone": "machine",
+      "name": "Foundations",
+      "purpose": "What the agents stand on: settings, secrets, health checks, local models."
+    },
+    {
+      "id": "team",
+      "zone": "machine",
+      "name": "Agent team",
+      "purpose": "The AI agents that plan, build and review."
+    },
+    {
+      "id": "repos",
+      "zone": "github",
+      "name": "Code and gates",
+      "purpose": "Where the code lives and the automatic checks every change must pass."
+    },
+    {
+      "id": "planned",
+      "zone": "next",
+      "name": "Planned",
+      "purpose": "Agreed pieces that are not built yet."
+    }
+  ],
+  "components": [
+    {
+      "id": "director-phone",
+      "layer": "people",
+      "name": "You, on your phone",
+      "short": "You, on your phone",
+      "purpose": "You get pings and answer routine questions in Telegram.",
+      "description": "Agents ask you when they need a choice or feedback. With the Director channel (in review, PR #44) you get those pings in Telegram and can answer routine questions there; the harness refuses Telegram answers to high-stakes questions, and only your numeric Telegram user ID can reach the studio.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "config",
+          "value": "STUDIO_DIRECTOR_TELEGRAM_ID"
+        }
+      ],
+      "try": [
+        "bin/studio config get STUDIO_DIRECTOR_TELEGRAM_ID"
+      ],
+      "col": 0
+    },
+    {
+      "id": "director-desk",
+      "layer": "people",
+      "name": "You, at the Studio machine",
+      "short": "You, at the machine",
+      "purpose": "You check health, change settings and approve high-stakes decisions.",
+      "description": "At the machine you open the dashboard in a browser and use the terminal. With PR #44, high-stakes approvals such as production deploys or spending are confirmed at the machine's terminal until passkey approvals exist. Your role is to review architecture and outcomes, not code.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/STUDIO.md"
+        }
+      ],
+      "try": [
+        "bin/studio dashboard"
+      ],
+      "col": 1
+    },
+    {
+      "id": "telegram",
+      "layer": "services",
+      "name": "Telegram",
+      "short": "Telegram",
+      "purpose": "The chat app that carries short messages between you and the studio.",
+      "description": "One Studio bot serves every product. By working agreement, messages are short summaries and links, never secrets, customer data or code; PR #44 adds a filter in code that refuses text that looks like a secret. The bot token is a secret and is read from 1Password only for a send. Set STUDIO_CHANNEL to none to switch the channel off.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "config",
+          "value": "STUDIO_CHANNEL"
+        },
+        {
+          "type": "file",
+          "value": "config/secrets.map"
+        }
+      ],
+      "try": [
+        "bin/studio config get STUDIO_CHANNEL"
+      ],
+      "col": 0
+    },
+    {
+      "id": "onepassword",
+      "layer": "services",
+      "name": "1Password vault",
+      "short": "1Password vault",
+      "purpose": "Holds the secrets the agents need, such as bot tokens.",
+      "description": "Every secret except one lives in a 1Password vault (STUDIO_OP_VAULT). The studio reads a secret at the moment it is needed and never stores it. The one exception is the key to this vault, which stays in the machine's own secret store.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "config",
+          "value": "STUDIO_OP_VAULT"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_SECRETS"
+        }
+      ],
+      "try": [
+        "bin/studio secrets status"
+      ],
+      "col": 3
+    },
+    {
+      "id": "ai-services",
+      "layer": "services",
+      "name": "Claude and Codex subscriptions",
+      "short": "Claude and Codex",
+      "purpose": "The AI services the agents think with, paid by subscription only.",
+      "description": "Agent sessions run on the Claude subscription, and the default second reviewer runs on Codex. The code and text an agent works on is sent to these services. By working agreement no paid API key is used, so spend stays inside the subscriptions; the Claude reviewer also removes ANTHROPIC_API_KEY from its environment in code. The health check confirms both are signed in.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "Brewfile"
+        },
+        {
+          "type": "command",
+          "value": "doctor"
+        }
+      ],
+      "try": [
+        "bin/studio doctor"
+      ],
+      "col": 4
+    },
+    {
+      "id": "front-desk",
+      "layer": "doors",
+      "name": "Telegram front desk",
+      "short": "Telegram front desk",
+      "purpose": "A narrow Claude session whose only job is to record your Telegram answers.",
+      "description": "The front desk (also called the concierge) reads the list of open questions and writes your answer as a small reply file. It has no shell, no web access and no other tools, and a tool guard blocks everything else. It cannot approve high-stakes decisions. The harness checks every reply again and sends you its own receipt.",
+      "status": "in-review",
+      "pr": 44,
+      "evidence": [],
+      "wouldBe": [
+        {
+          "type": "command",
+          "value": "channel"
+        },
+        {
+          "type": "file",
+          "value": "channel/concierge.md"
+        },
+        {
+          "type": "file",
+          "value": "lib/channel.sh"
+        },
+        {
+          "type": "file",
+          "value": "lib/concierge-hook.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/clean-exec.sh"
+        }
+      ],
+      "col": 0
+    },
+    {
+      "id": "dashboard",
+      "layer": "doors",
+      "name": "Dashboard",
+      "short": "Dashboard",
+      "purpose": "A private web page on the machine for health, settings and this map.",
+      "description": "The dashboard listens on the machine only (127.0.0.1), so other computers cannot reach it. You open it with a one-time link printed in the terminal. It shows the health check, the settings and this Architecture page. Security-relevant settings can only be changed on the command line.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "dashboard"
+        },
+        {
+          "type": "route",
+          "value": "/"
+        },
+        {
+          "type": "route",
+          "value": "/settings"
+        },
+        {
+          "type": "route",
+          "value": "/recheck"
+        },
+        {
+          "type": "route",
+          "value": "/architecture"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_DASHBOARD_PORT"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/server.js"
+        },
+        {
+          "type": "file",
+          "value": "architecture/model.json"
+        },
+        {
+          "type": "file",
+          "value": "lib/architecture.js"
+        }
+      ],
+      "try": [
+        "bin/studio dashboard"
+      ],
+      "col": 1
+    },
+    {
+      "id": "studio-cli",
+      "layer": "doors",
+      "name": "The studio command",
+      "short": "studio command",
+      "purpose": "One command line tool that does every harness job.",
+      "description": "bin/studio is the single entry point. Agents and people use it to set up the machine, check health, change settings, read secrets, run reviews and start the dashboard. The dashboard itself works only by calling this command, so there is one way to do each thing.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "bin/studio"
+        },
+        {
+          "type": "command",
+          "value": "help"
+        }
+      ],
+      "try": [
+        "bin/studio help"
+      ],
+      "col": 2
+    },
+    {
+      "id": "director-inbox",
+      "layer": "foundations",
+      "name": "Questions for you",
+      "short": "Questions for you",
+      "purpose": "The record of every question an agent asks you and every answer you give.",
+      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). With PR #44 the tier comes from what the question is about and is enforced in code. Quiet hours hold routine pings; blockers and approvals still reach you. The quiet-hours rules are already in the repository.",
+      "status": "in-review",
+      "pr": 44,
+      "evidence": [
+        {
+          "type": "file",
+          "value": "lib/notification-policy.js"
+        }
+      ],
+      "wouldBe": [
+        {
+          "type": "command",
+          "value": "ask"
+        },
+        {
+          "type": "command",
+          "value": "answer"
+        },
+        {
+          "type": "command",
+          "value": "questions"
+        },
+        {
+          "type": "command",
+          "value": "notify"
+        },
+        {
+          "type": "route",
+          "value": "/questions"
+        },
+        {
+          "type": "file",
+          "value": "lib/director.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/director.sh"
+        },
+        {
+          "type": "file",
+          "value": "lib/director-cli.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/notify.js"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_STATE_DIR"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_QUIET_HOURS"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_TIMEZONE"
+        }
+      ],
+      "col": 0
+    },
+    {
+      "id": "health-check",
+      "layer": "foundations",
+      "name": "Health check (doctor)",
+      "short": "Health check",
+      "purpose": "A read-only check of everything the studio needs, with a fix for each problem.",
+      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "doctor"
+        },
+        {
+          "type": "file",
+          "value": "lib/doctor.sh"
+        }
+      ],
+      "try": [
+        "bin/studio doctor"
+      ],
+      "col": 1
+    },
+    {
+      "id": "settings",
+      "layer": "foundations",
+      "name": "Machine settings",
+      "short": "Machine settings",
+      "purpose": "A small list of per-machine choices, such as which reviewer to use.",
+      "description": "Settings live in machine.local.env, which is never committed. Only keys listed in config/schema.txt are accepted, and each value is checked, so secrets cannot be stored there by mistake.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "config"
+        },
+        {
+          "type": "file",
+          "value": "lib/config.sh"
+        },
+        {
+          "type": "file",
+          "value": "config/schema.txt"
+        },
+        {
+          "type": "file",
+          "value": "machine.local.env.example"
+        }
+      ],
+      "try": [
+        "bin/studio config list"
+      ],
+      "col": 2
+    },
+    {
+      "id": "secrets",
+      "layer": "foundations",
+      "name": "Secrets on demand",
+      "short": "Secrets on demand",
+      "purpose": "Hands a secret to one program for one run, without showing or saving it.",
+      "description": "The only secret kept on the machine is the key to the 1Password vault, in the OS secret store (macOS Keychain or libsecret on Linux). studio secrets run reads the named secrets and passes them to one program as environment variables. It never writes the values to disk or puts them on the command line. Keeping secrets out of chat is a working agreement.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "secrets"
+        },
+        {
+          "type": "file",
+          "value": "lib/secrets.sh"
+        },
+        {
+          "type": "file",
+          "value": "config/secrets.map"
+        }
+      ],
+      "try": [
+        "bin/studio secrets status"
+      ],
+      "col": 3
+    },
+    {
+      "id": "local-models",
+      "layer": "foundations",
+      "name": "Local models (Ollama)",
+      "short": "Local models",
+      "purpose": "Small AI models that run on the machine for summaries, drafts and routing.",
+      "description": "Ollama runs Qwen models on the machine itself. Setup switches Ollama's cloud features off, and the health check confirms they stay off; while they are off, nothing sent to these models leaves the machine. Agents use them for bounded routine work and always check the output. Small machines can skip them (STUDIO_SKIP_MODELS).",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "models/manifest.txt"
+        },
+        {
+          "type": "file",
+          "value": "models/Modelfile.qwen3-coder-64k"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_SKIP_MODELS"
+        }
+      ],
+      "try": [
+        "ollama list"
+      ],
+      "col": 4
+    },
+    {
+      "id": "harness-checkout",
+      "layer": "foundations",
+      "name": "Installed harness",
+      "short": "Installed harness",
+      "purpose": "This repository on the machine, kept current with one command.",
+      "description": "bootstrap sets up a new machine: Homebrew packages, the Claude configuration links, Ollama and the models, then a health check. update pulls the latest main branch and applies the same steps again, so every machine runs the same harness. By working agreement, agents never edit this folder; they work in their own copies.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "bootstrap"
+        },
+        {
+          "type": "command",
+          "value": "update"
+        },
+        {
+          "type": "command",
+          "value": "link"
+        },
+        {
+          "type": "command",
+          "value": "version"
+        },
+        {
+          "type": "file",
+          "value": "lib/os.sh"
+        },
+        {
+          "type": "file",
+          "value": "Brewfile"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_CLAUDE_HOME"
+        }
+      ],
+      "try": [
+        "bin/studio update --dry-run",
+        "bin/studio version"
+      ],
+      "col": 5
+    },
+    {
+      "id": "security-gate",
+      "layer": "team",
+      "name": "Security gate",
+      "short": "Security gate",
+      "purpose": "A read-only reviewer that looks for security problems before every merge.",
+      "description": "It reads every change as an attacker would: leaked secrets, injection, weak access checks, data leaving the machine, risky CI permissions. It can say APPROVE or BLOCK. Running it before every merge, and asking you for any security exception, are working agreements.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/agents/security-gate.md"
+        }
+      ],
+      "col": 0
+    },
+    {
+      "id": "architecture-gate",
+      "layer": "team",
+      "name": "Architecture gate",
+      "short": "Architecture gate",
+      "purpose": "A read-only reviewer that checks structure before merge.",
+      "description": "It checks that a change respects boundaries between parts, keeps the design simple and is tested at the right level. It can say APPROVE or CHANGES REQUESTED, and it cannot edit files. Running it before merge is a working agreement.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/agents/architecture-gate.md"
+        }
+      ],
+      "col": 1
+    },
+    {
+      "id": "second-reviewer",
+      "layer": "team",
+      "name": "Second reviewer",
+      "short": "Second reviewer",
+      "purpose": "A different AI model that reviews every pull request.",
+      "description": "Codex by default (STUDIO_REVIEWER). It reads the change in a throwaway copy, with read-only access, and posts its findings as comments on the pull request. It never approves or blocks by itself. By working agreement, the lead agent addresses what it finds before merging.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "review"
+        },
+        {
+          "type": "file",
+          "value": "lib/review.sh"
+        },
+        {
+          "type": "file",
+          "value": "review/prompt.md"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_REVIEWER"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_CODEX_MODEL"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_CLAUDE_REVIEW_MODEL"
+        }
+      ],
+      "try": [
+        "bin/studio review PR-NUMBER --no-post"
+      ],
+      "col": 2
+    },
+    {
+      "id": "brain",
+      "layer": "team",
+      "name": "Lead agent (the brain)",
+      "short": "Lead agent",
+      "purpose": "The top-tier model that plans, decides and reviews.",
+      "description": "The lead agent turns your direction into tasks, picks who builds each one, reviews the results and merges when every check passes. It does not do bulk building itself. It follows the working agreements, which are versioned in this repository and linked into every Claude session on the machine.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/STUDIO.md"
+        },
+        {
+          "type": "file",
+          "value": "AGENTS.md"
+        },
+        {
+          "type": "file",
+          "value": "claude/output-styles/ste.md"
+        }
+      ],
+      "col": 3
+    },
+    {
+      "id": "implementers",
+      "layer": "team",
+      "name": "Builders (Opus and Sonnet)",
+      "short": "Builders",
+      "purpose": "Agents that write the code, chosen by how hard the task is.",
+      "description": "Sonnet builders take routine, well-scoped work and review comments. Opus builders take difficult work such as security-sensitive or cross-cutting changes. Each works on its own copy of the code (a git worktree) and opens a pull request.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/agents/implementer-sonnet.md"
+        },
+        {
+          "type": "file",
+          "value": "claude/agents/implementer-opus.md"
+        }
+      ],
+      "col": 4
+    },
+    {
+      "id": "shared-workflows",
+      "layer": "repos",
+      "name": "Shared gates and templates",
+      "short": "Shared gates",
+      "purpose": "The studio's checks, packaged so every product repo uses the same standard.",
+      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A self-test proves the shared workflows against a tiny sample project.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": ".github/workflows/reusable-quality.yml"
+        },
+        {
+          "type": "file",
+          "value": ".github/workflows/reusable-security.yml"
+        },
+        {
+          "type": "file",
+          "value": ".github/workflows/selftest-reusable.yml"
+        },
+        {
+          "type": "file",
+          "value": "templates/product-repo/.github/workflows/studio-quality.yml"
+        },
+        {
+          "type": "file",
+          "value": "templates/product-repo/.github/workflows/studio-security.yml"
+        }
+      ],
+      "col": 1
+    },
+    {
+      "id": "product-repos",
+      "layer": "repos",
+      "name": "Product repositories",
+      "short": "Product repos",
+      "purpose": "Where the products themselves are built, starting with the platform monorepo.",
+      "description": "Product code and the shared design system live in their own repositories, not here. The same agent team works on them, and the studio's gates apply there too. A product repo can make the gates stricter, never weaker.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "docs/product-repos.md"
+        },
+        {
+          "type": "file",
+          "value": "templates/product-repo/AGENTS.md"
+        }
+      ],
+      "col": 2
+    },
+    {
+      "id": "branch-rules",
+      "layer": "repos",
+      "name": "Branch rules",
+      "short": "Branch rules",
+      "purpose": "GitHub settings that make the checks mandatory before anything reaches main.",
+      "description": "You set these once per repository in GitHub, because the agents' account is not an admin: pull requests required, the named checks required, no force pushes. The health check warns when a repository has no required checks.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "docs/github-setup.md"
+        }
+      ],
+      "try": [
+        "bin/studio doctor"
+      ],
+      "col": 3
+    },
+    {
+      "id": "ci-gates",
+      "layer": "repos",
+      "name": "Automatic checks (CI)",
+      "short": "Automatic checks",
+      "purpose": "Tests, coverage and security scans that run on every pull request.",
+      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. With the branch rules on, a failing check blocks the merge.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": ".github/workflows/tests.yml"
+        },
+        {
+          "type": "file",
+          "value": ".github/workflows/security.yml"
+        },
+        {
+          "type": "file",
+          "value": ".github/coverage-thresholds.json"
+        },
+        {
+          "type": "file",
+          "value": ".github/dependabot.yml"
+        }
+      ],
+      "col": 4
+    },
+    {
+      "id": "harness-repo",
+      "layer": "repos",
+      "name": "Studio repository",
+      "short": "Studio repository",
+      "purpose": "The public GitHub repository that defines the harness itself.",
+      "description": "Every rule, agent definition, check and page of the harness is versioned here, including this map. Changes arrive only as reviewed pull requests, and machines pick them up with studio update.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "README.md"
+        },
+        {
+          "type": "file",
+          "value": "docs/architecture.md"
+        }
+      ],
+      "col": 5
+    },
+    {
+      "id": "setup-wizard",
+      "layer": "planned",
+      "name": "Setup wizard",
+      "short": "Setup wizard",
+      "purpose": "A guided first-time setup in the dashboard, starting with this tour.",
+      "description": "It will walk a new Director through setup step by step, using the same health checks and settings the dashboard already reads. It will start with the Start here tour of this page.",
+      "status": "planned",
+      "evidence": [],
+      "groundwork": [
+        {
+          "type": "command",
+          "value": "doctor"
+        },
+        {
+          "type": "command",
+          "value": "config"
+        }
+      ]
+    },
+    {
+      "id": "remote-access",
+      "layer": "planned",
+      "name": "Remote access (Tailscale)",
+      "short": "Remote access",
+      "purpose": "Open the dashboard from your phone or laptop over a private network.",
+      "description": "Tailscale is a private network between your own devices. The dashboard will be reachable over it, and only after you prove who you are. Until then the dashboard answers only on the machine itself. The health check already reports whether Tailscale is installed and connected.",
+      "status": "planned",
+      "evidence": [],
+      "groundwork": [
+        {
+          "type": "file",
+          "value": "lib/os.sh"
+        }
+      ]
+    },
+    {
+      "id": "passkey-approvals",
+      "layer": "planned",
+      "name": "Passkey approvals",
+      "short": "Passkey approvals",
+      "purpose": "Approve high-stakes decisions in the dashboard with your passkey.",
+      "description": "A passkey is a sign-in tied to your device and fingerprint or face. Approvals for deploys, migrations, spending, publishing, security exceptions and harness rules will be signed this way, so no agent can give them for you. Today they are given at the machine's terminal.",
+      "status": "planned",
+      "evidence": []
+    },
+    {
+      "id": "repo-health",
+      "layer": "repos",
+      "name": "Repository health",
+      "short": "Repository health",
+      "purpose": "A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules.",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, branch cleanup and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "repo"
+        },
+        {
+          "type": "file",
+          "value": "lib/repos.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/repos.sh"
+        },
+        {
+          "type": "file",
+          "value": "config/repo-rules.json"
+        },
+        {
+          "type": "file",
+          "value": "config/repo-checks.json"
+        },
+        {
+          "type": "file",
+          "value": "docs/repo-health.md"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_REPOS"
+        },
+        {
+          "type": "route",
+          "value": "/repos"
+        },
+        {
+          "type": "route",
+          "value": "/repos/recheck"
+        }
+      ],
+      "col": 0,
+      "try": [
+        "bin/studio repo list",
+        "bin/studio repo check"
+      ]
+    },
+    {
+      "id": "costs",
+      "layer": "planned",
+      "name": "Costs",
+      "short": "Costs",
+      "purpose": "A view of subscription usage, so spend stays visible.",
+      "description": "Spend stays inside the subscriptions by rule. This view will show how much of them the studio uses.",
+      "status": "planned",
+      "evidence": []
+    },
+    {
+      "id": "learning-loop",
+      "layer": "planned",
+      "name": "The Loop",
+      "short": "The Loop",
+      "purpose": "The studio learns from each correction so the same mistake does not repeat.",
+      "description": "Today agents record a rule and a regression test by hand when a correction exposes a recurring failure (see AGENTS.md). The Loop will collect these lessons and propose rule changes, which as harness rules need your approval.",
+      "status": "planned",
+      "evidence": [],
+      "groundwork": [
+        {
+          "type": "file",
+          "value": "AGENTS.md"
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "director-phone",
+      "to": "telegram",
+      "label": "you read pings and reply",
+      "both": true
+    },
+    {
+      "from": "telegram",
+      "to": "front-desk",
+      "label": "your replies reach the front desk",
+      "both": true
+    },
+    {
+      "from": "front-desk",
+      "to": "director-inbox",
+      "label": "writes your answer as a reply file"
+    },
+    {
+      "from": "director-desk",
+      "to": "dashboard",
+      "label": "you open the dashboard in a browser"
+    },
+    {
+      "from": "director-desk",
+      "to": "studio-cli",
+      "label": "you approve high-stakes questions at the terminal"
+    },
+    {
+      "from": "dashboard",
+      "to": "studio-cli",
+      "label": "every page calls the studio command"
+    },
+    {
+      "from": "brain",
+      "to": "studio-cli",
+      "label": "asks you, runs reviews, reads secrets"
+    },
+    {
+      "from": "brain",
+      "to": "implementers",
+      "label": "hands out tasks"
+    },
+    {
+      "from": "brain",
+      "to": "second-reviewer",
+      "label": "asks for a second review of each pull request"
+    },
+    {
+      "from": "brain",
+      "to": "architecture-gate",
+      "label": "asks for an architecture review"
+    },
+    {
+      "from": "brain",
+      "to": "security-gate",
+      "label": "asks for a security review"
+    },
+    {
+      "from": "brain",
+      "to": "ai-services",
+      "label": "agents think on the Claude and Codex subscriptions"
+    },
+    {
+      "from": "studio-cli",
+      "to": "health-check",
+      "label": "studio doctor"
+    },
+    {
+      "from": "studio-cli",
+      "to": "settings",
+      "label": "studio config"
+    },
+    {
+      "from": "studio-cli",
+      "to": "secrets",
+      "label": "studio secrets"
+    },
+    {
+      "from": "studio-cli",
+      "to": "director-inbox",
+      "label": "studio ask and answer"
+    },
+    {
+      "from": "secrets",
+      "to": "onepassword",
+      "label": "reads one secret when needed"
+    },
+    {
+      "from": "implementers",
+      "to": "local-models",
+      "label": "routine drafts and summaries"
+    },
+    {
+      "from": "implementers",
+      "to": "product-repos",
+      "label": "open pull requests"
+    },
+    {
+      "from": "implementers",
+      "to": "harness-repo",
+      "label": "open pull requests"
+    },
+    {
+      "from": "harness-repo",
+      "to": "harness-checkout",
+      "label": "studio update pulls main"
+    },
+    {
+      "from": "ci-gates",
+      "to": "harness-repo",
+      "label": "check every pull request"
+    },
+    {
+      "from": "branch-rules",
+      "to": "ci-gates",
+      "label": "make the checks required"
+    },
+    {
+      "from": "product-repos",
+      "to": "shared-workflows",
+      "label": "call the shared gates"
+    },
+    {
+      "from": "repo-health",
+      "to": "product-repos",
+      "label": "reports on"
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "machine-boundary",
+      "name": "The machine boundary",
+      "purpose": "The dashed box on the map: what stays on the Studio machine.",
+      "description": "The dashboard, settings, local models, the vault key and the record of your questions stay on the machine. The dashboard answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "dashboard/server.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/secrets.sh"
+        }
+      ],
+      "stays": [
+        "Prompts to the local models, while the health check confirms Ollama's cloud features are off.",
+        "The key to the 1Password vault, in the OS secret store.",
+        "Secret values passed by studio secrets run: never written to disk or put on the command line.",
+        "Machine settings (machine.local.env is never committed).",
+        "The dashboard: it listens on 127.0.0.1 only."
+      ],
+      "leaves": [
+        "Code and task text, to the Claude and Codex subscriptions the agents run on.",
+        "Commits, pull requests and review comments, to GitHub.",
+        "Short summaries and links, to you in Telegram. By working agreement never secrets, customer data or code; PR #44 adds a secret filter in code.",
+        "Requests for one secret at a time, to 1Password."
+      ],
+      "enforcedBy": [
+        "code",
+        "agreement"
+      ]
+    },
+    {
+      "id": "director-boundary",
+      "name": "Decisions that need you",
+      "purpose": "Some decisions are never made by an agent.",
+      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. Today that is a working agreement; PR #44 adds refusals in code, and passkey-signed approval is planned.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/STUDIO.md"
+        }
+      ],
+      "stays": [],
+      "leaves": [],
+      "enforcedBy": [
+        "agreement"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "decide-merge",
+      "name": "Merging a reviewed pull request",
+      "purpose": "Agents decide, after every check and review passes.",
+      "description": "GitHub branch rules require the named checks to pass and every conversation to be resolved before merge. Running the second reviewer and the architecture and security gates first is a working agreement.",
+      "status": "live",
+      "who": "Agents",
+      "where": "GitHub, after the required checks pass",
+      "enforcedBy": [
+        "github",
+        "agreement"
+      ],
+      "evidence": [
+        {
+          "type": "file",
+          "value": "docs/github-setup.md"
+        },
+        {
+          "type": "file",
+          "value": "claude/STUDIO.md"
+        }
+      ]
+    },
+    {
+      "id": "decide-routine",
+      "name": "Routine choices and feedback",
+      "purpose": "You answer in Telegram or at the terminal.",
+      "description": "Picking an option, giving feedback, proceed or hold, a low-risk proposal. These are chat-tier questions; the harness records the first accepted answer.",
+      "status": "in-review",
+      "pr": 44,
+      "who": "You",
+      "where": "Telegram, or the terminal",
+      "enforcedBy": [
+        "code"
+      ],
+      "evidence": [],
+      "wouldBe": [
+        {
+          "type": "command",
+          "value": "answer"
+        }
+      ]
+    },
+    {
+      "id": "decide-high-stakes",
+      "name": "Deploys, migrations, spending, publishing, security exceptions, harness rules",
+      "purpose": "These always need you.",
+      "description": "Agents must ask you and wait. Today this is a working agreement that every agent session loads; nothing technical stops an agent that ignores it.",
+      "status": "live",
+      "who": "You",
+      "where": "Wherever you answer the question",
+      "enforcedBy": [
+        "agreement"
+      ],
+      "evidence": [
+        {
+          "type": "file",
+          "value": "claude/STUDIO.md"
+        }
+      ]
+    },
+    {
+      "id": "refuse-telegram-approval",
+      "name": "Telegram answers never count for high-stakes questions",
+      "purpose": "The harness refuses them, whatever the chat says.",
+      "description": "High-stakes questions are dashboard tier. studio answer get ignores a Telegram answer to them, and you confirm at the machine's terminal by typing the question's reference. On a machine where agents run as the same user this stops accidents, not a misbehaving agent.",
+      "status": "in-review",
+      "pr": 44,
+      "who": "You",
+      "where": "The machine's terminal",
+      "enforcedBy": [
+        "code"
+      ],
+      "evidence": [],
+      "wouldBe": [
+        {
+          "type": "command",
+          "value": "answer"
+        }
+      ]
+    },
+    {
+      "id": "passkey-signed-approval",
+      "name": "Passkey-signed approvals",
+      "purpose": "Approvals signed with your passkey, so no agent can give them for you.",
+      "description": "High-stakes approvals will be given in the dashboard and signed with your passkey. This is the real boundary against a misbehaving agent.",
+      "status": "planned",
+      "who": "You",
+      "where": "The dashboard, with your passkey",
+      "enforcedBy": [
+        "code"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "decide-branch-rules",
+      "name": "GitHub branch rules and admin settings",
+      "purpose": "Only you, because agents are not repository admins.",
+      "description": "Required checks, blocked force pushes and code-owner review for workflow files are set by you in each repository's GitHub settings. GitHub permissions stop the agents' account from changing them.",
+      "status": "live",
+      "who": "You",
+      "where": "GitHub repository settings",
+      "enforcedBy": [
+        "github"
+      ],
+      "evidence": [
+        {
+          "type": "file",
+          "value": "docs/github-setup.md"
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": "change",
+      "name": "How a change gets built and merged",
+      "purpose": "From your direction to merged, checked code.",
+      "steps": [
+        {
+          "text": "You give direction. The lead agent turns it into a task and picks a builder by difficulty.",
+          "nodes": [
+            "director-desk",
+            "brain"
+          ]
+        },
+        {
+          "text": "A builder works in its own copy of the code and may use the local models for routine drafts.",
+          "nodes": [
+            "brain",
+            "implementers",
+            "local-models"
+          ]
+        },
+        {
+          "text": "The builder opens a pull request on GitHub.",
+          "nodes": [
+            "implementers",
+            "harness-repo",
+            "product-repos"
+          ]
+        },
+        {
+          "text": "The automatic checks run: tests, coverage and security scans. The branch rules make them mandatory.",
+          "nodes": [
+            "ci-gates",
+            "branch-rules",
+            "harness-repo"
+          ],
+          "enforcedBy": [
+            "github"
+          ]
+        },
+        {
+          "text": "The second reviewer posts findings; the architecture and security gates review the change too.",
+          "nodes": [
+            "second-reviewer",
+            "architecture-gate",
+            "security-gate",
+            "harness-repo"
+          ],
+          "enforcedBy": [
+            "agreement"
+          ]
+        },
+        {
+          "text": "The lead agent addresses the findings and merges when the required checks are green. Deploys and other high-stakes steps still wait for you.",
+          "nodes": [
+            "brain",
+            "harness-repo"
+          ],
+          "enforcedBy": [
+            "github",
+            "agreement"
+          ]
+        },
+        {
+          "text": "Each machine picks up the merged harness with studio update.",
+          "nodes": [
+            "harness-repo",
+            "harness-checkout"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "question",
+      "name": "How a question reaches you and how your answer comes back",
+      "purpose": "Agents ask only through the studio. The commands and the front desk are in review (PR #44).",
+      "steps": [
+        {
+          "text": "An agent runs studio ask with a short summary, and says what the question is about.",
+          "nodes": [
+            "brain",
+            "studio-cli",
+            "director-inbox"
+          ],
+          "enforcedBy": [
+            "agreement"
+          ]
+        },
+        {
+          "text": "The question is recorded with a reference such as Q-12 and a tier: chat or dashboard.",
+          "nodes": [
+            "director-inbox"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "The studio fetches the bot token for that one send and pings you in Telegram.",
+          "nodes": [
+            "secrets",
+            "onepassword",
+            "telegram",
+            "director-phone"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "Routine question: you reply in Telegram. The front desk writes your answer as a reply file.",
+          "nodes": [
+            "director-phone",
+            "telegram",
+            "front-desk",
+            "director-inbox"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "High-stakes question: the harness does not accept a Telegram answer. You confirm at the machine's terminal by typing the question's reference.",
+          "nodes": [
+            "director-desk",
+            "studio-cli",
+            "director-inbox"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "The harness checks the answer, records it and sends you a receipt.",
+          "nodes": [
+            "director-inbox",
+            "telegram",
+            "director-phone"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "The waiting agent reads the answer with studio answer get and carries on.",
+          "nodes": [
+            "studio-cli",
+            "brain"
+          ]
+        }
+      ],
+      "status": "in-review",
+      "pr": 44
+    },
+    {
+      "id": "secret",
+      "name": "How a secret is used",
+      "purpose": "A secret is used once and never stored or shown.",
+      "steps": [
+        {
+          "text": "A program needs a secret, for example the Telegram bot token. It is started through studio secrets run.",
+          "nodes": [
+            "brain",
+            "studio-cli",
+            "secrets"
+          ]
+        },
+        {
+          "text": "The studio reads the vault key from the machine's OS secret store.",
+          "nodes": [
+            "secrets"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "With that key, only the named secret is read from the 1Password vault.",
+          "nodes": [
+            "secrets",
+            "onepassword"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "The program gets the secret as an environment variable, for that run only. Nothing is written to disk, the command line or chat.",
+          "nodes": [
+            "secrets"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "The health check confirms the vault key works, without printing any value.",
+          "nodes": [
+            "health-check",
+            "secrets"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "machine",
+      "name": "How a new machine is set up",
+      "purpose": "One command installs the same harness on any supported machine.",
+      "steps": [
+        {
+          "text": "Clone the studio repository onto the machine.",
+          "nodes": [
+            "harness-repo",
+            "harness-checkout"
+          ]
+        },
+        {
+          "text": "Run bin/studio bootstrap. It installs the Homebrew packages and links the Claude configuration, so every agent follows the same rules.",
+          "nodes": [
+            "harness-checkout",
+            "brain",
+            "implementers"
+          ]
+        },
+        {
+          "text": "It starts Ollama with cloud features off and pulls the local models.",
+          "nodes": [
+            "local-models"
+          ]
+        },
+        {
+          "text": "It creates the machine settings file from the example.",
+          "nodes": [
+            "settings"
+          ]
+        },
+        {
+          "text": "It runs the health check. Steps only you can do, such as signing in, are marked Needs you.",
+          "nodes": [
+            "health-check",
+            "ai-services",
+            "onepassword"
+          ]
+        },
+        {
+          "text": "Open the dashboard to see the results, then take the Start here tour of this page.",
+          "nodes": [
+            "director-desk",
+            "dashboard"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "governance",
+      "name": "How a product repo is governed",
+      "purpose": "Every product repo gets the same gates, and cannot weaken them.",
+      "steps": [
+        {
+          "text": "Copy the product repo templates. They call the studio's shared gates, pinned to an exact version, and offer no input that lowers a gate.",
+          "nodes": [
+            "shared-workflows",
+            "product-repos"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "Every pull request in the product repo runs the shared tests, coverage and security checks.",
+          "nodes": [
+            "product-repos",
+            "shared-workflows"
+          ],
+          "enforcedBy": [
+            "code"
+          ]
+        },
+        {
+          "text": "You set the branch rules in GitHub so those checks are required and workflow files need your review.",
+          "nodes": [
+            "director-desk",
+            "branch-rules",
+            "product-repos"
+          ],
+          "enforcedBy": [
+            "github"
+          ]
+        },
+        {
+          "text": "When the studio improves a gate, Dependabot proposes the upgrade in each product repo as a pull request.",
+          "nodes": [
+            "harness-repo",
+            "shared-workflows",
+            "product-repos"
+          ]
+        },
+        {
+          "text": "Repository health reads each managed repository from GitHub and lists what is off, with the steps for you to fix it.",
+          "nodes": [
+            "repo-health",
+            "product-repos",
+            "branch-rules"
+          ]
+        }
+      ]
+    }
+  ],
+  "tour": [
+    {
+      "title": "You are the Product Director",
+      "text": "You set direction and approve what matters. You reach the studio from your phone through Telegram, or at the Studio machine through this dashboard.",
+      "nodes": [
+        "director-phone",
+        "director-desk"
+      ]
+    },
+    {
+      "title": "Everything runs on one machine",
+      "text": "The dashed box is the Studio machine. The dashboard, the settings, the local models and the key to your secrets stay inside it.",
+      "nodes": [
+        "dashboard",
+        "settings",
+        "local-models",
+        "secrets",
+        "harness-checkout"
+      ]
+    },
+    {
+      "title": "A team of agents does the work",
+      "text": "A lead agent plans and decides. Builders write the code. A second reviewer and two gates check every change before it merges.",
+      "nodes": [
+        "brain",
+        "implementers",
+        "second-reviewer",
+        "architecture-gate",
+        "security-gate"
+      ]
+    },
+    {
+      "title": "Every change passes automatic checks",
+      "text": "Code lives on GitHub. Tests, coverage and security scans run on every pull request, and branch rules make them mandatory. Product repos use the same shared gates.",
+      "nodes": [
+        "harness-repo",
+        "ci-gates",
+        "branch-rules",
+        "product-repos",
+        "shared-workflows"
+      ]
+    },
+    {
+      "title": "Agents ask you, never guess",
+      "text": "When an agent needs you, it asks through the studio and waits. With the Director channel (in review, PR #44), routine answers can come from Telegram, and the harness accepts high-stakes approvals only from you at the machine.",
+      "nodes": [
+        "director-inbox",
+        "front-desk",
+        "telegram",
+        "director-phone"
+      ]
+    },
+    {
+      "title": "Secrets are used, never kept",
+      "text": "Secrets come from 1Password at the moment they are needed and are handed to one program. They never go to disk or chat.",
+      "nodes": [
+        "secrets",
+        "onepassword"
+      ]
+    },
+    {
+      "title": "What comes next",
+      "text": "Pieces with a dotted outline are planned: remote access, passkey approvals, a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
+      "nodes": [
+        "setup-wizard",
+        "remote-access",
+        "passkey-approvals",
+        "costs",
+        "learning-loop"
+      ]
+    }
+  ],
+  "ignored": {
+    "commands": [
+      {
+        "value": "_apply",
+        "why": "Internal step: update re-runs the setup steps through it with the freshly pulled script. Not for people."
+      },
+      {
+        "value": "_ollama_config",
+        "why": "Internal step used by tests and bootstrap to switch off Ollama cloud features. Covered by the Installed harness description."
+      }
+    ],
+    "modules": [],
+    "workflows": [],
+    "config": [],
+    "routes": [],
+    "agents": []
+  }
+}
