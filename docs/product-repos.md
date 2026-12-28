@@ -32,6 +32,9 @@ Proving what a Dockerfile pulls would take a second parser for its own grammar
 (build stages, heredocs, mounts, frontends), which is the same trap the old
 text check fell into. Build and publish the image instead, then pin it by
 digest.
+The check covers references only: a pinned action or image can still download
+other code when it runs.
+
 It fails on: tags, branches, short or uppercase SHAs, expressions in `uses`, a
 `uses` key anywhere GitHub does not read it, symbolic links, files that are not
 plain UTF-8 text (NUL bytes, UTF-16/32, invalid UTF-8, line breaks other than

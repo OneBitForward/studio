@@ -220,3 +220,18 @@ test("the command modes: --policy and --node, also through a symbolic link", () 
     rmSync(link, { recursive: true, force: true });
   }
 });
+
+test("a node_modules that is a symbolic link or a file fails", () => {
+  const d = harness({ installed: null });
+  const real = harness();
+  try {
+    symlinkSync(join(real, "node_modules"), join(d, "node_modules"));
+    assert.match(checkInstalled(d).problems[0], /node_modules is a symbolic link/);
+    rmSync(join(d, "node_modules"));
+    writeFileSync(join(d, "node_modules"), "");
+    assert.match(checkInstalled(d).problems[0], /node_modules is not a directory/);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+    rmSync(real, { recursive: true, force: true });
+  }
+});

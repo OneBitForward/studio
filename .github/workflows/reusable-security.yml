@@ -203,9 +203,15 @@ jobs:
             curl -fsSL --proto '=https' --proto-redir '=https' -o "$tgz" "$url"
             got="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
             if [ "$got" != "$integrity" ]; then echo "::error::$name: integrity mismatch"; exit 1; fi
+            # The hash must also be the one approved for this name and version in the studio allowlist.
+            approved=$(jq -r --arg n "$name" --arg v "$version" '[.packages[]? | select(.name == $n and .version == $v) | .integrity] | if length == 1 then .[0] else "" end' .studio-ci/config/dependencies.json)
+            if [ -z "$approved" ] || [ "$approved" != "$integrity" ]; then echo "::error::$name $version: not approved with this integrity in config/dependencies.json"; exit 1; fi
             mkdir -p "$nm/$name"
             tar -xzf "$tgz" -C "$nm/$name" --strip-components=1 --no-same-owner --no-same-permissions
             rm -f -- "$tgz"
+            if [ -n "$(find "$nm/$name" \( -type l -o \( -type f -links +1 \) \) -print -quit)" ]; then
+              echo "::error::$name: the tarball contains a symbolic or hard link"; exit 1
+            fi
             if ! jq -e --arg n "$name" --arg v "$version" '.name == $n and .version == $v' "$nm/$name/package.json" > /dev/null; then
               echo "::error::$name: the tarball's package.json is not $name $version"; exit 1
             fi
