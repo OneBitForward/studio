@@ -358,6 +358,18 @@ doctor_channel_runtime() {
     fi
   fi
 
+  local brk
+  if have jq && [ -n "${ob:-}" ] && brk="$(printf '%s' "$ob" | jq -r '.broken.status // empty' 2>/dev/null)" && [ -n "$brk" ]; then
+    case "$brk" in
+      401) warn channel-telegram-auth channel "Telegram rejects the bot token" \
+        "replace TELEGRAM_BOT_TOKEN in the secret store (BotFather: /token), then run: bin/studio notify --retry" false \
+        "Telegram answered 401 to a send, so the token is wrong or revoked. Direct sends are paused until a send succeeds." ;;
+      *) warn channel-telegram-auth channel "the Director has blocked the bot" \
+        "open the bot chat in Telegram and press Start (unblock it), then run: bin/studio notify --retry" false \
+        "Telegram answered 403 to a send, so it will not deliver to this chat. Direct sends are paused until a send succeeds." ;;
+    esac
+  fi
+
   if [ -f "$CH_SERVICE_FILE" ]; then
     if [ "${STUDIO_CHANNEL_DEV_CHECKOUT:-}" = 1 ]; then
       warn channel-checkout channel "channel checkout check skipped (STUDIO_CHANNEL_DEV_CHECKOUT=1)" "unset STUDIO_CHANNEL_DEV_CHECKOUT" false \

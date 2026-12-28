@@ -99,4 +99,8 @@ cmd_answer() { director_exec answer "$@"; }
 
 cmd_questions() { director_exec questions "$@"; }
 
-cmd_notify() { director_send notify "$@"; }
+# notify --retry: after fixing the cause of a rejected bot (see doctor), clear the channel-broken mark,
+# give parked messages a fresh start and send what is due.
+cmd_notify() {
+  if [ "${1:-}" = "--retry" ] && [ "$#" = 1 ]; then director_send flush --retry; else director_send notify "$@"; fi
+}

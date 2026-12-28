@@ -611,6 +611,13 @@ test("doctor channel: a hook that cannot run fails; parked messages warn; channe
   assert.match(byId(c, "channel-outbox").title, /^1 Director message/);
   const st = sb.run({}, "channel", "status");
   assert.match(st.stdout, /WARN {2}1 Director message\(s\) could not be sent and are parked/);
+  for (const [status, title] of [[401, "Telegram rejects the bot token"], [403, "the Director has blocked the bot"]]) {
+    writeFileSync(join(sb.state, "director", "sent.json"), JSON.stringify({ entries: [], rate: [], broken: { status, ts: "2026-01-01T00:00:00Z" } }), { mode: 0o600 });
+    const bc = byId(doctorJson(sb), "channel-telegram-auth");
+    assert.equal(bc.status, "warn");
+    assert.equal(bc.title, title);
+    assert.match(bc.fix, /notify --retry/);
+  }
   const l = sb.run({}, "channel", "login", "--dry-run");
   assert.equal(l.status, 0);
   assert.ok(l.stdout.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`));
