@@ -1,10 +1,11 @@
 # Studio settings: single source of truth for `studio config`.
 # Fields (semicolon separated): KEY, kind, default, allowed, description.
-# kind: enum (allowed is a | separated list, an empty item means "empty is valid"), text, path.
+# kind: enum (allowed is a | separated list, an empty item means "empty is valid"), text, path, ident (letters, digits, _ . -).
 STUDIO_REVIEWER;enum;codex;codex|claude|both|none;Second reviewer for pull requests
 STUDIO_CODEX_MODEL;text;;;Codex model for reviews (empty = Codex's own configured model)
 STUDIO_CLAUDE_REVIEW_MODEL;enum;opus;opus|sonnet;Claude model for reviews
 STUDIO_SECRETS;enum;1password-service-account;1password-service-account|keychain;Where agents read secrets from
+STUDIO_OP_VAULT;ident;Studio;;1Password vault that holds the studio secrets
 STUDIO_CHANNEL;enum;telegram;telegram|none;Channel to the Product Director
 STUDIO_SKIP_MODELS;enum;;|1;Skip local model pulls (small machines)
 STUDIO_CLAUDE_HOME;path;~/.claude;;Claude Code config directory
