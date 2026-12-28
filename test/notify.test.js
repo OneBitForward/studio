@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { EXIT, TEST_TOKEN, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS, URGENT_SEND_MAX } from "../lib/notify.js";
+import { EXIT, TEST_TOKEN, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS, URGENT_SEND_MAX, GLOBAL_SEND_MAX, GLOBAL_URGENT_MAX } from "../lib/notify.js";
 import { ask, paths, readLines, LIMITS } from "../lib/director.js";
 import { main } from "../lib/director-cli.js";
 import { mayBypassQuietHours } from "../lib/notification-policy.js";
@@ -113,11 +113,11 @@ test("dedup: the same message inside the window is not sent twice", async () => 
   await notify({ stateDir: dir, kind: "digest", text: "nightly", env: q, now: NIGHT });
   await notify({ stateDir: dir, kind: "digest", text: "nightly", env: q, now: NIGHT });
   assert.equal(readLines(paths(dir).outbox).length, 1);
-  // flush skips a queued message that was already sent through another path.
-  await notify({ stateDir: dir, kind: "blocker", text: "nightly", env: q, now: NIGHT });
+  // Re-notifying a queued message never sends it directly: the queue owns it.
   const before = requests.length;
-  assert.equal((await flush({ stateDir: dir, env: q, now: DAY })).sent, 0);
+  assert.equal((await notify({ stateDir: dir, kind: "blocker", text: "nightly", env: q, now: NIGHT })).code, EXIT.held);
   assert.equal(requests.length, before);
+  assert.equal(readLines(paths(dir).outbox).length, 1);
 });
 
 test("no token: queued and needToken; with the token: sent and removed from the queue", async () => {
@@ -143,7 +143,7 @@ test("send failure: queued for retry, exit 6, the token is redacted from the err
     assert.ok(!r.message.includes(TOKEN));
     assert.match(r.message, /HTTP 401/);
     assert.equal(readLines(paths(dir).outbox).length, 1);
-    const f = await flush({ stateDir: dir, env: envFor(), now: DAY });
+    const f = await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + 61_000) });
     assert.equal(f.code, EXIT.failed);
     errs.push(f.message);
   } finally {
@@ -534,27 +534,93 @@ test("priority lane: routine send cap and urgent send cap each hold, independent
   assert.equal((await flush({ stateDir: dir2, env, now: new Date(t0.getTime() + 1000) })).sent, 0);
 });
 
-test("priority lane: a failed send gives its slot back and still backs off", async () => {
+const sendSlots = (dir, bucket) => JSON.parse(readFileSync(paths(dir).sent, "utf8")).rate.filter((r) => r.p === bucket).length;
+
+test("failed send: the slot is given back only when Telegram definitely did not deliver; backoff always applies", async () => {
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  for (const [status, refunded] of [[400, true], [403, true], [429, false], [502, false]]) {
+    requests = [];
+    const dir = tmp();
+    await notify({ stateDir: dir, kind: "info", project: "p", text: "flaky", env: noToken, now: DAY });
+    reply = () => ({ status, body: { ok: false } });
+    try {
+      assert.equal((await flush({ stateDir: dir, env: envFor(), now: DAY })).code, EXIT.failed);
+    } finally {
+      reply = () => ({ status: 200, body: { ok: true } });
+    }
+    assert.equal(sendSlots(dir, "send:p"), refunded ? 0 : 1, `HTTP ${status}`);
+    const n = requests.length;
+    assert.equal((await flush({ stateDir: dir, env: noToken, now: new Date(DAY.getTime() + 1000) })).message, "nothing to send", "backoff still applies");
+    assert.equal(requests.length, n);
+  }
+  // Transport failures: a refused connection never reached Telegram; a timeout or reset may have.
+  for (const [code, refunded] of [["ECONNREFUSED", true], ["ENOTFOUND", true], ["TimeoutError", false], ["ECONNRESET", false], ["UND_ERR_SOCKET", false]]) {
+    const dir = tmp();
+    await notify({ stateDir: dir, kind: "info", project: "p", text: "t", env: noToken, now: DAY });
+    const fetchImpl = async () => { throw Object.assign(new Error("x"), { cause: { code } }); };
+    assert.equal((await flush({ stateDir: dir, env: envFor(), now: DAY, fetchImpl })).code, EXIT.failed);
+    assert.equal(sendSlots(dir, "send:p"), refunded ? 0 : 1, code);
+  }
+});
+
+test("failed direct send: queued with attempts 1 and a one-minute backoff, not retried at once", async () => {
   requests = [];
   const dir = tmp();
-  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
-  await notify({ stateDir: dir, kind: "info", project: "p", text: "flaky", env: noToken, now: DAY });
   reply = () => ({ status: 502, body: { ok: false } });
   try {
-    assert.equal((await flush({ stateDir: dir, env: envFor(), now: DAY })).code, EXIT.failed);
+    assert.equal((await notify({ stateDir: dir, kind: "info", project: "p", text: "x", env: envFor(), now: DAY })).code, EXIT.failed);
   } finally {
     reply = () => ({ status: 200, body: { ok: true } });
   }
-  const doc = JSON.parse(readFileSync(paths(dir).sent, "utf8"));
-  assert.equal(doc.rate.filter((r) => r.p === "send:p").length, 0, "the failed send did not consume a slot");
-  // Backoff still applies: not retried a second later.
+  const e = readLines(paths(dir).outbox)[0];
+  assert.equal(e.attempts, 1);
+  assert.equal(Date.parse(e.nextAt) - DAY.getTime(), 60_000);
   const n = requests.length;
-  assert.equal((await flush({ stateDir: dir, env: noToken, now: new Date(DAY.getTime() + 1000) })).message, "nothing to send");
+  assert.equal((await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + 30_000) })).sent, 0);
   assert.equal(requests.length, n);
-  // The full send quota is still available afterwards (the one queued message is not due yet).
-  for (let i = 0; i < RATE_MAX - 1; i++) {
-    assert.equal((await notify({ stateDir: dir, kind: "info", project: "p", text: `x${i}`, env: envFor(), now: new Date(DAY.getTime() + 2000) })).code, EXIT.sent);
+  assert.equal((await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + 61_000) })).sent, 1);
+});
+
+test("re-notifying a queued message never loops: 50 identical notifies with a timing-out transport make one call; parked stays parked", async () => {
+  const dir = tmp();
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; throw Object.assign(new Error("t"), { name: "TimeoutError" }); };
+  for (let i = 0; i < 50; i++) {
+    await notify({ stateDir: dir, kind: "blocker", project: "p", text: "same", env: envFor(), now: new Date(DAY.getTime() + i * 100), fetchImpl });
   }
+  assert.equal(calls, 1, "after the first failure the queue's backoff holds every repeat");
+  assert.equal(readLines(paths(dir).outbox).length, 1);
+  // Walk it to parked through flush, then re-notify: nothing is sent.
+  let t = DAY.getTime();
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) {
+    t = Date.parse(readLines(paths(dir).outbox)[0].nextAt);
+    await flush({ stateDir: dir, env: envFor(), now: new Date(t), fetchImpl });
+  }
+  assert.equal(readLines(paths(dir).outbox)[0].parked, true);
+  const c = calls;
+  const r = await notify({ stateDir: dir, kind: "blocker", project: "p", text: "same", env: envFor(), now: new Date(t + 10 * 3_600_000), fetchImpl });
+  assert.equal(r.code, EXIT.failed);
+  assert.equal(calls, c, "a parked message is not resent by re-notifying");
+});
+
+test("global caps: invented project names cannot multiply the per-project caps", async () => {
+  requests = [];
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  for (let i = 0; i < 70; i++) {
+    await notify({ stateDir: dir, kind: "info", project: `proj-${i}`, text: `routine ${i}`, env: noToken, now: DAY });
+    await notify({ stateDir: dir, kind: "blocker", project: `proj-${i}`, text: `blocker ${i}`, env: noToken, now: DAY });
+  }
+  const r = await flush({ stateDir: dir, env: envFor(), now: DAY });
+  assert.equal(r.sent, GLOBAL_SEND_MAX, "at most the total cap in an hour");
+  const sentTexts = texts(0);
+  assert.equal(sentTexts.filter((t) => t.startsWith("blocker")).length, GLOBAL_URGENT_MAX);
+  assert.equal(sentTexts.filter((t) => t.startsWith("routine")).length, GLOBAL_SEND_MAX - GLOBAL_URGENT_MAX);
+  assert.equal(outboxStatus(dir).queued, 140 - GLOBAL_SEND_MAX, "the rest stays queued, never dropped");
+  assert.equal((await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + 60_000) })).sent, 0);
+  // A new blocker from a new project is not delayed by the routine backlog... until the urgent cap is used.
+  const later = await flush({ stateDir: dir, env: envFor(), now: new Date(DAY.getTime() + RATE_WINDOW_MS + 1) });
+  assert.equal(later.sent, GLOBAL_SEND_MAX);
 });
 
 test("priority lane: within a class messages go out oldest first, urgent before routine", async () => {
