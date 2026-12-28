@@ -1,4 +1,8 @@
 # One Ollama model per line, then an optional "# role" comment.
 qwen3-coder:30b   # code helper
-qwen3:8b          # classification and routing
-# TODO: an embedding model and a general prose model will be chosen later by benchmark.
+# Summaries, drafts, classification and routing. Use this exact tag: the plain "qwen3:30b" tag is a
+# thinking-only build that leaks its reasoning into the answer and breaks strict JSON output.
+# Thinking stays off for these tasks.
+qwen3:30b-a3b-instruct-2507-q4_K_M   # summaries, drafts, classification and routing
+# Embeddings and search. The runner-up, embeddinggemma, is much lighter; re-test on real project docs later.
+qwen3-embedding:4b   # embeddings and search

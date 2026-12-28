@@ -3,4 +3,7 @@ node_modules/
 *.sqlite
 *.sqlite-*
 machine.local.env
+.repo-health.json
 .claude/
+*.orig
+*.rej

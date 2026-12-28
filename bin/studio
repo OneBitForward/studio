@@ -69,6 +69,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/secrets.sh"
 # shellcheck source=../lib/review.sh
 . "$REPO/lib/review.sh"
+# shellcheck source=../lib/repos.sh
+. "$REPO/lib/repos.sh"
 # shellcheck source=../lib/director.sh
 . "$REPO/lib/director.sh"
 # shellcheck source=../lib/channel.sh
@@ -196,8 +198,17 @@ step_ollama_service() {
 }
 
 manifest_models() {
-  # Print model names from the manifest (comments and blanks removed).
-  sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' "$REPO/models/manifest.txt" | grep -v '^$'
+  # Print model names from the manifest (comments and blanks removed). Names that are not plain
+  # model tags are skipped with a warning on stderr, so a bad line can never become a pull option.
+  local line
+  sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' "$REPO/models/manifest.txt" | grep -v '^$' |
+    while IFS= read -r line; do
+      if printf '%s\n' "$line" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._:-]*$'; then
+        printf '%s\n' "$line"
+      else
+        printf 'warn    skipping invalid model name in manifest: %s\n' "$line" >&2
+      fi
+    done
 }
 
 step_models() {
@@ -207,7 +218,7 @@ step_models() {
   fi
   local m installed
   if [ "$DRY_RUN" = 1 ]; then
-    for m in $(manifest_models); do say "[dry-run] ollama pull $m"; done
+    while IFS= read -r m; do say "[dry-run] ollama pull $m"; done < <(manifest_models)
     say "[dry-run] ollama create $DERIVED_MODEL -f models/Modelfile.qwen3-coder-64k"
     return 0
   fi
@@ -216,13 +227,13 @@ step_models() {
     return 0
   fi
   installed="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}')"
-  for m in $(manifest_models); do
+  while IFS= read -r m; do
     if printf '%s\n' "$installed" | grep -qxF "$m"; then
       say "ok      model $m"
     else
-      ollama pull "$m"
+      ollama pull "$m" </dev/null
     fi
-  done
+  done < <(manifest_models)
   if printf '%s\n' "$installed" | grep -qxF "$DERIVED_MODEL"; then
     say "ok      model $DERIVED_MODEL"
   else
@@ -341,6 +352,7 @@ Commands:
   questions   List questions for the Director: questions [--open] [--json]
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
+  repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
   version     Print the short git SHA and date
   help        Show this help
 
@@ -378,8 +390,10 @@ case "$CMD" in
   update) cmd_update ;;
   _apply) apply_all ;;
   _ollama_config) step_ollama_config ;;
+  _manifest_models) manifest_models ;;
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
+  repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;

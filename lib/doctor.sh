@@ -81,13 +81,13 @@ doctor_models() {
   fi
   local installed m
   installed="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}')"
-  for m in $(manifest_models) "$DERIVED_MODEL"; do
+  while IFS= read -r m; do
     if printf '%s\n' "$installed" | grep -qxF "$m"; then
       pass "model-$(slug "$m")" local-models "model $m installed"
     else
       fail "model-$(slug "$m")" local-models "model $m missing" "bin/studio update"
     fi
-  done
+  done < <(manifest_models; printf '%s\n' "$DERIVED_MODEL")
 }
 
 doctor_links() {
@@ -572,6 +572,7 @@ doctor_collect() {
   fi
   doctor_secrets
   doctor_github
+  doctor_repos
   if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
     info nvm machine "nvm present (allowed for per-project Node versions)"
   fi
