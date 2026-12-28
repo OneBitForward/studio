@@ -58,22 +58,53 @@ export function loadThresholds(obj) {
   return t;
 }
 
-// Parse `git diff -U0` output into Map(file -> Set(added line numbers)).
+// Decode a git C-style quoted path (`"..."` with \" \\ \t \n and octal byte
+// escapes). Returns the decoded string, or throws if malformed.
+const SIMPLE = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, '"': 34 };
+export function decodeQuoted(q) {
+  if (q.length < 2 || q[0] !== '"' || q[q.length - 1] !== '"') throw new Error(`malformed quoted path: ${q}`);
+  const bytes = [];
+  const body = q.slice(1, -1);
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === '"') throw new Error(`malformed quoted path: ${q}`);
+    if (c !== "\\") { bytes.push(...Buffer.from(c, "utf8")); continue; }
+    const m = /^[0-7]{1,3}/.exec(body.slice(i + 1));
+    if (m) { bytes.push(parseInt(m[0], 8) & 0xff); i += m[0].length; continue; }
+    const e = SIMPLE[body[i + 1]];
+    if (e === undefined) throw new Error(`malformed quoted path: ${q}`);
+    bytes.push(e); i++;
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+// Parse `git diff -U0 --src-prefix=a/ --dst-prefix=b/` output into
+// Map(file -> Set(added line numbers)). Anything unparseable is recorded in
+// `.errors` so the caller can fail closed.
 export function parseDiff(text) {
   const out = new Map();
+  out.errors = [];
   let file = null;
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith("+++ ")) {
-      const p = line.slice(4).split("\t")[0];
-      file = p === "/dev/null" ? null : p.replace(/^b\//, "");
-      if (file && !out.has(file)) out.set(file, new Set());
-    } else if (file) {
-      const m = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
-      if (m) {
-        const start = Number(m[1]);
-        const n = m[2] === undefined ? 1 : Number(m[2]);
-        for (let i = 0; i < n; i++) out.get(file).add(start + i);
+      file = null;
+      try {
+        const raw = line.slice(4);
+        const p = raw.startsWith('"') ? decodeQuoted(raw) : raw.split("\t")[0];
+        if (p === "/dev/null") continue;
+        if (!p.startsWith("b/")) throw new Error(`unexpected path in diff header: ${raw}`);
+        file = p.slice(2);
+        if (!out.has(file)) out.set(file, new Set());
+      } catch (e) {
+        out.errors.push(e.message);
       }
+    } else if (line.startsWith("@@")) {
+      const m = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (!m) { out.errors.push(`unparseable hunk header: ${line}`); continue; }
+      if (!file) continue; // hunk of a deleted file, or of a header already reported
+      const start = Number(m[1]);
+      const n = m[2] === undefined ? 1 : Number(m[2]);
+      for (let k = 0; k < n; k++) out.get(file).add(start + k);
     }
   }
   return out;
@@ -96,7 +127,9 @@ export function evaluate(head, thresholds, diff) {
     pass: low.length === 0,
     extra: low.length ? `below floor: ${low.map((f) => "`" + safeName(f.file) + "`").join(", ")}` : worst ? `lowest: \`${safeName(worst.file)}\`` : "",
   });
-  if (diff) {
+  if (diff && diff.errors && diff.errors.length) {
+    rules.push({ name: "Changed lines coverage", value: 0, required: thresholds.changedLines, pass: false, extra: `cannot parse the PR diff (failing closed): ${safeName(diff.errors[0])}` });
+  } else if (diff) {
     let exec = 0, hit = 0;
     for (const f of head.files) {
       const lines = diff.get(f.file);

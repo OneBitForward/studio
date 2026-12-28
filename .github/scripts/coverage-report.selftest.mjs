@@ -1,7 +1,7 @@
 // Self-test for coverage-report.mjs. Run: node .github/scripts/coverage-report.selftest.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DEFAULTS, evaluate, loadThresholds, parseDiff, parseLcov, pct, render, safeName } from "./coverage-report.mjs";
+import { DEFAULTS, decodeQuoted, evaluate, loadThresholds, parseDiff, parseLcov, pct, render, safeName } from "./coverage-report.mjs";
 
 const read = (n) => parseLcov(readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8"));
 const rec = (file, o) => `SF:${file}\n${Object.entries(o).map(([k, v]) => `${k}:${v}`).join("\n")}\nend_of_record\n`;
@@ -73,4 +73,28 @@ const skipped = get(da([1, 2, 3]), names.changed, null);
 assert.ok(skipped.skipped && skipped.pass);
 // deleted file diff (+++ /dev/null) does not throw
 assert.equal(parseDiff("--- a/x\n+++ /dev/null\n@@ -1,3 +0,0 @@\n").size, 0);
+// quoted / odd file names: non-ASCII (octal escapes), space, double quote, backslash, tab
+const cases = [
+  ['"b/lib/caf\\303\\251.js"', "lib/caf\u00e9.js"],
+  ["b/lib/with space.js\t", "lib/with space.js"],
+  ['"b/lib/say \\"hi\\".js"', 'lib/say "hi".js'],
+  ['"b/lib/back\\\\slash.js"', "lib/back\\slash.js"],
+  ['"b/lib/tab\\tname.js"', "lib/tab\tname.js"],
+  ["b/lib/plain.js", "lib/plain.js"],
+];
+for (const [hdr, name] of cases) {
+  const dd = parseDiff(`diff --git a/x b/x\n--- a/x\n+++ ${hdr}\n@@ -0,0 +1,2 @@\n`);
+  assert.deepEqual(dd.errors, [], hdr);
+  assert.deepEqual([...dd.get(name)], [1, 2], hdr);
+}
+assert.equal(decodeQuoted('"\\346\\227\\245"'), "\u65e5");
+// a changed non-ASCII file is matched against LCOV and counted
+const uni = parseLcov("SF:lib/caf\u00e9.js\nDA:1,0\nDA:2,0\nLF:2\nLH:0\nend_of_record\n");
+const uniRule = rule(evaluate(uni, T, parseDiff('+++ "b/lib/caf\\303\\251.js"\n@@ -0,0 +1,2 @@\n')), names.changed);
+assert.ok(!uniRule.pass && /0\/2/.test(uniRule.extra));
+// fail closed on anything unparseable
+for (const bad of ['+++ "b/unterminated\n@@ -0,0 +1 @@\n', '+++ c/other.js\n@@ -0,0 +1 @@\n', '+++ b/a.js\n@@ garbage @@\n', '+++ "b/bad\\q.js"\n@@ -0,0 +1 @@\n']) {
+  const r2 = get(da([]), names.changed, parseDiff(bad));
+  assert.ok(!r2.pass && /failing closed/.test(r2.extra), bad);
+}
 console.log("coverage-report self-test passed");
