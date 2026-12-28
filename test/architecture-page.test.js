@@ -1,4 +1,5 @@
 import { test, before, after } from "node:test";
+import { asInReview } from "./architecture-in-review.js";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -30,7 +31,7 @@ test("page: headings, landmarks, map, panel, flows, trust and every part", () =>
   const n = (s) => MODEL.components.filter((c) => c.status === s).length;
   assert.ok(html.includes(`${n("live")} live &middot; ${n("in-review")} in review &middot; ${n("planned")} planned`));
   // In-review parts link their pull request and list what arrives with it.
-  assert.match(html, /Arrives with <a href="https:\/\/github.com\/OneBitForward\/studio\/pull\/44" rel="noreferrer">pull request #44<\/a>/);
+  assert.match(architecturePage(asInReview(MODEL)), /Arrives with <a href="https:\/\/github.com\/OneBitForward\/studio\/pull\/44" rel="noreferrer">pull request #44<\/a>/);
   assert.match(html, /Groundwork already in the repository/);
 });
 
@@ -81,12 +82,14 @@ test("page: says plainly how each rule is enforced, and what is only in review",
   assert.match(html, /<span class="enforced e-github">Enforced by GitHub<\/span>/);
   assert.match(html, /<span class="enforced e-agreement">By working agreement<\/span>/);
   assert.match(html, /<span class="enforced e-mixed">Enforced by GitHub and by working agreement<\/span>/);
-  assert.match(html, /<span class="enforced e-code">Enforced in code \u2014 in review \(PR #44\)<\/span>/);
+  assert.match(html, /<span class="enforced e-code">Enforced in code<\/span>/);
   assert.match(html, /<span class="enforced e-mixed">Enforced in code and by working agreement<\/span>/, "machine boundary");
-  // The question flow carries its in-review status in the list and in the panel.
-  const flow = /<article class="flow" id="f-question"[\s\S]*?<\/article>/.exec(html)[0];
+  // With PR #44 in review, the rule and the question flow carry the in-review status.
+  const pending = architecturePage(asInReview(MODEL));
+  assert.match(pending, /<span class="enforced e-code">Enforced in code \u2014 in review \(PR #44\)<\/span>/);
+  const flow = /<article class="flow" id="f-question"[\s\S]*?<\/article>/.exec(pending)[0];
   assert.match(flow, /<div class="card-head"><h3 id="f-question-h">[^<]+<\/h3><span class="status s-in-review">/);
-  assert.match(html, /data-pane="flow:question" hidden>\n<h2 class="pane-title">[^<]+<\/h2><span class="status s-in-review">/);
+  assert.match(pending, /data-pane="flow:question" hidden>\n<h2 class="pane-title">[^<]+<\/h2><span class="status s-in-review">/);
   // A non-live step without enforcement shows its status instead.
   const m = clone(MODEL);
   m.flows[0].steps[0].status = "planned";
@@ -145,7 +148,7 @@ test("route: renders the page from the model file with the security headers", as
   assert.match(r.body, /data-tour-start="1"/);
   // Every page links to it.
   const settingsNav = (await request("/architecture")).body;
-  assert.match(settingsNav, /<nav aria-label="Main"><a href="\/">Health<\/a><a href="\/settings">Settings<\/a><a href="\/architecture" aria-current="page">Architecture<\/a><\/nav>/);
+  assert.match(settingsNav, /<nav aria-label="Main"><a href="\/">Health<\/a><a href="\/questions">Questions<\/a><a href="\/settings">Settings<\/a><a href="\/architecture" aria-current="page">Architecture<\/a><\/nav>/);
 });
 
 test("route: only GET, only same-origin page loads", async () => {

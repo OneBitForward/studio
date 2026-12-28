@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -113,4 +113,17 @@ test("model manifest lists the line-up and accepts tags with - . _ and :", () =>
   assert.ok(!models.includes("qwen3:8b"));
   assert.ok(!models.includes("qwen3:30b"));
   for (const m of models) assert.match(m, /^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+});
+
+test("manifest lines that are not plain model tags are skipped with a warning", () => {
+  const repo = tmp();
+  for (const d of ["bin", "lib", "models", "config"]) cpSync(resolve(d), join(repo, d), { recursive: true });
+  writeFileSync(join(repo, "models", "manifest.txt"), "good:1.0_a-b\n--insecure\n*\n$(touch x)\nqwen3-embedding:4b # ok\n");
+  const r = spawnSync(join(repo, "bin", "studio"), ["_manifest_models"], {
+    env: { ...process.env, STUDIO_CLAUDE_HOME: tmp() },
+    encoding: "utf8",
+  });
+  assert.equal(r.stdout, "good:1.0_a-b\nqwen3-embedding:4b\n");
+  assert.match(r.stderr, /skipping invalid model name in manifest: --insecure/);
+  assert.match(r.stderr, /: \*/);
 });

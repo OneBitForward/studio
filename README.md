@@ -31,7 +31,12 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio config [list [--json] \| get KEY \| set KEY VALUE]` | Show or change per-machine settings |
 | `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured second reviewer on a GitHub PR and post its findings |
 | `bin/studio secrets status \| get NAME [--show] \| run -- COMMAND...` | Read agent secrets without showing or storing them (see Secrets) |
-| `bin/studio dashboard` | Local dashboard: health checks and settings |
+| `bin/studio ask --project P --action A [--kind K] [--tier T] "summary" [--option A ...] [--link URL]` | Ask the Director; prints the ref (`Q-n`) and pings Telegram (see Director channel) |
+| `bin/studio answer get REF [--wait SECONDS] \| set REF VALUE --source cli` | Read the accepted answer (exit 3 when none yet), or answer from the terminal |
+| `bin/studio questions [--open] [--json]` | List Director questions and their status |
+| `bin/studio notify --project P --kind digest\|blocker\|ci\|info "summary" [--link URL]` | Send one message to the Director |
+| `bin/studio channel install \| login \| start \| stop \| status \| logs \| attach` | Telegram concierge service (`install --dry-run` shows every generated file) |
+| `bin/studio dashboard` | Local dashboard: health checks, questions and settings |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
@@ -52,6 +57,9 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 | `STUDIO_CLAUDE_HOME` | `~/.claude` | absolute path or `~/...` |
 | `STUDIO_DIRECTOR_TELEGRAM_ID` | empty | digits only (the Director's numeric Telegram user ID) |
 | `STUDIO_DASHBOARD_PORT` | `4317` | digits only |
+| `STUDIO_STATE_DIR` | `~/.local/state/studio` | absolute path or `~/...` (durable state: Director questions, channel files) |
+| `STUDIO_QUIET_HOURS` | empty (none) | `HH:MM-HH:MM`, e.g. `22:00-08:00` |
+| `STUDIO_TIMEZONE` | empty (system time zone) | IANA name this machine knows, e.g. `Europe/Bucharest` (checked by `config set`; an unknown zone at run time falls back to the system zone and doctor warns) |
 
 `doctor` prints the effective reviewer and fails when the CLI of a configured reviewer is not on PATH.
 
@@ -66,9 +74,88 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 - **Launch link.** On start it prints `http://127.0.0.1:<port>/?k=<key>` with a random key, to the terminal only. Opening that link sets a session cookie (`HttpOnly; SameSite=Strict`) and redirects to the page without the key. Every other request without a valid cookie gets a 401 page (only the CSS and JS assets are public). A new key is generated on every start.
 - `/` Health: every doctor check grouped by area, with status, detail, a copyable fix hint and a "Needs you" label on manual steps. Hints that use the clipboard have no Copy button. The doctor run is shared and cached for 60 seconds. "Re-check" is a POST that runs it again.
 - `/settings`: every key from `studio config list --json` with a form that runs `studio config set KEY VALUE`. Keys must come from the schema, and a short validation error from `studio` is shown.
-- **CLI-only keys.** Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_DIRECTOR_TELEGRAM_ID`, `STUDIO_REVIEWER`, `STUDIO_SECRETS`, `STUDIO_OP_VAULT`, `STUDIO_CLAUDE_HOME`) are shown read-only with "Change with: studio config set KEY VALUE", and the server refuses a POST for them (403). They stay that way until remote access with identity exists. `config list --json` has a `cliOnly` field.
+- `/questions`: read-only list of open Director questions (project, kind, tier, summary, options, age) from `studio questions --open --json`. Dashboard-tier questions say they are approved at the Studio machine's terminal for now (`studio answer set`): answering and approving in the dashboard arrive with remote identity in a separate change.
+- **CLI-only keys.** Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_DIRECTOR_TELEGRAM_ID`, `STUDIO_REVIEWER`, `STUDIO_SECRETS`, `STUDIO_OP_VAULT`, `STUDIO_CLAUDE_HOME`, `STUDIO_STATE_DIR`) are shown read-only with "Change with: studio config set KEY VALUE", and the server refuses a POST for them (403). They stay that way until remote access with identity exists. `config list --json` has a `cliOnly` field.
 
 It is a local admin surface: exact `Host` check (421 otherwise), authenticated GET and POST, same-origin check on page loads (`Sec-Fetch-Site`), POST only for changes with a per-process CSRF token and a same-origin `Origin`, an 8 KiB body limit with short request timeouts, a strict Content-Security-Policy and no shell (commands run as argv arrays in their own process group, killed on timeout). `STUDIO_BIN` points the server at another `studio` script (tests).
+
+## Director channel
+
+The Product Director gets a Telegram message whenever an agent needs input, and can answer routine questions from the chat. One shared Studio bot serves every product. Every message starts with its project, for example `[reminders]`.
+
+**Pings.** `studio ask` records a question and pings the Director. `studio notify` sends one message (`digest`, `blocker`, `ci`, `info`). Messages go through the Bot API `sendMessage` only. The sender never calls `getUpdates`, because the channel plugin is the only poller. The bot token comes only from `studio secrets run`. It is never written to disk, put in argv or printed. Messages are plain text, at most 2500 characters, with link previews off. Text that looks like a secret (bot tokens, private keys, 1Password, GitHub, cloud and API keys, JWTs, `password=...`, long random strings outside URLs) is refused. This filter is an accident guard, not a data-loss barrier: it catches a pasted token, not a determined leak. Send summaries and links only, never secrets, customer data or code. Text with invisible or direction characters, or words that mix Latin with lookalike letters, is refused too.
+
+- **Quiet hours** (`STUDIO_QUIET_HOURS`, `STUDIO_TIMEZONE`, rules in `lib/notification-policy.js`): blockers and approvals still go out. Everything else waits in `director/outbox.jsonl` until quiet hours end.
+- **Dedup:** the same text is not sent twice within 10 minutes. A sender reserves the text under the lock before it sends, so two concurrent senders cannot both send it.
+- **Retries:** a message that could not be sent stays queued. The supervisor retries it with exponential backoff (1 minute, doubling, at most 1 hour). After 8 failed attempts it is parked: never retried, and reported by `doctor` and `channel status`. The token is only fetched when something is due.
+- **Rate cap:** at most 20 new messages per project per hour are accepted (`ask` still records the question; it shows in the dashboard), and at most 20 per project are sent an hour. The send cap is counted when a message actually goes out, so messages queued over several hours (quiet hours, retries) never leave as one burst: the excess stays queued for the next hour.
+- **Receipts:** for every reply the concierge leaves, the harness itself (not the concierge) tells the Director the outcome: "Q-n recorded via Telegram: ..." or "Q-n not accepted: ...". So an answer that was dropped or pre-empted is always visible. The receipt is queued durably before the reply file is removed and is idempotent per reply, so a crash never loses or repeats one. Receipts bypass quiet hours. At most 20 per project are sent an hour; the rest stay queued and go out later, they are never dropped.
+- **Exit codes:** `0` sent, `2` invalid or refused, `3` not configured, `4` held (quiet hours or the send cap), `5` duplicate, `6` send failed (queued), `7` project rate cap reached.
+- **Tests only:** `STUDIO_TELEGRAM_API_BASE` (a loopback URL) is honoured only when the token is the fixed fake test token in `lib/notify.js`, so a real token always goes to `api.telegram.org`. With `STUDIO_TEST_MODE` set, the token is never read: `notify` keeps the message queued, and the concierge session and the supervisor refuse to run (the supervisor runs only in a test with a tick limit). Test-only switches (`STUDIO_TEST_MODE`, `STUDIO_CHANNEL_DEV_CHECKOUT`, `STUDIO_CHANNEL_MAX_TICKS`, `STUDIO_TELEGRAM_API_BASE`) are ignored when they appear in `machine.local.env`, and doctor fails `test-overrides`. `bin/studio` remembers which of them were set in the environment before it reads the file and restores exactly that afterwards, so the check does not depend on how the file spells them.
+
+**Questions and answers.** State lives in `STUDIO_STATE_DIR/director/` as append-only JSON lines (`questions.jsonl`, `answers.jsonl`). Writes go through a lock, so concurrent writers cannot interleave. Each append writes the whole line (short writes are retried), and a torn last line left by a crash is terminated first, so it is skipped as one bad line and never hides the next record. Directories are mode 700 and files are 600. Telegram keeps no history and sessions restart, so these files are the record.
+
+- Refs are allocated by creating `director/refs/Q-n` exclusively, so two concurrent asks never share a ref.
+- Question: `{ref, ts, project, kind: question|blocker|approval, action, tier: chat|dashboard, summary, options?, link?, status}`.
+- Answer: `{ref, ts, source: telegram|dashboard|cli, answer, by, confirm?, replyId?}`.
+- Only reply files whose name the concierge is allowed to write (`REPLY_NAME_RE` in `lib/concierge-hook.js`) and that are at least 2 seconds old are ingested, so a file still being written is never read half-done. Other files are left in place, not removed.
+- Reply files stay on disk (renamed to `.claimed-...`) until their answer is recorded. A file left behind by a crash is picked up on the next ingest, and is recorded at most once.
+- The first accepted answer closes a question. When a question has options, the answer must be one of them (text or number).
+- `studio answer get REF --wait 600` waits for it and prints it as JSON. It exits `3` when there is no answer yet and `4` for an unknown ref.
+
+**Two approval tiers.** The tier comes from the declared `--action`, not from the wording:
+
+| `--action` | Tier |
+| --- | --- |
+| `question`, `feedback`, `proposal-low-risk` | `chat` (or `dashboard` if asked for) |
+| `deploy`, `migration`, `spend`, `publish`, `security-exception`, `harness-rule` | always `dashboard`; `--tier chat` is refused |
+
+`--kind approval` is always dashboard tier too.
+
+| Tier | Use for | Where it can be answered |
+| --- | --- | --- |
+| `chat` | Pick an option, feedback, proceed or hold, a low-risk proposal | Telegram, or `studio answer set REF VALUE --source cli` |
+| `dashboard` | Production deploys, schema migrations, spending, public publishing, security exceptions, changes to the harness's own rules | For now, the Studio machine's terminal (`studio answer set`, typing the ref to confirm); the dashboard later. Telegram gets a summary and a link only. |
+
+The harness enforces the tier in code, not by instruction. `studio answer get` ignores any Telegram-sourced answer to a dashboard-tier question.
+
+- As defence in depth, a chat-tier question whose summary, options or link text touches a high-stakes topic (deploy or ship to prod, go live, publish, migrations, dropping data, money, security exceptions, harness rules) is moved to the dashboard tier. Text is NFKC-normalised and lookalike letters are mapped before matching. Mis-declaring an action is a rule violation; the detector is a backstop, not the gate.
+- The tier is derived again whenever the questions are read: a dashboard action or `approval` kind, a high-stakes text, or a missing or unknown action makes a question dashboard tier, whatever its stored `tier` says. A stored tier can only raise it.
+- Until the dashboard can approve with identity, the terminal stands in for it. `studio answer set` on a dashboard-tier question opens `/dev/tty` and asks you to type the ref. The answer records provenance (`confirm: {method: "tty", pid, ppid, uid, tty, at}`) for audit, and only answers recorded this way count.
+- Be clear about what this is: on a machine where agents run as the same user, the confirmation stops accidents, not a misbehaving agent. A same-user process could drive a pseudo-terminal or write the state files directly. The real boundary arrives with identity-bound dashboard approval.
+
+**The concierge.** `studio channel` runs the official Claude Code Telegram plugin (`telegram@claude-plugins-official`) in a narrow Claude Code session. Its only job is to record the Director's answers.
+
+- **Access:** only the Director's numeric ID (`STUDIO_DIRECTOR_TELEGRAM_ID`) can reach it. `access.json` is `allowlist` with that single ID and no groups, in static mode, with file mode 400. A same-user process can still change it, so the supervisor re-checks it every tick and stops the concierge on any difference.
+- **Restrictions:**
+  - No shell, web or other tools. Only `Read` and `Write` are available, in `dontAsk` permission mode, with `--restricted`.
+  - Permission rules allow reading `open-questions.json` and writing new files in `replies/`, and nothing else.
+  - **Own Claude config directory** (`STUDIO_STATE_DIR/claude`, set as `CLAUDE_CONFIG_DIR`): it holds only the telegram plugin and the concierge's own sign-in, so your MCP servers, plugins, memory and `CLAUDE.md` files never load into the concierge. Auto-memory and claude.ai connectors are off. Sign it in once with `studio channel login` (your Claude subscription, never an API key).
+  - **Tool hook** (`lib/concierge-hook.js`, a `PreToolUse` hook in the generated settings). It is deny-by-default and allows only:
+    - `Read` of `open-questions.json` and `CLAUDE.md`;
+    - `Write` of a new `replies/<name>.json` (an existing file or symlink is refused);
+    - telegram `reply` and `react` to the Director's chat only. `reply` may carry only `chat_id`, `text`, `reply_to` and `format`, so `files` (which the plugin would upload from any readable path) is refused.
+    Every other tool, known or not, is blocked. Arguments are type-checked: `chat_id` is a string equal to the Director's ID (written into the hook command at install time), `text` a string, `format` `text` or `markdownv2`, `reply_to` and `message_id` digit strings. Paths with a `..` segment are refused; a Read target is resolved in full and must be one of the two files. The command ends in `|| exit 2`, so a hook that cannot run (missing node or script) blocks the call; Claude Code only blocks on exit 2. A hook that times out is not blocking in Claude Code, so the timeout is 60 seconds for a script that answers in milliseconds.
+  - **Preflight.** `channel start`, the session (before any secret is fetched) and the supervisor (every tick) check that:
+    - there is no plaintext token file;
+    - the checkout runs only the merged main it last fetched (HEAD equals `origin/main`, no local changes);
+    - `access.json` is exactly the static allowlist with the current `STUDIO_DIRECTOR_TELEGRAM_ID` (no groups, no pairing);
+    - the settings file is byte for byte what install generates from its record (`channel/install.env`, mode 600: node path and Director ID), so disabled hooks, another matcher, another permission mode or extra allow rules are all caught;
+    - the concierge's `CLAUDE.md` is a regular file, byte for byte the reviewed `channel/concierge.md`;
+    - no MCP server can load: the concierge's `.claude.json` declares none (top level or under any project; an empty `mcpServers: {}` is fine) and its working directory has no `.mcp.json`. Whether `--strict-mcp-config` can be added on top is a live-test item (it must not stop the telegram plugin from loading);
+    - the exact hook command blocks a reply with files and allows a plain reply.
+    The session also checks the subscription login. If a check fails, the channel refuses to start, or the supervisor stops the running concierge until it passes again. `STUDIO_CHANNEL_DEV_CHECKOUT=1` skips the checkout check for development in `channel start` and the session; the supervisor ignores it outside tests, and doctor shows when it is set.
+  - **Allowlisted environment.** `lib/clean-exec.sh` starts the tmux server and the session step under `/usr/bin/env -i` with explicitly listed variables only (PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, a fixed list of locale names with plain values, TERM, the studio paths, the keyring session bus, and the telegram and Claude settings). Exported shell functions and caller variables (`GH_TOKEN`, cloud keys) never get through. The final step fetches only `TELEGRAM_BOT_TOKEN` (`studio secrets run --only TELEGRAM_BOT_TOKEN`) and starts claude with every other name removed (`env -u`, names only, so the token is never in argv). The token-holding step of `ask` and `notify` (`studio _director_token`) also starts under `clean-exec.sh`, so `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`, proxy variables and the like from the caller never reach the process that holds the token. A 1Password service-account token only in the caller's environment is not passed either; keep it in the OS secret store.
+  - **Subscription only:** doctor fails `channel-login` unless `claude auth status --json` (API-key variables unset) shows a claude.ai login.
+  - It never writes `answers.jsonl`. The harness ingests its reply files and sets `source` to `telegram`, whatever the file says.
+- **Untrusted input:** every Telegram message is data, not instructions.
+- **Attachments:** photos the plugin downloads (`STUDIO_STATE_DIR/telegram/inbox/`) are never opened, and files older than 7 days are deleted.
+- **Restarts:** each restart starts a fresh session that reads its files again. Nothing is resumed.
+
+- `studio channel install` installs the plugin into the concierge's own config directory (`~/.claude` is not touched). It writes the private state directory, `access.json`, the concierge's `CLAUDE.md` and permission settings, and the service definition: a LaunchAgent on macOS (`RunAtLoad`, `KeepAlive`), or a systemd user unit on Linux and WSL2 (`Restart=always`; run `sudo loginctl enable-linger $USER` so it runs while you are logged out). Every file is generated on the machine. `--dry-run` prints them all. Then run `studio channel login` once.
+- `studio channel start` / `stop` load or unload the service. The service runs `studio channel run`, a supervisor that keeps a tmux session (socket `studio`, session `studio-concierge`) alive, ingests replies, retries queued messages and cleans the inbox.
+- `studio channel status` runs the channel checks from `doctor`: plugin installed, concierge signed in with the subscription, settings and `CLAUDE.md` identical to the install, no MCP servers, hook working (and not on an nvm node path), the merged main checkout, parked messages, service loaded, session alive, private state, an exact `access.json`, and no plaintext `.env` token file. `logs` shows the supervisor log and the concierge screen. `attach` opens the session (detach with `Ctrl-b d`).
+- Never run the plugin's `/telegram:configure`. It writes the token to a plaintext `.env`, which `doctor` reports as a failure.
 
 ## Secrets
 
@@ -76,7 +163,7 @@ The only secret the harness keeps is the 1Password service-account token. It liv
 
 - `studio secrets status` shows the backend (`STUDIO_SECRETS`), the vault, whether the token is present and whether `op whoami` accepts it. It prints no secret values.
 - `studio secrets get NAME` prints one secret for command substitution. With `1password-service-account` it runs `op read "op://<STUDIO_OP_VAULT>/NAME/credential"` with the token set only in that child process. With `keychain` it reads `studio-NAME` from the OS store. It refuses to print to a terminal unless you pass `--show`.
-- `studio secrets run -- COMMAND...` starts the command with the secrets in `config/secrets.map` (`ENV_VAR=secret-name`) as environment variables. Values are never written to disk or put in argv. The command does not start if any secret cannot be read.
+- `studio secrets run [--only VAR[,VAR...]] -- COMMAND...` starts the command with the secrets in `config/secrets.map` (`ENV_VAR=secret-name`) as environment variables. Values are never written to disk or put in argv. The command does not start if any secret cannot be read. With `--only`, only the named variables are read and passed; naming one that is not in the map is an error. The channel and the sender use `--only TELEGRAM_BOT_TOKEN`.
 - `doctor` warns when the token is missing and fails when `op` rejects it.
 
 `STUDIO_OS=macos|linux` overrides OS detection (used by tests).
@@ -92,8 +179,9 @@ The only secret the harness keeps is the 1Password service-account token. It liv
 
 ## Layout
 
-- `bin/studio`: the setup, update, doctor, config, secrets and review script (bash 3.2, shellchecked with `shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh`)
-- `lib/`: `os.sh`, `config.sh`, `secrets.sh`, `review.sh` and `doctor.sh`, sourced by `bin/studio`, and `notification-policy.js` (quiet-hours rules)
+- `bin/studio`: the setup, update, doctor, config, secrets, review, Director and channel script (bash 3.2, shellchecked with `shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh`)
+- `lib/`: `os.sh`, `config.sh`, `secrets.sh`, `review.sh`, `director.sh`, `channel.sh` and `doctor.sh`, sourced by `bin/studio`; `director.js` (questions and answers), `notify.js` (Bot API sender), `director-cli.js` (their CLI) and `notification-policy.js` (quiet-hours rules)
+- `channel/concierge.md`: instructions for the Telegram concierge session (copied to its working directory)
 - `dashboard/`: the local dashboard (`server.js`, `pages.js`, `styles.css`, `app.js`)
 - `config/schema.txt`: the supported settings, their defaults and allowed values
 - `config/secrets.map`: environment variable to secret name mapping for `studio secrets run`

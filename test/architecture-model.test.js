@@ -1,6 +1,7 @@
 // The architecture model must describe the harness as it is. These tests fail CI when a
 // command, lib module, workflow, config key, dashboard route or agent appears or disappears
 // without architecture/model.json changing in the same pull request.
+import { asInReview } from "./architecture-in-review.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync, appendFileSync, mkdirSync } from "node:fs";
@@ -20,7 +21,7 @@ const model = () => loadModel(ROOT);
 // fixture: a throwaway copy of the repository files the inventory reads.
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "studio-arch-"));
-  for (const p of ["bin", "lib", "config", "dashboard", "claude", "templates", ".github", "architecture", "docs", "models", "review",
+  for (const p of ["bin", "lib", "config", "dashboard", "claude", "channel", "templates", ".github", "architecture", "docs", "models", "review",
     "README.md", "AGENTS.md", "Brewfile", "machine.local.env.example", "package.json"]) {
     cpSync(join(ROOT, p), join(dir, p), { recursive: true });
   }
@@ -91,9 +92,8 @@ test("live evidence must exist; planned or in-review work that now exists must b
   const dir = fixture();
   try {
     rmSync(join(dir, "review", "prompt.md"));
-    // PR #44 lands: lib/director.js appears while the model still says in-review.
-    writeFileSync(join(dir, "lib", "director.js"), "export {};\n");
-    const m = loadModel(dir);
+    // PR #44 lands: lib/director.js exists while the model still says in-review.
+    const m = asInReview(loadModel(dir));
     m.components.find((c) => c.id === "setup-wizard").wouldBe = [{ type: "file", value: "Brewfile" }];
     m.components.find((c) => c.id === "remote-access").groundwork = [{ type: "file", value: "lib/gone.sh" }];
     m.ignored.commands.push({ value: "retired", why: "was removed" });
@@ -128,7 +128,7 @@ test("schema validation catches broken models", () => {
     [(m) => { m.links[0].label = ""; }, /needs a label/],
     [(m) => { m.components[0].evidence = []; }, /director-phone: a live item needs evidence/],
     [(m) => { m.components.find((c) => c.status === "planned").evidence = [{ type: "file", value: "README.md" }]; }, /a planned item cannot claim evidence/],
-    [(m) => { delete m.components.find((c) => c.status === "in-review").pr; }, /an in-review item needs its pull request number/],
+    [(m) => { const r = asInReview(m); m.components = r.components; delete m.components.find((c) => c.status === "in-review").pr; }, /an in-review item needs its pull request number/],
     [(m) => { m.components[0].wouldBe = [{ type: "file", value: "x" }]; }, /a live item has no wouldBe/],
     [(m) => { m.components[0].evidence = [{ type: "url", value: "x" }]; }, /evidence entries need a type/],
     [(m) => { m.components[0].evidence = "README.md"; }, /evidence must be a list/],
@@ -210,7 +210,7 @@ test("file evidence cannot point outside the repository", () => {
 });
 
 test("generated docs: Mermaid diagram, statuses and flows", () => {
-  const m = model();
+  const m = asInReview(model());
   const docs = renderDocs(m);
   assert.match(docs, /^# How the studio is built\n/);
   assert.match(docs, /Generated from architecture\/model.json by `npm run architecture:docs`/);
@@ -282,21 +282,25 @@ test("enforcement: boundaries, decisions and flow steps say how they are enforce
   const d = Object.fromEntries(m.decisions.map((x) => [x.id, x]));
   assert.deepEqual(d["decide-merge"].enforcedBy, ["github", "agreement"], "required checks: GitHub; agent reviews: agreement");
   assert.deepEqual([d["decide-high-stakes"].status, d["decide-high-stakes"].enforcedBy], ["live", ["agreement"]], "needing the Director is an agreement today");
-  assert.deepEqual([d["refuse-telegram-approval"].status, d["refuse-telegram-approval"].pr, d["refuse-telegram-approval"].enforcedBy], ["in-review", 44, ["code"]]);
+  assert.deepEqual([d["refuse-telegram-approval"].status, d["refuse-telegram-approval"].enforcedBy], ["live", ["code"]]);
+  assert.match(d["refuse-telegram-approval"].description, /same-user process could still forge/, "honest about the terminal confirmation");
   assert.deepEqual([d["passkey-signed-approval"].status, d["passkey-signed-approval"].enforcedBy], ["planned", ["code"]]);
-  assert.deepEqual(m.boundaries.find((b) => b.id === "director-boundary").enforcedBy, ["agreement"]);
+  assert.deepEqual(m.boundaries.find((b) => b.id === "director-boundary").enforcedBy, ["code", "agreement"]);
   const q = m.flows.find((f) => f.id === "question");
-  assert.deepEqual([q.status, q.pr], ["in-review", 44], "the question flow is only in review");
+  assert.deepEqual([q.status, q.pr], [undefined, undefined], "the question flow is live");
   assert.deepEqual(m.flows.find((f) => f.id === "change").steps[3].enforcedBy, ["github"]);
   // The local-model claim is conditional on the health check.
   const lm = m.components.find((c) => c.id === "local-models");
   assert.match(lm.description, /health check confirms/);
   assert.match(m.boundaries[0].stays[0], /while the health check confirms/);
   const docs = renderDocs(m);
-  assert.match(docs, /\| Telegram answers never count for high-stakes questions \| You \| The machine's terminal \| Enforced in code \| In review \(PR #44\) \|/);
+  assert.match(docs, /\| Telegram answers never count for high-stakes questions \| You \| The machine's terminal \| Enforced in code \| Live \|/);
   assert.match(docs, /The automatic checks run: .* \*\*Enforced by GitHub\.\*\*/);
-  assert.match(docs, /\*\*Enforced in code \u2014 in review \(PR #44\)\.\*\*/);
-  assert.match(docs, /Agents ask only through the studio.* \*\*In review \(PR #44\)\.\*\*/);
+  // The same model with PR #44 still in review says so.
+  const pending = renderDocs(asInReview(m));
+  assert.match(pending, /\| Telegram answers never count for high-stakes questions \| You \| The machine's terminal \| Enforced in code \| In review \(PR #44\) \|/);
+  assert.match(pending, /\*\*Enforced in code \u2014 in review \(PR #44\)\.\*\*/);
+  assert.match(pending, /Agents ask only through the studio.* \*\*In review \(PR #44\)\.\*\*/);
 });
 
 test("enforcement and status fields are validated", () => {
@@ -309,7 +313,7 @@ test("enforcement and status fields are validated", () => {
     [(m) => { m.flows[0].steps[0].enforcedBy = "github"; }, /flow change step 1: enforcedBy must list/],
     [(m) => { m.flows[0].steps[0].status = "soon"; }, /flow change step 1: status must be one of/],
     [(m) => { m.flows[0].steps[0].status = "in-review"; }, /flow change step 1: an in-review item needs its pull request number/],
-    [(m) => { delete m.flows.find((f) => f.id === "question").pr; }, /flow question: an in-review item needs its pull request number/],
+    [(m) => { const q = m.flows.find((f) => f.id === "question"); q.status = "in-review"; }, /flow question: an in-review item needs its pull request number/],
     [(m) => { m.flows[0].status = "beta"; }, /flow change: status must be one of/],
   ];
   for (const [mutate, expected] of cases) {
@@ -318,7 +322,7 @@ test("enforcement and status fields are validated", () => {
     assert.match(validateModel(m).join("\n"), expected, String(expected));
   }
   // A step inherits the flow's pull request number.
-  const m = clone(model());
+  const m = asInReview(model());
   m.flows.find((f) => f.id === "question").steps[0].status = "in-review";
   assert.deepEqual(validateModel(m), []);
 });

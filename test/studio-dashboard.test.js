@@ -39,6 +39,7 @@ fs.appendFileSync(here + "/calls.log", JSON.stringify(process.argv.slice(2)) + "
 const s = JSON.parse(fs.readFileSync(here + "/scenario.json", "utf8"));
 const a = process.argv.slice(2);
 if (a[0] === "doctor") { if (s.doctorBroken) { process.stdout.write("not json"); process.exit(3); } process.stdout.write(JSON.stringify(s.doctor)); process.exit(s.doctor.checks.some((c) => c.status === "fail") ? 1 : 0); }
+if (a[0] === "questions") { if (s.questionsBroken) { process.stdout.write("oops"); process.exit(1); } process.stdout.write(JSON.stringify(s.questions ?? [])); process.exit(0); }
 if (a[0] === "config" && a[1] === "list") { process.stdout.write(JSON.stringify(s.config)); process.exit(0); }
 if (a[0] === "config" && a[1] === "set") { if (s.setError) { process.stdout.write(s.setError); process.exit(2); } process.stdout.write("set " + a[2] + "\\n"); process.exit(0); }
 process.exit(9);
@@ -121,7 +122,7 @@ test("security headers are on every response", async () => {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     assert.equal(r.headers["x-content-type-options"], "nosniff");
-    assert.equal(r.headers["referrer-policy"], "no-referrer");
+    assert.equal(r.headers["referrer-policy"], "same-origin");
     assert.equal(r.headers["cache-control"], "no-store");
   }
   const anon = await request("/", { headers: { Cookie: undefined } });
@@ -320,4 +321,87 @@ test("fix hints that use the clipboard get no Copy button", async () => {
   assert.match(r.body, /<div class="fix"><pre><code>gh auth login/);
   setScenario({ doctor: DOCTOR, config: CONFIG });
   await recheck(await csrfToken());
+});
+
+const QUESTIONS = [
+  { ref: "Q-1", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: `Pick ${HOSTILE}`, options: ["08:00", `<b>${HOSTILE}</b>`], status: "open", ageSeconds: 300, answer: null },
+  { ref: "Q-2", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Ship release 1.2", status: "open", ageSeconds: 7200, answer: null },
+  { ref: "Q-3", ts: "2026-01-01T00:00:00Z", project: "other", kind: "blocker", tier: "chat", summary: "Answered one", status: "answered", ageSeconds: 10, answer: { answer: "x" } },
+  { ref: "Q-4", ts: "2026-01-01T00:00:00Z", project: `x${HOSTILE}`, kind: `weird${HOSTILE}`, tier: "chat", summary: "odd kind", status: "open", ageSeconds: 200000, answer: null },
+];
+
+test("questions page lists open questions read-only, with tier hints and escaping", async () => {
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
+  const r = await request("/questions");
+  assert.equal(r.status, 200);
+  assert.ok(calls().some((c) => c[0] === "questions" && c[1] === "--open" && c[2] === "--json"));
+  assert.match(r.body, /<a href="\/questions" aria-current="page">Questions<\/a>/);
+  assert.match(r.body, /3 open\./);
+  assert.ok(!r.body.includes("Answered one"), "answered questions are not listed");
+  assert.ok(!r.body.includes("<script>alert"));
+  assert.ok(!r.body.includes("<b>"));
+  assert.ok(r.body.includes("&lt;b&gt;&lt;script&gt;"));
+  assert.match(r.body, /<code>Q-1<\/code> Pick &lt;script&gt;/);
+  assert.match(r.body, /Answer in Telegram: <code>Q-1 &lt;answer&gt;<\/code>/);
+  assert.match(r.body, /Approve at the Studio machine's terminal for now/);
+  assert.equal(r.body.match(/Approve at the Studio machine's terminal/g).length, 1);
+  assert.match(r.body, /asked 5 min ago/);
+  assert.match(r.body, /asked 2 h ago/);
+  assert.match(r.body, /asked 2 d ago/);
+  assert.match(r.body, /<span class="badge info">Question<\/span>/, "unknown kind falls back to Question");
+  assert.ok(!/<form[^>]*action="\/questions"/.test(r.body), "no answering form in this PR");
+  assert.equal((await request("/questions", { method: "POST", headers: { Origin: origin() } })).status, 405);
+  setScenario({ doctor: DOCTOR, config: CONFIG });
+});
+
+test("questions page: empty list, broken output, auth and launch-link redirect", async () => {
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: [] });
+  assert.match((await request("/questions")).body, /No open questions\./);
+  setScenario({ doctor: DOCTOR, config: CONFIG, questionsBroken: true });
+  const broken = await request("/questions");
+  assert.equal(broken.status, 502);
+  assert.match(broken.body, /Questions unavailable/);
+  setScenario({ doctor: DOCTOR, config: CONFIG });
+  assert.equal((await request("/questions", { headers: { Cookie: undefined } })).status, 401);
+  const l = await request(`/questions?k=${server.launchKey}`, { headers: { Cookie: undefined } });
+  assert.equal(l.status, 303);
+  assert.equal(l.headers.location, "/questions");
+});
+
+test("age labels", async () => {
+  const { age } = await import("../dashboard/pages.js");
+  assert.equal(age(0), "just now");
+  assert.equal(age(-5), "just now");
+  assert.equal(age(Number.NaN), "just now");
+  assert.equal(age(59), "just now");
+  assert.equal(age(61), "1 min");
+  assert.equal(age(3600), "1 h");
+  assert.equal(age(86400 * 3), "3 d");
+});
+
+test("regression: Referrer-Policy lets browsers send the real Origin; Origin null is still refused, as a page", async () => {
+  // With "no-referrer" browsers send "Origin: null" on same-origin form POSTs, so every Save and
+  // Re-check failed with a bare "Forbidden". "same-origin" sends the real Origin.
+  const r = await request("/");
+  assert.equal(r.headers["referrer-policy"], "same-origin");
+  const csrf = await csrfToken();
+  const refused = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: "null" });
+  assert.equal(refused.status, 403);
+  assert.match(refused.headers["content-type"], /^text\/html/);
+  assert.match(refused.body, /<h1>Request refused<\/h1>/);
+  assert.match(refused.body, /<a href="\/">Back to Health<\/a>/);
+  const ok = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: origin(), "Sec-Fetch-Site": "same-origin" });
+  assert.equal(ok.status, 200);
+  const nf = await request("/nope");
+  assert.equal(nf.status, 404);
+  assert.match(nf.body, /Back to Health/);
+  const na = await request("/settings", { method: "DELETE" });
+  assert.equal(na.status, 405);
+  assert.match(na.body, /Method not allowed/);
+  const cross = await request("/", { headers: { "Sec-Fetch-Site": "cross-site" } });
+  assert.equal(cross.status, 403);
+  assert.match(cross.body, /Back to Health/);
+  const cli = await post({ key: "STUDIO_SECRETS", value: "keychain", csrf }, { Origin: origin() });
+  assert.equal(cli.status, 403);
+  assert.match(cli.body, /studio config set STUDIO_SECRETS VALUE/);
 });
