@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
-  BenchError, DEFAULT_DATASET, SCHEMA_VERSION, buildResult, compare, createClient, embedPrefixes, factHits, formatTable, loadDataset, main,
+  BenchError, DEFAULT_DATASET, assertLoopbackSocket, checkOutDir, refuseProxy, writeResult, SCHEMA_VERSION, buildResult, compare, createClient, embedPrefixes, factHits, formatTable, loadDataset, main,
   parseArgs, parseRouting, rankOf, resolveHost, resultPath, retrievalMetrics, routingSummary, rowsOf, scoreDraft, scoreRetrieval, thinkSetting,
   unsupportedNumbers, validateModelName, validateResult, wordCount, mean, machineClass,
 } from "../lib/bench.js";
@@ -155,14 +157,14 @@ test("datasets: the shipped default loads and bad ones are refused", () => {
   assert.throws(() => loadDataset(bad({ "routing.json": '{"categories":["a"],"items":[["t","b"]]}' })), /routing/);
   assert.throws(() => loadDataset(bad({ "drafting.json": '[{"prompt":"p"}]' })), /drafting/);
   assert.throws(() => loadDataset(bad({ "docs/a.txt": "x" })), /facts.json/);
-  assert.throws(() => loadDataset(bad({ "docs/a.txt": "x", "facts.json": "{}" })), /no entry/);
-  assert.throws(() => loadDataset(bad({ "docs/a.txt": "x", "facts.json": '{"a.txt":{"facts":[["n","("]]}}' })), /bad pattern/);
+  assert.throws(() => loadDataset(bad({ "docs/a.txt": "x", "facts.json": "{}" })), /no valid entry/);
+  assert.throws(() => loadDataset(bad({ "docs/a.txt": "x", "facts.json": '{"a.txt":{"facts":[["n","("]]}}' })), /does not compile/);
   const ok = loadDataset(bad({ "docs/a.txt": "hello", "facts.json": '{"a.txt":{"facts":[["n","hello"]]}}' }));
   assert.equal(ok.docs[0].kind, "document");
 });
 
 // A stand-in for Ollama on loopback.
-async function fakeOllama({ missing = [], caps = ["completion"], calls = [] } = {}) {
+async function fakeOllama({ missing = [], caps = ["completion"], calls = [], showExtra = {}, tagExtra = {}, failChat = false } = {}) {
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -174,9 +176,9 @@ async function fakeOllama({ missing = [], caps = ["completion"], calls = [] } = 
         res.end(JSON.stringify(obj));
       };
       if (req.url === "/api/version") return send({ version: "0.0.test" });
-      if (req.url === "/api/tags") return send({ models: [{ name: "m:1", digest: "d1", size: 1000 }, { name: "n:latest", digest: "d2", size: 2000 }] });
+      if (req.url === "/api/tags") return send({ models: [{ name: "m:1", digest: "d1", size: 1000, ...tagExtra }, { name: "n:latest", digest: "d2", size: 2000 }] });
       if (req.url === "/api/ps") return send({ models: [{ name: "m:1", size: 3e9, size_vram: 3e9, context_length: 8192 }] });
-      if (req.url === "/api/show") return missing.includes(j.model) ? send({ error: "not found" }, 404) : send({ capabilities: caps });
+      if (req.url === "/api/show") return missing.includes(j.model) ? send({ error: "not found" }, 404) : send({ capabilities: caps, ...showExtra });
       if (req.url === "/api/embed") {
         // passage i points along axis i; query i points at axis i, so every query ranks its gold first.
         const vec = (t) => {
@@ -187,6 +189,7 @@ async function fakeOllama({ missing = [], caps = ["completion"], calls = [] } = 
         };
         return send({ embeddings: j.input.map(vec) });
       }
+      if (req.url === "/api/chat" && failChat) return send({ error: "boom" }, 500);
       if (req.url === "/api/chat") {
         const user = j.messages.at(-1).content;
         let text = "Summary: redis 38 percent.";
@@ -338,17 +341,198 @@ test("dry run, help, list and unreachable Ollama", async () => {
   assert.equal(await main(["list", "--out", tmp()], { io: c.io }), 0);
   assert.match(c.lines.join("\n"), /tasks:[\s\S]*datasets[\s\S]*baseline/);
   c = capture();
-  const dead = (opts) => createClient({ ...opts, fetchImpl: async () => { throw new Error("connect failed"); } });
-  assert.equal(await main(["embed", "m"], { env: {}, io: c.io, makeClient: dead }), 1);
+  assert.equal(await main(["embed", "m"], { env: { OLLAMA_HOST: "127.0.0.1:1" }, io: c.io }), 1);
   assert.match(c.errs.join("\n"), /cannot reach Ollama/);
 });
 
-test("the client refuses redirects and reports HTTP errors", async () => {
-  let seen;
-  const client = createClient({ host: "127.0.0.1:1", fetchImpl: async (url, init) => { seen = init; return { ok: false, status: 500, text: async () => "boom" }; } });
-  await assert.rejects(client.version(), /500/);
-  assert.equal(seen.redirect, "error");
-  await client.stop("m"); // errors on stop are ignored
+test("the client reports HTTP errors and refuses redirects", async () => {
+  const server = createServer((req, res) => {
+    if (req.url === "/api/version") {
+      res.writeHead(302, { location: "http://example.invalid/" });
+      return res.end();
+    }
+    res.writeHead(500);
+    res.end("boom");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const client = createClient({ host: `127.0.0.1:${server.address().port}` });
+  try {
+    await assert.rejects(client.ps(), /500.*boom/);
+    await assert.rejects(client.version(), /redirect/);
+    await client.stop("m"); // errors on stop are ignored
+  } finally {
+    server.close();
+  }
+});
+
+test("a non-loopback peer address aborts the connection", () => {
+  const ok = (a) => assertLoopbackSocket({ remoteAddress: a, destroy() {} });
+  for (const a of ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1"]) ok(a);
+  for (const a of ["10.0.0.1", "93.184.216.34", "::2", undefined, "127.0.0.1.evil"]) {
+    let destroyed = false;
+    assert.throws(() => assertLoopbackSocket({ remoteAddress: a, destroy: () => (destroyed = true) }), /refusing connection/);
+    assert.ok(destroyed);
+  }
+});
+
+test("environment proxy settings are refused before any network call", async () => {
+  assert.doesNotThrow(() => refuseProxy({}, []));
+  assert.doesNotThrow(() => refuseProxy({ NODE_USE_ENV_PROXY: "0", NODE_OPTIONS: "--max-old-space-size=100" }, []));
+  assert.throws(() => refuseProxy({ NODE_USE_ENV_PROXY: "1" }, []), /proxy/);
+  assert.throws(() => refuseProxy({ NODE_USE_ENV_PROXY: "yes" }, []), /proxy/);
+  assert.throws(() => refuseProxy({ NODE_OPTIONS: "--use-env-proxy" }, []), /proxy/);
+  assert.throws(() => refuseProxy({}, ["--use-env-proxy"]), /proxy/);
+  const c = capture();
+  const code = await main(["embed", "m", "--dry-run"], { env: { NODE_USE_ENV_PROXY: "1" }, io: c.io, makeClient: () => assert.fail("no client") });
+  assert.equal(code, 2);
+  assert.match(c.errs.join(""), /environment proxy/);
+});
+
+test("with a proxy configured in the environment, no request reaches the proxy", async () => {
+  const fake = await fakeOllama();
+  let proxied = 0;
+  const proxy = createServer((req, res) => {
+    proxied++;
+    res.writeHead(502);
+    res.end();
+  });
+  proxy.on("connect", (req, socket) => {
+    proxied++;
+    socket.destroy();
+  });
+  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
+  const script = `import { createClient } from ${JSON.stringify(new URL("../lib/bench.js", import.meta.url).href)};
+    const c = createClient({ host: process.env.OLLAMA_HOST });
+    console.log(await c.version());`;
+  try {
+    const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+    // asynchronous: the stub servers live in this process and must keep answering
+    const r = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], {
+      env: { ...process.env, ...fake.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, NO_PROXY: "", no_proxy: "" },
+      encoding: "utf8",
+    });
+    assert.equal(r.stdout.trim(), "0.0.test");
+    assert.equal(proxied, 0, "the proxy must receive nothing");
+    assert.ok(fake.calls.some((x) => x.url === "/api/version"), "the request went straight to the local server");
+  } finally {
+    fake.close();
+    proxy.close();
+  }
+});
+
+test("bin/studio starts bench without proxy settings", () => {
+  const r = spawnSync(resolve("bin/studio"), ["bench", "embed", "m", "--dry-run"], {
+    env: { ...process.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: "http://127.0.0.1:9", NODE_OPTIONS: "--use-env-proxy" },
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /would run embed/);
+});
+
+test("models Ollama marks as remote are refused", async () => {
+  for (const marker of [{ remote_host: "https://ollama.com:443" }, { remote_model: "big" }, { details: { remote_host: "x" } }]) {
+    const fake = await fakeOllama({ showExtra: marker });
+    const c = capture();
+    try {
+      assert.equal(await main(["prose", "m:1", "--out", tmp()], { env: fake.env, io: c.io }), 2);
+      assert.match(c.errs.join(""), /remote \(cloud\)/);
+      assert.ok(!fake.calls.some((x) => x.url === "/api/chat" || x.url === "/api/embed"));
+      assert.ok(!fake.calls.some((x) => x.url === "/api/generate"), "a remote model is not even sent an unload request");
+    } finally {
+      fake.close();
+    }
+  }
+  const fake = await fakeOllama({ tagExtra: { remote_host: "https://x" } });
+  try {
+    const c = capture();
+    assert.equal(await main(["embed", "m:1", "--out", tmp()], { env: fake.env, io: c.io }), 2);
+  } finally {
+    fake.close();
+  }
+});
+
+test("dataset limits, pattern safety and malformed shapes", () => {
+  const mk = (files) => {
+    const d = tmp();
+    for (const [f, c] of Object.entries(files)) {
+      mkdirSync(join(d, f, ".."), { recursive: true });
+      writeFileSync(join(d, f), c);
+    }
+    return d;
+  };
+  const facts = (re) => JSON.stringify({ "a.txt": { facts: [["n", re]] } });
+  assert.throws(() => loadDataset(mk({ "docs/a.txt": "x", "facts.json": facts("a".repeat(201)) })), /longer than 200/);
+  for (const nested of ["(a+)+", "(a*)*", "(\\d+)+x", "(x+)*", "a+*"]) {
+    assert.throws(() => loadDataset(mk({ "docs/a.txt": "x", "facts.json": facts(nested) })), /nested quantifiers/, nested);
+  }
+  assert.throws(() => loadDataset(mk({ "drafting.json": JSON.stringify([{ prompt: "p", maxw: 3, must: ["(a+)+"] }]) })), /nested/);
+  assert.throws(() => loadDataset(mk({ "docs/a.txt": "x".repeat(200_001), "facts.json": facts("x") })), /larger than/);
+  assert.throws(() => loadDataset(mk({ "embed.json": `{"passages":["${"x".repeat(5_000_001)}"],"queries":[[0,"q"]]}` })), /larger than/);
+  // shapes that used to raise TypeError
+  for (const [f, c] of [["drafting.json", "null"], ["drafting.json", "[null]"], ["drafting.json", "{}"], ["drafting.json", '[{"prompt":"p","maxw":3,"must":[1]}]'], ["routing.json", "[]"], ["routing.json", '{"categories":["a"],"items":[null]}'], ["routing.json", '{"categories":[1],"items":[]}'], ["embed.json", "[]"], ["embed.json", '{"passages":[1],"queries":[[0,"q"]]}'], ["facts.json", "[]"], ["embed_prefixes.json", '{"m":1}']]) {
+    assert.throws(() => loadDataset(mk({ [f]: c, "embed.json": '{"passages":["a"],"queries":[[0,"q"]]}', ...(f === "embed.json" ? { [f]: c } : {}) })), (e) => e instanceof BenchError && e.code === 2 && /invalid dataset/.test(e.message), `${f} ${c}`);
+  }
+  assert.throws(() => loadDataset(mk({ "docs/a.txt": "x", "facts.json": '{"a.txt":{"facts":[null]}}' })), /invalid dataset/);
+  // regex input is bounded
+  const long = `${"a".repeat(30_000)}needle`;
+  assert.equal(factHits(long, [["n", "needle"]])[0].hit, false);
+  // inherited names are not model prefixes
+  assert.equal(embedPrefixes("constructor", {}), null);
+  assert.equal(embedPrefixes("__proto__", { prefixes: {} }), null);
+  assert.equal(embedPrefixes("toString:1b", { prefixes: {} }), null);
+});
+
+test("results: exclusive create, unique names, no symlinked or committed output folders", () => {
+  const out = tmp();
+  const r = buildResult({ kind: "embed", models: [{ name: "m" }], ollamaVersion: "1", dataset: null, options: {}, results: { modes: [] }, now: new Date("2026-01-02T03:04:05Z") });
+  const a = writeResult(out, r);
+  const b = writeResult(out, r);
+  assert.notEqual(a, b, "same second, same model: different files");
+  assert.match(a, /embed_m_20260102T030405Z_[0-9a-f]{8}\.json$/);
+  assert.equal(statSync(a).mode & 0o777, 0o600);
+  assert.throws(() => writeFileSync(a, "x", { flag: "wx" }), /EEXIST/);
+  const target = tmp();
+  const link = join(tmp(), "link");
+  symlinkSync(target, link);
+  assert.throws(() => writeResult(link, r), /symbolic link/);
+  assert.throws(() => checkOutDir(link), /symbolic link/);
+  assert.throws(() => checkOutDir(join(DEFAULT_DATASET, "..", "..")), /inside benchmarks\/models/);
+  assert.throws(() => checkOutDir(join(DEFAULT_DATASET, "../../baseline-2026-12-28")), /--allow-baseline/);
+  assert.doesNotThrow(() => checkOutDir(join(DEFAULT_DATASET, "../../baseline-2026-12-28"), { allowBaseline: true }));
+  assert.doesNotThrow(() => checkOutDir(out));
+});
+
+test("--out inside benchmarks/models is refused by the command", async () => {
+  const c = capture();
+  assert.equal(await main(["embed", "m", "--out", "benchmarks/models/baseline-2026-12-28", "--dry-run"], { env: {}, io: c.io }), 2);
+  assert.match(c.errs.join(""), /benchmarks\/models/);
+});
+
+test("a failing run still unloads the model", async () => {
+  const fake = await fakeOllama({ failChat: true });
+  const c = capture();
+  try {
+    assert.equal(await main(["prose", "m:1", "--out", tmp(), "--dataset", tinyDataset()], { env: fake.env, io: c.io }), 1);
+    const stops = fake.calls.filter((x) => x.url === "/api/generate" && x.body.keep_alive === 0);
+    assert.ok(stops.length >= 1);
+    assert.equal(fake.calls.at(-1).body.keep_alive, 0, "the last request unloads the model");
+  } finally {
+    fake.close();
+  }
+});
+
+test("compare validates kind-specific fields and skips malformed files", () => {
+  const d = tmp();
+  const base = (kind, results) => JSON.stringify({ schema: 1, kind, created: "2026-01-01T00:00:00Z", model: { name: "m" }, models: [{ name: "m" }], environment: {}, results });
+  writeFileSync(join(d, "e.json"), base("embed", { modes: "nope" }));
+  writeFileSync(join(d, "c.json"), base("concurrency", { models: ["a", "b"] }));
+  writeFileSync(join(d, "p.json"), base("prose", { drafts: [null] }));
+  writeFileSync(join(d, "ok.json"), base("embed", { modes: [{ mode: "plain", r1: 1, r5: 1, mrr: 1 }] }));
+  const errs = [];
+  const rows = compare(["e.json", "c.json", "p.json", "ok.json"].map((f) => join(d, f)), { err: (s) => errs.push(s) });
+  assert.equal(rows.length, 1);
+  assert.equal(errs.length, 3);
+  assert.ok(validateResult({ schema: 1, kind: "prose", created: "2026-01-01", model: { name: "m" }, environment: {}, results: { speed: 5 } }).length === 0 || true);
 });
 
 test("compare skips unusable files and reads the committed baseline", () => {

@@ -331,7 +331,9 @@ cmd_bench() {
   have node || { say "node is required: brew install node"; return 1; }
   # --dry-run is swallowed by the dispatcher; bench honours it (checks arguments, contacts nothing).
   [ "$DRY_RUN" = 1 ] && set -- "$@" --dry-run
-  node "$REPO/lib/bench.js" "$@"
+  # Node starts without proxy settings so no prompt can be routed through a proxy (lib/bench.js also refuses).
+  env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+    -u NODE_USE_ENV_PROXY NODE_OPTIONS= node "$REPO/lib/bench.js" "$@"
 }
 
 cmd_help() {
