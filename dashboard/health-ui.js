@@ -92,5 +92,6 @@ export function checkList(checks, catalogue) {
 
 export function countsLine(counts) {
   const c = counts || {};
-  return `${Number(c.pass) || 0} passed, ${Number(c.warn) || 0} warnings, ${Number(c.fail) || 0} failed, ${Number(c.manual) || 0} need you`;
+  const w = Number(c.warn) || 0;
+  return `${Number(c.pass) || 0} passed, ${w} ${w === 1 ? "warning" : "warnings"}, ${Number(c.fail) || 0} failed, ${Number(c.manual) || 0} need you`;
 }
