@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, openSync as openSyncReal } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, openSync as openSyncReal, writeSync as writeSyncReal, renameSync as renameSyncReal } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   ask as rawAsk, record, state, ingest, findQuestion, rejectReason, secretKind, cleanText, validLink, validProject, validRef,
   isHighStakes, resolveTier, skeleton, mixedScriptWord, paths, withLock, readLines, writeSnapshot, DirectorError, LIMITS, ensureDir,
-  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS,
+  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier,
 } from "../lib/director.js";
+import { queueReceipt } from "../lib/notify.js";
 import { main, openTerminal } from "../lib/director-cli.js";
 import { FAKE } from "./fake-secrets.js";
 
@@ -509,4 +510,86 @@ test("cli: usage errors, unknown commands and options, init, ingest receipts and
   const broken = cli(join(dir, "file"));
   assert.equal(await broken.run("ask", "--project", "p", "--action", "question", "x"), 1);
   assert.match(broken.err(), /^error: /);
+});
+
+test("appendLine: a torn last line is terminated, so the next record is never lost; short writes are completed", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ask(dir, { project: "p", summary: "first" }, T0);
+  writeFileSync(p.questions, readFileSync(p.questions, "utf8") + '{"ref":"Q-9","summary":"torn', { flag: "w" });
+  ask(dir, { project: "p", summary: "after the torn line" }, T0);
+  assert.deepEqual(state(dir).map((q) => q.summary), ["first", "after the torn line"]);
+  const f = join(dir, "short.jsonl");
+  let calls = 0;
+  const trickle = (fd, buf, off, len) => {
+    calls += 1;
+    return writeSyncReal(fd, buf, off, Math.min(3, len));
+  };
+  appendLine(f, { a: "x".repeat(40) }, { write: trickle });
+  assert.ok(calls > 10);
+  assert.deepEqual(readLines(f), [{ a: "x".repeat(40) }]);
+  assert.throws(() => appendLine(f, { b: 1 }, { write: () => 0 }), /short write/);
+});
+
+test("tier is derived at read time: a stored chat tier never weakens a dashboard action, kind or topic", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.director);
+  const base = { ts: T0.toISOString(), project: "p", kind: "question", tier: "chat", status: "open" };
+  const recs = [
+    { ...base, ref: "Q-1", action: "deploy", summary: "Pick a colour" },
+    { ...base, ref: "Q-2", summary: "No action recorded" },
+    { ...base, ref: "Q-3", action: "question", summary: "Deploy the api to production?" },
+    { ...base, ref: "Q-4", action: "question", kind: "approval", summary: "OK?" },
+    { ...base, ref: "Q-5", action: "made-up", summary: "OK?" },
+    { ...base, ref: "Q-6", action: "question", summary: "Pick a colour" },
+  ];
+  writeFileSync(p.questions, recs.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 0o600 });
+  assert.deepEqual(state(dir).map((q) => [q.ref, q.tier]), [["Q-1", "dashboard"], ["Q-2", "dashboard"], ["Q-3", "dashboard"], ["Q-4", "dashboard"], ["Q-5", "dashboard"], ["Q-6", "chat"]]);
+  for (const r of ["Q-1", "Q-2", "Q-3", "Q-4", "Q-5"]) {
+    assert.match(record(dir, { ref: r, answer: "yes", source: "telegram" }, T0).reason, /cannot be answered from Telegram/, r);
+  }
+  assert.equal(record(dir, { ref: "Q-6", answer: "blue", source: "telegram" }, T0).reason, null);
+  assert.equal(effectiveTier({ action: "feedback", summary: "Nice" }), "chat");
+});
+
+test("receipts: queued before the reply file is removed, once per reply even after a crash, capped per project", async () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Proceed?" }, T0);
+  writeFileSync(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "go" }));
+  // onOutcome sees the file still on disk; when it throws, the file stays for the next ingest.
+  assert.throws(() => ingest(dir, T0, { onOutcome: () => { throw new Error("disk full"); } }), /disk full/);
+  assert.equal(readdirSync(p.replies).length, 1, "kept");
+  // The next ingest runs in a new process; the claim of the one that failed is then stale.
+  const [kept] = readdirSync(p.replies);
+  renameSyncReal(join(p.replies, kept), join(p.replies, kept.replace(`-${process.pid}-`, "-999999-")));
+  const seen = [];
+  ingest(dir, T0, {
+    onOutcome: (o) => {
+      seen.push(o);
+      assert.equal(readdirSync(p.replies).filter((n) => n.startsWith(".claimed-")).length, 1, "file still there");
+    },
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].duplicate, true, "the answer was recorded before the crash");
+  assert.equal(seen[0].ok, true);
+  assert.equal(readLines(p.answers).length, 1);
+  // Through the CLI: the receipt is queued once, whatever the number of recoveries.
+  const on = cli(dir, { STUDIO_CHANNEL: "telegram" });
+  ask(dir, { project: "p", summary: "Second?" }, T0);
+  const body = JSON.stringify({ ref: "Q-2", answer: "yes" });
+  writeFileSync(join(p.replies, "Q-2-a.json"), body);
+  await on.run("ingest");
+  writeFileSync(join(p.replies, `.claimed-999999-Q-2-a.json`), body); // crash before removal
+  await on.run("ingest");
+  const receipts = readLines(p.outbox).filter((e) => e.kind === "receipt");
+  assert.deepEqual(receipts.map((e) => e.text), ["[p] Q-2 recorded via Telegram: yes"]);
+  // Bounded: at most RATE_MAX receipts per project an hour.
+  const many = tmp();
+  for (let i = 0; i < 25; i++) assert.ok(["queued", "rate-limited"].includes(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: `k${i}` }, T0)));
+  assert.equal(readLines(paths(many).outbox).length, 20);
+  assert.equal(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: "k0" }, T0), "duplicate");
+  assert.equal(queueReceipt(many, { ok: false, project: "calm", reason: "x", key: "k0b" }, T0), "queued");
 });

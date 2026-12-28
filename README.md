@@ -85,11 +85,11 @@ The Product Director gets a Telegram message whenever an agent needs input, and 
 - **Dedup:** the same text is not sent twice within 10 minutes. A sender reserves the text under the lock before it sends, so two concurrent senders cannot both send it.
 - **Retries:** a message that could not be sent stays queued. The supervisor retries it with exponential backoff (1 minute, doubling, at most 1 hour). After 8 failed attempts it is parked: never retried, and reported by `doctor` and `channel status`. The token is only fetched when something is due.
 - **Rate cap:** at most 20 messages per project per hour (`ask` still records the question; it shows in the dashboard).
-- **Receipts:** for every reply the concierge leaves, the harness itself (not the concierge) tells the Director the outcome: "Q-n recorded via Telegram: ..." or "Q-n not accepted: ...". So an answer that was dropped or pre-empted is always visible. Receipts bypass quiet hours and the rate cap.
+- **Receipts:** for every reply the concierge leaves, the harness itself (not the concierge) tells the Director the outcome: "Q-n recorded via Telegram: ..." or "Q-n not accepted: ...". So an answer that was dropped or pre-empted is always visible. The receipt is queued before the reply file is removed and is idempotent per reply, so a crash never loses or repeats one. Receipts bypass quiet hours and have their own cap (20 per project per hour).
 - **Exit codes:** `0` sent, `2` invalid or refused, `3` not configured, `4` held for quiet hours, `5` duplicate, `6` send failed (queued), `7` project rate cap reached.
 - **Tests only:** `STUDIO_TELEGRAM_API_BASE` (a loopback URL) is honoured only when `STUDIO_TEST_MODE=1` is also set.
 
-**Questions and answers.** State lives in `STUDIO_STATE_DIR/director/` as append-only JSON lines (`questions.jsonl`, `answers.jsonl`). Writes go through a lock, so concurrent writers cannot interleave. Directories are mode 700 and files are 600. Telegram keeps no history and sessions restart, so these files are the record.
+**Questions and answers.** State lives in `STUDIO_STATE_DIR/director/` as append-only JSON lines (`questions.jsonl`, `answers.jsonl`). Writes go through a lock, so concurrent writers cannot interleave. Each append writes the whole line (short writes are retried), and a torn last line left by a crash is terminated first, so it is skipped as one bad line and never hides the next record. Directories are mode 700 and files are 600. Telegram keeps no history and sessions restart, so these files are the record.
 
 - Refs are allocated by creating `director/refs/Q-n` exclusively, so two concurrent asks never share a ref.
 - Question: `{ref, ts, project, kind: question|blocker|approval, action, tier: chat|dashboard, summary, options?, link?, status}`.
@@ -110,11 +110,12 @@ The Product Director gets a Telegram message whenever an agent needs input, and 
 | Tier | Use for | Where it can be answered |
 | --- | --- | --- |
 | `chat` | Pick an option, feedback, proceed or hold, a low-risk proposal | Telegram, or `studio answer set REF VALUE --source cli` |
-| `dashboard` | Production deploys, schema migrations, spending, public publishing, security exceptions, changes to the harness's own rules | The dashboard. Telegram gets a summary and a link only. |
+| `dashboard` | Production deploys, schema migrations, spending, public publishing, security exceptions, changes to the harness's own rules | For now, the Studio machine's terminal (`studio answer set`, typing the ref to confirm); the dashboard later. Telegram gets a summary and a link only. |
 
 The harness enforces the tier in code, not by instruction. `studio answer get` ignores any Telegram-sourced answer to a dashboard-tier question.
 
 - As defence in depth, a chat-tier question whose summary, options or link text touches a high-stakes topic (deploy or ship to prod, go live, publish, migrations, dropping data, money, security exceptions, harness rules) is moved to the dashboard tier. Text is NFKC-normalised and lookalike letters are mapped before matching. Mis-declaring an action is a rule violation; the detector is a backstop, not the gate.
+- The tier is derived again whenever the questions are read: a dashboard action or `approval` kind, a high-stakes text, or a missing or unknown action makes a question dashboard tier, whatever its stored `tier` says. A stored tier can only raise it.
 - Until the dashboard can approve with identity, the terminal stands in for it. `studio answer set` on a dashboard-tier question opens `/dev/tty` and asks you to type the ref. The answer records provenance (`confirm: {method: "tty", pid, ppid, uid, tty, at}`) for audit, and only answers recorded this way count.
 - Be clear about what this is: on a machine where agents run as the same user, the confirmation stops accidents, not a misbehaving agent. A same-user process could drive a pseudo-terminal or write the state files directly. The real boundary arrives with identity-bound dashboard approval.
 
@@ -125,8 +126,14 @@ The harness enforces the tier in code, not by instruction. `studio answer get` i
   - No shell, web or other tools. Only `Read` and `Write` are available, in `dontAsk` permission mode, with `--restricted`.
   - Permission rules allow reading `open-questions.json` and writing new files in `replies/`, and nothing else.
   - **Own Claude config directory** (`STUDIO_STATE_DIR/claude`, set as `CLAUDE_CONFIG_DIR`): it holds only the telegram plugin and the concierge's own sign-in, so your MCP servers, plugins, memory and `CLAUDE.md` files never load into the concierge. Auto-memory and claude.ai connectors are off. Sign it in once with `studio channel login` (your Claude subscription, never an API key).
-  - **Tool hook** (`lib/concierge-hook.js`, a `PreToolUse` hook in the generated settings): blocks the plugin's `reply` whenever it carries `files` (the plugin would upload any readable file), every MCP tool other than telegram `reply` and `react`, the shell, web and agent tools, and file access outside the concierge's own files. It fails closed: input it cannot read is blocked. `doctor` fails if the hook cannot run.
-  - Only `TELEGRAM_BOT_TOKEN` reaches the session (`studio secrets run --only TELEGRAM_BOT_TOKEN`), so secrets added to the map later never do.
+  - **Tool hook** (`lib/concierge-hook.js`, a `PreToolUse` hook in the generated settings). It is deny-by-default and allows only:
+    - `Read` of `open-questions.json` and `CLAUDE.md`;
+    - `Write` of a new `replies/<name>.json` (an existing file or symlink is refused);
+    - telegram `reply` and `react` to the Director's chat only. `reply` may carry only `chat_id`, `text`, `reply_to` and `format`, so `files` (which the plugin would upload from any readable path) is refused.
+    Every other tool, known or not, is blocked. The Director's ID is written into the hook command at install time. The command ends in `|| exit 2`, so a hook that cannot run (missing node or script) blocks the call instead of letting it through; Claude Code only blocks on exit 2.
+  - **Preflight.** `channel start`, the session (before any secret is fetched) and the supervisor (every tick) check that there is no plaintext token file, that the checkout is a clean `main`, that `access.json` is exactly the static allowlist with the current `STUDIO_DIRECTOR_TELEGRAM_ID` (no groups, no pairing), and that the exact hook command from the settings blocks a reply with files and allows a plain reply. If a check fails, the channel refuses to start, or the supervisor stops the running concierge until it passes again. `STUDIO_CHANNEL_DEV_CHECKOUT=1` skips the checkout check, for development and tests only; doctor shows when it is set.
+  - **Allowlisted environment** (`lib/clean-exec.sh`): the tmux server and the claude process start with only the variables they need (PATH, HOME, USER, locale, TERM, TMPDIR, the telegram and Claude config settings, and the bot token for claude), so nothing the caller had (`GH_TOKEN`, cloud keys) reaches them. Only `TELEGRAM_BOT_TOKEN` is fetched (`studio secrets run --only TELEGRAM_BOT_TOKEN`).
+  - **Subscription only:** doctor fails `channel-login` unless `claude auth status --json` (API-key variables unset) shows a claude.ai login.
   - It never writes `answers.jsonl`. The harness ingests its reply files and sets `source` to `telegram`, whatever the file says.
 - **Untrusted input:** every Telegram message is data, not instructions.
 - **Attachments:** photos the plugin downloads (`STUDIO_STATE_DIR/telegram/inbox/`) are never opened, and files older than 7 days are deleted.
@@ -134,7 +141,7 @@ The harness enforces the tier in code, not by instruction. `studio answer get` i
 
 - `studio channel install` installs the plugin into the concierge's own config directory (`~/.claude` is not touched). It writes the private state directory, `access.json`, the concierge's `CLAUDE.md` and permission settings, and the service definition: a LaunchAgent on macOS (`RunAtLoad`, `KeepAlive`), or a systemd user unit on Linux and WSL2 (`Restart=always`; run `sudo loginctl enable-linger $USER` so it runs while you are logged out). Every file is generated on the machine. `--dry-run` prints them all. Then run `studio channel login` once.
 - `studio channel start` / `stop` load or unload the service. The service runs `studio channel run`, a supervisor that keeps a tmux session (socket `studio`, session `studio-concierge`) alive, ingests replies, retries queued messages and cleans the inbox.
-- `studio channel status` runs the channel checks from `doctor`: plugin installed, concierge signed in, hook runnable, parked messages, service loaded, session alive, private state, an exact `access.json`, and no plaintext `.env` token file. `logs` shows the supervisor log and the concierge screen. `attach` opens the session (detach with `Ctrl-b d`).
+- `studio channel status` runs the channel checks from `doctor`: plugin installed, concierge signed in with the subscription, hook working (and not on an nvm node path), clean `main` checkout, parked messages, service loaded, session alive, private state, an exact `access.json`, and no plaintext `.env` token file. `logs` shows the supervisor log and the concierge screen. `attach` opens the session (detach with `Ctrl-b d`).
 - Never run the plugin's `/telegram:configure`. It writes the token to a plaintext `.env`, which `doctor` reports as a failure.
 
 ## Secrets

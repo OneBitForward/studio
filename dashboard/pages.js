@@ -169,7 +169,7 @@ function questionItem(q) {
     ? `<ol class="options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol>`
     : "";
   const how = dashboardTier
-    ? '<p class="tier dashboard"><strong>Approve in the dashboard (coming)</strong>. Telegram answers are not accepted for this question.</p>'
+    ? `<p class="tier dashboard"><strong>Approve at the Studio machine's terminal for now:</strong> <code>studio answer set ${esc(q.ref)} ANSWER --source cli</code> (you type the ref to confirm). Approving here comes later. Telegram answers are not accepted for this question.</p>`
     : `<p class="tier chat">Answer in Telegram: <code>${esc(q.ref)} &lt;answer&gt;</code>, or in a terminal: <code>studio answer set ${esc(q.ref)} VALUE --source cli</code></p>`;
   return `<li class="question ${kind}">
 <div class="head"><span class="badge ${kind === "question" ? "info" : "warn"}">${KIND_LABEL[kind]}</span>

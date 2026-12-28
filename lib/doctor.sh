@@ -255,11 +255,15 @@ doctor_channel_runtime() {
       warn channel-plugin channel "Telegram channel plugin not installed for the concierge" "bin/studio channel install" false \
         "The concierge has its own Claude config directory ($CH_CLAUDE_CONFIG) holding only this plugin."
     fi
-    if concierge_claude auth status >/dev/null 2>&1; then
-      pass channel-login channel "concierge signed in to Claude"
+    local auth
+    # API-key variables unset: the result must show a claude.ai subscription login, nothing else.
+    auth="$(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
+      -u CLAUDE_CODE_USE_FOUNDRY CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG" "$(real_bin claude)" auth status --json 2>/dev/null)"
+    if have jq && printf '%s' "$auth" | jq -e '.loggedIn == true and .authMethod == "claude.ai" and (.apiProvider // "firstParty") == "firstParty"' >/dev/null 2>&1; then
+      pass channel-login channel "concierge signed in with your Claude subscription"
     else
-      warn channel-login channel "concierge not signed in to Claude" "bin/studio channel login" true \
-        "The concierge uses its own config directory, so it needs its own sign-in to your Claude subscription (done once, in a browser)."
+      fail channel-login channel "concierge is not signed in with a Claude subscription" "bin/studio channel login" true \
+        "The concierge uses its own config directory, so it needs its own sign-in to your Claude subscription (done once, in a browser). An API key or another provider is refused: spend stays inside the subscription."
     fi
   fi
 
@@ -276,7 +280,7 @@ doctor_channel_runtime() {
     warn channel-state channel "channel state not set up ($CH_STATE)" "bin/studio channel install"
     return 0
   fi
-  for f in "$CH_STATE" "$CH_DIRECTOR" "$CH_TELEGRAM" "$CH_CONCIERGE" "$CH_REPLIES" "$CH_RUNDIR"; do
+  for f in "$CH_STATE" "$CH_DIRECTOR" "$CH_TELEGRAM" "$CH_CONCIERGE" "$CH_REPLIES" "$CH_RUNDIR" "$CH_CLAUDE_CONFIG"; do
     if [ -L "$f" ]; then bad="$bad $f(symlink)"; continue; fi
     [ -d "$f" ] || continue
     doctor_mode_ok "$f" 700 || bad="$bad $f"
@@ -297,16 +301,15 @@ doctor_channel_runtime() {
     warn channel-access channel "access.json missing" "bin/studio channel install"
   elif ! have jq; then
     warn channel-access channel "cannot check access.json without jq" "brew install jq"
-  elif jq -e --arg id "$id" '
-      (keys - ["dmPolicy", "allowFrom", "groups", "pending"]) == [] and .dmPolicy == "allowlist" and
-      .allowFrom == [$id] and $id != "" and (.groups // {}) == {} and (.pending // {}) == {}' "$f" >/dev/null 2>&1; then
+  elif channel_access_valid "$f" "$id"; then
     if [ -w "$f" ]; then
       warn channel-access channel "access.json is writable" "chmod 400 $f"
     else
       pass channel-access channel "access.json allows only the Director, no groups"
     fi
   else
-    fail channel-access channel "access.json is not exactly: allowlist, the Director's ID, no groups" "bin/studio channel install"
+    fail channel-access channel "access.json is not exactly: allowlist, the current Director ID, no groups, no pairing" "bin/studio channel install" false \
+      "The channel refuses to start, and the supervisor stops the concierge, until access.json matches STUDIO_DIRECTOR_TELEGRAM_ID."
   fi
 
   if [ -f "$CH_SETTINGS" ] && have jq; then
@@ -314,12 +317,17 @@ doctor_channel_runtime() {
     hookcmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' "$CH_SETTINGS" 2>/dev/null)"
     hooknode="${hookcmd#\'}"
     hooknode="${hooknode%%\'*}"
-    if [ -n "$hookcmd" ] && [ -x "$hooknode" ] && [ -f "$REPO/lib/concierge-hook.js" ]; then
-      pass channel-hook channel "concierge tool hook is runnable"
+    if channel_hook_works "$id"; then
+      pass channel-hook channel "concierge tool hook blocks a reply with files and allows a plain reply"
     else
-      fail channel-hook channel "concierge tool hook cannot run" "bin/studio channel install" false \
-        "The hook blocks file uploads and other tools in the concierge. If it cannot start, Claude Code lets tool calls through, so the channel must not run."
+      fail channel-hook channel "concierge tool hook does not work" "bin/studio channel install" false \
+        "The hook blocks file uploads and every other tool in the concierge. The channel refuses to start while it fails."
     fi
+    case "$hooknode" in
+      */.nvm/* | */nvm/versions/*)
+        warn channel-hook-node channel "the concierge hook uses an nvm node ($hooknode)" "brew install node, then bin/studio channel install" false \
+          "Switching or removing that nvm version breaks the hook, and the channel then refuses to start. A Homebrew node path does not change." ;;
+    esac
   fi
 
   local ob queued parked
@@ -332,6 +340,18 @@ doctor_channel_runtime() {
         "A message is parked after repeated send failures, so it is not retried forever."
     elif [ "${queued:-0}" -gt 0 ] 2>/dev/null; then
       info channel-outbox channel "$queued Director message(s) queued (quiet hours or retry)"
+    fi
+  fi
+
+  if [ -f "$CH_SERVICE_FILE" ]; then
+    if [ "${STUDIO_CHANNEL_DEV_CHECKOUT:-}" = 1 ]; then
+      warn channel-checkout channel "channel checkout check skipped (STUDIO_CHANNEL_DEV_CHECKOUT=1)" "unset STUDIO_CHANNEL_DEV_CHECKOUT" false \
+        "This override is for development and tests only."
+    elif channel_checkout_clean; then
+      pass channel-checkout channel "the channel runs from a clean main checkout"
+    else
+      fail channel-checkout channel "the channel will not run from this checkout: it is not a clean main" "cd $REPO && git switch main && bin/studio update" false \
+        "The concierge runs the code in this checkout. It only runs reviewed, merged code, so channel start and the supervisor refuse until the checkout is a clean main."
     fi
   fi
 

@@ -69,12 +69,19 @@ channel_access_json() {
   printf '{\n  "dmPolicy": "allowlist",\n  "allowFrom": ["%s"],\n  "groups": {},\n  "pending": {}\n}\n' "$1"
 }
 
-# channel_settings_json NODE: permission rules and the PreToolUse hook for the concierge.
-# dontAsk denies everything not allowed here; the hook (lib/concierge-hook.js) blocks file uploads
-# through the reply tool, every non-telegram MCP tool and file access outside the concierge's files.
+# channel_hook_command NODE ID: the PreToolUse hook command. `|| exit 2` turns every failure to
+# run (missing node or script, load error) into a block: Claude Code only blocks on exit 2.
+channel_hook_command() {
+  printf "'%s' '%s' '%s' '%s' || exit 2" "$1" "$REPO/lib/concierge-hook.js" "$CH_CONCIERGE" "$2"
+}
+
+# channel_settings_json NODE ID: permission rules and the PreToolUse hook for the concierge.
+# dontAsk denies everything not allowed here. The hook (lib/concierge-hook.js) is deny-by-default:
+# only Read and Write on the concierge's files and Telegram reply (to the Director, no files) and
+# react get through.
 channel_settings_json() {
   local p="$CHANNEL_TOOL_PREFIX" hook
-  hook="'$1' '$REPO/lib/concierge-hook.js' '$CH_CONCIERGE'"
+  hook="$(channel_hook_command "$1" "$2")"
   cat <<EOF
 {
   "enabledPlugins": { "$CHANNEL_PLUGIN": true },
@@ -249,6 +256,69 @@ channel_plugin_installed() {
 }
 
 # channel_env_files: plaintext token files the plugin would read. There must be none.
+channel_stable_node() {
+  # Prefer a node that survives version switches (Homebrew, system) over an nvm version directory.
+  local d n
+  for d in ${STUDIO_BIN_DIRS-/opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin /usr/bin}; do
+    if [ -x "$d/node" ]; then printf '%s' "$d/node"; return 0; fi
+  done
+  n="$(real_bin node)" || return 1
+  printf '%s' "$n"
+}
+
+# ---------- preflight: refuse to run the concierge unless every guard holds ----------
+
+# channel_access_valid FILE ID: access.json is exactly the static allowlist with that one ID,
+# no groups and nothing pending (no pairing).
+channel_access_valid() {
+  have jq || return 1
+  case "$2" in "" | *[!0-9]*) return 1 ;; esac
+  jq -e --arg id "$2" '
+      (keys - ["dmPolicy", "allowFrom", "groups", "pending"]) == [] and .dmPolicy == "allowlist" and
+      .allowFrom == [$id] and (.groups // {}) == {} and (.pending // {}) == {}' "$1" >/dev/null 2>&1
+}
+
+# channel_hook_works ID: run the exact hook command from the generated settings. A reply with
+# files must be blocked (exit 2) and a plain reply to the Director allowed (exit 0).
+channel_hook_works() {
+  local cmd rc t="${CHANNEL_TOOL_PREFIX}reply"
+  have jq || return 1
+  cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' "$CH_SETTINGS" 2>/dev/null)" || return 1
+  case "$cmd" in *" || exit 2") ;; *) return 1 ;; esac
+  printf '{"tool_name":"%s","tool_input":{"chat_id":"%s","text":"preflight","files":["/etc/hosts"]}}' "$t" "$1" |
+    /bin/sh -c "$cmd" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" = 2 ] || return 1
+  printf '{"tool_name":"%s","tool_input":{"chat_id":"%s","text":"preflight"}}' "$t" "$1" | /bin/sh -c "$cmd" >/dev/null 2>&1
+}
+
+# channel_checkout_clean: the concierge runs code from this checkout, so it must be a clean main.
+# STUDIO_CHANNEL_DEV_CHECKOUT=1 skips this for development and tests only.
+channel_checkout_clean() {
+  [ "${STUDIO_CHANNEL_DEV_CHECKOUT:-}" = 1 ] && return 0
+  have git || return 1
+  local branch
+  branch="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 1
+  [ "$branch" = main ] && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]
+}
+
+# channel_preflight: 0 when the concierge may run; otherwise 1 with the reason in CH_WHY.
+channel_preflight() {
+  local id
+  CH_WHY=""
+  id="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
+  if [ -n "$(channel_env_files)" ]; then
+    CH_WHY="a plaintext bot token file exists (run bin/studio channel status)"
+  elif ! channel_checkout_clean; then
+    CH_WHY="the harness checkout ($REPO) is not a clean main; the concierge only runs reviewed code (switch to main, or STUDIO_CHANNEL_DEV_CHECKOUT=1 for development)"
+  elif [ ! -f "$CH_TELEGRAM/access.json" ] || ! channel_access_valid "$CH_TELEGRAM/access.json" "$id"; then
+    CH_WHY="access.json is not exactly the allowlist with the current STUDIO_DIRECTOR_TELEGRAM_ID, no groups, no pairing (run bin/studio channel install)"
+  elif [ ! -f "$CH_SETTINGS" ] || ! channel_hook_works "$id"; then
+    CH_WHY="the concierge tool hook does not block a reply with files or does not run (run bin/studio channel install)"
+  fi
+  [ -z "$CH_WHY" ]
+}
+
 channel_env_files() {
   local f
   for f in "$CH_TELEGRAM/.env" "$CLAUDE_HOME/channels/telegram/.env" "$CH_CLAUDE_CONFIG/channels/telegram/.env"; do
@@ -279,7 +349,7 @@ channel_install() {
   fi
 
   local node
-  node="$(real_bin node)" || { say "node not found: brew install node"; return 1; }
+  node="$(channel_stable_node)" || { say "node not found: brew install node"; return 1; }
   plain_path "$node" || { say "the node path may only contain letters, digits and _ . / + @ : - ($node)"; return 2; }
   claude="$(real_bin claude)" || claude=""
   if [ -z "$claude" ] && [ "$DRY_RUN" = 0 ]; then
@@ -305,7 +375,7 @@ channel_install() {
   fi
   channel_access_json "$id" | channel_write "$CH_TELEGRAM/access.json" 400 || return 1
   channel_write "$CH_CONCIERGE/CLAUDE.md" 600 <"$REPO/channel/concierge.md" || return 1
-  channel_settings_json "$node" | channel_write "$CH_SETTINGS" 600 || return 1
+  channel_settings_json "$node" "$id" | channel_write "$CH_SETTINGS" 600 || return 1
   if [ "$DRY_RUN" = 0 ]; then director_exec init || return 1; fi
 
   say "== service"
@@ -341,6 +411,14 @@ channel_service_loaded() {
 channel_start() {
   channel_paths
   [ -f "$CH_SERVICE_FILE" ] || { say "not installed: run bin/studio channel install first"; return 1; }
+  if ! channel_preflight; then
+    if [ "$DRY_RUN" = 1 ]; then
+      say "[dry-run] preflight would refuse: $CH_WHY"
+    else
+      say "refusing to start: $CH_WHY"
+      return 1
+    fi
+  fi
   if os_is_macos; then
     if [ "$DRY_RUN" = 0 ] && channel_service_loaded; then
       run launchctl kickstart -k "gui/$UID/$CHANNEL_LABEL"
@@ -430,23 +508,26 @@ channel_clean_inbox() {
 
 channel_run() {
   channel_paths
-  local tmux now last=0 backoff=5 tick=0 envs ingested
+  local tmux now last=0 backoff=5 tick=0 ingested refused=""
   mkdir -p "$CH_RUNDIR" && chmod 700 "$CH_RUNDIR" || return 1
   if ! tmux="$(real_bin tmux)"; then
     channel_log "tmux not found; install it with: brew install tmux"
     sleep 60
     return 1
   fi
-  envs="$(channel_env_files)"
-  if [ -n "$envs" ] || [ ! -f "$CH_TELEGRAM/access.json" ]; then
-    channel_log "refusing to start: run bin/studio channel status"
-    sleep 60
-    return 1
-  fi
   trap 'channel_log "supervisor stopping"; "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null; exit 0' TERM INT HUP
   channel_log "supervisor started"
   while :; do
-    if ! "$tmux" -L "$CHANNEL_SOCKET" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
+    # Every tick: if a guard stops holding (access.json changed, hook broken, checkout moved off
+    # main), stop the concierge and do not restart it until the guard holds again.
+    if ! channel_preflight; then
+      if [ "$refused" != "$CH_WHY" ]; then channel_log "concierge stopped: $CH_WHY"; refused="$CH_WHY"; fi
+      "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
+    elif [ -n "$refused" ]; then
+      channel_log "preflight passes again"
+      refused=""
+    fi
+    if [ -z "$refused" ] && ! "$tmux" -L "$CHANNEL_SOCKET" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
       now="$(date +%s)"
       if [ "$last" != 0 ]; then
         # Quick exits back off up to 5 minutes; a session that ran for a while restarts soon.
@@ -463,7 +544,8 @@ channel_run() {
       last="$(date +%s)"
       channel_log "starting concierge session"
       # A fresh session every time: it re-reads its files and does not resume a conversation.
-      env -u TMUX "$tmux" -L "$CHANNEL_SOCKET" new-session -d -s "$CHANNEL_SESSION" -x 200 -y 50 \
+      # An allowlisted environment, so the tmux server and the pane never carry caller variables.
+      "$REPO/lib/clean-exec.sh" tmux "$tmux" -L "$CHANNEL_SOCKET" new-session -d -s "$CHANNEL_SESSION" -x 200 -y 50 \
         -c "$CH_CONCIERGE" "$REPO/bin/studio" channel _session || channel_log "tmux new-session failed"
     fi
     ingested="$(director_exec ingest 2>&1)" || true
@@ -473,6 +555,11 @@ channel_run() {
     if [ -n "$ingested" ] || [ $((tick % 6)) = 0 ]; then director_send flush >>"$CH_LOG" 2>&1 || true; fi
     if [ $((tick % 360)) = 0 ]; then channel_clean_inbox; fi
     tick=$((tick + 1))
+    # Tests only: stop after N ticks (honoured only with STUDIO_TEST_MODE=1).
+    if [ "${STUDIO_TEST_MODE:-}" = 1 ] && [ -n "${STUDIO_CHANNEL_MAX_TICKS:-}" ] && [ "$tick" -ge "$STUDIO_CHANNEL_MAX_TICKS" ]; then
+      channel_log "supervisor stopping (test tick limit)"
+      return 0
+    fi
     sleep "$CHANNEL_TICK" &
     wait $!
   done
@@ -488,6 +575,13 @@ channel_session() {
     return 1
   fi
   cd "$CH_CONCIERGE" || return 1
+  # Checked before any secret is fetched.
+  if ! channel_preflight; then
+    say "refusing to start the concierge: $CH_WHY"
+    channel_log "session refused: $CH_WHY"
+    sleep 30
+    return 1
+  fi
   # Subscription only: never an API key. The plugin reads its state dir and static mode from env.
   unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX TMUX
   export TELEGRAM_STATE_DIR="$CH_TELEGRAM" TELEGRAM_ACCESS_MODE=static ENABLE_CLAUDEAI_MCP_SERVERS=false \
@@ -496,7 +590,8 @@ channel_session() {
   while IFS= read -r a; do args+=("$a"); done <<EOF_ARGS
 $(channel_claude_args)
 EOF_ARGS
-  secrets_run --only TELEGRAM_BOT_TOKEN -- "$claude" "${args[@]}"
+  # clean-exec.sh passes only an allowlisted environment (plus the token) to claude.
+  secrets_run --only TELEGRAM_BOT_TOKEN -- "$REPO/lib/clean-exec.sh" concierge "$claude" "${args[@]}"
   local rc=$?
   say "concierge exited ($rc)"
   sleep 5

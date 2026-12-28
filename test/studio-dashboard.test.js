@@ -343,8 +343,8 @@ test("questions page lists open questions read-only, with tier hints and escapin
   assert.ok(r.body.includes("&lt;b&gt;&lt;script&gt;"));
   assert.match(r.body, /<code>Q-1<\/code> Pick &lt;script&gt;/);
   assert.match(r.body, /Answer in Telegram: <code>Q-1 &lt;answer&gt;<\/code>/);
-  assert.match(r.body, /Approve in the dashboard \(coming\)/);
-  assert.equal(r.body.match(/Approve in the dashboard \(coming\)/g).length, 1);
+  assert.match(r.body, /Approve at the Studio machine's terminal for now/);
+  assert.equal(r.body.match(/Approve at the Studio machine's terminal/g).length, 1);
   assert.match(r.body, /asked 5 min ago/);
   assert.match(r.body, /asked 2 h ago/);
   assert.match(r.body, /asked 2 d ago/);

@@ -184,7 +184,8 @@ test("message text: notices and questions, both tiers", () => {
   const chat = composeQuestion({ ref: "Q-3", project: "p", kind: "question", tier: "chat", summary: "Pick", options: ["A", "B"] });
   assert.equal(chat, "[p] QUESTION Q-3\nPick\n1) A\n2) B\nReply here with: Q-3 <option>");
   const dash = composeQuestion({ ref: "Q-4", project: "p", kind: "approval", tier: "dashboard", summary: "Ship", link: "https://example.com/pr/4" });
-  assert.match(dash, /^\[p\] APPROVAL Q-4 \(dashboard only\)\nShip\nhttps:\/\/example\.com\/pr\/4\nApprove in the studio dashboard/);
+  assert.match(dash, /^\[p\] APPROVAL Q-4 \(terminal approval only\)\nShip\nhttps:\/\/example\.com\/pr\/4\nApprove at the Studio machine's terminal for now: studio answer set Q-4 <answer> --source cli\./);
+  assert.ok(!/dashboard/i.test(dash), "no pointer to a dashboard approval that does not exist yet");
   assert.match(dash, /not accepted for this question/);
   assert.match(composeQuestion({ ref: "Q-5", project: "p", kind: "blocker", tier: "chat", summary: "Free text" }), /Q-5 <answer>$/);
 });
@@ -366,7 +367,7 @@ test("flush: exponential backoff, then parked after the maximum attempts; parked
   assert.equal(requests.length, before);
 });
 
-test("rate cap per project; receipts are exempt and bypass quiet hours", async () => {
+test("rate cap per project; receipts have their own bucket and bypass quiet hours", async () => {
   requests = [];
   const dir = tmp();
   for (let i = 0; i < RATE_MAX; i++) {
