@@ -1,0 +1,55 @@
+{
+  "kinds": {
+    "harness": {
+      "requiredChecks": [
+        "test",
+        "coverage-check",
+        "secret-scan",
+        "dependency-review",
+        "workflow-lint",
+        "codeql",
+        "CodeQL"
+      ],
+      "sharedWorkflows": false,
+      "lintCheck": "workflow-lint",
+      "lintWorkflowPath": ".github/workflows/security.yml"
+    },
+    "product": {
+      "requiredChecks": [
+        "quality / test",
+        "quality / coverage-check",
+        "security / secret-scan",
+        "security / dependency-review",
+        "security / codeql",
+        "security / workflow-lint"
+      ],
+      "sharedWorkflows": true,
+      "lintCheck": "security / workflow-lint"
+    }
+  },
+  "common": {
+    "pullRequestRequired": true,
+    "reviewThreadsMustBeResolved": true,
+    "noForcePush": true,
+    "noBranchDeletion": true
+  },
+  "sharedWorkflowFiles": [
+    "reusable-quality.yml",
+    "reusable-security.yml"
+  ],
+  "coverageCheckNames": [
+    "coverage-check",
+    "quality / coverage-check"
+  ],
+  "pinningVerifiable": false,
+  "actionsIntegrationId": 15368,
+  "allowedIntegrations": {
+    "CodeQL": [
+      57789
+    ]
+  },
+  "sharedWorkflowChecks": {
+    "reusable-quality.yml": "quality / test",
+    "reusable-security.yml": "security / workflow-lint"
+  }
+}

@@ -12,6 +12,7 @@ import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { createRepoHealth } from "./repos-route.js";
 import { healthPage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage } from "./pages.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,7 @@ const HEADERS = {
 const STATIC = {
   "/styles.css": ["styles.css", "text/css; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/repos.css": ["repos.css", "text/css; charset=utf-8"],
   "/architecture.css": ["architecture.css", "text/css; charset=utf-8"],
   "/architecture-client.js": ["architecture-client.js", "text/javascript; charset=utf-8"],
 };
@@ -52,6 +54,8 @@ export function createServer({
   studioBin = process.env.STUDIO_BIN || join(REPO, "bin", "studio"),
   cwd = REPO,
   architectureFile = join(REPO, "architecture", "model.json"),
+  repoCacheMs,
+  repoRecheckMs,
 } = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
@@ -125,6 +129,8 @@ export function createServer({
     return doctorFlight;
   }
 
+  const repoHealth = createRepoHealth({ studio, csrf: () => csrf, cacheMs: repoCacheMs, recheckMs: repoRecheckMs });
+
   function cookieValue(req) {
     for (const part of String(req.headers.cookie ?? "").split(";")) {
       const i = part.indexOf("=");
@@ -175,7 +181,7 @@ export function createServer({
       if (!authenticated(req)) return html(401, unauthorizedPage());
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
 
-      const known = { "/": "GET", "/settings": "GET, POST", "/questions": "GET", "/recheck": "POST" };
+      const known = { "/": "GET", "/settings": "GET, POST", "/questions": "GET", "/recheck": "POST", "/repos": "GET", "/repos/recheck": "POST" };
       const allowed = known[url.pathname];
       if (!allowed) return page(404, "Not found", "There is no dashboard page at this address.");
       if (!allowed.split(", ").includes(req.method)) return page(405, "Method not allowed", "This page cannot be used that way.", { Allow: allowed });
@@ -184,6 +190,7 @@ export function createServer({
         const site = req.headers["sec-fetch-site"];
         if (site !== undefined && site !== "same-origin" && site !== "none") return page(403, ...FORBIDDEN);
         if (url.pathname === "/questions") return questions(html);
+        if (url.pathname === "/repos") return repoHealth.page(html, { throttled: url.searchParams.get("notice") === "throttled" });
         return url.pathname === "/" ? health(html) : settings(html);
       }
 
@@ -195,6 +202,10 @@ export function createServer({
       if (url.pathname === "/recheck") {
         await doctor(true);
         return send(303, "text/plain; charset=utf-8", "", { Location: "/" });
+      }
+      if (url.pathname === "/repos/recheck") {
+        const { throttled } = await repoHealth.get(true);
+        return send(303, "text/plain; charset=utf-8", "", { Location: throttled ? "/repos?notice=throttled" : "/repos" });
       }
       return changeSetting(html, form);
     } catch (err) {

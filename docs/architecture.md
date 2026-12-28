@@ -56,6 +56,7 @@ flowchart TB
       branch_rules["Branch rules"]
       ci_gates["Automatic checks"]
       harness_repo["Studio repository"]
+      repo_health["Repository health"]
     end
   end
   subgraph zone_next["Coming next"]
@@ -63,7 +64,6 @@ flowchart TB
       setup_wizard["Setup wizard (Planned)"]
       remote_access["Remote access (Planned)"]
       passkey_approvals["Passkey approvals (Planned)"]
-      repo_health["Repository health (Planned)"]
       costs["Costs (Planned)"]
       learning_loop["The Loop (Planned)"]
     end
@@ -92,9 +92,10 @@ flowchart TB
   ci_gates -->|"check every pull request"| harness_repo
   branch_rules -->|"make the checks required"| ci_gates
   product_repos -->|"call the shared gates"| shared_workflows
+  repo_health -->|"reports on"| product_repos
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class setup_wizard,remote_access,passkey_approvals,repo_health,costs,learning_loop planned
+  class setup_wizard,remote_access,passkey_approvals,costs,learning_loop planned
 ```
 
 ## Parts, layer by layer
@@ -164,6 +165,7 @@ Where the code lives and the automatic checks every change must pass.
 | Branch rules | GitHub settings that make the checks mandatory before anything reaches main. | Live |
 | Automatic checks (CI) | Tests, coverage and security scans that run on every pull request. | Live |
 | Studio repository | The public GitHub repository that defines the harness itself. | Live |
+| Repository health | A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules. | Live |
 
 ### Planned
 
@@ -174,7 +176,6 @@ Agreed pieces that are not built yet.
 | Setup wizard | A guided first-time setup in the dashboard, starting with this tour. | Planned |
 | Remote access (Tailscale) | Open the dashboard from your phone or laptop over a private network. | Planned |
 | Passkey approvals | Approve high-stakes decisions in the dashboard with your passkey. | Planned |
-| Repository health | A dashboard page with the state of every product repository. | Planned |
 | Costs | A view of subscription usage, so spend stays visible. | Planned |
 | The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
 
@@ -269,3 +270,4 @@ Every product repo gets the same gates, and cannot weaken them.
 2. Every pull request in the product repo runs the shared tests, coverage and security checks. **Enforced in code.** _(Product repositories, Shared gates and templates)_
 3. You set the branch rules in GitHub so those checks are required and workflow files need your review. **Enforced by GitHub.** _(You, at the Studio machine, Branch rules, Product repositories)_
 4. When the studio improves a gate, Dependabot proposes the upgrade in each product repo as a pull request. _(Studio repository, Shared gates and templates, Product repositories)_
+5. Repository health reads each managed repository from GitHub and lists what is off, with the steps for you to fix it. _(Repository health, Product repositories, Branch rules)_

@@ -69,6 +69,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/secrets.sh"
 # shellcheck source=../lib/review.sh
 . "$REPO/lib/review.sh"
+# shellcheck source=../lib/repos.sh
+. "$REPO/lib/repos.sh"
 # shellcheck source=../lib/director.sh
 . "$REPO/lib/director.sh"
 # shellcheck source=../lib/channel.sh
@@ -350,6 +352,7 @@ Commands:
   questions   List questions for the Director: questions [--open] [--json]
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
+  repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
   version     Print the short git SHA and date
   help        Show this help
 
@@ -390,6 +393,7 @@ case "$CMD" in
   _manifest_models) manifest_models ;;
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
+  repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;
