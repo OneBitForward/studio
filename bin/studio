@@ -428,7 +428,7 @@ Commands:
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL
   link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
-  review      Run the configured second reviewer on a PR: review <pr-number> [--no-post]
+  review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   version     Print the short git SHA and date
   help        Show this help
 
@@ -461,7 +461,11 @@ case "$CMD" in
   doctor) cmd_doctor ;;
   link) cmd_link ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
-  review) cmd_review ${ARGS[@]+"${ARGS[@]}"} ;;
+  review)
+    # --dry-run means --no-post for review.
+    [ "$DRY_RUN" = 1 ] && ARGS+=(--no-post)
+    cmd_review ${ARGS[@]+"${ARGS[@]}"}
+    ;;
   version) version_string ;;
   help | "" | -h | --help) cmd_help ;;
   *) say "Unknown command: $CMD"; cmd_help; exit 2 ;;

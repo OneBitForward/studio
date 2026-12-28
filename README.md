@@ -25,7 +25,7 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio doctor` | Read-only health check. PASS, WARN or FAIL with a fix hint. Exits non-zero on FAIL |
 | `bin/studio link` | Link Claude config only |
 | `bin/studio config [list [--json] \| get KEY \| set KEY VALUE]` | Show or change per-machine settings |
-| `bin/studio review <pr-number> [--no-post]` | Run the configured second reviewer on a GitHub PR and post its findings |
+| `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured second reviewer on a GitHub PR and post its findings |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
@@ -52,7 +52,7 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 
 - Codex: `codex exec --sandbox read-only --ephemeral`, plus `-m "$STUDIO_CODEX_MODEL"` when set.
 - Claude: `claude -p` with the model from `STUDIO_CLAUDE_REVIEW_MODEL`, read-only tools and `git diff/log/show` only. It uses the logged-in subscription. `ANTHROPIC_API_KEY` is removed from its environment.
-- `--no-post` prints the review and posts nothing. `STUDIO_REVIEWER=both` posts one review per reviewer. `none` exits 0.
+- `--no-post` (or `--dry-run`) prints the review and posts nothing. `STUDIO_REVIEWER=both` posts one review per reviewer. `none` exits 0.
 - Exit code 0 means the review ran, whatever it found. Non-zero means it could not run or could not post.
 
 ## Layout

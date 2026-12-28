@@ -263,3 +263,31 @@ test("other post failures are not retried (no duplicate reviews) and exit non-ze
   assert.notEqual(r.status, 0);
   assert.equal((f.read("gh.log").match(/^gh api/gm) || []).length, 1);
 });
+
+test("--dry-run behaves like --no-post", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  const r = f.review("7", "--dry-run");
+  assert.equal(r.status, 0);
+  assert.equal(f.payloads().length, 0);
+  assert.doesNotMatch(f.read("gh.log"), /api /);
+  assert.match(r.stdout, /not posted/);
+});
+
+test("a missing merge base refuses to review and posts nothing", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n");
+  // Replace the PR head with an unrelated root commit so there is no merge base.
+  const orphan = join(f.root, "orphan");
+  mkdirSync(orphan);
+  git(orphan, "init", "-q", "-b", "x");
+  writeFileSync(join(orphan, "z.txt"), "z\n");
+  git(orphan, "add", ".");
+  git(orphan, "commit", "-qm", "orphan");
+  git(orphan, "push", "-q", "-f", join(f.root, "origin.git"), "HEAD:refs/pull/7/head");
+  const r = f.review("7");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /no merge base/);
+  assert.equal(existsSync(join(f.log, "codex.log")), false);
+  assert.equal(f.payloads().length, 0);
+  assert.deepEqual(readdirSync(f.root).filter((n) => n.startsWith("studio-review.")), []);
+  assert.equal(git(f.work, "worktree", "list").split("\n").length, 1);
+});

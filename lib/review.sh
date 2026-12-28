@@ -16,9 +16,9 @@ review_cleanup() {
   REVIEW_TMP=""
 }
 
-# review_valid_lines WORKTREE BASE_SHA: print "path<TAB>line" for every new-file line in the diff.
+# review_valid_lines DIFF_FILE: print "path<TAB>line" for every new-file line in the diff.
 review_valid_lines() {
-  git -C "$1" -c core.quotepath=false diff --no-color --unified=3 "$2...HEAD" | awk '
+  awk '
     o == 0 && n == 0 && /^\+\+\+ / { p = substr($0, 5); if (p == "/dev/null") p = ""; else sub(/^b\//, "", p); next }
     o == 0 && n == 0 && /^@@ / {
       h = $0; sub(/^@@ -/, "", h); split(h, parts, " ")
@@ -33,7 +33,7 @@ review_valid_lines() {
       else if (c == "+") { print p "\t" ln; ln++; n-- }
       else if (c == "-") { o-- }
     }
-  '
+  ' "$1"
 }
 
 # review_prompt BASE_SHA: print the reviewer prompt with the base filled in.
@@ -189,7 +189,15 @@ cmd_review() {
   git -C "$REVIEW_TOP" worktree add --quiet --detach "$wt" "$sha" || { say "could not create a worktree for PR #$pr"; return 1; }
 
   local valid
-  valid="$(review_valid_lines "$wt" "$basesha" | jq -R -s -c 'split("\n") | map(select(length > 0))')" || { say "could not read the PR diff"; return 1; }
+  if ! git -C "$wt" merge-base "$basesha" "$sha" >/dev/null 2>&1; then
+    say "no merge base between the PR head and $base; refusing to review"
+    return 1
+  fi
+  if ! git -C "$wt" -c core.quotepath=false diff --no-color --unified=3 "$basesha...HEAD" >"$REVIEW_TMP/pr.diff" 2>/dev/null; then
+    say "git diff failed for PR #$pr; refusing to review"
+    return 1
+  fi
+  valid="$(review_valid_lines "$REVIEW_TMP/pr.diff" | jq -R -s -c 'split("\n") | map(select(length > 0))')" || { say "could not read the PR diff"; return 1; }
   review_prompt "$basesha" >"$REVIEW_TMP/prompt.md"
 
   case "$reviewer" in both) set -- codex claude ;; *) set -- "$reviewer" ;; esac
@@ -203,7 +211,7 @@ cmd_review() {
     fi
     local out="$REVIEW_TMP/$label.out" payload="$REVIEW_TMP/$label.json" findings summary
     if [ "$label" = claude ]; then
-      git -C "$wt" diff --no-color "$basesha...HEAD" >"$wt/.studio-pr.diff"
+      cp "$REVIEW_TMP/pr.diff" "$wt/.studio-pr.diff"
       { cat "$REVIEW_TMP/prompt.md"; printf '\nYou have no shell. The output of that git diff command is in the file .studio-pr.diff in the current directory. Read it, and read other files for context.\n'; } >"$REVIEW_TMP/prompt.claude.md"
     fi
     if ! review_run "$label" "$wt" "$REVIEW_TMP/prompt.md" "$out"; then
