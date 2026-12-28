@@ -123,6 +123,30 @@ test("the loader proves yaml is the harness's own copy and reports a missing ins
     writeFileSync(join(root, "node_modules/yaml/package.json"), '{"name":"yaml","main":"index.js"}');
     writeFileSync(join(root, "node_modules/yaml/index.js"), "");
     assert.throws(() => yamlLocation(join(root, "h")), (e) => e.code === "HARNESS_DEPS_FOREIGN");
+    // A symbolic link inside the harness that points at a copy elsewhere is refused, both for the
+    // package folder and for node_modules itself, even though the real paths would line up.
+    // (Fresh harness folders each time: Node caches module resolution per path.)
+    rmSync(join(root, "node_modules"), { recursive: true });
+    const fake = join(root, "elsewhere/yaml");
+    mkdirSync(fake, { recursive: true });
+    writeFileSync(join(fake, "package.json"), '{"name":"yaml","main":"index.js"}');
+    writeFileSync(join(fake, "index.js"), "");
+    const harnessAt = (name) => {
+      mkdirSync(join(root, name, "lib"), { recursive: true });
+      return join(root, name);
+    };
+    const h2 = harnessAt("h2");
+    mkdirSync(join(h2, "node_modules"));
+    symlinkSync(fake, join(h2, "node_modules/yaml"));
+    assert.throws(() => yamlLocation(h2), (e) => e.code === "HARNESS_DEPS_FOREIGN" && /node_modules[\\/]yaml is a symbolic link/.test(e.message));
+    const h3 = harnessAt("h3");
+    symlinkSync(join(root, "elsewhere"), join(h3, "node_modules"));
+    assert.throws(() => yamlLocation(h3), (e) => e.code === "HARNESS_DEPS_FOREIGN" && /node_modules is a symbolic link/.test(e.message));
+    const h4 = harnessAt("h4");
+    mkdirSync(join(h4, "node_modules/yaml"), { recursive: true });
+    writeFileSync(join(h4, "node_modules/yaml/package.json"), '{"name":"yaml","main":"index.js"}');
+    symlinkSync(join(fake, "index.js"), join(h4, "node_modules/yaml/index.js"));
+    assert.throws(() => yamlLocation(h4), (e) => e.code === "HARNESS_DEPS_FOREIGN");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

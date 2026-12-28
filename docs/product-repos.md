@@ -25,6 +25,14 @@ workflow reaches. Pinned means `owner/repo[/path]@<40 lowercase hex>`,
 `docker://...@sha256:<64 hex>`, or a local `./path` inside the repository whose
 `action.yml` exists, is not reached through a symbolic link and is itself
 clean. Job `container` and `services` images must be pinned to a digest too.
+In a Docker action, `runs.image` must be `docker://<image>@sha256:<digest>` or a
+plain relative path to a Dockerfile in the repository (`Dockerfile`,
+`dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile`, next to `action.yml`).
+That Dockerfile is checked too: every `FROM`, `COPY --from=`,
+`RUN --mount=...from=` and `# syntax=` image must be digest-pinned, an earlier
+build stage or `scratch`; an image named through `ARG` fails. This covers the
+images a build starts from only, not what the Dockerfile downloads while it
+builds (for example `RUN curl ...` or `ADD <url>`).
 It fails on: tags, branches, short or uppercase SHAs, expressions in `uses`, a
 `uses` key anywhere GitHub does not read it, symbolic links, files that are not
 plain UTF-8 text (NUL bytes, UTF-16/32, invalid UTF-8, line breaks other than
@@ -152,6 +160,14 @@ check passed:
   written as a string or as `image:`. For example
   `image: postgres:16@sha256:<64 hex>` instead of `image: postgres:16`. Find the
   digest with `docker buildx imagetools inspect postgres:16`.
+- `runs.image` in a Docker action must be a digest-pinned `docker://` image or
+  a Dockerfile in the repository, and every base image in that Dockerfile must
+  be digest-pinned (`FROM node:22@sha256:<64 hex>`). Base images only: what the
+  build downloads is not checked.
+- A key that reads as `jobs`, `steps`, `container`, `services`, `image`,
+  `runs`, `uses` or `using` but is spelled differently (`Container:`,
+  `Image:`, fullwidth letters) fails. Free-form maps such as `env` and `with`
+  are exempt, except for `uses`.
 - `jobs`, a job, `steps`, a step, `services`, a service and `container` must be
   written as mappings or lists; an expression in their place (for example
   `services: ${{ fromJSON(vars.S) }}`) fails.

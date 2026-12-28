@@ -206,7 +206,7 @@ Agents may merge a pull request on their own once every required check passes an
 
 ### Third-party code in the harness
 
-The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json, at exact versions whose sha512 integrity hashes are checked when they are installed (npm ci, or the reusable gate's own installer), and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package means editing the allowlist in config/dependencies.json, which CI enforces; the stated reason, no unreviewed packages underneath it and a release at least 14 days old are a working agreement. _Enforced in code and by working agreement._
+The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json, at exact versions whose sha512 integrity hashes are checked when they are installed (npm ci, or the reusable gate's own installer), and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package means editing the allowlist in config/dependencies.json, which CI enforces, and npm refuses releases younger than 14 days. Who approved an entry is recorded as text, not verified; your approval, the stated reason and no unreviewed packages underneath it are a working agreement. _Enforced in code and by working agreement._
 
 Stays on the machine:
 

@@ -722,7 +722,7 @@
       "name": "Automatic checks (CI)",
       "short": "Automatic checks",
       "purpose": "Tests, coverage and security scans that run on every pull request.",
-      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. The pin check reads workflows with a real YAML parser and fails on anything it cannot classify for certain, including local actions it cannot follow. With the branch rules on, a failing check blocks the merge.",
+      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. The pin check reads workflows with a real YAML parser and fails on anything it cannot classify for certain, including local actions it cannot follow and Dockerfile base images that are not pinned to a digest. With the branch rules on, a failing check blocks the merge.",
       "status": "live",
       "evidence": [
         {
@@ -1088,7 +1088,7 @@
       "id": "dependency-boundary",
       "name": "Third-party code in the harness",
       "purpose": "Which outside packages the harness runs, and how they get in.",
-      "description": "The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json, at exact versions whose sha512 integrity hashes are checked when they are installed (npm ci, or the reusable gate's own installer), and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package means editing the allowlist in config/dependencies.json, which CI enforces; the stated reason, no unreviewed packages underneath it and a release at least 14 days old are a working agreement.",
+      "description": "The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json, at exact versions whose sha512 integrity hashes are checked when they are installed (npm ci, or the reusable gate's own installer), and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package means editing the allowlist in config/dependencies.json, which CI enforces, and npm refuses releases younger than 14 days. Who approved an entry is recorded as text, not verified; your approval, the stated reason and no unreviewed packages underneath it are a working agreement.",
       "status": "live",
       "evidence": [
         {
@@ -1232,7 +1232,7 @@
       "id": "decide-dependency",
       "name": "Adding a harness dependency",
       "purpose": "You approve each new package; the rules for it are fixed.",
-      "description": "A new npm package for the harness needs your approval, a stated reason, zero or reviewed packages underneath it, an exact version pin, a release at least 14 days old, install scripts off and installs from the lockfile only. In CI, npm ci fails when package.json and the lockfile disagree, and the dependency policy check fails unless every locked package is listed with its exact version in config/dependencies.json (approved by you), comes from the npm registry with a sha512 hash, sits at the top level and has no install scripts. The health check fails when an installed package is missing, extra, or its version differs from the lockfile, or a pin is not exact; it compares names and versions, not file contents. Dependabot waits 14 days before proposing an npm update. The reason, the age of a newly added package and the review of the packages underneath are a working agreement.",
+      "description": "A new npm package for the harness needs your approval, a stated reason, zero or reviewed packages underneath it, an exact version pin, a release at least 14 days old, install scripts off and installs from the lockfile only. In CI, npm ci fails when package.json and the lockfile disagree, and the dependency policy check fails unless every locked package is listed with its exact version in config/dependencies.json (approved by you), comes from the npm registry with a sha512 hash, sits at the top level and has no install scripts. The health check fails when an installed package is missing, extra, or its version differs from the lockfile, or a pin is not exact; it compares names and versions, not file contents. npm refuses releases younger than 14 days when the lockfile changes (min-release-age in .npmrc), and Dependabot waits 14 days before proposing an update. The allowlist's approved-by field is only text: the check makes every addition explicit and reviewed, not proof of who approved it, so your approval, the stated reason and the review of the packages underneath are a working agreement.",
       "status": "live",
       "who": "You, on an agent's proposal",
       "where": "The pull request that adds the package",

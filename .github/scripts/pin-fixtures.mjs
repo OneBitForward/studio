@@ -42,10 +42,10 @@ export const pass = [
   { name: "service as a bare pinned image", text: job(`    runs-on: x\n    services:\n      db: postgres:16@sha256:${DIGEST}\n    steps:\n      - run: true`) },
   { name: "empty steps list", text: job(`    runs-on: x\n    steps: []`) },
   { name: "composite action", kind: "action", text: action(`  using: composite\n  steps:\n    - uses: actions/checkout@${SHA}\n    - run: echo hi\n      shell: bash`) },
-  { name: "docker action from Dockerfile", kind: "action", text: action(`  using: docker\n  image: Dockerfile`) },
   { name: "docker action from digest", kind: "action", text: action(`  using: docker\n  image: docker://alpine@sha256:${DIGEST}`) },
   { name: "node action", kind: "action", text: action(`  using: node24\n  main: index.js`) },
   { name: "empty file", text: "" },
+  { name: "look-alike keys in free-form data", text: `on: push\nenv:\n  IMAGE: x\n  Jobs: y\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: x\n        env: {Steps: 1, CONTAINER: c}\n        with: {Image: i}` },
   // a single-quoted backslash is literal text, so this key is not `uses` (GitHub rejects it as unknown)
   { name: "single-quoted backslash key is literal", text: step(`      - 'u\\u0073es': actions/checkout@v4`) },
 ];
@@ -107,6 +107,30 @@ export const fail = [
   { name: "action steps as an expression", kind: "action", text: action("  using: composite\n  steps: ${{ fromJSON(inputs.S) }}"), code: "unclear-structure" },
   { name: "local action in the studio scripts folder", text: step(`      - uses: ./.studio-ci/.github/actions/x`), code: "unpinned" },
   { name: "local workflow in the studio scripts folder", text: job(`    uses: ./.studio-ci/.github/workflows/w.yml`), code: "unpinned" },
+  // runs.image in action metadata
+  { name: "runs.image Docker:// tag", kind: "action", text: action(`  using: docker\n  image: Docker://alpine:latest`), code: "unpinned" },
+  { name: "runs.image DOCKER:// tag", kind: "action", text: action(`  using: docker\n  image: DOCKER://alpine:latest`), code: "unpinned" },
+  { name: "runs.image Docker:// with digest", kind: "action", text: action(`  using: docker\n  image: Docker://alpine@sha256:${DIGEST}`), code: "unpinned" },
+  { name: "runs.image expression", kind: "action", text: action("  using: docker\n  image: ${{ inputs.i }}"), code: "unpinned" },
+  { name: "runs.image leading space", kind: "action", text: action(`  using: docker\n  image: " docker://alpine:3"`), code: "unpinned" },
+  { name: "runs.image leading space before Dockerfile", kind: "action", text: action(`  using: docker\n  image: " Dockerfile"`), code: "unpinned" },
+  { name: "runs.image bare image", kind: "action", text: action(`  using: docker\n  image: alpine:3`), code: "unpinned" },
+  { name: "runs.image other scheme", kind: "action", text: action(`  using: docker\n  image: https://x/Dockerfile`), code: "unpinned" },
+  { name: "runs.image escaping path", kind: "action", text: action(`  using: docker\n  image: ../Dockerfile`), code: "unpinned" },
+  { name: "runs.image absolute path", kind: "action", text: action(`  using: docker\n  image: /Dockerfile`), code: "unpinned" },
+  { name: "runs.image not a Dockerfile name", kind: "action", text: action(`  using: docker\n  image: build/image`), code: "unpinned" },
+  { name: "runs.image Dockerfile unresolved without a repository", kind: "action", text: action(`  using: docker\n  image: Dockerfile`), code: "local-unresolved" },
+  { name: "container with another scheme", text: job(`    runs-on: x\n    container: Docker://node@sha256:${DIGEST}`), code: "unpinned" },
+  // structural look-alike keys
+  { name: "Container key", text: job(`    runs-on: x\n    Container: node:20`), code: "unexpected-key" },
+  { name: "Services key", text: job(`    runs-on: x\n    Services:\n      db:\n        image: pg:16`), code: "unexpected-key" },
+  { name: "Image key", text: job(`    runs-on: x\n    services:\n      db:\n        Image: pg:16`), code: "unexpected-key" },
+  { name: "fullwidth jobs", text: "on: push\n\uFF4A\uFF4F\uFF42\uFF53:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n", code: "unexpected-key" },
+  { name: "fullwidth container", text: job("    runs-on: x\n    \uFF43ontainer: node:20"), code: "unexpected-key" },
+  { name: "fullwidth uses", text: step("      - \uFF55ses: actions/checkout@v4"), code: "unexpected-key" },
+  { name: "Runs key in an action", kind: "action", text: "name: x\nRuns:\n  using: composite\n  steps: []\n", code: "unexpected-key" },
+  { name: "Using key in an action", kind: "action", text: action("  Using: composite\n  steps: []"), code: "unexpected-key" },
+  { name: "Steps key", text: job(`    runs-on: x\n    Steps:\n      - uses: actions/checkout@${SHA}`), code: "unexpected-key" },
   // YAML features a line-based check misread
   { name: "alias key hiding uses", text: `k: &u uses\n` + step(`      - *u : actions/checkout@v4`), code: "unpinned" },
   { name: "alias value unpinned", text: `x: &ref actions/checkout@main\n` + step(`      - uses: *ref`), code: "unpinned" },
@@ -115,8 +139,8 @@ export const fail = [
   { name: "explicit key without value", text: step(`      ? uses`) },
   { name: "hex-escaped key", text: step(`      - "u\\x73es": actions/checkout@v4`), code: "unpinned" },
   { name: "unicode-escaped key", text: step(`      - "u\\u0073es": actions/checkout@v4`), code: "unpinned" },
-  { name: "capitalised key", text: step(`      - Uses: actions/checkout@v4`), code: "unexpected-uses" },
-  { name: "padded key", text: step(`      - "uses ": actions/checkout@${SHA}`), code: "unexpected-uses" },
+  { name: "capitalised key", text: step(`      - Uses: actions/checkout@v4`), code: "unexpected-key" },
+  { name: "padded key", text: step(`      - "uses ": actions/checkout@${SHA}`), code: "unexpected-key" },
   { name: "flow sequence", text: job(`    runs-on: x\n    steps: [uses: actions/checkout@v4]`), code: "unpinned" },
   { name: "flow sequence inside a step list", text: step(`      - [uses: actions/checkout@v4]`), code: "unexpected-uses" },
   { name: "merge key", text: `base: &b {uses: actions/checkout@main}\n` + step(`      - <<: *b`), code: "unpinned" },
@@ -142,7 +166,7 @@ export const fail = [
   { name: "uses under with", text: step(`      - run: x\n        with:\n          uses: actions/checkout@v4`), code: "unexpected-uses" },
   { name: "steps as a mapping", text: job(`    runs-on: x\n    steps:\n      uses: actions/checkout@v4`), code: "unexpected-uses" },
   { name: "jobs as a sequence", text: `on: push\njobs:\n  - uses: actions/checkout@v4\n`, code: "unexpected-uses" },
-  { name: "capitalised Jobs", text: `on: push\nJobs:\n  a:\n    steps:\n      - uses: actions/checkout@${SHA}\n`, code: "unexpected-uses" },
+  { name: "capitalised Jobs", text: `on: push\nJobs:\n  a:\n    steps:\n      - uses: actions/checkout@${SHA}\n`, code: "unexpected-key" },
   { name: "uses in action outside runs.steps", kind: "action", text: `name: x\nuses: actions/checkout@${SHA}\nruns:\n  using: composite\n  steps: []\n`, code: "unexpected-uses" },
   { name: "job-level uses in an action", kind: "action", text: action(`  using: composite\n  uses: actions/checkout@${SHA}`), code: "unexpected-uses" },
   { name: "composite action unpinned", kind: "action", text: action(`  using: composite\n  steps:\n    - uses: actions/checkout@v4`), code: "unpinned" },
@@ -177,3 +201,27 @@ export const failBytes = [
   { name: "too large", bytes: Buffer.alloc(1024 * 1024 + 1, 0x20), code: "too-large" },
 ];
 export const passBytes = [{ name: "UTF-8 BOM bytes", bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]) }];
+
+// Dockerfiles named by runs.image: { name, text, code? } with `pass` having no problems.
+export const dockerfilePass = [
+  { name: "digest-pinned base", text: `FROM alpine@sha256:${DIGEST}\nRUN true\n` },
+  { name: "stages, scratch and index", text: `FROM node:22@sha256:${DIGEST} AS build\nRUN make\nFROM --platform=$BUILDPLATFORM scratch\nCOPY --from=build /out /out\nCOPY --from=0 /a /b\n` },
+  { name: "continuation and comments", text: `# a comment\nFROM \\\n  alpine@sha256:${DIGEST}\n` },
+  { name: "pinned syntax frontend", text: `# syntax=docker/dockerfile:1@sha256:${DIGEST}\nFROM alpine@sha256:${DIGEST}\n` },
+];
+export const dockerfileFail = [
+  { name: "tagged base", text: "FROM alpine:3\n", code: "unpinned" },
+  { name: "untagged base", text: "FROM alpine\n", code: "unpinned" },
+  { name: "ARG base", text: `ARG BASE=alpine@sha256:${DIGEST}\nFROM $BASE\n`, code: "unpinned" },
+  { name: "ARG in tag", text: "ARG V=3\nFROM alpine:${V}\n", code: "unpinned" },
+  { name: "unpinned syntax frontend", text: `# syntax=docker/dockerfile:1\nFROM alpine@sha256:${DIGEST}\n`, code: "unpinned" },
+  { name: "COPY from an image", text: `FROM alpine@sha256:${DIGEST}\nCOPY --from=busybox:1 /bin/sh /sh\n`, code: "unpinned" },
+  { name: "RUN mount from an image", text: `FROM alpine@sha256:${DIGEST}\nRUN --mount=type=bind,from=node:20,target=/n true\n`, code: "unpinned" },
+  { name: "stage name used before it is defined", text: `FROM later\nFROM alpine@sha256:${DIGEST} AS later\n`, code: "unpinned" },
+  { name: "lowercase from with continuation", text: "from \\\n  alpine:3\n", code: "unpinned" },
+  { name: "unknown FROM flag", text: `FROM --foo=1 alpine@sha256:${DIGEST}\n`, code: "unclear-structure" },
+  { name: "malformed FROM", text: `FROM a b\n`, code: "unclear-structure" },
+  { name: "custom escape", text: "# escape=`\nFROM alpine@sha256:" + DIGEST + "\n", code: "unclear-structure" },
+  { name: "no FROM", text: "RUN true\n", code: "unclear-structure" },
+  { name: "NUL byte", text: "FROM x\0\n", code: "nul-byte" },
+];
