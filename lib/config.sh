@@ -1,0 +1,165 @@
+# shellcheck shell=bash
+# studio config: list, get and set per-machine settings.
+# Sourced by bin/studio. Needs REPO, CONFIG_FILE, say, have.
+# Bash 3.2 compatible.
+
+SCHEMA_FILE="$REPO/config/schema.txt"
+
+schema_keys() { grep -v -e '^#' -e '^[[:space:]]*$' "$SCHEMA_FILE" | cut -d';' -f1; }
+
+schema_has() { schema_keys | grep -qxF "$1"; }
+
+# schema_field KEY N: field N of the schema row (2 kind, 3 default, 4 allowed, 5 description).
+schema_field() {
+  awk -F';' -v k="$1" -v n="$2" '$1 == k { print $n; exit }' "$SCHEMA_FILE"
+}
+
+# config_effective KEY: environment value (after machine.local.env) or the default.
+config_effective() {
+  local v="${!1:-}"
+  [ -n "$v" ] || v="$(schema_field "$1" 3)"
+  printf '%s' "$v"
+}
+
+# config_validate KEY VALUE: print a reason and return 1 when VALUE is not allowed.
+config_validate() {
+  local key="$1" val="$2" kind allowed
+  kind="$(schema_field "$key" 2)"
+  allowed="$(schema_field "$key" 4)"
+  case "$val" in
+    *"'"*) say "value must not contain a single quote"; return 1 ;;
+    *$'\n'*) say "value must not contain newlines"; return 1 ;;
+  esac
+  if printf '%s' "$val" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+    say "value must not contain control characters or newlines"
+    return 1
+  fi
+  case "$kind" in
+    enum)
+      case "|$allowed|" in
+        *"|$val|"*) ;;
+        *) say "must be one of: $(config_allowed_display "$allowed")"; return 1 ;;
+      esac
+      ;;
+    path)
+      # shellcheck disable=SC2088 # a literal "~/" prefix is what we accept
+      case "$val" in
+        /* | "~/"*) ;;
+        *) say "must be an absolute path or start with ~/"; return 1 ;;
+      esac
+      ;;
+  esac
+  return 0
+}
+
+# config_allowed_display ALLOWED: show an empty item as "".
+config_allowed_display() {
+  printf '%s' "$1" | awk -F'|' -v OFS='|' '{ for (i = 1; i <= NF; i++) if ($i == "") $i = "\"\""; print }'
+}
+
+# config_write KEY VALUE: replace or append KEY in CONFIG_FILE atomically.
+config_write() {
+  local key="$1" val="$2" dir tmp lit src
+  case "$val" in
+    *[!A-Za-z0-9_./:@+~-]*) lit="'$val'" ;;
+    *) lit="$val" ;;
+  esac
+  dir="$(dirname "$CONFIG_FILE")"
+  mkdir -p "$dir" || return 1
+  tmp="$(mktemp "$dir/.machine.local.env.XXXXXX")" || return 1
+  src="$CONFIG_FILE"
+  [ -f "$src" ] || src=/dev/null
+  if ! KEY="$key" LIT="$lit" awk '
+    BEGIN { k = ENVIRON["KEY"]; l = ENVIRON["LIT"]; pat = "^[ \t]*(export[ \t]+)?" k "=" }
+    $0 ~ pat { print k "=" l; done = 1; next }
+    { print }
+    END { if (!done) print k "=" l }
+  ' "$src" >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  if [ -f "$CONFIG_FILE" ]; then chmod "$(stat -f '%Lp' "$CONFIG_FILE" 2>/dev/null || stat -c '%a' "$CONFIG_FILE")" "$tmp" 2>/dev/null || true; else chmod 644 "$tmp"; fi
+  mv "$tmp" "$CONFIG_FILE"
+}
+
+config_list_plain() {
+  local key
+  for key in $(schema_keys); do
+    printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$(config_effective "$key")" "$(schema_field "$key" 3)" \
+      "$(config_allowed_for_list "$key")" "$(schema_field "$key" 5)"
+  done
+}
+
+config_allowed_for_list() {
+  case "$(schema_field "$1" 2)" in
+    enum) config_allowed_display "$(schema_field "$1" 4)" ;;
+    path) printf '<path>' ;;
+    *) printf '<text>' ;;
+  esac
+}
+
+config_list_json() {
+  if ! have jq; then
+    say "jq is required for --json. Install it with: brew install jq"
+    return 1
+  fi
+  local key
+  for key in $(schema_keys); do
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$key" "$(schema_field "$key" 2)" "$(config_effective "$key")" \
+      "$(schema_field "$key" 3)" "$(schema_field "$key" 4)" "$(schema_field "$key" 5)"
+  done | jq -R -s '
+    split("\n") | map(select(length > 0) | split("\t")) |
+    map({key: .[0], kind: .[1], value: .[2], default: .[3],
+         allowed: (if .[1] == "enum" then (.[4] | split("|")) else null end),
+         description: .[5]})'
+}
+
+# config_invalid: print "KEY=value (reason)" for every effective value that fails validation.
+config_invalid() {
+  local key val reason
+  for key in $(schema_keys); do
+    val="$(config_effective "$key")"
+    if ! reason="$(config_validate "$key" "$val")"; then
+      printf '%s=%s (%s)\n' "$key" "$val" "$reason"
+    fi
+  done
+}
+
+cmd_config() {
+  local sub="${1:-list}" key val reason json=0 a rest=()
+  [ "$#" -gt 0 ] && shift
+  for a in "$@"; do
+    if [ "$a" = "--json" ]; then json=1; else rest+=("$a"); fi
+  done
+  case "$sub" in
+    --json) sub=list; json=1 ;;
+  esac
+  case "$sub" in
+    list)
+      if [ "$json" = 1 ]; then config_list_json; else config_list_plain; fi
+      ;;
+    get)
+      key="${rest[0]:-}"
+      [ -n "$key" ] || { say "usage: studio config get KEY"; return 2; }
+      schema_has "$key" || { say "unknown key: $key"; return 2; }
+      config_effective "$key"
+      printf '\n'
+      ;;
+    set)
+      if [ "${#rest[@]}" -ne 2 ]; then say "usage: studio config set KEY VALUE (use \"\" for an empty value)"; return 2; fi
+      key="${rest[0]}"
+      val="${rest[1]}"
+      schema_has "$key" || { say "unknown key: $key (see: studio config list)"; return 2; }
+      if ! reason="$(config_validate "$key" "$val")"; then
+        say "invalid value for $key: $reason"
+        return 2
+      fi
+      config_write "$key" "$val" || { say "could not write $CONFIG_FILE"; return 1; }
+      say "set $key"
+      ;;
+    *)
+      say "usage: studio config [list [--json] | get KEY | set KEY VALUE]"
+      return 2
+      ;;
+  esac
+}

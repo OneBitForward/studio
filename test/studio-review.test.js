@@ -1,0 +1,244 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const studio = resolve("bin/studio");
+const hasJq = spawnSync("jq", ["--version"]).error === undefined;
+const opts = { skip: !hasJq && "jq not installed" };
+
+const git = (cwd, ...args) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd, encoding: "utf8" }).trim();
+
+const STUBS = {
+  gh: `#!/bin/sh
+echo "gh $*" >> "$STUB_LOG/gh.log"
+if [ "$1" = pr ]; then
+  printf '{"headRefOid":"%s","baseRefName":"main"}\\n' "$STUB_HEAD_SHA"
+elif [ "$1" = api ]; then
+  n=$(ls "$STUB_LOG" | grep -c '^payload-')
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --input ]; then cp "$2" "$STUB_LOG/payload-$n.json"; fi
+    shift
+  done
+  echo '{"html_url":"https://example.test/review/1"}'
+fi
+`,
+  codex: `#!/bin/sh
+echo "codex $*" >> "$STUB_LOG/codex.log"
+cat > "$STUB_LOG/codex.prompt"
+[ -n "$STUB_FAIL" ] && exit 1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2" ;;
+    -C) dir="$2" ;;
+  esac
+  shift
+done
+echo "$dir" > "$STUB_LOG/codex.dir"
+[ -e "$dir/.git" ] && echo present > "$STUB_LOG/codex.dir.state"
+cp "$STUB_CODEX_OUT" "$out"
+`,
+  claude: `#!/bin/sh
+echo "claude $*" >> "$STUB_LOG/claude.log"
+echo "key=\${ANTHROPIC_API_KEY:-unset}" >> "$STUB_LOG/claude.env"
+pwd > "$STUB_LOG/claude.cwd"
+cat > "$STUB_LOG/claude.prompt"
+cat "$STUB_CLAUDE_OUT"
+`,
+};
+
+function fixture(config = "", { codexOut = "[]", claudeOut = "[]" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "studio-review-"));
+  const origin = join(root, "origin.git");
+  const work = join(root, "work");
+  const stubs = join(root, "stubs");
+  const log = join(root, "log");
+  for (const d of [stubs, log, work]) mkdirSync(d);
+  execFileSync("git", ["init", "--bare", "-q", "-b", "main", origin]);
+  git(work, "init", "-q", "-b", "main");
+  git(work, "remote", "add", "origin", origin);
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
+  writeFileSync(join(work, "a.txt"), lines.join("\n") + "\n");
+  git(work, "add", ".");
+  git(work, "commit", "-qm", "base");
+  git(work, "push", "-q", "origin", "main");
+  git(work, "checkout", "-qb", "feature");
+  lines[4] = "line 5 changed";
+  lines[29] = "line 30 changed";
+  writeFileSync(join(work, "a.txt"), lines.join("\n") + "\n");
+  writeFileSync(join(work, "b.txt"), "new\n");
+  git(work, "add", ".");
+  git(work, "commit", "-qm", "feature");
+  const head = git(work, "rev-parse", "HEAD");
+  git(work, "push", "-q", "origin", "HEAD:refs/pull/7/head");
+  git(work, "checkout", "-q", "main");
+  for (const [name, body] of Object.entries(STUBS)) {
+    writeFileSync(join(stubs, name), body);
+    chmodSync(join(stubs, name), 0o755);
+  }
+  writeFileSync(join(root, "codex.out"), codexOut);
+  writeFileSync(join(root, "claude.out"), claudeOut);
+  writeFileSync(join(root, "machine.local.env"), config);
+  const env = {
+    ...process.env,
+    PATH: `${stubs}:${process.env.PATH}`,
+    STUDIO_CONFIG_FILE: join(root, "machine.local.env"),
+    STUB_LOG: log,
+    STUB_HEAD_SHA: head,
+    STUB_CODEX_OUT: join(root, "codex.out"),
+    STUB_CLAUDE_OUT: join(root, "claude.out"),
+    ANTHROPIC_API_KEY: "must-not-reach-claude",
+    TMPDIR: root,
+  };
+  for (const k of Object.keys(env)) if (k.startsWith("STUDIO_") && k !== "STUDIO_CONFIG_FILE") delete env[k];
+  const review = (...args) => spawnSync(studio, ["review", ...args], { cwd: work, env, encoding: "utf8" });
+  const read = (f) => readFileSync(join(log, f), "utf8");
+  const payloads = () =>
+    readdirSync(log).filter((f) => f.startsWith("payload-")).sort().map((f) => JSON.parse(read(f)));
+  return { root, work, log, head, env, review, read, payloads };
+}
+
+const findings = JSON.stringify([
+  { path: "a.txt", line: 5, severity: "high", title: "In diff", body: "inline body" },
+  { path: "a.txt", line: 20, severity: "medium", title: "Outside hunks", body: "far away" },
+  { path: "b.txt", line: 1, severity: "low", title: "New file", body: "added line" },
+  { path: "gone.txt", line: 3, severity: "low", title: "Not in PR", body: "x" },
+]);
+
+test("codex review posts one COMMENT review with inline comments only for diff lines", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  const r = f.review("7");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /1 high, 1 medium, 2 low/);
+  const [p] = f.payloads();
+  assert.equal(f.payloads().length, 1);
+  assert.equal(p.event, "COMMENT");
+  assert.equal(p.commit_id, f.head);
+  assert.match(p.body, /^Second review by Codex \(model: default\) — automated, posted by studio review/);
+  assert.deepEqual(p.comments.map((c) => `${c.path}:${c.line}`).sort(), ["a.txt:5", "b.txt:1"]);
+  assert.ok(p.comments.every((c) => c.side === "RIGHT"));
+  assert.match(p.comments.find((c) => c.path === "a.txt").body, /\*\*\[high\] In diff\*\*/);
+  assert.match(p.body, /Outside hunks/);
+  assert.match(p.body, /gone\.txt:3/);
+  assert.doesNotMatch(p.body, /inline body/);
+  assert.match(f.read("gh.log"), /api repos\/\{owner\}\/\{repo\}\/pulls\/7\/reviews --method POST/);
+  assert.equal(existsSync(join(f.log, "claude.log")), false);
+});
+
+test("codex flags: read-only sandbox, no model flag by default, model when configured", opts, () => {
+  let f = fixture("STUDIO_REVIEWER=codex\n");
+  f.review("7");
+  const args = f.read("codex.log");
+  assert.match(args, /exec --sandbox read-only/);
+  assert.doesNotMatch(args, / -m /);
+  f = fixture("STUDIO_REVIEWER=codex\nSTUDIO_CODEX_MODEL='my-model'\n");
+  f.review("7");
+  assert.match(f.read("codex.log"), / -m my-model /);
+  assert.match(f.payloads()[0].body, /\(model: my-model\)/);
+  const prompt = f.read("codex.prompt");
+  assert.match(prompt, /git diff [0-9a-f]{40}\.\.\.HEAD/);
+  assert.doesNotMatch(prompt, /\{\{BASE\}\}/);
+});
+
+test("no findings posts a short no-defects review", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: "[]" });
+  const r = f.review("7");
+  assert.equal(r.status, 0);
+  const [p] = f.payloads();
+  assert.match(p.body, /No defects found\./);
+  assert.deepEqual(p.comments, []);
+});
+
+test("--no-post prints the payload and posts nothing", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  const r = f.review("7", "--no-post");
+  assert.equal(r.status, 0);
+  assert.equal(f.payloads().length, 0);
+  assert.doesNotMatch(f.read("gh.log"), /api /);
+  assert.match(r.stdout, /Second review by Codex/);
+  assert.match(r.stdout, /not posted/);
+});
+
+test("unparsed output falls back to one summary comment", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: "I found problems but forgot the JSON [see above" });
+  const r = f.review("7");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /unparsed/);
+  const [p] = f.payloads();
+  assert.match(p.body, /unparsed/);
+  assert.match(p.body, /forgot the JSON/);
+  assert.deepEqual(p.comments, []);
+});
+
+test("JSON inside a code fence with prose is still extracted", opts, () => {
+  const out = "Here you go:\n```json\n" + findings + "\n```\n";
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: out });
+  assert.equal(f.review("7").status, 0);
+  assert.equal(f.payloads()[0].comments.length, 2);
+});
+
+test("claude reviewer uses the configured model, read-only tools and no API key", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=claude\nSTUDIO_CLAUDE_REVIEW_MODEL=sonnet\n", { claudeOut: findings });
+  const r = f.review("7");
+  assert.equal(r.status, 0, r.stdout);
+  const args = f.read("claude.log");
+  assert.match(args, /-p /);
+  assert.match(args, /--model sonnet/);
+  assert.match(args, /--tools Read,Grep,Glob,Bash/);
+  assert.match(args, /--permission-mode dontAsk/);
+  assert.doesNotMatch(args, /Edit|Write/);
+  assert.match(f.read("claude.env"), /key=unset/);
+  assert.match(f.payloads()[0].body, /^Second review by Claude \(model: sonnet\)/);
+  assert.equal(existsSync(join(f.log, "codex.log")), false);
+  assert.ok(f.read("claude.cwd").includes("wt"));
+});
+
+test("both runs both reviewers and posts one review each", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=both\n", { codexOut: findings, claudeOut: "[]" });
+  const r = f.review("7");
+  assert.equal(r.status, 0);
+  const ps = f.payloads();
+  assert.equal(ps.length, 2);
+  assert.match(ps[0].body, /by Codex/);
+  assert.match(ps[1].body, /by Claude/);
+  assert.match(ps[1].body, /No defects found/);
+});
+
+test("none exits 0 without calling anything", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=none\n");
+  const r = f.review("7");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /none/);
+  assert.equal(readdirSync(f.log).length, 0);
+});
+
+test("the temporary worktree is removed and the working tree is untouched", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n");
+  assert.equal(f.review("7").status, 0);
+  const dir = f.read("codex.dir").trim();
+  assert.equal(f.read("codex.dir.state").trim(), "present");
+  assert.equal(existsSync(dir), false);
+  assert.equal(git(f.work, "worktree", "list").split("\n").length, 1);
+  assert.equal(git(f.work, "status", "--porcelain"), "");
+  assert.equal(git(f.work, "branch", "--show-current"), "main");
+  assert.deepEqual(readdirSync(f.root).filter((n) => n.startsWith("studio-review.")), []);
+});
+
+test("a failing reviewer gives a non-zero exit, posts nothing and still cleans up", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n");
+  const r = spawnSync(studio, ["review", "7"], { cwd: f.work, env: { ...f.env, STUB_FAIL: "1" }, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.equal(f.payloads().length, 0);
+  assert.deepEqual(readdirSync(f.root).filter((n) => n.startsWith("studio-review.")), []);
+  assert.equal(git(f.work, "worktree", "list").split("\n").length, 1);
+});
+
+test("bad arguments are rejected", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n");
+  assert.equal(f.review().status, 2);
+  assert.equal(f.review("abc").status, 2);
+  assert.equal(f.review("7", "--force").status, 2);
+});

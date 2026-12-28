@@ -16,4 +16,4 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       - run: npm test
-      - run: shellcheck bin/studio
+      - run: shellcheck -x -P SCRIPTDIR bin/studio lib/*.sh
