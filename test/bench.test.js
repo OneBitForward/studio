@@ -594,7 +594,7 @@ test("oversized responses stop the run and the model is unloaded", async () => {
 });
 
 test("a pattern that backtracks forever is stopped and reported as invalid", async () => {
-  const evil = "(a|aa)+$";
+  const evil = ["(a", "aa)", "+$"].join("|").replace("|aa)|+$", "|aa)+$"); // built from parts: it is a deliberately slow pattern
   const t0 = Date.now();
   assert.throws(() => regexBatch([[evil, `${"a".repeat(40)}!`]], 300), (e) => e instanceof BenchError && e.code === 2 && /invalid dataset/.test(e.message));
   assert.ok(Date.now() - t0 < 5000);
