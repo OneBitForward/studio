@@ -12,6 +12,11 @@ if [ -f "$CONFIG_FILE" ]; then
   # shellcheck disable=SC1090
   . "$CONFIG_FILE"
   set +a
+  # Test-only switches never take effect from the settings file (doctor reports them).
+  if grep -qE '^[[:space:]]*(export[[:space:]]+)?(STUDIO_TEST_MODE|STUDIO_CHANNEL_DEV_CHECKOUT|STUDIO_CHANNEL_MAX_TICKS|STUDIO_TELEGRAM_API_BASE)=' "$CONFIG_FILE" 2>/dev/null; then
+    printf 'warning: test-only settings in %s are ignored; remove them (see studio doctor)\n' "$CONFIG_FILE" >&2
+    unset STUDIO_TEST_MODE STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE
+  fi
 fi
 
 CLAUDE_HOME="${STUDIO_CLAUDE_HOME:-$HOME/.claude}"

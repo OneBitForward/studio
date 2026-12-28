@@ -53,6 +53,7 @@ channel_paths() {
   CH_REPLIES="$CH_CONCIERGE/replies"
   CH_RUNDIR="$CH_STATE/channel"
   CH_SETTINGS="$CH_RUNDIR/concierge-settings.json"
+  CH_RECORD="$CH_RUNDIR/install.env"
   CH_LOG="$CH_RUNDIR/supervisor.log"
   CH_CLAUDE_CONFIG="$CH_STATE/claude"
   if os_is_macos; then
@@ -71,6 +72,8 @@ channel_access_json() {
 
 # channel_hook_command NODE ID: the PreToolUse hook command. `|| exit 2` turns every failure to
 # run (missing node or script, load error) into a block: Claude Code only blocks on exit 2.
+# A hook that times out is NOT blocking in Claude Code, so the timeout is generous (60 s) for a
+# script that normally answers in milliseconds.
 channel_hook_command() {
   printf "'%s' '%s' '%s' '%s' || exit 2" "$1" "$REPO/lib/concierge-hook.js" "$CH_CONCIERGE" "$2"
 }
@@ -89,7 +92,7 @@ channel_settings_json() {
   "env": { "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false" },
   "hooks": {
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "$hook", "timeout": 10 } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "$hook", "timeout": 60 } ] }
     ]
   },
   "permissions": {
@@ -99,7 +102,6 @@ channel_settings_json() {
       "Read(/$CH_CONCIERGE/open-questions.json)",
       "Read(/$CH_CONCIERGE/CLAUDE.md)",
       "Write(/$CH_REPLIES/*.json)",
-      "Edit(/$CH_REPLIES/*.json)",
       "${p}reply",
       "${p}react"
     ],
@@ -292,28 +294,77 @@ channel_hook_works() {
   printf '{"tool_name":"%s","tool_input":{"chat_id":"%s","text":"preflight"}}' "$t" "$1" | /bin/sh -c "$cmd" >/dev/null 2>&1
 }
 
-# channel_checkout_clean: the concierge runs code from this checkout, so it must be a clean main.
-# STUDIO_CHANNEL_DEV_CHECKOUT=1 skips this for development and tests only.
+# channel_checkout_clean [supervisor]: the concierge runs code from this checkout, so HEAD must be
+# exactly origin/main as last fetched, with no local changes. STUDIO_CHANNEL_DEV_CHECKOUT=1 skips
+# this for development; the supervisor honours it only with STUDIO_TEST_MODE=1.
 channel_checkout_clean() {
-  [ "${STUDIO_CHANNEL_DEV_CHECKOUT:-}" = 1 ] && return 0
+  if [ "${STUDIO_CHANNEL_DEV_CHECKOUT:-}" = 1 ]; then
+    if [ "${1:-}" != supervisor ] || [ "${STUDIO_TEST_MODE:-}" = 1 ]; then return 0; fi
+  fi
   have git || return 1
-  local branch
-  branch="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 1
-  [ "$branch" = main ] && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]
+  local head remote
+  head="$(git -C "$REPO" rev-parse --verify -q HEAD 2>/dev/null)" || return 1
+  remote="$(git -C "$REPO" rev-parse --verify -q refs/remotes/origin/main 2>/dev/null)" || return 1
+  [ "$head" = "$remote" ] && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]
 }
 
-# channel_preflight: 0 when the concierge may run; otherwise 1 with the reason in CH_WHY.
+# channel_record_read: the install record (node path and Director ID used for the settings).
+# Sets CH_REC_NODE and CH_REC_ID; fails on anything unexpected.
+channel_record_read() {
+  local k v
+  CH_REC_NODE=""
+  CH_REC_ID=""
+  [ -f "$CH_RECORD" ] && [ ! -L "$CH_RECORD" ] || return 1
+  while IFS='=' read -r k v; do
+    case "$k" in
+      node) CH_REC_NODE="$v" ;;
+      director) CH_REC_ID="$v" ;;
+      "") ;;
+      *) return 1 ;;
+    esac
+  done <"$CH_RECORD"
+  plain_path "$CH_REC_NODE" || return 1
+  case "$CH_REC_ID" in "" | *[!0-9]*) return 1 ;; esac
+}
+
+# channel_settings_match ID: the settings file is byte-for-byte what install generates from the
+# install record, and the record's Director ID is the current one.
+channel_settings_match() {
+  channel_record_read || return 1
+  [ "$CH_REC_ID" = "$1" ] || return 1
+  [ -f "$CH_SETTINGS" ] && [ ! -L "$CH_SETTINGS" ] || return 1
+  local want have_
+  # A trailing x keeps trailing newlines, so the comparison is byte for byte.
+  want="$(channel_settings_json "$CH_REC_NODE" "$CH_REC_ID"; printf x)"
+  have_="$(cat "$CH_SETTINGS"; printf x)" || return 1
+  [ "$want" = "$have_" ]
+}
+
+# channel_subscription_ok: the concierge's config dir is signed in with a claude.ai subscription
+# (API-key and provider variables unset, so they cannot make it look signed in).
+channel_subscription_ok() {
+  local claude auth
+  claude="$(real_bin claude)" || return 1
+  have jq || return 1
+  auth="$(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
+    -u CLAUDE_CODE_USE_FOUNDRY CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG" "$claude" auth status --json 2>/dev/null)"
+  printf '%s' "$auth" | jq -e '.loggedIn == true and .authMethod == "claude.ai" and (.apiProvider // "firstParty") == "firstParty"' >/dev/null 2>&1
+}
+
+# channel_preflight [supervisor]: 0 when the concierge may run; otherwise 1 with the reason in CH_WHY.
 channel_preflight() {
   local id
   CH_WHY=""
   id="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
   if [ -n "$(channel_env_files)" ]; then
     CH_WHY="a plaintext bot token file exists (run bin/studio channel status)"
-  elif ! channel_checkout_clean; then
-    CH_WHY="the harness checkout ($REPO) is not a clean main; the concierge only runs reviewed code (switch to main, or STUDIO_CHANNEL_DEV_CHECKOUT=1 for development)"
+  elif ! channel_checkout_clean "${1:-}"; then
+    CH_WHY="the harness checkout ($REPO) is not the merged main it last fetched (HEAD = origin/main, no local changes); run bin/studio update"
   elif [ ! -f "$CH_TELEGRAM/access.json" ] || ! channel_access_valid "$CH_TELEGRAM/access.json" "$id"; then
     CH_WHY="access.json is not exactly the allowlist with the current STUDIO_DIRECTOR_TELEGRAM_ID, no groups, no pairing (run bin/studio channel install)"
-  elif [ ! -f "$CH_SETTINGS" ] || ! channel_hook_works "$id"; then
+  elif ! channel_settings_match "$id"; then
+    CH_WHY="the concierge settings differ from what install generated (run bin/studio channel install)"
+  elif ! channel_hook_works "$id"; then
     CH_WHY="the concierge tool hook does not block a reply with files or does not run (run bin/studio channel install)"
   fi
   [ -z "$CH_WHY" ]
@@ -376,6 +427,7 @@ channel_install() {
   channel_access_json "$id" | channel_write "$CH_TELEGRAM/access.json" 400 || return 1
   channel_write "$CH_CONCIERGE/CLAUDE.md" 600 <"$REPO/channel/concierge.md" || return 1
   channel_settings_json "$node" "$id" | channel_write "$CH_SETTINGS" 600 || return 1
+  printf 'node=%s\ndirector=%s\n' "$node" "$id" | channel_write "$CH_RECORD" 600 || return 1
   if [ "$DRY_RUN" = 0 ]; then director_exec init || return 1; fi
 
   say "== service"
@@ -515,12 +567,16 @@ channel_run() {
     sleep 60
     return 1
   fi
+  if [ -n "${STUDIO_TEST_MODE:-}" ] && [ -z "${STUDIO_CHANNEL_MAX_TICKS:-}" ]; then
+    channel_log "refusing to run: STUDIO_TEST_MODE is set (tests only, with a tick limit)"
+    return 1
+  fi
   trap 'channel_log "supervisor stopping"; "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null; exit 0' TERM INT HUP
   channel_log "supervisor started"
   while :; do
     # Every tick: if a guard stops holding (access.json changed, hook broken, checkout moved off
     # main), stop the concierge and do not restart it until the guard holds again.
-    if ! channel_preflight; then
+    if ! channel_preflight supervisor; then
       if [ "$refused" != "$CH_WHY" ]; then channel_log "concierge stopped: $CH_WHY"; refused="$CH_WHY"; fi
       "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
     elif [ -n "$refused" ]; then
@@ -565,37 +621,57 @@ channel_run() {
   done
 }
 
-# channel_session: the command inside the tmux pane.
+# channel_session: the command inside the tmux pane. Checks every guard and the subscription
+# login before any secret is fetched, then runs `_claude` with an env -i allowlisted environment.
 channel_session() {
   channel_paths
-  local claude args=() a
-  if ! claude="$(real_bin claude)"; then
-    say "claude not found"
-    sleep 30
+  if [ -n "${STUDIO_TEST_MODE:-}" ]; then
+    say "refusing to start the concierge: STUDIO_TEST_MODE is set"
     return 1
   fi
   cd "$CH_CONCIERGE" || return 1
-  # Checked before any secret is fetched.
   if ! channel_preflight; then
     say "refusing to start the concierge: $CH_WHY"
     channel_log "session refused: $CH_WHY"
     sleep 30
     return 1
   fi
-  # Subscription only: never an API key. The plugin reads its state dir and static mode from env.
-  unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX TMUX
-  export TELEGRAM_STATE_DIR="$CH_TELEGRAM" TELEGRAM_ACCESS_MODE=static ENABLE_CLAUDEAI_MCP_SERVERS=false \
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG"
+  if ! channel_subscription_ok; then
+    say "refusing to start the concierge: it is not signed in with a Claude subscription (bin/studio channel login)"
+    channel_log "session refused: no claude.ai subscription login"
+    sleep 30
+    return 1
+  fi
   director_exec init || true
-  while IFS= read -r a; do args+=("$a"); done <<EOF_ARGS
-$(channel_claude_args)
-EOF_ARGS
-  # clean-exec.sh passes only an allowlisted environment (plus the token) to claude.
-  secrets_run --only TELEGRAM_BOT_TOKEN -- "$REPO/lib/clean-exec.sh" concierge "$claude" "${args[@]}"
+  TELEGRAM_STATE_DIR="$CH_TELEGRAM" TELEGRAM_ACCESS_MODE=static ENABLE_CLAUDEAI_MCP_SERVERS=false \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG" \
+    "$REPO/lib/clean-exec.sh" session "$REPO/bin/studio" channel _claude
   local rc=$?
   say "concierge exited ($rc)"
   sleep 5
   return "$rc"
+}
+
+# CHANNEL_CLAUDE_ENV: the only variables claude may see (plus TELEGRAM_BOT_TOKEN, added by
+# secrets run). Everything else bin/studio has exported (its settings) is removed by name.
+CHANNEL_CLAUDE_ENV=" PATH HOME USER LOGNAME SHELL TMPDIR TERM LANG LC_ALL LC_CTYPE LC_MESSAGES LC_COLLATE LC_NUMERIC LC_TIME LC_MONETARY TELEGRAM_STATE_DIR TELEGRAM_ACCESS_MODE CLAUDE_CONFIG_DIR CLAUDE_CODE_DISABLE_AUTO_MEMORY ENABLE_CLAUDEAI_MCP_SERVERS "
+
+# channel_claude: internal step run by _session in a clean environment: fetch only the bot token
+# and start claude. The token is never in argv: `env -u` takes names only.
+channel_claude() {
+  channel_paths
+  local claude args=() a unsets=() v
+  [ -z "${STUDIO_TEST_MODE:-}" ] || { say "refusing: STUDIO_TEST_MODE is set"; return 1; }
+  channel_preflight || { say "refusing to start the concierge: $CH_WHY"; return 1; }
+  claude="$(real_bin claude)" || { say "claude not found"; return 1; }
+  cd "$CH_CONCIERGE" || return 1
+  for v in $(compgen -e); do
+    case "$CHANNEL_CLAUDE_ENV" in *" $v "*) ;; *) unsets+=(-u "$v") ;; esac
+  done
+  while IFS= read -r a; do args+=("$a"); done <<EOF_ARGS
+$(channel_claude_args)
+EOF_ARGS
+  secrets_run --only TELEGRAM_BOT_TOKEN -- /usr/bin/env ${unsets[@]+"${unsets[@]}"} "$claude" "${args[@]}"
 }
 
 cmd_channel() {
@@ -612,6 +688,7 @@ cmd_channel() {
     attach) channel_attach ;;
     run) channel_run ;;
     _session) channel_session ;;
+    _claude) channel_claude ;;
     *) say "usage: studio channel install|login|start|stop|status|logs|attach [--dry-run]"; return 2 ;;
   esac
 }

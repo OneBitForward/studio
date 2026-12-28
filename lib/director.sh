@@ -53,6 +53,11 @@ director_send() {
   local rc=0
   director_exec "$@" || rc=$?
   [ "$rc" = 10 ] || return "$rc"
+  # Test mode never touches the real token (tests use a fake one through the stub secret store).
+  if [ -n "${STUDIO_TEST_MODE:-}" ]; then
+    say "STUDIO_TEST_MODE is set: the bot token is not read; the message stays queued" >&2
+    return 6
+  fi
   rc=0
   DIRECTOR_WITH_TOKEN=1 director_exec "$@" || rc=$?
   if [ "$rc" = 10 ]; then

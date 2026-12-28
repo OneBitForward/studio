@@ -24,7 +24,16 @@ test("reply: only chat_id, text, reply_to and format, and only to the Director",
   const { c } = home();
   assert.equal(decide(reply(), c, ID), null);
   assert.equal(decide(reply({ reply_to: "12", format: "text" }), c, ID), null);
-  assert.equal(decide(call(`${TELEGRAM}reply`, { chat_id: Number(ID), text: "x" }), c, ID), null, "numeric chat id");
+  // Strict types: chat_id a string equal to the Director, text a string, format a plugin value,
+  // reply_to and message_id digit strings.
+  assert.match(decide(call(`${TELEGRAM}reply`, { chat_id: Number(ID), text: "x" }), c, ID), /only go to the Director/, "numeric chat id");
+  for (const bad of [{ text: 5 }, { text: "" }, { text: "x".repeat(5000) }, { format: "html" }, { format: 1 }, { reply_to: 12 }, { reply_to: "12a" }]) {
+    assert.ok(decide(reply(bad), c, ID), JSON.stringify(bad));
+  }
+  assert.equal(decide(reply({ format: "markdownv2" }), c, ID), null);
+  for (const bad of [{ message_id: 2, emoji: "👍" }, { message_id: "x", emoji: "👍" }, { message_id: "2", emoji: "" }, { message_id: "2" }]) {
+    assert.ok(decide(call(`${TELEGRAM}react`, { chat_id: ID, ...bad }), c, ID), JSON.stringify(bad));
+  }
   for (const files of [["/etc/passwd"], [], "/etc/passwd", null, {}, [""], 0]) {
     assert.match(decide(reply({ files }), c, ID), /never sends files/, JSON.stringify(files));
   }
@@ -54,7 +63,14 @@ test("Read and Write only on the concierge files; Write only creates new files",
   const { dir, c } = home();
   assert.equal(decide(call("Read", { file_path: join(c, "open-questions.json") }), c, ID), null);
   assert.equal(decide(call("Read", { file_path: join(c, "CLAUDE.md") }), c, ID), null);
-  for (const f of [join(dir, "secret.txt"), join(c, "replies", "Q-1.json"), join(c, "..", "concierge", "..", "x"), "relative.json", join(c, "open-questions.json.bak")]) {
+  // Any ".." segment is refused, even one that resolves back to an allowed file; a symlink to an
+  // allowed name that points elsewhere is refused because the full target is resolved.
+  assert.match(decide(call("Read", { file_path: `${c}/../concierge/CLAUDE.md` }), c, ID), /may not contain \.\./);
+  assert.match(decide(call("Write", { file_path: `${c}/replies/../replies/x.json` }), c, ID), /may not contain \.\./);
+  writeFileSync(join(dir, "secret.txt"), "s");
+  symlinkSync(join(dir, "secret.txt"), join(c, "replies", "open-questions.json"));
+  assert.ok(decide(call("Read", { file_path: join(c, "replies", "open-questions.json") }), c, ID));
+  for (const f of [join(dir, "secret.txt"), join(c, "replies", "Q-1.json"), "relative.json", join(c, "open-questions.json.bak")]) {
     assert.ok(decide(call("Read", { file_path: f }), c, ID), f);
   }
   assert.equal(decide(call("Write", { file_path: join(c, "replies", "Q-1-ab12.json"), content: "{}" }), c, ID), null);

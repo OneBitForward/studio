@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, existsSync, statSync, readdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, existsSync, statSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FAKE } from "./fake-secrets.js";
@@ -45,7 +45,7 @@ exit 0`);
   const cfg = join(dir, "machine.local.env");
   writeFileSync(cfg, `STUDIO_STATE_DIR=${state}\n${env}`);
   // STUDIO_CHANNEL_DEV_CHECKOUT: tests run from a feature branch; the checkout gate has its own tests.
-  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude-home"), STUDIO_OS: os, STUDIO_BIN_DIRS: "", STUDIO_CHANNEL_DEV_CHECKOUT: "1", STUDIO_TEST_MODE: "1" };
+  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude-home"), STUDIO_OS: os, STUDIO_BIN_DIRS: "", STUDIO_CHANNEL_DEV_CHECKOUT: "1" };
   const run = (extra, ...args) => spawnSync(studio, args, { env: { ...base, ...extra }, encoding: "utf8" });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
   return { dir, bin, state, cfg, run, calls, log };
@@ -67,11 +67,11 @@ function expectedSettings(state, bin) {
     enabledPlugins: { "telegram@claude-plugins-official": true },
     disableClaudeAiConnectors: true,
     env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-    hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `'${bin}/node' '${REPO}/lib/concierge-hook.js' '${c}' '${ID}' || exit 2`, timeout: 10 }] }] },
+    hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `'${bin}/node' '${REPO}/lib/concierge-hook.js' '${c}' '${ID}' || exit 2`, timeout: 60 }] }] },
     permissions: {
       defaultMode: "dontAsk",
       disableBypassPermissionsMode: "disable",
-      allow: [`Read(/${c}/open-questions.json)`, `Read(/${c}/CLAUDE.md)`, `Write(/${c}/replies/*.json)`, `Edit(/${c}/replies/*.json)`, `${t}reply`, `${t}react`],
+      allow: [`Read(/${c}/open-questions.json)`, `Read(/${c}/CLAUDE.md)`, `Write(/${c}/replies/*.json)`, `${t}reply`, `${t}react`],
       deny: ["Bash", "WebFetch", "WebSearch", `Read(/${state}/telegram/**)`, `Read(/${state}/director/**)`, `Read(/${state}/claude/**)`, `Edit(/${c}/CLAUDE.md)`, `Edit(/${c}/open-questions.json)`, `${t}download_attachment`, `${t}edit_message`],
     },
   };
@@ -247,7 +247,8 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
   });
   sb.run({}, "channel", "install");
   const envOut = join(sb.dir, "claude-env.txt");
-  script(join(sb.bin, "claude"), `printf '%s\\n' "$@" > "${sb.dir}/claude-argv.txt"; pwd > "${sb.dir}/claude-cwd.txt"; env > "${envOut}"; exit 0`);
+  script(join(sb.bin, "claude"), `if [ "$1 $2" = "auth status" ]; then printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}'; exit 0; fi
+printf '%s\\n' "$@" > "${sb.dir}/claude-argv.txt"; pwd > "${sb.dir}/claude-cwd.txt"; env > "${envOut}"; exit 0`);
   const r = sb.run({ ANTHROPIC_API_KEY: "should-be-removed", OP_SERVICE_ACCOUNT_TOKEN: "x", STUDIO_SECRETS_MAP: map, GH_TOKEN: "gh-should-not-pass", SOME_RANDOM_VAR: "nope", LC_ALL: "C" }, "channel", "_session");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const argv = readFileSync(join(sb.dir, "claude-argv.txt"), "utf8").trim().split("\n");
@@ -286,7 +287,7 @@ test("channel run never starts the concierge when a plaintext token file exists"
   const sb = sandbox({ stubs: { sleep: "exit 0", tmux: `printf '%s\\n' "tmux $*" >> "$HOME/calls.log"; exit 1` } });
   sb.run({}, "channel", "install");
   writeFileSync(join(sb.state, "telegram", ".env"), "x");
-  const r = sb.run({ STUDIO_CHANNEL_MAX_TICKS: "3" }, "channel", "run");
+  const r = sb.run({ STUDIO_CHANNEL_MAX_TICKS: "3", STUDIO_TEST_MODE: "1" }, "channel", "run");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
   assert.match(log, /concierge stopped: a plaintext bot token file exists/);
@@ -302,65 +303,101 @@ case "$*" in *new-session*) env > "$HOME/tmux-env.txt"; touch "$HOME/alive"; exi
 test("channel run: starts the session with a clean env; stops it when access.json or the hook stops matching", () => {
   const sb = sandbox({ stubs: { sleep: "exit 0", tmux: TMUX_REC(true) } });
   sb.run({}, "channel", "install");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", GH_TOKEN: "gh-should-not-pass", SOME_RANDOM_VAR: "nope" }, "channel", "run");
-  assert.match(sb.calls(), /tmux -L studio new-session -d -s studio-concierge/);
+  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1", GH_TOKEN: "gh-should-not-pass", SOME_RANDOM_VAR: "nope" }, "channel", "run");
+  assert.match(sb.calls(), /tmux -L studio new-session -d -s studio-concierge/, readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"));
   const tenv = readFileSync(join(sb.dir, "tmux-env.txt"), "utf8");
   assert.ok(!/GH_TOKEN|SOME_RANDOM_VAR/.test(tenv), "the tmux server gets an allowlisted environment");
   assert.match(tenv, /^STUDIO_CONFIG_FILE=/m, "studio settings pass to the session");
   // The Director ID changes: access.json no longer matches; the running session is killed.
   writeFileSync(sb.cfg, readFileSync(sb.cfg, "utf8").replace(`STUDIO_DIRECTOR_TELEGRAM_ID=${ID}`, "STUDIO_DIRECTOR_TELEGRAM_ID=222222222"));
   writeFileSync(join(sb.dir, "calls.log"), "");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2" }, "channel", "run");
+  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
   let log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
   assert.match(log, /concierge stopped: access.json is not exactly the allowlist with the current STUDIO_DIRECTOR_TELEGRAM_ID/);
   assert.match(sb.calls(), /kill-session/);
   assert.ok(!sb.calls().includes("new-session"));
-  // Back to the right ID, but the hook command lost its guard: refused again.
+  // Back to the right ID, but the settings file was tampered with: refused again.
   writeFileSync(sb.cfg, readFileSync(sb.cfg, "utf8").replace("STUDIO_DIRECTOR_TELEGRAM_ID=222222222", `STUDIO_DIRECTOR_TELEGRAM_ID=${ID}`));
   const settings = join(sb.state, "channel", "concierge-settings.json");
-  const doc = JSON.parse(readFileSync(settings, "utf8"));
-  doc.hooks.PreToolUse[0].hooks[0].command = doc.hooks.PreToolUse[0].hooks[0].command.replace(" || exit 2", "");
-  writeFileSync(settings, JSON.stringify(doc));
+  const original = readFileSync(settings, "utf8");
+  writeFileSync(settings, original.replace('"defaultMode": "dontAsk"', '"defaultMode": "bypassPermissions"'));
   writeFileSync(join(sb.dir, "calls.log"), "");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2" }, "channel", "run");
+  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
   log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
-  assert.match(log, /concierge stopped: the concierge tool hook/);
+  assert.match(log, /concierge stopped: the concierge settings differ from what install generated/);
   assert.ok(!sb.calls().includes("new-session"));
+  // Settings match the install record, but the recorded node is gone: the functional check stops it.
+  const record = join(sb.state, "channel", "install.env");
+  writeFileSync(record, readFileSync(record, "utf8").replace(/^node=.*$/m, "node=/nonexistent/bin/node"));
+  writeFileSync(settings, original.replace(`'${sb.bin}/node'`, "'/nonexistent/bin/node'"));
+  writeFileSync(join(sb.state, "channel", "supervisor.log"), "");
+  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
+  log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
+  assert.match(log, /concierge stopped: the concierge tool hook does not block/);
+  assert.ok(!sb.calls().includes("new-session"));
+  // Test mode without a tick limit: the supervisor refuses to run at all.
+  assert.equal(sb.run({ STUDIO_TEST_MODE: "1" }, "channel", "run").status, 1);
+  assert.match(readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"), /refusing to run: STUDIO_TEST_MODE is set/);
 });
 
 test("channel _session and channel start refuse before any secret is read when a guard fails", () => {
   const sb = sandbox({ stubs: { sleep: "exit 0", security: `printf x >> "$HOME/secret-read"; exit 1`, op: "exit 1", launchctl: `printf '%s\\n' "launchctl $*" >> "$HOME/calls.log"; exit 1` } });
   sb.run({}, "channel", "install");
   const settings = join(sb.state, "channel", "concierge-settings.json");
-  const doc = JSON.parse(readFileSync(settings, "utf8"));
-  // A hook that allows everything: the files payload is not blocked, so the preflight refuses.
-  doc.hooks.PreToolUse[0].hooks[0].command = "true || exit 2";
-  writeFileSync(settings, JSON.stringify(doc));
-  const r = sb.run({}, "channel", "_session");
-  assert.equal(r.status, 1);
-  assert.match(r.stdout, /refusing to start the concierge: the concierge tool hook/);
+  const original = readFileSync(settings, "utf8");
+  // Every tampering is caught by the byte comparison with what install generates.
+  const tampered = [
+    original.replace('"enabledPlugins"', '"disableAllHooks": true,\n  "enabledPlugins"'),
+    original.replace('"matcher": "*"', '"matcher": "Read"'),
+    original.replace('"defaultMode": "dontAsk"', '"defaultMode": "bypassPermissions"'),
+    original.replace('"Write(/', '"Bash(*)",\n      "Write(/'),
+    original.replace("|| exit 2", "|| exit 0"),
+    `${original}\n`,
+  ];
+  for (const t of tampered) {
+    assert.notEqual(t, original);
+    writeFileSync(settings, t);
+    const r = sb.run({}, "channel", "_session");
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /refusing to start the concierge: the concierge settings differ/);
+  }
   assert.ok(!existsSync(join(sb.dir, "secret-read")), "no secret fetched");
   const st = sb.run({}, "channel", "start");
   assert.equal(st.status, 1);
-  assert.match(st.stdout, /refusing to start: the concierge tool hook/);
+  assert.match(st.stdout, /refusing to start: the concierge settings differ/);
   assert.ok(!sb.calls().includes("launchctl"), "the service is not loaded");
   assert.match(sb.run({}, "channel", "start", "--dry-run").stdout, /\[dry-run\] preflight would refuse/);
+  assert.equal(byId(doctorJson(sb), "channel-settings").status, "fail");
+  writeFileSync(settings, original);
+  assert.equal(byId(doctorJson(sb), "channel-settings").status, "pass");
+  // Test mode: the token-carrying session refuses outright.
+  const tm = sb.run({ STUDIO_TEST_MODE: "1" }, "channel", "_session");
+  assert.equal(tm.status, 1);
+  assert.match(tm.stdout, /STUDIO_TEST_MODE is set/);
+  // Not signed in with the subscription: refused before any secret is read. (doctor itself
+  // checks the secret store, so the marker is reset first.)
+  rmSync(join(sb.dir, "secret-read"), { force: true });
+  const nl = sb.run({}, "channel", "_session");
+  assert.equal(nl.status, 1);
+  assert.match(nl.stdout, /not signed in with a Claude subscription/);
+  assert.ok(!existsSync(join(sb.dir, "secret-read")));
 });
 
 test("channel start: the checkout gate refuses a checkout that is not a clean main (no override)", () => {
   const sb = sandbox({ stubs: { launchctl: "exit 1" } });
   sb.run({}, "channel", "install");
-  const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout.trim();
+  const rev = (r) => spawnSync("git", ["rev-parse", "--verify", "-q", r], { encoding: "utf8" }).stdout.trim();
   const dirty = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).stdout.trim();
+  const merged = rev("HEAD") !== "" && rev("HEAD") === rev("refs/remotes/origin/main") && !dirty;
   const st = sb.run({ STUDIO_CHANNEL_DEV_CHECKOUT: "" }, "channel", "start");
-  if (branch === "main" && !dirty) {
+  if (merged) {
     assert.ok(!/not a clean main/.test(st.stdout));
   } else {
     assert.equal(st.status, 1);
-    assert.match(st.stdout, /refusing to start: the harness checkout .* is not a clean main/);
+    assert.match(st.stdout, /refusing to start: the harness checkout .* is not the merged main it last fetched/);
   }
   const c = doctorJson(sb, { STUDIO_CHANNEL_DEV_CHECKOUT: "" });
-  assert.equal(byId(c, "channel-checkout").status, branch === "main" && !dirty ? "pass" : "fail");
+  assert.equal(byId(c, "channel-checkout").status, merged ? "pass" : "fail");
   assert.equal(byId(doctorJson(sb), "channel-checkout").status, "warn", "the override is visible");
 });
 
@@ -524,4 +561,22 @@ test("doctor machine: the harness checkout should be a clean main", { skip: !has
     assert.match(r.detail, /run the code in this checkout/);
     assert.match(r.fix, /git switch main/);
   }
+});
+
+test("doctor flags test-only switches in the settings file; time zones must be known to the runtime", { skip: !hasJq }, () => {
+  const sb = sandbox({ env: `STUDIO_DIRECTOR_TELEGRAM_ID=${ID}\nSTUDIO_TEST_MODE=1\nSTUDIO_CHANNEL_DEV_CHECKOUT=1\nSTUDIO_TIMEZONE=Mars/Olympus_Mons\n` });
+  const r = sb.run({}, "doctor", "--json");
+  const all = JSON.parse(r.stdout).checks;
+  const t = all.find((c) => c.id === "test-overrides");
+  assert.equal(t.status, "fail");
+  assert.match(t.title, /STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_TEST_MODE/);
+  assert.match(r.stderr, /test-only settings .* are ignored/);
+  assert.equal(all.find((c) => c.id === "timezone").status, "warn");
+  assert.match(all.find((c) => c.id === "timezone").title, /use the system time zone/);
+  const bad = sb.run({}, "config", "set", "STUDIO_TIMEZONE", "Mars/Olympus_Mons");
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stdout + bad.stderr, /not a time zone this machine knows/);
+  assert.equal(sb.run({}, "config", "set", "STUDIO_TIMEZONE", "Europe/Bucharest").status, 0);
+  const ok = sandbox();
+  assert.equal(JSON.parse(ok.run({}, "doctor", "--json").stdout).checks.some((c) => c.id === "test-overrides"), false);
 });

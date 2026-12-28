@@ -14,6 +14,12 @@ schema_field() {
   awk -F';' -v k="$1" -v n="$2" '$1 == k { print $n; exit }' "$SCHEMA_FILE"
 }
 
+# config_timezone_known ZONE: true when the JavaScript runtime knows ZONE (the same check quiet
+# hours use at run time). ZONE goes in as an argument, never into code.
+config_timezone_known() {
+  node -e 'try { new Intl.DateTimeFormat("en-GB", { timeZone: process.argv[1] }); } catch { process.exit(1); }' "$1" 2>/dev/null
+}
+
 # config_effective KEY: environment value (after machine.local.env) or the default.
 config_effective() {
   local v="${!1:-}"
@@ -68,6 +74,10 @@ config_validate() {
       case "$val" in
         *[!A-Za-z0-9_+/-]* | /* | */ | *..*) say "must be an IANA time zone name such as Europe/Bucharest"; return 1 ;;
       esac
+      if have node && ! config_timezone_known "$val"; then
+        say "is not a time zone this machine knows (try an IANA name such as Europe/Bucharest)"
+        return 1
+      fi
       ;;
     path)
       # shellcheck disable=SC2088 # a literal "~/" prefix is what we accept

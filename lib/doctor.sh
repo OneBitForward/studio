@@ -255,15 +255,12 @@ doctor_channel_runtime() {
       warn channel-plugin channel "Telegram channel plugin not installed for the concierge" "bin/studio channel install" false \
         "The concierge has its own Claude config directory ($CH_CLAUDE_CONFIG) holding only this plugin."
     fi
-    local auth
     # API-key variables unset: the result must show a claude.ai subscription login, nothing else.
-    auth="$(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
-      -u CLAUDE_CODE_USE_FOUNDRY CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG" "$(real_bin claude)" auth status --json 2>/dev/null)"
-    if have jq && printf '%s' "$auth" | jq -e '.loggedIn == true and .authMethod == "claude.ai" and (.apiProvider // "firstParty") == "firstParty"' >/dev/null 2>&1; then
+    if channel_subscription_ok; then
       pass channel-login channel "concierge signed in with your Claude subscription"
     else
       fail channel-login channel "concierge is not signed in with a Claude subscription" "bin/studio channel login" true \
-        "The concierge uses its own config directory, so it needs its own sign-in to your Claude subscription (done once, in a browser). An API key or another provider is refused: spend stays inside the subscription."
+        "The concierge uses its own config directory, so it needs its own sign-in to your Claude subscription (done once, in a browser). An API key or another provider is refused: spend stays inside the subscription. The session refuses to start without it."
     fi
   fi
 
@@ -317,6 +314,12 @@ doctor_channel_runtime() {
     hookcmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' "$CH_SETTINGS" 2>/dev/null)"
     hooknode="${hookcmd#\'}"
     hooknode="${hooknode%%\'*}"
+    if channel_settings_match "$id"; then
+      pass channel-settings channel "concierge settings are exactly what install generated"
+    else
+      fail channel-settings channel "concierge settings differ from what install generated" "bin/studio channel install" false \
+        "The settings are compared byte for byte with what install generates from its record (node path, Director ID). Any change (hooks disabled, another matcher, more allow rules, another permission mode) stops the concierge."
+    fi
     if channel_hook_works "$id"; then
       pass channel-hook channel "concierge tool hook blocks a reply with files and allows a plain reply"
     else
@@ -346,12 +349,12 @@ doctor_channel_runtime() {
   if [ -f "$CH_SERVICE_FILE" ]; then
     if [ "${STUDIO_CHANNEL_DEV_CHECKOUT:-}" = 1 ]; then
       warn channel-checkout channel "channel checkout check skipped (STUDIO_CHANNEL_DEV_CHECKOUT=1)" "unset STUDIO_CHANNEL_DEV_CHECKOUT" false \
-        "This override is for development and tests only."
+        "This override is for development only. The supervisor ignores it outside tests."
     elif channel_checkout_clean; then
-      pass channel-checkout channel "the channel runs from a clean main checkout"
+      pass channel-checkout channel "the channel runs the merged main it last fetched"
     else
-      fail channel-checkout channel "the channel will not run from this checkout: it is not a clean main" "cd $REPO && git switch main && bin/studio update" false \
-        "The concierge runs the code in this checkout. It only runs reviewed, merged code, so channel start and the supervisor refuse until the checkout is a clean main."
+      fail channel-checkout channel "the channel will not run from this checkout: HEAD is not origin/main as last fetched, or there are local changes" "cd $REPO && git switch main && bin/studio update" false \
+        "The concierge runs the code in this checkout, so it only runs the merged main it last fetched. channel start and the supervisor refuse until HEAD equals origin/main with no local changes."
     fi
   fi
 
@@ -451,9 +454,36 @@ doctor_checkout() {
   fi
 }
 
+# doctor_test_overrides: test-only switches must never come from machine.local.env.
+doctor_test_overrides() {
+  [ -f "$CONFIG_FILE" ] || return 0
+  local found="" k
+  for k in STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE STUDIO_TEST_MODE; do
+    grep -qE "^[[:space:]]*(export[[:space:]]+)?$k=" "$CONFIG_FILE" 2>/dev/null && found="$found$k "
+  done
+  if [ -n "$found" ]; then
+    fail test-overrides machine "test-only settings in $(basename "$CONFIG_FILE"): $found" "remove those lines from $CONFIG_FILE" false \
+      "These switches exist only for the test suite. In the settings file they would weaken the channel's checks, so studio ignores them there."
+  fi
+}
+
+# doctor_timezone: an unknown STUDIO_TIMEZONE falls back to the system zone for quiet hours.
+doctor_timezone() {
+  local tz
+  tz="$(config_effective STUDIO_TIMEZONE)"
+  [ -n "$tz" ] && have node || return 0
+  if ! config_timezone_known "$tz"; then
+    warn timezone machine "STUDIO_TIMEZONE '$tz' is not a time zone this machine knows; quiet hours use the system time zone" \
+      "bin/studio config set STUDIO_TIMEZONE Europe/Bucharest (an IANA name)" false \
+      "Quiet hours still apply, in the system time zone, until the setting is fixed."
+  fi
+}
+
 doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
+  doctor_test_overrides
+  doctor_timezone
   doctor_machine_autologin
   if have brew; then
     pass homebrew machine "Homebrew present"

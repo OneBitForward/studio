@@ -9,7 +9,7 @@ import {
   isHighStakes, resolveTier, skeleton, mixedScriptWord, paths, withLock, readLines, writeSnapshot, DirectorError, LIMITS, ensureDir,
   ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier,
 } from "../lib/director.js";
-import { queueReceipt } from "../lib/notify.js";
+import { flush, outboxStatus, queueReceipt } from "../lib/notify.js";
 import { main, openTerminal } from "../lib/director-cli.js";
 import { FAKE } from "./fake-secrets.js";
 
@@ -586,10 +586,17 @@ test("receipts: queued before the reply file is removed, once per reply even aft
   await on.run("ingest");
   const receipts = readLines(p.outbox).filter((e) => e.kind === "receipt");
   assert.deepEqual(receipts.map((e) => e.text), ["[p] Q-2 recorded via Telegram: yes"]);
-  // Bounded: at most RATE_MAX receipts per project an hour.
+  // Bounded but never dropped: every receipt is queued; at most RATE_MAX per project are sent an
+  // hour, and the rest wait in the queue for a later flush.
   const many = tmp();
-  for (let i = 0; i < 25; i++) assert.ok(["queued", "rate-limited"].includes(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: `k${i}` }, T0)));
-  assert.equal(readLines(paths(many).outbox).length, 20);
+  for (let i = 0; i < 25; i++) assert.equal(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: `k${i}` }, T0), "queued");
   assert.equal(queueReceipt(many, { ok: false, project: "busy", reason: "x", key: "k0" }, T0), "duplicate");
-  assert.equal(queueReceipt(many, { ok: false, project: "calm", reason: "x", key: "k0b" }, T0), "queued");
+  let sends = 0;
+  const fetchImpl = async () => { sends += 1; return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  const env = { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111", TELEGRAM_BOT_TOKEN: "x" };
+  assert.equal((await flush({ stateDir: many, env, now: T0, fetchImpl })).sent, 20);
+  assert.deepEqual(outboxStatus(many), { queued: 5, parked: 0 }, "over the cap: still queued");
+  assert.equal((await flush({ stateDir: many, env: { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111" }, now: T0, fetchImpl })).message, "nothing to send", "capped receipts are not due, so no token is needed");
+  assert.equal((await flush({ stateDir: many, env, now: new Date(T0.getTime() + 3_600_001), fetchImpl })).sent, 5);
+  assert.equal(sends, 25);
 });
