@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# OneBit Studio: bootstrap, update and health check for a Mac.
+# Runs on macOS stock bash 3.2.
+set -u
+
+SELF="${BASH_SOURCE[0]}"
+REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
+CLAUDE_HOME="${STUDIO_CLAUDE_HOME:-$HOME/.claude}"
+DRY_RUN=0
+FAILS=0
+OLLAMA_URL="http://127.0.0.1:11434"
+DERIVED_MODEL="qwen3-coder:30b-64k"
+IMPORT_LINE="@STUDIO.md"
+
+# Per-machine overrides (gitignored).
+if [ -f "$REPO/machine.local.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$REPO/machine.local.env"
+  set +a
+fi
+
+say() { printf '%s\n' "$*"; }
+
+# run: perform a command, or only print it with --dry-run.
+run() {
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] $*"
+  else
+    "$@"
+  fi
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+version_string() {
+  local sha date
+  sha="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  date="$(git -C "$REPO" log -1 --format=%cd --date=short 2>/dev/null || echo unknown)"
+  say "studio $sha ($date)"
+}
+
+# ---------- link ----------
+
+# link_file SRC DEST: symlink DEST to SRC. Back up anything else at DEST.
+link_file() {
+  local src="$1" dest="$2"
+  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then
+    say "ok      $dest"
+    return 0
+  fi
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    local backup
+    backup="$dest.bak.$(date +%Y%m%d%H%M%S)"
+    say "backup  $dest -> $backup"
+    run mv "$dest" "$backup"
+  fi
+  say "link    $dest -> $src"
+  run ln -s "$src" "$dest"
+}
+
+ensure_import() {
+  local file="$CLAUDE_HOME/CLAUDE.md"
+  if [ -f "$file" ] && grep -qxF "$IMPORT_LINE" "$file"; then
+    say "ok      $file imports STUDIO.md"
+    return 0
+  fi
+  say "append  $IMPORT_LINE to $file"
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] append import line"
+    return 0
+  fi
+  # Add a leading newline when the file does not end with one.
+  if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+    printf '\n' >>"$file"
+  fi
+  printf '%s\n' "$IMPORT_LINE" >>"$file"
+}
+
+cmd_link() {
+  local sub f
+  run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles"
+  for sub in agents output-styles; do
+    for f in "$REPO/claude/$sub"/*.md; do
+      [ -f "$f" ] || continue
+      link_file "$f" "$CLAUDE_HOME/$sub/$(basename "$f")"
+    done
+  done
+  link_file "$REPO/claude/STUDIO.md" "$CLAUDE_HOME/STUDIO.md"
+  ensure_import
+}
+
+# ---------- apply steps ----------
+
+ollama_up() { curl -fsS --max-time 2 "$OLLAMA_URL/api/version" >/dev/null 2>&1; }
+
+step_brew() {
+  if ! have brew; then
+    say "Homebrew is missing. Install it from https://brew.sh with the official command, then run this again:"
+    say '  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+    exit 1
+  fi
+  run brew bundle --file "$REPO/Brewfile"
+}
+
+step_ollama_service() {
+  if [ "$DRY_RUN" = 0 ] && ollama_up; then
+    say "ok      Ollama is running"
+    return 0
+  fi
+  run brew services start ollama
+  if [ "$DRY_RUN" = 0 ]; then
+    local i=0
+    while [ "$i" -lt 20 ] && ! ollama_up; do
+      sleep 1
+      i=$((i + 1))
+    done
+  fi
+}
+
+manifest_models() {
+  # Print model names from the manifest (comments and blanks removed).
+  sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' "$REPO/models/manifest.txt" | grep -v '^$'
+}
+
+step_models() {
+  if [ -n "${STUDIO_SKIP_MODELS:-}" ]; then
+    say "skip    models (STUDIO_SKIP_MODELS is set)"
+    return 0
+  fi
+  local m installed
+  if [ "$DRY_RUN" = 1 ]; then
+    for m in $(manifest_models); do say "[dry-run] ollama pull $m"; done
+    say "[dry-run] ollama create $DERIVED_MODEL -f models/Modelfile.qwen3-coder-64k"
+    return 0
+  fi
+  if ! ollama_up; then
+    say "warn    Ollama is not reachable. Skipping model pulls."
+    return 0
+  fi
+  installed="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}')"
+  for m in $(manifest_models); do
+    if printf '%s\n' "$installed" | grep -qxF "$m"; then
+      say "ok      model $m"
+    else
+      ollama pull "$m"
+    fi
+  done
+  if printf '%s\n' "$installed" | grep -qxF "$DERIVED_MODEL"; then
+    say "ok      model $DERIVED_MODEL"
+  else
+    ollama create "$DERIVED_MODEL" -f "$REPO/models/Modelfile.qwen3-coder-64k"
+  fi
+}
+
+step_local_env() {
+  if [ -f "$REPO/machine.local.env" ]; then
+    say "ok      machine.local.env"
+  else
+    say "create  machine.local.env from example"
+    run cp "$REPO/machine.local.env.example" "$REPO/machine.local.env"
+  fi
+}
+
+apply_all() {
+  step_brew
+  cmd_link
+  have brew && step_ollama_service
+  step_models
+  step_local_env
+}
+
+cmd_bootstrap() {
+  say "Version: $(version_string)"
+  apply_all
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] studio doctor"
+  else
+    cmd_doctor
+  fi
+}
+
+cmd_update() {
+  say "Before: $(version_string)"
+  run git -C "$REPO" pull --ff-only || exit 1
+  if [ "$DRY_RUN" = 1 ]; then
+    apply_all
+    say "[dry-run] studio doctor"
+    return 0
+  fi
+  # Re-run with the updated script so new steps apply.
+  "$SELF" _apply || true
+  say "After: $(version_string)"
+  cmd_doctor
+}
+
+# ---------- doctor ----------
+
+pass() { say "PASS  $1"; }
+warn() { say "WARN  $1  -> $2"; }
+fail() { say "FAIL  $1  -> $2"; FAILS=$((FAILS + 1)); }
+info() { say "INFO  $1"; }
+
+check_cmd() {
+  if have "$1"; then pass "$1 on PATH"; else fail "$1 not on PATH" "$2"; fi
+}
+
+doctor_ollama() {
+  if ! ollama_up; then
+    fail "Ollama not reachable on 127.0.0.1:11434" "brew services start ollama"
+    return
+  fi
+  pass "Ollama reachable on 127.0.0.1:11434"
+  if have lsof; then
+    local bad
+    bad="$(lsof -nP -iTCP:11434 -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}' | grep -v -e '^127\.0\.0\.1:' -e '^\[::1\]:' -e '^localhost:' || true)"
+    if [ -n "$bad" ]; then
+      fail "Ollama listens beyond loopback ($(printf '%s' "$bad" | tr '\n' ' '))" "unset OLLAMA_HOST or set it to 127.0.0.1:11434, then restart Ollama"
+    else
+      pass "Ollama listens on loopback only"
+    fi
+  else
+    warn "lsof not found, cannot check Ollama bind address" "install lsof"
+  fi
+}
+
+doctor_ollama_cloud() {
+  # Ollama 0.40.x: OLLAMA_NO_CLOUD env var, or "disable_ollama_cloud" in ~/.ollama/server.json.
+  local cfg="$HOME/.ollama/server.json"
+  if [ "${OLLAMA_NO_CLOUD:-}" = 1 ] || [ "${OLLAMA_NO_CLOUD:-}" = true ]; then
+    pass "Ollama cloud disabled (OLLAMA_NO_CLOUD)"
+  elif [ -f "$cfg" ] && have jq && [ "$(jq -r '.disable_ollama_cloud // false' "$cfg" 2>/dev/null)" = true ]; then
+    pass "Ollama cloud disabled (server.json)"
+  elif [ -f "$cfg" ] && ! have jq; then
+    warn "cannot read $cfg without jq" "brew install jq"
+  else
+    warn "Ollama cloud not confirmed disabled" "set \"disable_ollama_cloud\": true in ~/.ollama/server.json or export OLLAMA_NO_CLOUD=1"
+  fi
+}
+
+doctor_models() {
+  if [ -n "${STUDIO_SKIP_MODELS:-}" ]; then
+    info "models skipped (STUDIO_SKIP_MODELS is set)"
+    return
+  fi
+  if ! ollama_up; then
+    warn "model check skipped, Ollama is not running" "start Ollama first"
+    return
+  fi
+  local installed m
+  installed="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}')"
+  for m in $(manifest_models) "$DERIVED_MODEL"; do
+    if printf '%s\n' "$installed" | grep -qxF "$m"; then
+      pass "model $m installed"
+    else
+      fail "model $m missing" "bin/studio update"
+    fi
+  done
+}
+
+doctor_links() {
+  local sub f dest bad=0
+  for sub in agents output-styles; do
+    for f in "$REPO/claude/$sub"/*.md; do
+      [ -f "$f" ] || continue
+      dest="$CLAUDE_HOME/$sub/$(basename "$f")"
+      if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$f" ]; then
+        bad=1
+        fail "Claude config not linked: $dest" "bin/studio link"
+      fi
+    done
+  done
+  dest="$CLAUDE_HOME/STUDIO.md"
+  if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$REPO/claude/STUDIO.md" ]; then
+    bad=1
+    fail "Claude config not linked: $dest" "bin/studio link"
+  fi
+  if ! grep -qxF "$IMPORT_LINE" "$CLAUDE_HOME/CLAUDE.md" 2>/dev/null; then
+    bad=1
+    fail "CLAUDE.md does not import STUDIO.md" "bin/studio link"
+  fi
+  [ "$bad" = 0 ] && pass "Claude config linked into this repo"
+  return 0
+}
+
+doctor_1password() {
+  if ! have op; then
+    warn "1Password CLI (op) not on PATH" "brew install --cask 1password-cli"
+    return
+  fi
+  pass "1Password CLI present"
+  if [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
+    pass "service-account token available in environment"
+  elif have security && security find-generic-password -s studio-op-service-account >/dev/null 2>&1; then
+    pass "service-account token found in macOS Keychain"
+  else
+    warn "no 1Password service-account token found" "store one in Keychain under service studio-op-service-account"
+  fi
+}
+
+cmd_doctor() {
+  FAILS=0
+  say "Studio doctor ($(version_string))"
+  if have brew; then
+    pass "Homebrew present"
+    if brew bundle check --file "$REPO/Brewfile" >/dev/null 2>&1; then
+      pass "brew bundle satisfied"
+    else
+      fail "brew bundle not satisfied" "bin/studio update"
+    fi
+  else
+    fail "Homebrew missing" "install from https://brew.sh"
+  fi
+  check_cmd node "brew install node"
+  check_cmd gh "brew install gh"
+  check_cmd uv "brew install uv"
+  check_cmd ollama "brew install ollama"
+  check_cmd claude "brew install --cask claude-code"
+  check_cmd codex "brew install --cask codex"
+  if have gh; then
+    if gh auth status >/dev/null 2>&1; then pass "gh authenticated"; else fail "gh not authenticated" "gh auth login"; fi
+  fi
+  if have ollama; then
+    doctor_ollama
+    doctor_ollama_cloud
+    doctor_models
+  fi
+  doctor_links
+  if have tailscale; then
+    if tailscale status >/dev/null 2>&1; then pass "Tailscale connected"; else warn "Tailscale installed but not connected" "open Tailscale and sign in"; fi
+  else
+    warn "Tailscale not installed" "brew install tailscale"
+  fi
+  doctor_1password
+  if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
+    info "nvm present (allowed for per-project Node versions)"
+  fi
+  if [ "$FAILS" -gt 0 ]; then
+    say "Result: $FAILS FAIL"
+    return 1
+  fi
+  say "Result: no FAIL"
+}
+
+cmd_help() {
+  cat <<'USAGE'
+Usage: studio <command> [--dry-run]
+
+Commands:
+  bootstrap   Install dependencies, link Claude config, start Ollama, pull models, run doctor
+  update      Pull the latest repo, re-apply the steps above, run doctor
+  doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL
+  link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
+  version     Print the short git SHA and date
+  help        Show this help
+
+Environment:
+  STUDIO_CLAUDE_HOME   Claude config directory (default ~/.claude)
+  STUDIO_SKIP_MODELS   Skip model pulls (set in machine.local.env)
+USAGE
+}
+
+# ---------- main ----------
+
+CMD=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    *) [ -z "$CMD" ] && CMD="$arg" ;;
+  esac
+done
+
+case "$CMD" in
+  bootstrap) cmd_bootstrap ;;
+  update) cmd_update ;;
+  _apply) apply_all ;;
+  doctor) cmd_doctor ;;
+  link) cmd_link ;;
+  version) version_string ;;
+  help | "" | -h | --help) cmd_help ;;
+  *) say "Unknown command: $CMD"; cmd_help; exit 2 ;;
+esac
