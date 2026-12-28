@@ -6,7 +6,9 @@
 # Pieces, all generated on the machine (nothing machine-specific is committed):
 #   STATE/telegram/            TELEGRAM_STATE_DIR for the plugin: access.json (static, read-only), inbox/
 #   STATE/concierge/           working directory of the concierge session: CLAUDE.md, open-questions.json, replies/
-#   STATE/channel/             concierge settings (permission rules) and the supervisor log
+#   STATE/channel/             concierge settings (permission rules, hook) and the supervisor log
+#   STATE/claude/              CLAUDE_CONFIG_DIR of the concierge: its own login and only the telegram
+#                              plugin, so the user's MCP servers, plugins and memory never load there
 #   LaunchAgent or systemd user unit that runs `studio channel run` (the supervisor)
 # The supervisor keeps a tmux session alive that runs `studio channel _session`, which starts
 # `studio secrets run -- claude --channels ...`. The bot token exists only in that process tree.
@@ -52,6 +54,7 @@ channel_paths() {
   CH_RUNDIR="$CH_STATE/channel"
   CH_SETTINGS="$CH_RUNDIR/concierge-settings.json"
   CH_LOG="$CH_RUNDIR/supervisor.log"
+  CH_CLAUDE_CONFIG="$CH_STATE/claude"
   if os_is_macos; then
     CH_SERVICE_FILE="$HOME/Library/LaunchAgents/$CHANNEL_LABEL.plist"
   else
@@ -66,19 +69,29 @@ channel_access_json() {
   printf '{\n  "dmPolicy": "allowlist",\n  "allowFrom": ["%s"],\n  "groups": {},\n  "pending": {}\n}\n' "$1"
 }
 
-# channel_settings_json: permission rules for the concierge. dontAsk denies everything not allowed here.
+# channel_settings_json NODE: permission rules and the PreToolUse hook for the concierge.
+# dontAsk denies everything not allowed here; the hook (lib/concierge-hook.js) blocks file uploads
+# through the reply tool, every non-telegram MCP tool and file access outside the concierge's files.
 channel_settings_json() {
-  local p="$CHANNEL_TOOL_PREFIX"
+  local p="$CHANNEL_TOOL_PREFIX" hook
+  hook="'$1' '$REPO/lib/concierge-hook.js' '$CH_CONCIERGE'"
   cat <<EOF
 {
   "enabledPlugins": { "$CHANNEL_PLUGIN": true },
   "disableClaudeAiConnectors": true,
+  "env": { "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false" },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "$hook", "timeout": 10 } ] }
+    ]
+  },
   "permissions": {
     "defaultMode": "dontAsk",
     "disableBypassPermissionsMode": "disable",
     "allow": [
       "Read(/$CH_CONCIERGE/open-questions.json)",
       "Read(/$CH_CONCIERGE/CLAUDE.md)",
+      "Write(/$CH_REPLIES/*.json)",
       "Edit(/$CH_REPLIES/*.json)",
       "${p}reply",
       "${p}react"
@@ -89,6 +102,7 @@ channel_settings_json() {
       "WebSearch",
       "Read(/$CH_TELEGRAM/**)",
       "Read(/$CH_DIRECTOR/**)",
+      "Read(/$CH_CLAUDE_CONFIG/**)",
       "Edit(/$CH_CONCIERGE/CLAUDE.md)",
       "Edit(/$CH_CONCIERGE/open-questions.json)",
       "${p}download_attachment",
@@ -117,7 +131,7 @@ channel_claude_args() {
 # channel_service_path: PATH for the service, from the directories of the tools it needs.
 channel_service_path() {
   local t b d out=""
-  for t in node claude tmux bun op jq security secret-tool; do
+  for t in node claude tmux bun op jq security secret-tool git; do
     b="$(real_bin "$t")" || continue
     d="$(dirname "$b")"
     plain_path "$d" || continue
@@ -217,9 +231,16 @@ channel_mkdir() {
   mkdir -p "$1" && chmod 700 "$1"
 }
 
+# concierge_claude ARGS...: claude with the concierge's own config directory.
+concierge_claude() {
+  local claude
+  claude="$(real_bin claude)" || return 127
+  CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG" "$claude" "$@"
+}
+
 channel_plugin_installed() {
-  local claude="$1" out
-  out="$("$claude" plugin list --json 2>/dev/null)" || return 1
+  local out
+  out="$(concierge_claude plugin list --json 2>/dev/null)" || return 1
   if have jq; then
     printf '%s' "$out" | jq -e --arg id "$CHANNEL_PLUGIN" 'any(.[]?; .id == $id)' >/dev/null 2>&1
   else
@@ -230,7 +251,7 @@ channel_plugin_installed() {
 # channel_env_files: plaintext token files the plugin would read. There must be none.
 channel_env_files() {
   local f
-  for f in "$CH_TELEGRAM/.env" "$CLAUDE_HOME/channels/telegram/.env"; do
+  for f in "$CH_TELEGRAM/.env" "$CLAUDE_HOME/channels/telegram/.env" "$CH_CLAUDE_CONFIG/channels/telegram/.env"; do
     if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\n' "$f"; fi
   done
 }
@@ -257,19 +278,11 @@ channel_install() {
     return 1
   fi
 
-  say "== plugin"
-  if claude="$(real_bin claude)"; then
-    if [ "$DRY_RUN" = 0 ] && channel_plugin_installed "$claude"; then
-      say "ok      $CHANNEL_PLUGIN installed"
-    else
-      run "$claude" plugin install "$CHANNEL_PLUGIN" --scope user || { say "plugin install failed"; return 1; }
-      # Normal sessions do not need it; the concierge enables it through its own settings.
-      run "$claude" plugin disable "$CHANNEL_PLUGIN" --scope user || say "warn    could not disable the plugin for normal sessions"
-    fi
-  elif [ "$DRY_RUN" = 1 ]; then
-    say "[dry-run] claude plugin install $CHANNEL_PLUGIN --scope user (claude not found on this machine)"
-    say "[dry-run] claude plugin disable $CHANNEL_PLUGIN --scope user"
-  else
+  local node
+  node="$(real_bin node)" || { say "node not found: brew install node"; return 1; }
+  plain_path "$node" || { say "the node path may only contain letters, digits and _ . / + @ : - ($node)"; return 2; }
+  claude="$(real_bin claude)" || claude=""
+  if [ -z "$claude" ] && [ "$DRY_RUN" = 0 ]; then
     say "claude not found: $(os_cli_install_hint claude-code)"
     return 1
   fi
@@ -277,12 +290,22 @@ channel_install() {
   say "== state ($CH_STATE)"
   channel_mkdir "$CH_STATE" || return 1
   local d
-  for d in "$CH_DIRECTOR" "$CH_TELEGRAM" "$CH_CONCIERGE" "$CH_REPLIES" "$CH_RUNDIR"; do
+  for d in "$CH_DIRECTOR" "$CH_TELEGRAM" "$CH_CONCIERGE" "$CH_REPLIES" "$CH_RUNDIR" "$CH_CLAUDE_CONFIG"; do
     channel_mkdir "$d" || return 1
   done
+
+  # The plugin goes into the concierge's own config directory; ~/.claude is not touched.
+  say "== plugin (CLAUDE_CONFIG_DIR=$CH_CLAUDE_CONFIG)"
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] CLAUDE_CONFIG_DIR=$CH_CLAUDE_CONFIG claude plugin install telegram --marketplace anthropics/claude-plugins-official --scope user"
+  elif channel_plugin_installed; then
+    say "ok      $CHANNEL_PLUGIN installed"
+  else
+    concierge_claude plugin install telegram --marketplace anthropics/claude-plugins-official --scope user || { say "plugin install failed"; return 1; }
+  fi
   channel_access_json "$id" | channel_write "$CH_TELEGRAM/access.json" 400 || return 1
   channel_write "$CH_CONCIERGE/CLAUDE.md" 600 <"$REPO/channel/concierge.md" || return 1
-  channel_settings_json | channel_write "$CH_SETTINGS" 600 || return 1
+  channel_settings_json "$node" | channel_write "$CH_SETTINGS" 600 || return 1
   if [ "$DRY_RUN" = 0 ]; then director_exec init || return 1; fi
 
   say "== service"
@@ -296,8 +319,10 @@ channel_install() {
   say "== concierge command"
   say "studio secrets run -- claude $(channel_claude_args | tr '\n' ' ')"
   say ""
-  say "Next: bin/studio channel start. On the first start, run bin/studio channel attach once to accept"
-  say "the folder trust prompt, then detach with Ctrl-b d."
+  say "Next:"
+  say "  1. bin/studio channel login   (once: signs the concierge's own config directory in to your Claude subscription)"
+  say "  2. bin/studio channel start"
+  say "  3. bin/studio channel attach  (once: accept the folder trust prompt, then detach with Ctrl-b d)"
   if ! os_is_macos; then
     say "Linux: to keep the channel running while you are logged out, run: sudo loginctl enable-linger \$USER"
   fi
@@ -339,6 +364,17 @@ channel_stop() {
   if tmux="$(real_bin tmux)"; then
     run "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
   fi
+}
+
+# channel_login: sign the concierge's config directory in to the Claude subscription (interactive).
+channel_login() {
+  channel_paths
+  [ -d "$CH_CLAUDE_CONFIG" ] || { say "not installed: run bin/studio channel install first"; return 1; }
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] CLAUDE_CONFIG_DIR=$CH_CLAUDE_CONFIG claude auth login --claudeai"
+    return 0
+  fi
+  concierge_claude auth login --claudeai
 }
 
 channel_session_alive() {
@@ -394,7 +430,7 @@ channel_clean_inbox() {
 
 channel_run() {
   channel_paths
-  local tmux now last=0 backoff=5 tick=0 envs
+  local tmux now last=0 backoff=5 tick=0 envs ingested
   mkdir -p "$CH_RUNDIR" && chmod 700 "$CH_RUNDIR" || return 1
   if ! tmux="$(real_bin tmux)"; then
     channel_log "tmux not found; install it with: brew install tmux"
@@ -430,8 +466,11 @@ channel_run() {
       env -u TMUX "$tmux" -L "$CHANNEL_SOCKET" new-session -d -s "$CHANNEL_SESSION" -x 200 -y 50 \
         -c "$CH_CONCIERGE" "$REPO/bin/studio" channel _session || channel_log "tmux new-session failed"
     fi
-    director_exec ingest >>"$CH_LOG" 2>&1 || true
-    if [ $((tick % 6)) = 0 ]; then director_send flush >>"$CH_LOG" 2>&1 || true; fi
+    ingested="$(director_exec ingest 2>&1)" || true
+    if [ -n "$ingested" ]; then channel_log "$ingested"; fi
+    # Receipts go out at once; other queued messages every minute. The token is only fetched
+    # when something is due (flush exits 10 only then).
+    if [ -n "$ingested" ] || [ $((tick % 6)) = 0 ]; then director_send flush >>"$CH_LOG" 2>&1 || true; fi
     if [ $((tick % 360)) = 0 ]; then channel_clean_inbox; fi
     tick=$((tick + 1))
     sleep "$CHANNEL_TICK" &
@@ -451,12 +490,13 @@ channel_session() {
   cd "$CH_CONCIERGE" || return 1
   # Subscription only: never an API key. The plugin reads its state dir and static mode from env.
   unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX TMUX
-  export TELEGRAM_STATE_DIR="$CH_TELEGRAM" TELEGRAM_ACCESS_MODE=static ENABLE_CLAUDEAI_MCP_SERVERS=false
+  export TELEGRAM_STATE_DIR="$CH_TELEGRAM" TELEGRAM_ACCESS_MODE=static ENABLE_CLAUDEAI_MCP_SERVERS=false \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG"
   director_exec init || true
   while IFS= read -r a; do args+=("$a"); done <<EOF_ARGS
 $(channel_claude_args)
 EOF_ARGS
-  secrets_run -- "$claude" "${args[@]}"
+  secrets_run --only TELEGRAM_BOT_TOKEN -- "$claude" "${args[@]}"
   local rc=$?
   say "concierge exited ($rc)"
   sleep 5
@@ -466,9 +506,10 @@ EOF_ARGS
 cmd_channel() {
   local sub="${1:-status}"
   [ $# -gt 0 ] && shift
-  [ $# -eq 0 ] || { say "usage: studio channel install|start|stop|status|logs|attach [--dry-run]"; return 2; }
+  [ $# -eq 0 ] || { say "usage: studio channel install|login|start|stop|status|logs|attach [--dry-run]"; return 2; }
   case "$sub" in
     install) channel_install ;;
+    login) channel_login ;;
     start) channel_start ;;
     stop) channel_stop ;;
     status) channel_status ;;
@@ -476,6 +517,6 @@ cmd_channel() {
     attach) channel_attach ;;
     run) channel_run ;;
     _session) channel_session ;;
-    *) say "usage: studio channel install|start|stop|status|logs|attach [--dry-run]"; return 2 ;;
+    *) say "usage: studio channel install|login|start|stop|status|logs|attach [--dry-run]"; return 2 ;;
   esac
 }

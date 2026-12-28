@@ -247,12 +247,19 @@ doctor_mode_ok() {
 # doctor_channel_runtime: plugin, state files, access policy, no plaintext token, service, session.
 doctor_channel_runtime() {
   channel_paths
-  local claude envs id bad="" f n tmuxbin
-  if claude="$(real_bin claude)"; then
-    if channel_plugin_installed "$claude"; then
-      pass channel-plugin channel "Telegram channel plugin installed"
+  local envs id bad="" f n tmuxbin
+  if real_bin claude >/dev/null && [ -d "$CH_CLAUDE_CONFIG" ]; then
+    if channel_plugin_installed; then
+      pass channel-plugin channel "Telegram channel plugin installed for the concierge"
     else
-      warn channel-plugin channel "Telegram channel plugin not installed" "bin/studio channel install"
+      warn channel-plugin channel "Telegram channel plugin not installed for the concierge" "bin/studio channel install" false \
+        "The concierge has its own Claude config directory ($CH_CLAUDE_CONFIG) holding only this plugin."
+    fi
+    if concierge_claude auth status >/dev/null 2>&1; then
+      pass channel-login channel "concierge signed in to Claude"
+    else
+      warn channel-login channel "concierge not signed in to Claude" "bin/studio channel login" true \
+        "The concierge uses its own config directory, so it needs its own sign-in to your Claude subscription (done once, in a browser)."
     fi
   fi
 
@@ -300,6 +307,32 @@ doctor_channel_runtime() {
     fi
   else
     fail channel-access channel "access.json is not exactly: allowlist, the Director's ID, no groups" "bin/studio channel install"
+  fi
+
+  if [ -f "$CH_SETTINGS" ] && have jq; then
+    local hookcmd hooknode
+    hookcmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' "$CH_SETTINGS" 2>/dev/null)"
+    hooknode="${hookcmd#\'}"
+    hooknode="${hooknode%%\'*}"
+    if [ -n "$hookcmd" ] && [ -x "$hooknode" ] && [ -f "$REPO/lib/concierge-hook.js" ]; then
+      pass channel-hook channel "concierge tool hook is runnable"
+    else
+      fail channel-hook channel "concierge tool hook cannot run" "bin/studio channel install" false \
+        "The hook blocks file uploads and other tools in the concierge. If it cannot start, Claude Code lets tool calls through, so the channel must not run."
+    fi
+  fi
+
+  local ob queued parked
+  if have jq && ob="$(director_exec outbox-status 2>/dev/null)"; then
+    queued="$(printf '%s' "$ob" | jq -r '.queued' 2>/dev/null)"
+    parked="$(printf '%s' "$ob" | jq -r '.parked' 2>/dev/null)"
+    if [ "${parked:-0}" -gt 0 ] 2>/dev/null; then
+      warn channel-outbox channel "$parked Director message(s) could not be sent and are parked" \
+        "check bin/studio channel logs, fix the cause, then remove the parked lines from $CH_DIRECTOR/outbox.jsonl" false \
+        "A message is parked after repeated send failures, so it is not retried forever."
+    elif [ "${queued:-0}" -gt 0 ] 2>/dev/null; then
+      info channel-outbox channel "$queued Director message(s) queued (quiet hours or retry)"
+    fi
   fi
 
   if [ ! -f "$CH_SERVICE_FILE" ]; then
@@ -382,8 +415,25 @@ doctor_machine_autologin() {
   fi
 }
 
+# doctor_checkout: the dashboard and the channel service run from this checkout, so it should be
+# a clean main that `bin/studio update` keeps current.
+doctor_checkout() {
+  have git || return 0
+  local branch dirty
+  branch="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 0
+  dirty="$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)"
+  if [ "$branch" = main ] && [ -z "$dirty" ]; then
+    pass harness-checkout machine "harness checkout is a clean main"
+  else
+    warn harness-checkout machine "harness checkout is on ${branch:-unknown}$([ -n "$dirty" ] && printf ' with local changes')" \
+      "cd $REPO && git switch main && bin/studio update" false \
+      "The dashboard and the channel service run the code in this checkout. On another branch or with local changes they run code that has not been reviewed and merged. Develop in a separate worktree."
+  fi
+}
+
 doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
+  doctor_checkout
   doctor_machine_autologin
   if have brew; then
     pass homebrew machine "Homebrew present"

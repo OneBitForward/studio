@@ -40,7 +40,7 @@ director_exec() {
     STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
     export STUDIO_STATE_DIR STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
     if [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ]; then
-      secrets_run -- node "$REPO/lib/director-cli.js" "$@"
+      secrets_run --only TELEGRAM_BOT_TOKEN -- node "$REPO/lib/director-cli.js" "$@"
     else
       exec node "$REPO/lib/director-cli.js" "$@"
     fi
@@ -71,6 +71,7 @@ cmd_ask() {
   case "$rc" in
     0 | 4 | 5) ;;
     3) say "note: $ref recorded; the Director was not pinged (channel not configured)" >&2 ;;
+    7) say "note: $ref recorded; the Director was not pinged (project message limit reached; it shows in the dashboard)" >&2 ;;
     *) say "note: $ref recorded; the ping is queued and will be retried by the channel supervisor" >&2 ;;
   esac
   return 0

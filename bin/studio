@@ -304,15 +304,17 @@ Commands:
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
   dashboard   Local web dashboard (health and settings): dashboard [--port N]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
-  secrets     Read secrets without showing them: status | get NAME [--show] | run -- COMMAND...
+  secrets     Read secrets without showing them: status | get NAME [--show] | run [--only VAR,...] -- COMMAND...
   ask         Ask the Director and print the ref (Q-n):
-                ask --project P [--kind question|blocker|approval] [--tier chat|dashboard] "summary"
-                    [--option A --option B ...] [--link URL]
+                ask --project P --action ACTION [--kind question|blocker|approval] [--tier chat|dashboard]
+                    "summary" [--option A --option B ...] [--link URL]
+              ACTION: question | feedback | proposal-low-risk (chat allowed), or
+                      deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
   answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet)
-              answer set REF VALUE --source cli (dashboard-tier: on a TTY, with typed confirmation)
+              answer set REF VALUE --source cli (dashboard-tier: type the ref on the terminal to confirm)
   questions   List questions for the Director: questions [--open] [--json]
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]
-  channel     Telegram concierge: install | start | stop | status | logs | attach  (install honours --dry-run)
+  channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   version     Print the short git SHA and date
   help        Show this help
 

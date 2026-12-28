@@ -196,6 +196,30 @@ test("run does not start the command when a secret cannot be read", () => {
   noLeak(r);
 });
 
+test("run --only passes and reads only the named variables", () => {
+  const sb = sandbox({ store: { "studio-op-service-account": GOOD } });
+  const map = join(sb.dir, "secrets.map");
+  writeFileSync(map, "TELEGRAM_BOT_TOKEN=telegram-bot-token\nOTHER=other-secret\nTHIRD=third-secret\n");
+  const out = join(sb.dir, "child.txt");
+  const env = { STUDIO_OS: "macos", STUDIO_SECRETS_MAP: map };
+  const r = sb.studioRun(env, "secrets", "run", "--only", "TELEGRAM_BOT_TOKEN", "--", "sh", "-c", `printf '%s|%s|%s' "$TELEGRAM_BOT_TOKEN" "\${OTHER-unset}" "\${THIRD-unset}" > "${out}"`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(out, "utf8"), `${SECRET}|unset|unset`);
+  const paths = readFileSync(sb.log + ".paths", "utf8").trim().split("\n");
+  assert.deepEqual(paths, ["op://Studio/telegram-bot-token/credential"], "other secrets are not even read");
+  const two = sb.studioRun(env, "secrets", "run", "--only", "TELEGRAM_BOT_TOKEN,THIRD", "--", "sh", "-c", `printf '%s|%s' "\${OTHER-unset}" "$THIRD" > "${out}"`);
+  assert.equal(two.status, 0, two.stderr);
+  assert.equal(readFileSync(out, "utf8"), `unset|${SECRET}`);
+  const missing = sb.studioRun(env, "secrets", "run", "--only", "NOPE", "--", "sh", "-c", `touch "${out}.ran"`);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /NOPE is not in the secrets map/);
+  assert.ok(!existsSync(`${out}.ran`));
+  for (const bad of ["", "A;B", ",A", "A,", "A,,B", "A B"]) {
+    assert.equal(sb.studioRun(env, "secrets", "run", "--only", bad, "--", "true").status, 2, JSON.stringify(bad));
+  }
+  noLeak(r);
+});
+
 test("run requires -- and a command", () => {
   const sb = sandbox();
   assert.equal(sb.studioRun({ STUDIO_OS: "macos" }, "secrets", "run").status, 2);

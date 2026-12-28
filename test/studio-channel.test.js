@@ -35,8 +35,8 @@ function sandbox({ env = `STUDIO_DIRECTOR_TELEGRAM_ID=${ID}\n`, stubs = {}, os =
   }
   symlinkSync(process.execPath, join(bin, "node"));
   const log = join(dir, "calls.log");
-  script(join(bin, "claude"), `printf '%s\\n' "claude $*" >> "${log}"
-case "$1 $2" in "plugin list") cat "${dir}/plugins.json"; exit 0 ;; "plugin install"|"plugin disable") exit 0 ;; esac
+  script(join(bin, "claude"), `printf '%s\\n' "claude[\${CLAUDE_CONFIG_DIR:-}] $*" >> "${log}"
+case "$1 $2" in "plugin list") cat "${dir}/plugins.json"; exit 0 ;; "plugin install") exit 0 ;; "auth status") [ -f "${dir}/logged-in" ]; exit $? ;; esac
 exit 0`);
   writeFileSync(join(dir, "plugins.json"), plugins);
   for (const [name, body] of Object.entries(stubs)) script(join(bin, name), body);
@@ -58,17 +58,19 @@ function block(out, path) {
   return { mode: /\(mode (\d+)\)/.exec(out.slice(start, body))[1], text: out.slice(body, end) };
 }
 
-function expectedSettings(state) {
+function expectedSettings(state, bin) {
   const c = `${state}/concierge`;
   const t = "mcp__plugin_telegram_telegram__";
   return {
     enabledPlugins: { "telegram@claude-plugins-official": true },
     disableClaudeAiConnectors: true,
+    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `'${bin}/node' '${REPO}/lib/concierge-hook.js' '${c}'`, timeout: 10 }] }] },
     permissions: {
       defaultMode: "dontAsk",
       disableBypassPermissionsMode: "disable",
-      allow: [`Read(/${c}/open-questions.json)`, `Read(/${c}/CLAUDE.md)`, `Edit(/${c}/replies/*.json)`, `${t}reply`, `${t}react`],
-      deny: ["Bash", "WebFetch", "WebSearch", `Read(/${state}/telegram/**)`, `Read(/${state}/director/**)`, `Edit(/${c}/CLAUDE.md)`, `Edit(/${c}/open-questions.json)`, `${t}download_attachment`, `${t}edit_message`],
+      allow: [`Read(/${c}/open-questions.json)`, `Read(/${c}/CLAUDE.md)`, `Write(/${c}/replies/*.json)`, `Edit(/${c}/replies/*.json)`, `${t}reply`, `${t}react`],
+      deny: ["Bash", "WebFetch", "WebSearch", `Read(/${state}/telegram/**)`, `Read(/${state}/director/**)`, `Read(/${state}/claude/**)`, `Edit(/${c}/CLAUDE.md)`, `Edit(/${c}/open-questions.json)`, `${t}download_attachment`, `${t}edit_message`],
     },
   };
 }
@@ -78,15 +80,15 @@ test("channel install --dry-run on macOS: plist, access.json, settings; nothing 
   const r = sb.run({}, "channel", "install", "--dry-run");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const out = r.stdout;
-  assert.match(out, new RegExp(`\\[dry-run\\] ${sb.bin}/claude plugin install telegram@claude-plugins-official --scope user`));
-  assert.match(out, /plugin disable telegram@claude-plugins-official --scope user/);
+  assert.ok(out.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude plugin install telegram --marketplace anthropics/claude-plugins-official --scope user`));
+  assert.ok(!out.includes("plugin disable"), "the user's own Claude config is not touched");
   assert.equal(sb.calls(), "", "dry run calls no claude command");
   const access = block(out, `${sb.state}/telegram/access.json`);
   assert.equal(access.mode, "400");
   assert.deepEqual(JSON.parse(access.text), { dmPolicy: "allowlist", allowFrom: [ID], groups: {}, pending: {} });
   const settings = block(out, `${sb.state}/channel/concierge-settings.json`);
   assert.equal(settings.mode, "600");
-  assert.deepEqual(JSON.parse(settings.text), expectedSettings(sb.state));
+  assert.deepEqual(JSON.parse(settings.text), expectedSettings(sb.state, sb.bin));
   const md = block(out, `${sb.state}/concierge/CLAUDE.md`);
   assert.equal(md.text, readFileSync("channel/concierge.md", "utf8"));
   const plist = block(out, `${sb.dir}/Library/LaunchAgents/com.onebitstudio.channel.plist`);
@@ -152,24 +154,28 @@ WantedBy=default.target
   // XDG_CONFIG_HOME moves the unit.
   const x = sb.run({ XDG_CONFIG_HOME: join(sb.dir, "xdg") }, "channel", "install", "--dry-run");
   assert.ok(x.stdout.includes(`[dry-run] write ${sb.dir}/xdg/systemd/user/studio-channel.service`));
-  // claude missing: the dry run still shows the plan.
+  // claude missing: the dry run still shows the plan; a real install stops.
   spawnSync("rm", ["-f", join(sb.bin, "claude")]);
   const nc = sb.run({}, "channel", "install", "--dry-run");
   assert.equal(nc.status, 0);
-  assert.match(nc.stdout, /claude not found on this machine/);
+  assert.match(nc.stdout, /claude plugin install telegram/);
+  const real = sb.run({}, "channel", "install");
+  assert.equal(real.status, 1);
+  assert.match(real.stdout, /claude not found/);
 });
 
-test("channel install writes private files, installs the plugin once and disables it for normal sessions", () => {
+test("channel install writes private files and installs the plugin once, into the concierge's own config dir", () => {
   const sb = sandbox();
   const r = sb.run({}, "channel", "install");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const calls = sb.calls().trim().split("\n");
+  const cfg = `${sb.state}/claude`;
   assert.deepEqual(calls, [
-    "claude plugin list --json",
-    "claude plugin install telegram@claude-plugins-official --scope user",
-    "claude plugin disable telegram@claude-plugins-official --scope user",
+    `claude[${cfg}] plugin list --json`,
+    `claude[${cfg}] plugin install telegram --marketplace anthropics/claude-plugins-official --scope user`,
   ]);
-  for (const d of ["", "/director", "/telegram", "/concierge", "/concierge/replies", "/channel"]) assert.equal(mode(sb.state + d), "700", d);
+  assert.ok(!existsSync(join(sb.dir, "claude-home")), "the user's Claude config dir is not touched");
+  for (const d of ["", "/director", "/telegram", "/concierge", "/concierge/replies", "/channel", "/claude"]) assert.equal(mode(sb.state + d), "700", d);
   assert.equal(mode(`${sb.state}/telegram/access.json`), "400");
   assert.equal(mode(`${sb.state}/channel/concierge-settings.json`), "600");
   assert.equal(mode(`${sb.state}/concierge/CLAUDE.md`), "600");
@@ -178,7 +184,7 @@ test("channel install writes private files, installs the plugin once and disable
   assert.equal(mode(plist), "644");
   assert.match(readFileSync(plist, "utf8"), /<key>KeepAlive<\/key><true\/>/);
   // Second install: plugin already there; read-only access.json is replaced atomically.
-  writeFileSync(join(sb.dir, "plugins.json"), '[{"id": "telegram@claude-plugins-official", "enabled": false}]');
+  writeFileSync(join(sb.dir, "plugins.json"), '[{"id": "telegram@claude-plugins-official", "enabled": true}]');
   writeFileSync(sb.cfg, `STUDIO_STATE_DIR=${sb.state}\nSTUDIO_DIRECTOR_TELEGRAM_ID=222222222\n`);
   const again = sb.run({}, "channel", "install");
   assert.equal(again.status, 0, again.stdout);
@@ -223,7 +229,9 @@ test("channel start/stop --dry-run use launchctl on macOS and systemctl --user o
   assert.match(lin.run({}, "channel", "stop", "--dry-run").stdout, /systemctl --user disable --now studio-channel.service/);
 });
 
-test("channel _session: claude gets the token by env only, restricted flags, no API key, static access", () => {
+test("channel _session: claude gets only the bot token by env, restricted flags, own config dir, no API key", () => {
+  const map = join(tmpdir(), `studio-map-${process.pid}-${Date.now()}`);
+  writeFileSync(map, "TELEGRAM_BOT_TOKEN=telegram-bot-token\nOTHER_SECRET=other-secret\n");
   const sb = sandbox({
     stubs: {
       sleep: "exit 0",
@@ -238,7 +246,7 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
   sb.run({}, "channel", "install");
   const envOut = join(sb.dir, "claude-env.txt");
   script(join(sb.bin, "claude"), `printf '%s\\n' "$@" > "${sb.dir}/claude-argv.txt"; pwd > "${sb.dir}/claude-cwd.txt"; env > "${envOut}"; exit 0`);
-  const r = sb.run({ ANTHROPIC_API_KEY: "should-be-removed", OP_SERVICE_ACCOUNT_TOKEN: "x" }, "channel", "_session");
+  const r = sb.run({ ANTHROPIC_API_KEY: "should-be-removed", OP_SERVICE_ACCOUNT_TOKEN: "x", STUDIO_SECRETS_MAP: map }, "channel", "_session");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const argv = readFileSync(join(sb.dir, "claude-argv.txt"), "utf8").trim().split("\n");
   assert.deepEqual(argv, [
@@ -258,6 +266,9 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
   assert.ok(env.includes(`TELEGRAM_STATE_DIR=${sb.state}/telegram\n`));
   assert.ok(env.includes("TELEGRAM_ACCESS_MODE=static\n"));
   assert.ok(env.includes("ENABLE_CLAUDEAI_MCP_SERVERS=false\n"));
+  assert.ok(env.includes("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1\n"));
+  assert.ok(env.includes(`CLAUDE_CONFIG_DIR=${sb.state}/claude\n`));
+  assert.ok(!/^OTHER_SECRET=/m.test(env), "--only keeps other secrets out of the concierge");
   assert.ok(!/^ANTHROPIC_API_KEY=/m.test(env));
   assert.ok(!/^OP_SERVICE_ACCOUNT_TOKEN=/m.test(env));
   assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN));
@@ -288,9 +299,10 @@ test("doctor channel: a good install passes; session, service and open questions
     stubs: { tmux: TMUX_UP, launchctl: `[ "$1" = print ] && exit 0; exit 1`, bun: "exit 0" },
   });
   sb.run({}, "channel", "install");
-  sb.run({ STUDIO_CHANNEL: "none" }, "ask", "--project", "p", "Proceed?");
+  writeFileSync(join(sb.dir, "logged-in"), "");
+  sb.run({ STUDIO_CHANNEL: "none" }, "ask", "--project", "p", "--action", "question", "Proceed?");
   const c = doctorJson(sb);
-  for (const id of ["channel-plugin", "channel-no-env-file", "channel-state", "channel-access", "channel-service", "channel-session"]) {
+  for (const id of ["channel-plugin", "channel-login", "channel-hook", "channel-no-env-file", "channel-state", "channel-access", "channel-service", "channel-session"]) {
     assert.equal(byId(c, id)?.status, "pass", `${id}: ${JSON.stringify(byId(c, id))}`);
   }
   assert.equal(byId(c, "director-open-questions").status, "info");
@@ -305,6 +317,9 @@ test("doctor channel: .env present, wrong access policy, loose permissions and a
   sb.run({}, "channel", "install");
   let c = doctorJson(sb);
   assert.equal(byId(c, "channel-plugin").status, "warn");
+  assert.equal(byId(c, "channel-login").status, "warn");
+  assert.equal(byId(c, "channel-login").manual, true);
+  assert.match(byId(c, "channel-login").fix, /channel login/);
   assert.equal(byId(c, "channel-service").status, "warn");
   assert.match(byId(c, "channel-service").fix, /channel start/);
   assert.equal(byId(c, "channel-session").status, "warn");
@@ -379,4 +394,40 @@ test("config accepts the new keys and validates them", () => {
   }
   const help = sb.run({}, "help").stdout;
   for (const w of ["ask", "answer", "questions", "notify", "channel"]) assert.match(help, new RegExp(`^  ${w} `, "m"));
+});
+
+test("doctor channel: a hook that cannot run fails; parked messages warn; channel login --dry-run", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  sb.run({}, "channel", "install");
+  const settings = join(sb.state, "channel", "concierge-settings.json");
+  const doc = JSON.parse(readFileSync(settings, "utf8"));
+  doc.hooks.PreToolUse[0].hooks[0].command = "'/nonexistent/node' 'x' 'y'";
+  chmodSync(settings, 0o600);
+  writeFileSync(settings, JSON.stringify(doc));
+  let c = doctorJson(sb);
+  assert.equal(byId(c, "channel-hook").status, "fail");
+  assert.match(byId(c, "channel-hook").detail, /lets tool calls through/);
+  writeFileSync(join(sb.state, "director", "outbox.jsonl"), `${JSON.stringify({ ts: "2026-01-01T00:00:00Z", kind: "info", h: "a", text: "x", attempts: 8, parked: true })}\n${JSON.stringify({ ts: "2026-01-01T00:00:00Z", kind: "info", h: "b", text: "y", attempts: 0 })}\n`, { mode: 0o600 });
+  c = doctorJson(sb);
+  assert.equal(byId(c, "channel-outbox").status, "warn");
+  assert.match(byId(c, "channel-outbox").title, /^1 Director message/);
+  const st = sb.run({}, "channel", "status");
+  assert.match(st.stdout, /WARN {2}1 Director message\(s\) could not be sent and are parked/);
+  const l = sb.run({}, "channel", "login", "--dry-run");
+  assert.equal(l.status, 0);
+  assert.ok(l.stdout.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`));
+  assert.equal(sandbox().run({}, "channel", "login").status, 1, "not installed");
+});
+
+test("doctor machine: the harness checkout should be a clean main", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  const r = JSON.parse(sb.run({}, "doctor", "--json").stdout).checks.find((x) => x.id === "harness-checkout");
+  assert.ok(r, "check present");
+  const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout.trim();
+  const dirty = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).stdout.trim();
+  assert.equal(r.status, branch === "main" && !dirty ? "pass" : "warn");
+  if (r.status === "warn") {
+    assert.match(r.detail, /run the code in this checkout/);
+    assert.match(r.fix, /git switch main/);
+  }
 });

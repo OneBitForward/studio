@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { EXIT, apiBase, composeNotice, composeQuestion, flush, notify, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS } from "../lib/notify.js";
+import { EXIT, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS } from "../lib/notify.js";
 import { ask, paths, readLines, LIMITS } from "../lib/director.js";
 import { main } from "../lib/director-cli.js";
 import { mayBypassQuietHours } from "../lib/notification-policy.js";
@@ -35,7 +35,7 @@ before(async () => {
 after(() => server.close());
 
 const tmp = () => mkdtempSync(join(tmpdir(), "studio-notify-"));
-const envFor = (extra = {}) => ({ STUDIO_DIRECTOR_TELEGRAM_ID: CHAT, STUDIO_TELEGRAM_API_BASE: base, TELEGRAM_BOT_TOKEN: TOKEN, ...extra });
+const envFor = (extra = {}) => ({ STUDIO_DIRECTOR_TELEGRAM_ID: CHAT, STUDIO_TELEGRAM_API_BASE: base, STUDIO_TEST_MODE: "1", TELEGRAM_BOT_TOKEN: TOKEN, ...extra });
 // 21:30 UTC = 23:30 in Bucharest (winter), inside 22:00-08:00; 10:00 UTC is outside.
 const NIGHT = new Date("2026-01-12T21:30:00Z");
 const DAY = new Date("2026-01-12T10:00:00Z");
@@ -162,9 +162,10 @@ test("send failure: queued for retry, exit 6, the token is redacted from the err
 
 test("configuration: loopback-only API override, Director ID and channel required, length cap", async () => {
   assert.equal(apiBase({}), "https://api.telegram.org");
-  assert.equal(apiBase({ STUDIO_TELEGRAM_API_BASE: "http://localhost:9/x" }), "http://localhost:9");
+  assert.equal(apiBase({ STUDIO_TELEGRAM_API_BASE: "http://localhost:9/x" }), "https://api.telegram.org", "ignored without STUDIO_TEST_MODE=1");
+  assert.equal(apiBase({ STUDIO_TELEGRAM_API_BASE: "http://localhost:9/x", STUDIO_TEST_MODE: "1" }), "http://localhost:9");
   for (const bad of ["https://evil.example", "http://10.0.0.1:80", "http://u:p@127.0.0.1:1", "nope", "file:///tmp/x"]) {
-    assert.throws(() => apiBase({ STUDIO_TELEGRAM_API_BASE: bad }), /loopback/, bad);
+    assert.throws(() => apiBase({ STUDIO_TELEGRAM_API_BASE: bad, STUDIO_TEST_MODE: "1" }), /loopback/, bad);
   }
   const dir = tmp();
   await assert.rejects(notify({ stateDir: dir, kind: "info", text: "x", env: { ...envFor(), STUDIO_DIRECTOR_TELEGRAM_ID: "" } }), (e) => e.code === EXIT.notConfigured);
@@ -200,7 +201,7 @@ test("cli notify and notify-question report exit codes", async () => {
   assert.equal(await run(envFor(), "notify", "--project", "p", "Daily"), 2);
   assert.equal(await run(envFor(), "notify", "--project", "p", "--kind", "info", `leak ${FAKE.gh}`), 2);
   assert.match(err.join(""), /secret/);
-  ask(dir, { project: "p", summary: "Proceed?" });
+  ask(dir, { project: "p", action: "question", summary: "Proceed?" });
   const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
   assert.equal(await run(noToken, "notify-question", "Q-1"), 10);
   assert.equal(await run(envFor(), "notify-question", "Q-1"), 0);
@@ -243,7 +244,7 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
   const state = join(dir, "state");
   const cfg = join(dir, "machine.local.env");
   writeFileSync(cfg, `STUDIO_STATE_DIR=${state}\nSTUDIO_DIRECTOR_TELEGRAM_ID=${CHAT}\n${envText ?? ""}`);
-  const env = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_OS: "macos", STUDIO_TELEGRAM_API_BASE: base };
+  const env = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_OS: "macos", STUDIO_TELEGRAM_API_BASE: base, STUDIO_TEST_MODE: "1" };
   const run = (...args) =>
     new Promise((done) => {
       const c = spawn(studio, args, { env });
@@ -259,7 +260,7 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
 test("studio ask and notify: the token arrives only by env, never in argv, output or files", async () => {
   requests = [];
   const sb = sandbox();
-  const a = await sb.run("ask", "--project", "reminders", "--kind", "question", "Pick a time", "--option", "08:00", "--option", "09:00");
+  const a = await sb.run("ask", "--project", "reminders", "--action", "question", "--kind", "question", "Pick a time", "--option", "08:00", "--option", "09:00");
   assert.equal(a.status, 0, a.stderr);
   assert.equal(a.stdout, "Q-1\n", "stdout is only the ref");
   assert.match(a.stderr, /^sent$/m);
@@ -302,8 +303,90 @@ test("studio notify: quiet hours hold a digest without reading the secret; chann
   assert.equal(b.status, 0);
   assert.equal(requests.length, 1);
   const off = sandbox("STUDIO_CHANNEL=none\n");
-  const o = await off.run("ask", "--project", "p", "Proceed?");
+  const o = await off.run("ask", "--project", "p", "--action", "question", "Proceed?");
   assert.equal(o.status, 0);
   assert.equal(o.stdout, "Q-1\n");
   assert.match(o.stderr, /not pinged/);
+});
+
+test("reservation: two concurrent senders of the same text send it once; flush respects it", async () => {
+  requests = [];
+  const dir = tmp();
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const slowFetch = async (url, init) => {
+    await gate;
+    return fetch(url, init);
+  };
+  const a = notify({ stateDir: dir, kind: "ci", project: "p", text: "race", env: envFor(), now: DAY, fetchImpl: slowFetch });
+  await new Promise((r) => setTimeout(r, 50));
+  const b = await notify({ stateDir: dir, kind: "ci", project: "p", text: "race", env: envFor(), now: DAY });
+  assert.equal(b.code, EXIT.duplicate, "the second sender sees the reservation");
+  release();
+  assert.equal((await a).code, EXIT.sent);
+  assert.equal(requests.length, 1);
+  // A failed send releases its reservation, so a later attempt may send.
+  reply = () => ({ status: 500, body: { ok: false } });
+  try {
+    assert.equal((await notify({ stateDir: dir, kind: "ci", text: "retry me", env: envFor(), now: DAY })).code, EXIT.failed);
+  } finally {
+    reply = () => ({ status: 200, body: { ok: true } });
+  }
+  const later = new Date(DAY.getTime() + 61_000);
+  assert.equal((await flush({ stateDir: dir, env: envFor(), now: later })).sent, 1);
+});
+
+test("flush: exponential backoff, then parked after the maximum attempts; parked shows in the status", async () => {
+  requests = [];
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "info", project: "p", text: "will fail", env: noToken, now: DAY });
+  reply = () => ({ status: 502, body: { ok: false } });
+  let t = DAY.getTime();
+  const delays = [];
+  try {
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const r = await flush({ stateDir: dir, env: envFor(), now: new Date(t) });
+      assert.equal(r.code, EXIT.failed, `attempt ${i + 1}`);
+      const e = readLines(paths(dir).outbox)[0];
+      delays.push(Date.parse(e.nextAt) - t);
+      // Not due before nextAt: no token needed, nothing sent.
+      assert.equal((await flush({ stateDir: dir, env: noToken, now: new Date(t + 1000) })).code, EXIT.sent);
+      t = Date.parse(e.nextAt);
+    }
+  } finally {
+    reply = () => ({ status: 200, body: { ok: true } });
+  }
+  assert.deepEqual(delays.slice(0, 4), [60_000, 120_000, 240_000, 480_000]);
+  assert.equal(Math.max(...delays), 3_600_000, "capped at one hour");
+  assert.equal(readLines(paths(dir).outbox)[0].parked, true);
+  assert.deepEqual(outboxStatus(dir), { queued: 0, parked: 1 });
+  const before = requests.length;
+  assert.equal((await flush({ stateDir: dir, env: noToken, now: new Date(t + 10 * 3_600_000) })).message, "nothing to send", "parked is never retried");
+  assert.equal(requests.length, before);
+});
+
+test("rate cap per project; receipts are exempt and bypass quiet hours", async () => {
+  requests = [];
+  const dir = tmp();
+  for (let i = 0; i < RATE_MAX; i++) {
+    assert.equal((await notify({ stateDir: dir, kind: "info", project: "busy", text: `m${i}`, env: envFor(), now: DAY })).code, EXIT.sent);
+  }
+  const over = await notify({ stateDir: dir, kind: "info", project: "busy", text: "one more", env: envFor(), now: DAY });
+  assert.equal(over.code, EXIT.rateLimited);
+  assert.match(over.message, /busy reached 20 messages in the last hour/);
+  assert.equal((await notify({ stateDir: dir, kind: "info", project: "other", text: "fine", env: envFor(), now: DAY })).code, EXIT.sent);
+  assert.equal((await notify({ stateDir: dir, kind: "info", project: "busy", text: "an hour later", env: envFor(), now: new Date(DAY.getTime() + RATE_WINDOW_MS + 1) })).code, EXIT.sent);
+  queueReceipt(dir, { ok: true, ref: "Q-3", project: "busy", answer: "B" }, NIGHT);
+  queueReceipt(dir, { ok: false, ref: "Q-4", reason: "dashboard-tier questions cannot be answered from Telegram" }, NIGHT);
+  queueReceipt(dir, { ok: false, reason: "the reply file could not be read" }, NIGHT);
+  const r = await flush({ stateDir: dir, env: envFor(QUIET), now: NIGHT });
+  assert.equal(r.sent, 3, "receipts go out during quiet hours and past the cap");
+  const texts = requests.slice(-3).map((q) => JSON.parse(q.body).text);
+  assert.deepEqual(texts, [
+    "[busy] Q-3 recorded via Telegram: B",
+    "[studio] Q-4 not accepted: dashboard-tier questions cannot be answered from Telegram",
+    "[studio] Reply not accepted: the reply file could not be read",
+  ]);
+  assert.equal(composeReceipt({ ok: false }), "[studio] Reply not accepted: unknown reason");
 });
