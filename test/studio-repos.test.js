@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/repos.js";
-import { SUITE_Q, SUITE_S, refOf, rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT, ACTIONS, SCANNING, runsPath, runsOf, crOf } from "./repo-fixtures.js";
+import { SUITE_Q, SUITE_S, refOf, rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT, ACTIONS, SCANNING, runsPath, runsOf, crOf, jobsOf } from "./repo-fixtures.js";
 
 const run = (repo, routes, harness = HARNESS) => R.checkRepo(repo, { gh: fakeGh(routes), rules, catalogue, harness });
 const byId = (res, id) => res.checks.find((c) => c.id === id);
@@ -740,7 +740,7 @@ const goP = (extra) => run(PRODUCT, healthyRoutes(PRODUCT, "product", extra));
 test("shared workflows are proven by completed runs, not by file text", async () => {
   let r = await goP({});
   assert.equal(byId(r, "workflows-present").status, "pass");
-  assert.match(byId(r, "workflows-present").detail, /Completed runs on the default branch head cccccc/);
+  assert.match(byId(r, "workflows-present").detail, /A run that references the shared workflow produced these checks on the default branch head cccccc/);
   assert.equal(byId(r, "workflows-pinned").status, "pass");
   assert.equal(byId(r, "workflows-current").status, "pass");
   // owner/repo is compared case-insensitively
@@ -757,7 +757,7 @@ test("shared workflows are proven by completed runs, not by file text", async ()
   // check runs that do not come from those runs
   r = await goP({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: 999 } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
   assert.equal(byId(r, "workflows-present").status, "warn");
-  assert.match(byId(r, "workflows-present").detail, /did not come from those runs: quality \/ test/);
+  assert.match(byId(r, "workflows-present").detail, /could not be tied to them: quality \/ test \(no check from that run\)/);
   r = await goP({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q }, app: { id: 999 } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } }, { name: "quality / coverage-check", check_suite: { id: SUITE_Q } })) });
   assert.match(byId(r, "workflows-present").detail, /quality \/ test/);
 });
@@ -785,8 +785,9 @@ test("no completed run on the head: the latest completed push run is used and re
     [listPath]: ok(runsOf(PRODUCT, [{ head_sha: OLD, name: "Studio quality" }, { head_sha: OLD, name: "Studio security" }, { head_sha: "f".repeat(40), name: "older" }])),
     [crPath(PRODUCT, OLD)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })),
   });
-  assert.equal(byId(r, "workflows-present").status, "pass");
-  assert.match(byId(r, "workflows-present").detail, /commit eeeeeee \(the head has no completed run yet/);
+  // evidence from an older commit never passes: capped at warn
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) assert.equal(byId(r, id).status, "warn", id);
+  assert.match(byId(r, "workflows-present").detail, /Last verified on eeeeeee, head ccccccc not verified by a run/);
   assert.equal(byId(r, "main-runs").status, "info");
   // nothing completed anywhere: not verified, never a pass
   const none = await goP({ [runsPath(PRODUCT)]: ok({ workflow_runs: [] }), [listPath]: ok({ workflow_runs: [] }) });
@@ -799,7 +800,7 @@ test("the lint gate decides whether other actions are pinned", async () => {
   const lint = (extra) => ({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S }, ...extra })) });
   let r = await goP(lint({}));
   assert.equal(byId(r, "workflows-other-unpinned").status, "pass");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /Verified by the security \/ workflow-lint gate on ccccccc/);
+  assert.match(byId(r, "workflows-other-unpinned").detail, /gate passed on ccccccc in the security workflow run/);
   r = await goP(lint({ conclusion: "failure" }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   r = await goP(lint({ conclusion: "cancelled" }));
@@ -808,7 +809,7 @@ test("the lint gate decides whether other actions are pinned", async () => {
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn"); // not from GitHub Actions: fall back to the text scan
   r = await goP(lint({ status: "in_progress", conclusion: null }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /not verified/);
+  assert.match(byId(r, "workflows-other-unpinned").detail, /still running/);
   // text findings stay a failure when the gate has not run
   const bad = file("old.yml", LOOSE_OTHER);
   r = await goP({ ...TEXT, ...listAll([...base2, bad]) });
@@ -882,4 +883,103 @@ test("scanner: hiding cases and fake callers are unclear, block scalars are skip
   assert.equal(sc(`name: ${HARNESS}/.github/workflows/reusable-security.yml@${SHA_A}\n`).shared.length, 0);
   assert.equal(sc(`name: ${HARNESS}/.github/workflows/reusable-security.yml@${SHA_A}\n`).unclear, 1);
   assert.equal(sc(`jobs:\n  a:\n    uses: ${HARNESS}/.github/workflows/reusable-quality.yml@${SHA_A}\n`).unclear, 0);
+});
+
+// ---- round 4: a pass needs every available signal to agree ----
+
+const OTHER = byId;
+const LOOSE_ALIAS = "k: &u uses\njobs:\n  a:\n    steps:\n      - *u : actions/checkout@v4\n";
+
+test("fallback to an older run never passes: head with no runs and the caller deleted", async () => {
+  const OLD = "d".repeat(40);
+  const r = await goP({
+    [runsPath(PRODUCT)]: ok({ workflow_runs: [] }),
+    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: err("notfound", 404),
+    [`repos/${PRODUCT}/actions/runs?branch=main&event=push&status=completed&per_page=30`]: ok({ workflow_runs: [
+      { id: 100, workflow_id: 10, event: "push", head_sha: OLD, head_repository: { full_name: PRODUCT } },
+      { id: 101, workflow_id: 11, event: "push", head_sha: OLD, head_repository: { full_name: PRODUCT } }] }),
+    [crPath(PRODUCT, OLD)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })),
+  });
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) {
+    assert.equal(OTHER(r, id).status, "warn", id);
+    assert.match(OTHER(r, id).detail, /Last verified on ddddddd, head ccccccc not verified by a run/);
+  }
+  assert.notEqual(OTHER(r, "workflows-other-unpinned").status, "pass");
+});
+
+test("lint provenance: a decoy success next to a real failure fails; running warns; foreign suite warns", async () => {
+  const mkRuns = (...extra) => ({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } }, ...extra)) });
+  let r = await goP(mkRuns({ name: "security / workflow-lint", check_suite: { id: SUITE_S }, conclusion: "failure", id: 777 }));
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "fail");
+  r = await goP(mkRuns({ name: "security / workflow-lint", check_suite: { id: 6000 }, status: "in_progress", conclusion: null, id: 778 }));
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "warn");
+  // the only success comes from some other suite
+  r = await goP({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: 6000 } })) });
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "warn");
+  assert.match(OTHER(r, "workflows-other-unpinned").detail, /did not come from the security workflow run/);
+  // harness: identified by workflow path, so a differently named run in another suite does not count
+  const h = await run(HARNESS, healthyRoutes(HARNESS, "harness", { [crPath(HARNESS)]: ok(crOf({ name: "coverage-check" }, { name: "workflow-lint", check_suite: { id: 6000 } })) }));
+  assert.equal(OTHER(h, "workflows-other-unpinned").status, "warn");
+  const h2 = await run(HARNESS, healthyRoutes(HARNESS, "harness", { [runsPath(HARNESS)]: ok(runsOf(HARNESS, [{ name: "Security", path: ".github/workflows/other.yml", check_suite_id: SUITE_S }])) }));
+  assert.equal(OTHER(h2, "workflows-other-unpinned").status, "warn");
+});
+
+test("a passing lint gate does not short-circuit the text scan", async () => {
+  const withFile = (name, text) => listAll([...base2, file(name, text)]);
+  const files = (name, text) => ({ ...healthyRoutes(PRODUCT, "product"), ...listAll([file("studio-quality.yml", callerText(SHA_A, HARNESS)), file(name, text)]) });
+  let r = await run(PRODUCT, files("x.yml", LOOSE_OTHER));
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "fail");
+  assert.match(OTHER(r, "workflows-other-unpinned").detail, /not pinned to a commit SHA/);
+  r = await run(PRODUCT, files("x.yml", LOOSE_ALIAS));
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "warn");
+  // a composite action under .github/actions is scanned too
+  const composite = { ...healthyRoutes(PRODUCT, "product"), ...listAll([file("studio-quality.yml", callerText(SHA_A, HARNESS)), file("o.yml", PINNED_OTHER), { ...file("action.yml", LOOSE_OTHER), name: "actions/x/action.yml", path: ".github/actions/x/action.yml" }]) };
+  r = await run(PRODUCT, composite);
+  assert.notEqual(OTHER(r, "workflows-other-unpinned").status, "pass");
+  assert.ok(withFile);
+});
+
+test("matched checks must be one completed successful job of the referencing run", async () => {
+  const jobs101 = (list) => ({ [`repos/${PRODUCT}/actions/runs/101/jobs?per_page=100`]: ok(jobsOf(...list)) });
+  // two jobs share the required name
+  let r = await goP(jobs101([{ name: "security / workflow-lint", id: 9002 }, { name: "security / workflow-lint", id: 4242 }]));
+  assert.equal(OTHER(r, "workflows-present").status, "warn");
+  assert.match(OTHER(r, "workflows-present").detail, /2 jobs in the run have that name/);
+  // the job is not the check run
+  r = await goP(jobs101([{ name: "security / workflow-lint", id: 1 }]));
+  assert.match(OTHER(r, "workflows-present").detail, /not that job/);
+  // the job did not succeed
+  r = await goP(jobs101([{ name: "security / workflow-lint", id: 9002, conclusion: "skipped" }]));
+  assert.equal(OTHER(r, "workflows-present").status, "warn");
+  // jobs unreadable or truncated
+  r = await goP({ [`repos/${PRODUCT}/actions/runs/101/jobs?per_page=100`]: err("error", 500) });
+  assert.match(OTHER(r, "workflows-present").detail, /jobs could not be read/);
+  r = await goP({ [`repos/${PRODUCT}/actions/runs/101/jobs?per_page=100`]: ok({ total_count: 150, jobs: [{ id: 9002, name: "security / workflow-lint", status: "completed", conclusion: "success" }] }) });
+  assert.match(OTHER(r, "workflows-present").detail, /more jobs than one page/);
+  // a plain job without the caller / job name form
+  r = await goP({ ...jobs101([{ name: "lint", id: 9002 }]), [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
+  assert.equal(OTHER(r, "workflows-present").status, "warn");
+  // a check that is not success
+  r = await goP({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q }, conclusion: "failure" }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
+  assert.equal(OTHER(r, "workflows-present").status, "warn");
+  assert.match(OTHER(r, "workflows-present").detail, /quality \/ test \(it is failure\)/);
+  r = await goP({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q }, status: "in_progress", conclusion: null }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
+  assert.match(OTHER(r, "workflows-present").detail, /not completed/);
+  r = await goP({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
+  assert.match(OTHER(r, "workflows-present").detail, /more than one check run/);
+});
+
+test("workflows-current is always reported", async () => {
+  const unpinned = { ...runDetail(PRODUCT, 100, SUITE_Q, [{ path: `${HARNESS}/.github/workflows/reusable-quality.yml@main`, sha: SHA_A, ref: "refs/heads/main" }]), ...runDetail(PRODUCT, 101, SUITE_S, [{ path: `${HARNESS}/.github/workflows/reusable-security.yml@main`, sha: SHA_A, ref: "refs/heads/main" }]) };
+  const r = await goP(unpinned);
+  assert.equal(OTHER(r, "workflows-current").status, "warn");
+  assert.match(OTHER(r, "workflows-current").detail, /could not be verified/);
+  const none = await goP({ ...runDetail(PRODUCT, 100, SUITE_Q, []), ...runDetail(PRODUCT, 101, SUITE_S, []) });
+  assert.ok(OTHER(none, "workflows-current"));
+});
+
+test("the harness may name its own shared workflow paths (a paths filter) without that being unclear", () => {
+  const text = "on:\n  pull_request:\n    paths:\n      - .github/workflows/reusable-*.yml\n";
+  assert.equal(R.scanWorkflow(text, "workflows/selftest.yml", rules.sharedWorkflowFiles, HARNESS).unclear, 1);
+  assert.equal(R.scanWorkflow(text, "workflows/selftest.yml", rules.sharedWorkflowFiles, HARNESS, true).unclear, 0);
 });

@@ -1,6 +1,6 @@
 // The Repositories page: one overall line, a card per repository, then each repository's checks.
 import { esc, layout } from "./pages.js";
-import { statusBadge, checkList, countsLine, relativeTime, STATUS_LABEL } from "./health-ui.js";
+import { plural, statusBadge, checkList, countsLine, relativeTime, STATUS_LABEL } from "./health-ui.js";
 
 const anchor = (repo) => `r-${String(repo).replace(/[^A-Za-z0-9_.-]/g, "-")}`;
 const norm = (s) => (Object.hasOwn(STATUS_LABEL, s) ? s : "info");
@@ -31,9 +31,8 @@ ${notice}`;
 <div class="fix"><pre><code>studio repo add example-org/example-repo</code></pre></div></div>`,
     });
   }
-  const noun = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const line = `<p class="summary overall ${worst}" role="status">${statusBadge(worst)}
-<span>${noun(repos.length, "repository", "repositories")} &middot; ${items.fail} failing &middot; ${noun(items.warn, "warning", "warnings")} &middot; ${items.manual} need you &middot; ${items.pass} passed</span>
+<span>${plural(repos.length, "repository", "repositories")} &middot; ${items.fail} failing &middot; ${plural(items.warn, "warning")} &middot; ${items.manual} need you &middot; ${items.pass} passed</span>
 <span class="meta">Checked ${relativeTime(report.at, now)}</span></p>`;
   const cards = repos
     .map(

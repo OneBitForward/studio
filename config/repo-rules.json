@@ -11,7 +11,8 @@
         "CodeQL"
       ],
       "sharedWorkflows": false,
-      "lintCheck": "workflow-lint"
+      "lintCheck": "workflow-lint",
+      "lintWorkflowPath": ".github/workflows/security.yml"
     },
     "product": {
       "requiredChecks": [

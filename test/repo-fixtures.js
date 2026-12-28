@@ -14,9 +14,13 @@ export const ACTIONS = 15368;
 export const SCANNING = 57789;
 export const runsPath = (repo) => `repos/${repo}/actions/runs?branch=main&event=push&head_sha=${HEAD}&status=completed&per_page=100`;
 export const runsOf = (repo, list) => ({ workflow_runs: list.map((r, i) => ({ id: 100 + i, workflow_id: 10 + i, event: "push", head_sha: HEAD, head_repository: { full_name: repo }, ...r })) });
-export const crOf = (...list) => ({ total_count: list.length, check_runs: list.map((c) => ({ app: { id: ACTIONS }, status: "completed", conclusion: "success", ...c })) });
+// stable check run ids for the named jobs, so a check run and its job can be matched
+const JOB_IDS = { "quality / coverage-check": 9000, "quality / test": 9001, "security / workflow-lint": 9002 };
+export const crOf = (...list) => ({ total_count: list.length, check_runs: list.map((c, i) => ({ id: JOB_IDS[c.name] || 9100 + i, app: { id: ACTIONS }, status: "completed", conclusion: "success", ...c })) });
 export const SUITE_Q = 5001;
 export const SUITE_S = 5002;
+// the jobs of a run: one job per named check, ids equal to the check run ids
+export const jobsOf = (...list) => ({ total_count: list.length, jobs: list.map((j, i) => ({ id: 9000 + i, status: "completed", conclusion: "success", ...j })) });
 export const refOf = (file, sha = SHA_A, extra = {}) => ({ path: `${HARNESS}/.github/workflows/${file}@${sha}`, sha, ...extra });
 
 export const ruleSet = (checks, { pr = true, threads = true, nff = true, del = true, id = 1, integration = ACTIONS } = {}) => {
@@ -73,15 +77,17 @@ export function healthyRoutes(repo, kind, over = {}) {
     [`repos/${repo}/rulesets/1`]: ok({ name: "main rules", enforcement: "active", bypass_actors: [] }),
     [`repos/${repo}/branches/main`]: ok({ commit: { sha: HEAD, commit: { committer: { date: new Date().toISOString() } } } }),
     [runsPath(repo)]: ok(runsOf(repo, [
-      { name: "Tests", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/1` },
-      { name: "Security", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/2` },
+      { name: "Tests", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/1`, path: ".github/workflows/tests.yml", check_suite_id: SUITE_Q },
+      { name: "Security", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/2`, path: ".github/workflows/security.yml", check_suite_id: SUITE_S },
     ])),
     [`repos/${repo}/actions/runs/100`]: ok({ id: 100, check_suite_id: SUITE_Q, referenced_workflows: kind === "product" ? [refOf("reusable-quality.yml")] : [] }),
+    [`repos/${repo}/actions/runs/100/jobs?per_page=100`]: ok(jobsOf({ name: "quality / coverage-check", id: 9000 }, { name: "quality / test", id: 9001 })),
+    [`repos/${repo}/actions/runs/101/jobs?per_page=100`]: ok(jobsOf({ name: "security / workflow-lint", id: 9002 })),
     [`repos/${repo}/actions/runs/101`]: ok({ id: 101, check_suite_id: SUITE_S, referenced_workflows: kind === "product" ? [refOf("reusable-security.yml")] : [] }),
     [`repos/${repo}/commits/${HEAD}/check-runs?per_page=100`]: ok(
       kind === "product"
         ? crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })
-        : crOf({ name: "coverage-check" }, { name: "workflow-lint" }),
+        : crOf({ name: "coverage-check" }, { name: "workflow-lint", check_suite: { id: SUITE_S } }),
     ),
     [`repos/${repo}/pulls?state=open&per_page=100`]: ok([]),
     [`repos/${repo}/dependency-graph/sbom`]: ok({ sbom: {} }),

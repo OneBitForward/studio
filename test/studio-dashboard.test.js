@@ -99,7 +99,7 @@ test("health page shows groups, statuses, summary and Needs you labels", async (
   assert.equal(r.status, 200);
   for (const g of ["Machine", "Agents", "Channel", "GitHub", "invented"]) assert.match(r.body, new RegExp(`<h2[^>]*>${g}</h2>`));
   assert.ok(!r.body.includes("Local models"), "empty groups are not shown");
-  assert.match(r.body, /1 passed, 1 warnings, 1 failed, 2 info/);
+  assert.match(r.body, /1 passed, 1 warning, 1 failed, 2 info/);
   assert.match(r.body, /<strong>1 needs you\.<\/strong>/);
   assert.equal(r.body.match(/class="needs"/g).length, 1);
   assert.match(r.body, /abc1234/);

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
-import { settingsPage } from "../dashboard/pages.js";
+import { settingsPage, layout, plural } from "../dashboard/pages.js";
 import { reposPage } from "../dashboard/repos-page.js";
 import { relativeTime, checkList, checkDetails, statusIcon, countsLine, externalLink, STATUS_LABEL } from "../dashboard/health-ui.js";
 import { createRepoHealth } from "../dashboard/repos-route.js";
@@ -268,4 +268,29 @@ test("Settings shows STUDIO_REPOS read-only with copyable repo commands", () => 
   assert.match(html, /<div class="fix"><pre><code>studio repo add owner\/name<\/code><\/pre><\/div>/);
   assert.match(html, /<div class="fix"><pre><code>studio repo remove owner\/name<\/code><\/pre><\/div>/);
   assert.match(html, /<code>a\/b,c\/d<\/code>/);
+});
+
+test("one plural helper: 1 warning everywhere, never 1 warnings", () => {
+  assert.equal(plural(1, "warning"), "1 warning");
+  assert.equal(plural(2, "warning"), "2 warnings");
+  assert.equal(plural(0, "warning"), "0 warnings");
+  assert.equal(plural(1, "repository", "repositories"), "1 repository");
+  assert.equal(plural(3, "repository", "repositories"), "3 repositories");
+  assert.equal(countsLine({ warn: 1 }), "0 passed, 1 warning, 0 failed, 0 need you");
+  const one = { repo: "example-org/example-repo", kind: "product", status: "warn", counts: { pass: 2, warn: 1, fail: 0, manual: 0, info: 0 }, checks: [chk("workflows-current", "warn"), chk("rules-no-deletion", "pass")] };
+  const page = reposPage({ at: REPORT.at, repos: [one] }, catalogue, "t");
+  assert.doesNotMatch(page, /\b1 warnings\b/);
+  assert.match(page, /1 repository &middot; 0 failing &middot; 1 warning &middot;/);
+  assert.equal((page.match(/1 warning\b/g) || []).length >= 3, true); // summary, card and per-repo line
+  assert.doesNotMatch(layout({ title: "x", current: "", body: "" }), /1 warnings/);
+});
+
+test("the top navigation wraps instead of overflowing at narrow widths", () => {
+  const css = readFileSync(new URL("../dashboard/styles.css", import.meta.url), "utf8");
+  const nav = /\.top nav \{([^}]*)\}/.exec(css)[1];
+  assert.match(nav, /flex-wrap:\s*wrap/);
+  const link = /\.top nav a \{([^}]*)\}/.exec(css)[1];
+  assert.match(link, /white-space:\s*nowrap/);
+  const html = layout({ title: "x", current: "architecture", body: "" });
+  for (const label of ["Health", "Repositories", "Settings", "Architecture"]) assert.match(html, new RegExp(`>${label}</a>`));
 });

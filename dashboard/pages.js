@@ -1,5 +1,8 @@
 // Server-rendered HTML. Every dynamic value goes through esc().
 
+// One place for "1 warning" / "2 warnings".
+export const plural = (n, one, many = `${one}s`) => `${Number(n) || 0} ${Number(n) === 1 ? one : many}`;
+
 export function esc(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -79,7 +82,7 @@ export function healthPage(report, csrf) {
     .join("\n");
   const body = `<div class="titlebar"><h1>Health</h1>
 <form method="post" action="/recheck"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Re-check</button></form></div>
-<p class="summary" role="status">${counts.pass} passed, ${counts.warn} warnings, ${counts.fail} failed, ${counts.info} info.
+<p class="summary" role="status">${counts.pass} passed, ${plural(counts.warn, "warning")}, ${counts.fail} failed, ${counts.info} info.
 ${needsYou > 0 ? `<strong>${needsYou} need${needsYou === 1 ? "s" : ""} you.</strong>` : "Nothing needs you."}
 <span class="meta">${esc(report.version)} &middot; ${esc(report.os)}</span></p>
 ${sections}`;

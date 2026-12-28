@@ -1,6 +1,7 @@
 // Reusable rendering helpers for health screens (repositories now, machine health later).
 // Server-rendered, no JS needed; every dynamic value goes through esc().
-import { esc } from "./pages.js";
+import { esc, plural } from "./pages.js";
+export { plural };
 
 const ICON_PATHS = {
   pass: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
@@ -85,13 +86,12 @@ export function checkList(checks, catalogue) {
   let html = "";
   if (attention.length) html += `<h3>Needs attention</h3><ul class="checks">${attention.map(item).join("\n")}</ul>`;
   else html += `<p class="ok-line">${statusIcon("pass")} Nothing needs attention.</p>`;
-  if (passed.length) html += `<details class="passed"><summary>${statusIcon("pass")} ${passed.length} check${passed.length === 1 ? "" : "s"} passed</summary><ul class="checks">${passed.map(item).join("\n")}</ul></details>`;
-  if (infos.length) html += `<details class="passed"><summary>${statusIcon("info")} ${infos.length} information item${infos.length === 1 ? "" : "s"}</summary><ul class="checks">${infos.map(item).join("\n")}</ul></details>`;
+  if (passed.length) html += `<details class="passed"><summary>${statusIcon("pass")} ${plural(passed.length, "check")} passed</summary><ul class="checks">${passed.map(item).join("\n")}</ul></details>`;
+  if (infos.length) html += `<details class="passed"><summary>${statusIcon("info")} ${plural(infos.length, "information item")}</summary><ul class="checks">${infos.map(item).join("\n")}</ul></details>`;
   return html;
 }
 
 export function countsLine(counts) {
   const c = counts || {};
-  const w = Number(c.warn) || 0;
-  return `${Number(c.pass) || 0} passed, ${w} ${w === 1 ? "warning" : "warnings"}, ${Number(c.fail) || 0} failed, ${Number(c.manual) || 0} need you`;
+  return `${Number(c.pass) || 0} passed, ${plural(c.warn, "warning")}, ${Number(c.fail) || 0} failed, ${Number(c.manual) || 0} need you`;
 }
