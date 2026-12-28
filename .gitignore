@@ -5,9 +5,6 @@ node_modules/
 machine.local.env
 .repo-health.json
 .claude/
-<<<<<<< HEAD
 benchmarks/results/
-=======
 *.orig
 *.rej
->>>>>>> origin/main
