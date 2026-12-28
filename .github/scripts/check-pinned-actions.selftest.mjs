@@ -16,6 +16,7 @@ const pinned = [
   `      - {uses: actions/checkout@${SHA}}`,
   `      - uses: ./local-action`,
   `    uses: ./.github/workflows/w.yml`,
+  `    uses: OneBitForward/studio/.github/workflows/reusable-quality.yml@${SHA} # v1.2.3`,
   `      - uses: docker://alpine@sha256:${"a".repeat(64)}`,
   `      - run: echo uses: not a key`,
 ];
@@ -33,6 +34,8 @@ const unpinned = [
   `    uses: org/repo/.github/workflows/w.yml@main`,
   `    "uses" : org/repo/.github/workflows/w.yml@v1`,
   `      - {uses: actions/checkout@v4}`,
+  `    uses: OneBitForward/studio/.github/workflows/reusable-quality.yml@__STUDIO_SHA__ # v1.2.3`,
+  `    uses: OneBitForward/studio/.github/workflows/reusable-quality.yml@v1 # ${SHA}`,
   `      - {name: x, uses: actions/checkout@v4}`,
   `      - uses: docker://alpine:3`,
   `      - uses: docker://alpine@sha256:abc`,
