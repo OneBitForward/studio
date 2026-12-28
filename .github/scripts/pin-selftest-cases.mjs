@@ -28,12 +28,7 @@ export function selftestText(pins) {
     assert.ok(c.length > 0, `should fail: ${f.name}`);
     if (f.code) assert.ok(c.includes(f.code), `should fail with ${f.code}: ${f.name} (got ${c.join(", ")})`);
   }
-  for (const f of F.dockerfilePass) assert.deepEqual(pins.scanDockerfile(f.text).problems, [], `Dockerfile should pass: ${f.name}`);
-  for (const f of F.dockerfileFail) {
-    const c = codes(pins.scanDockerfile(f.text));
-    assert.ok(c.includes(f.code), `Dockerfile should fail with ${f.code}: ${f.name} (got ${c.join(", ")})`);
-  }
-  return F.pass.length + F.passBytes.length + F.fail.length + F.failBytes.length + F.dockerfilePass.length + F.dockerfileFail.length;
+  return F.pass.length + F.passBytes.length + F.fail.length + F.failBytes.length;
 }
 
 // Directory cases: each builds a small repository and expects the listed problem codes (empty = clean).
@@ -89,15 +84,41 @@ export function selftestTree(pins) {
     }), [], "local reusable workflow");
     expect(repo("local-wf-missing", { ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/none.yml\n" }), ["local-target"], "missing local reusable workflow");
     expect(repo("local-wf-dir", { ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/d.yml\n", ".github/workflows/d.yml/x": "" }), ["local-target"], "local reusable workflow that is a directory");
-    // Dockerfiles named by runs.image, relative to the action's folder
+    // Docker actions that build from a Dockerfile are refused whatever the Dockerfile holds or where it is
+    // (the shapes and Dockerfile bodies the security gate used to get past the old Dockerfile parser).
     const dockerAction = (image) => `name: x\nruns:\n  using: docker\n  image: ${image}\n`;
-    const pinnedFrom = `FROM alpine@sha256:${F.DIGEST}\n`;
-    expect(repo("df-ok", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction("Dockerfile"), ".github/actions/d/Dockerfile": pinnedFrom }), [], "pinned Dockerfile next to the action");
-    expect(repo("df-sub", { ".github/workflows/a.yml": usesLocal("./tools/d"), "tools/d/action.yml": dockerAction("./build/app.Dockerfile"), "tools/d/build/app.Dockerfile": pinnedFrom }), [], "Dockerfile in a subfolder of a local action");
-    expect(repo("df-unpinned", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction("Dockerfile"), ".github/actions/d/Dockerfile": "FROM alpine:3\n" }), ["unpinned"], "Dockerfile with a tagged base");
-    expect(repo("df-missing", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction("Dockerfile") }), ["local-target"], "missing Dockerfile");
-    expect(repo("df-dir", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction("Dockerfile"), ".github/actions/d/Dockerfile/x": "" }), ["local-target"], "Dockerfile that is a directory");
-    expect(repo("df-link", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction("Dockerfile") }, { ".github/actions/d/Dockerfile": join(root, "df-ok/.github/actions/d/Dockerfile") }), ["local-target", "symlink"], "symlinked Dockerfile");
+    const D0 = "0".repeat(64);
+    const bodies = [
+      `FROM alpine@sha256:${D0}\n`,
+      "FROM scratch\nRUN <<EOF\nFROM scratch AS alpine:latest\nEOF\nFROM alpine:latest\n",
+      "#!/usr/bin/env buildctl\n# syntax=evil/frontend:latest\nFROM scratch\n",
+      "// syntax=evil/frontend:latest\nFROM scratch\n",
+      "FROM \\\n alpine:latest\n",
+      `FROM alpine@sha256:${D0}\nRUN --mount=type=bind,FROM=alpine:latest true\n`,
+      `FROM alpine@sha256:${D0}\nRUN --mount=type=bind,"from=alpine:latest" true\n`,
+    ];
+    bodies.forEach((body, i) => {
+      expect(repo(`df-body-${i}`, { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction("Dockerfile"), ".github/actions/d/Dockerfile": body }), ["dockerfile-action"], `Dockerfile action refused (body ${i})`);
+    });
+    const shapes = {
+      dotslash: [{ "act/action.yml": dockerAction("./Dockerfile"), "act/Dockerfile": bodies[0] }],
+      sub: [{ "act/action.yml": dockerAction("sub/x.Dockerfile"), "act/sub/x.Dockerfile": bodies[0] }],
+      upper: [{ "act/action.yml": dockerAction("DOCKERFILE"), "act/DOCKERFILE": bodies[0] }],
+      dd: [{ "act/action.yml": dockerAction("../Dockerfile"), "Dockerfile": bodies[0] }],
+      dir: [{ "act/action.yml": dockerAction("Dockerfile"), "act/Dockerfile/x": "" }],
+      missing: [{ "act/action.yml": dockerAction("Dockerfile") }],
+      noimage: [{ "act/action.yml": "name: x\nruns:\n  using: docker\n", "act/Dockerfile": bodies[0] }],
+      link: [{ "act/action.yml": dockerAction("Dockerfile"), "real": bodies[0] }, { "act/Dockerfile": "real" }],
+      linkdir: [{ "act/action.yml": dockerAction("sub/Dockerfile"), "real/Dockerfile": bodies[0] }, { "act/sub": "real" }],
+    };
+    for (const [name, [files, links = {}]] of Object.entries(shapes)) {
+      const r = repo(`df-${name}`, { ".github/workflows/a.yml": usesLocal("./act"), ...files });
+      for (const [rel, target] of Object.entries(links)) symlinkSync(join(r, target), join(r, rel));
+      const got = codes(pins.scanRepo(r));
+      assert.ok(got.includes("dockerfile-action"), `Dockerfile action refused (${name}): ${got.join(", ")}`);
+      n++;
+    }
+    expect(repo("df-pinned", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction(`docker://alpine@sha256:${D0}`) }), [], "Docker action from a digest-pinned image");
     // symbolic links and odd directories
     const linked = repo("link-file", { ".github/workflows/a.yml": good });
     symlinkSync(join(linked, ".github/workflows/a.yml"), join(linked, ".github/workflows/b.yml"));

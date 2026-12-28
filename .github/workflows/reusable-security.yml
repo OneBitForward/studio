@@ -189,13 +189,16 @@ jobs:
           jq -e '.lockfileVersion == 3 and (.packages | type == "object")' "$lock" > /dev/null
           rm -rf -- "$nm"
           mkdir "$nm"
-          jq -r '.packages | to_entries[] | select(.key != "") | [.key, (.value.resolved // ""), (.value.integrity // "")] | @tsv' "$lock" > "$RUNNER_TEMP/studio-deps.tsv"
-          while IFS=$'\t' read -r key url integrity; do
+          jq -r '.packages | to_entries[] | select(.key != "") | [.key, (.value.version // ""), (.value.resolved // ""), (.value.integrity // "")] | @tsv' "$lock" > "$RUNNER_TEMP/studio-deps.tsv"
+          while IFS=$'\t' read -r key version url integrity; do
             name="${key#node_modules/}"
             if [ "$key" = "$name" ] || ! printf '%s' "$name" | grep -Eq '^(@[a-z0-9_-][a-z0-9._-]*/)?[a-z0-9_-][a-z0-9._-]*$'; then
               echo "::error::unexpected package-lock entry: $key"; exit 1
             fi
-            case "$url" in https://registry.npmjs.org/*.tgz) ;; *) echo "::error::$name: not from the npm registry"; exit 1 ;; esac
+            if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::$name: no exact version"; exit 1; fi
+            # The exact tarball of this package and version, nothing else from the registry.
+            want="https://registry.npmjs.org/${name}/-/${name##*/}-${version}.tgz"
+            if [ "$url" != "$want" ]; then echo "::error::$name: resolved URL is not $want"; exit 1; fi
             case "$integrity" in sha512-?*) ;; *) echo "::error::$name: no sha512 integrity hash"; exit 1 ;; esac
             curl -fsSL --proto '=https' --proto-redir '=https' -o "$tgz" "$url"
             got="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
@@ -203,6 +206,9 @@ jobs:
             mkdir -p "$nm/$name"
             tar -xzf "$tgz" -C "$nm/$name" --strip-components=1 --no-same-owner --no-same-permissions
             rm -f -- "$tgz"
+            if ! jq -e --arg n "$name" --arg v "$version" '.name == $n and .version == $v' "$nm/$name/package.json" > /dev/null; then
+              echo "::error::$name: the tarball's package.json is not $name $version"; exit 1
+            fi
             echo "installed $name from the lockfile"
           done < "$RUNNER_TEMP/studio-deps.tsv"
       - name: Check every action is pinned to a full commit SHA (self-test first)

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkInstalled, checkNode, checkPolicy } from "../lib/harness-deps.js";
+import { checkInstalled, checkNode, checkPolicy, tarballUrl } from "../lib/harness-deps.js";
 
 function harness({ dep = "1.2.3", lockDep = "1.2.3", installed = "1.2.3", extra = false, integrity = true } = {}) {
   const d = mkdtempSync(join(tmpdir(), "harness-deps-"));
@@ -14,7 +14,7 @@ function harness({ dep = "1.2.3", lockDep = "1.2.3", installed = "1.2.3", extra 
   writeFileSync(join(d, "package-lock.json"), JSON.stringify(lock));
   if (installed) {
     mkdirSync(join(d, "node_modules/yaml"), { recursive: true });
-    writeFileSync(join(d, "node_modules/yaml/package.json"), JSON.stringify({ version: installed }));
+    writeFileSync(join(d, "node_modules/yaml/package.json"), JSON.stringify({ name: "yaml", version: installed }));
     writeFileSync(join(d, "node_modules/.package-lock.json"), "{}");
   }
   if (extra) {
@@ -55,7 +55,7 @@ test("missing, wrong-version, extra, unpinned and symlinked packages fail", () =
   const d = harness({ installed: null });
   try {
     mkdirSync(join(d, "elsewhere/yaml"), { recursive: true });
-    writeFileSync(join(d, "elsewhere/yaml/package.json"), '{"version":"1.2.3"}');
+    writeFileSync(join(d, "elsewhere/yaml/package.json"), '{"name":"yaml","version":"1.2.3"}');
     mkdirSync(join(d, "node_modules"));
     symlinkSync(join(d, "elsewhere/yaml"), join(d, "node_modules/yaml"));
     assert.match(checkInstalled(d).problems.join(" "), /symbolic link/);
@@ -86,6 +86,21 @@ test("the command prints one line and exits by result", () => {
   }
 });
 
+test("canonical tarball URLs, plain and scoped", () => {
+  assert.equal(tarballUrl("yaml", "2.9.1"), "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz");
+  assert.equal(tarballUrl("@s/n", "1.0.0"), "https://registry.npmjs.org/@s/n/-/n-1.0.0.tgz");
+});
+
+test("an installed package with another name in its package.json fails", () => {
+  const d = harness();
+  try {
+    writeFileSync(join(d, "node_modules/yaml/package.json"), JSON.stringify({ name: "evil", version: "1.2.3" }));
+    assert.match(checkInstalled(d).problems.join(" "), /yaml holds a package named "evil"/);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test("a package with its own nested node_modules fails", () => {
   const d = harness();
   try {
@@ -97,7 +112,7 @@ test("a package with its own nested node_modules fails", () => {
 });
 
 const ENTRY = { version: "2.9.1", resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz", integrity: "sha512-3NxN8+78OdzbT7C/WjGs==" };
-const APPROVED = { name: "yaml", version: "2.9.1", reason: "parse workflow files", approvedBy: "Product Director", approved: "2026-12-28" };
+const APPROVED = { name: "yaml", version: "2.9.1", reason: "parse workflow files", approvedBy: "Product Director", approved: "2026-12-28", integrity: ENTRY.integrity };
 function policyDir(packages, allow = { packages: [APPROVED] }, lockfileVersion = 3) {
   const d = mkdtempSync(join(tmpdir(), "harness-policy-"));
   mkdirSync(join(d, "config"));
@@ -125,6 +140,11 @@ test("the dependency policy refuses anything the installer does not support or n
     [{ "node_modules/yaml": { ...ENTRY, hasInstallScript: true } }, undefined, /has install scripts/],
     [{ "node_modules/yaml": { ...ENTRY, link: true } }, undefined, /linked packages/],
     [{ "node_modules/yaml": ENTRY, "node_modules/left-pad": { ...ENTRY, resolved: "https://registry.npmjs.org/left-pad/-/left-pad-1.0.0.tgz" } }, undefined, /left-pad: not in config\/dependencies.json/],
+    [{ "node_modules/yaml": { ...ENTRY, resolved: "https://registry.npmjs.org/evil/-/evil-2.9.1.tgz" } }, undefined, /resolved URL must be exactly https:\/\/registry.npmjs.org\/yaml\/-\/yaml-2.9.1.tgz/],
+    [{ "node_modules/yaml": { ...ENTRY, resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.0.tgz" } }, undefined, /resolved URL must be exactly/],
+    [{ "node_modules/yaml": { ...ENTRY, version: "latest" } }, { packages: [{ ...APPROVED, version: "2.9.1" }] }, /needs an exact version in package-lock.json/],
+    [{ "node_modules/yaml": { ...ENTRY, integrity: "sha512-OTHERhash==" } }, undefined, /integrity does not match the one approved/],
+    [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, integrity: undefined }] }, /needs the approved sha512 integrity hash/],
     [{ "node_modules/yaml": { ...ENTRY, version: "2.9.2" } }, undefined, /lockfile has 2.9.2, config\/dependencies.json approves 2.9.1/],
     [{}, undefined, /listed in config\/dependencies.json but not in package-lock.json/],
     [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, approvedBy: "an agent" }] }, /approvedBy must be "Product Director"/],

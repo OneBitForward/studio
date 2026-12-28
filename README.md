@@ -209,7 +209,7 @@ Results land in `benchmarks/results/` (gitignored). Scoring, dataset format and 
 - `benchmarks/models/`: benchmark datasets, README and the dated baseline results (`benchmarks/results/` is gitignored)
 - `architecture/model.json`: the architecture model behind the dashboard's Architecture page and `docs/architecture.md`. `lib/architecture.js` validates it against the repository (`npm run architecture:check`) and regenerates the doc (`npm run architecture:docs`)
 - `package.json`, `package-lock.json`, `.npmrc`: the harness's one npm dependency (`yaml`, exact pin, install scripts off). Install with `npm ci`; see [AGENTS.md](AGENTS.md#dependencies) for the rules
-- `lib/workflow-pins.js`: the pinned-actions scan (`scanText`, `scanRepo`); load it through `lib/workflow-pins-loader.js` (`loadWorkflowPins()`), which proves `yaml` is the harness's own copy and rejects with a `HarnessDependencyError` (`HARNESS_DEPS_MISSING` or `HARNESS_DEPS_FOREIGN`) instead of crashing. Used by `.github/scripts/check-pinned-actions.mjs`
+- `lib/workflow-pins.js`: the pinned-actions scan (`scanText`, `scanRepo`); load it through `lib/workflow-pins-loader.js` (`loadWorkflowPins()`), which proves `yaml` is the harness's own copy and rejects with a `HarnessDependencyError` (`HARNESS_DEPS_MISSING`, `HARNESS_DEPS_FOREIGN` or `HARNESS_DEPS_MISMATCH` when the installed package is not the locked name and version) instead of crashing. Used by `.github/scripts/check-pinned-actions.mjs`
 - `lib/harness-deps.js`: the doctor check that installed packages match the lockfile, the Node version check (`--node`) and the CI dependency policy (`--policy`, against the allowlist in `config/dependencies.json`)
 - `test/`: tests (`npm test`)
 

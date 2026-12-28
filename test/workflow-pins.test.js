@@ -147,6 +147,24 @@ test("the loader proves yaml is the harness's own copy and reports a missing ins
     writeFileSync(join(h4, "node_modules/yaml/package.json"), '{"name":"yaml","main":"index.js"}');
     symlinkSync(join(fake, "index.js"), join(h4, "node_modules/yaml/index.js"));
     assert.throws(() => yamlLocation(h4), (e) => e.code === "HARNESS_DEPS_FOREIGN");
+    // The installed copy must be the package and version the lockfile names.
+    const h5 = harnessAt("h5");
+    mkdirSync(join(h5, "node_modules/yaml"), { recursive: true });
+    writeFileSync(join(h5, "node_modules/yaml/index.js"), "");
+    writeFileSync(join(h5, "package-lock.json"), JSON.stringify({ packages: { "node_modules/yaml": { version: "2.9.1" } } }));
+    writeFileSync(join(h5, "node_modules/yaml/package.json"), '{"name":"evil","version":"2.9.1","main":"index.js"}');
+    assert.throws(() => yamlLocation(h5), (e) => e.code === "HARNESS_DEPS_MISMATCH");
+    const h6 = harnessAt("h6");
+    mkdirSync(join(h6, "node_modules/yaml"), { recursive: true });
+    writeFileSync(join(h6, "node_modules/yaml/index.js"), "");
+    writeFileSync(join(h6, "package-lock.json"), JSON.stringify({ packages: { "node_modules/yaml": { version: "2.9.1" } } }));
+    writeFileSync(join(h6, "node_modules/yaml/package.json"), '{"name":"yaml","version":"2.9.0","main":"index.js"}');
+    assert.throws(() => yamlLocation(h6), (e) => e.code === "HARNESS_DEPS_MISMATCH" && /yaml 2.9.1/.test(e.message));
+    const h7 = harnessAt("h7");
+    mkdirSync(join(h7, "node_modules/yaml"), { recursive: true });
+    writeFileSync(join(h7, "node_modules/yaml/index.js"), "");
+    writeFileSync(join(h7, "node_modules/yaml/package.json"), '{"name":"yaml","version":"2.9.1","main":"index.js"}');
+    assert.throws(() => yamlLocation(h7), (e) => e.code === "HARNESS_DEPS_MISMATCH" && /unknown version/.test(e.message));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
