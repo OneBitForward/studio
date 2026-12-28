@@ -5,7 +5,9 @@ them on once. The workflows in `.github/workflows/` assume they are in place.
 
 ## Security features (Settings > Advanced Security)
 
-- [ ] Dependency graph: enabled (required by the `dependency-review` job).
+- [ ] Dependency graph: enabled. The `dependency-review` job fails with 403 until
+      this is on, so enable it first and add `dependency-review` to the required
+      checks only after you have seen it pass on a PR.
 - [ ] Dependabot alerts: enabled.
 - [ ] Dependabot security updates: enabled.
 - [ ] Secret scanning: enabled.
@@ -35,7 +37,8 @@ them on once. The workflows in `.github/workflows/` assume they are in place.
   - [ ] `test` (Tests workflow: unit tests and shellcheck)
   - [ ] `coverage` (Tests workflow: at least 90% line coverage)
   - [ ] `secret-scan` (Security workflow: gitleaks over the PR commits)
-  - [ ] `dependency-review` (Security workflow: fails on high severity)
+  - [ ] `dependency-review` (Security workflow: fails on high severity). Add it
+        last, only after the dependency graph is on and the check has passed once.
   - [ ] `codeql` (Security workflow: JavaScript/TypeScript and Actions analysis)
   - [ ] `workflow-lint` (Security workflow: actionlint and SHA-pinning check)
 - [ ] Block force pushes and deletions.
