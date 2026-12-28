@@ -377,7 +377,7 @@ Commands:
   answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet)
               answer set REF VALUE --source cli (dashboard-tier: type the ref on the terminal to confirm)
   questions   List questions for the Director: questions [--open] [--json]
-  notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]
+  notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
   version     Print the short git SHA and date

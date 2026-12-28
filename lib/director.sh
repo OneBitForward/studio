@@ -34,11 +34,14 @@ director_exec() {
     unset TELEGRAM_BOT_TOKEN
     [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ] || unset OP_SERVICE_ACCOUNT_TOKEN
     STUDIO_STATE_DIR="$(state_dir)"
-    STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
-    STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
-    STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
-    STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
-    export STUDIO_STATE_DIR STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+    export STUDIO_STATE_DIR
+    if [ "${DIRECTOR_WITH_TOKEN:-0}" != 1 ]; then
+      STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
+      STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
+      STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
+      STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
+      export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+    fi
     if [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ]; then
       # The token-holding step starts from an empty environment with only listed variables, so
       # NODE_OPTIONS, NODE_EXTRA_CA_CERTS, proxy variables and the like from the caller never reach
@@ -51,12 +54,88 @@ director_exec() {
   )
 }
 
+# dir_real_path PATH: PATH with its directory resolved (no symlinks in the directory part).
+dir_real_path() {
+  local d
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s' "$d" "$(basename "$1")"
+}
+
+# account_home: the real home directory of the current account, from the system, never from $HOME
+# (the caller controls that). Prints nothing when it cannot be determined.
+account_home() {
+  local me h=""
+  me="$(id -un 2>/dev/null)" || return 0
+  if os_is_macos; then
+    h="$(dscl . -read "/Users/$me" NFSHomeDirectory 2>/dev/null | awk '/^NFSHomeDirectory:/ { print $2; exit }')"
+  else
+    h="$(getent passwd "$me" 2>/dev/null | cut -d: -f6)"
+  fi
+  case "$h" in /*) printf '%s' "$h" ;; esac
+}
+
+# director_recorded_config: the config path recorded in the installed supervisor unit, if any. The unit
+# is read only from the account's real home; if that cannot be found, nothing is trusted.
+director_recorded_config() {
+  local home svc
+  home="$(account_home)"
+  [ -n "$home" ] || return 0
+  if os_is_macos; then
+    svc="$home/Library/LaunchAgents/$CHANNEL_LABEL.plist"
+    [ -f "$svc" ] || return 0
+    sed -n 's|.*<key>STUDIO_CONFIG_FILE</key><string>\(.*\)</string>.*|\1|p' "$svc" | head -n 1
+  else
+    svc="$home/.config/systemd/user/$CHANNEL_UNIT"
+    [ -f "$svc" ] || return 0
+    sed -n 's/^Environment=STUDIO_CONFIG_FILE=//p' "$svc" | head -n 1
+  fi
+}
+
+# director_pinned: true when the token step runs with the harness's own settings file (or the one the
+# installed supervisor records), its own secrets map and the state directory those settings name. The
+# caller's environment cannot redirect where the real bot token goes. Tests are the one exception, and
+# only with the fixed fake token: see STUDIO_PIN_RELAXED in lib/notify.js.
+director_pinned() {
+  local cfg rec want got
+  cfg="$(dir_real_path "$CONFIG_FILE")" || return 1
+  if [ "$cfg" != "$(dir_real_path "$REPO/machine.local.env")" ]; then
+    rec="$(director_recorded_config)"
+    [ -n "$rec" ] && [ "$cfg" = "$(dir_real_path "$rec")" ] || return 1
+  fi
+  [ "$(dir_real_path "$SECRETS_MAP")" = "$(dir_real_path "$REPO/config/secrets.map")" ] || return 1
+  want="$(config_file_value STUDIO_STATE_DIR)"
+  [ -n "$want" ] || want="$(schema_field STUDIO_STATE_DIR 3)"
+  # shellcheck disable=SC2088
+  case "$want" in "~/"*) want="$HOME/${want#\~/}" ;; esac
+  got="$(state_dir)"
+  [ "$got" = "$want" ]
+}
+
 # director_token_step -- ARGS...: `studio _director_token`, run only by director_exec through
 # lib/clean-exec.sh. Adds the bot token (never in argv) and runs the sender.
 director_token_step() {
   [ "${1:-}" = "--" ] && shift
   [ -z "${STUDIO_TEST_MODE:-}" ] || { say "refusing: STUDIO_TEST_MODE is set; the bot token is not read" >&2; return 6; }
   have node || { say "node is required: brew install node" >&2; return 1; }
+  unset STUDIO_PIN_RELAXED
+  if ! director_pinned; then
+    # Only a test (loopback API override) may use other settings. It never touches the secret store:
+    # director-cli.js runs with the fixed fake token, and lib/notify.js refuses anything else.
+    # Anything else is refused before the secret is read.
+    if [ -z "${STUDIO_TELEGRAM_API_BASE:-}" ]; then
+      say "refusing: the settings file, secrets map or state directory is not the harness's own; the bot token is not read" >&2
+      return 6
+    fi
+    export STUDIO_PIN_RELAXED=1
+  fi
+  # Where the message goes comes from the settings file only: this step starts from an empty
+  # environment (clean-exec.sh), so nothing inherited from the caller can pick the chat or the channel.
+  STUDIO_DIRECTOR_TELEGRAM_ID="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
+  STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
+  STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
+  STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
+  export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+  if [ "${STUDIO_PIN_RELAXED:-}" = 1 ]; then exec node "$REPO/lib/director-cli.js" "$@"; fi
   secrets_run --only TELEGRAM_BOT_TOKEN -- node "$REPO/lib/director-cli.js" "$@"
 }
 
@@ -99,4 +178,8 @@ cmd_answer() { director_exec answer "$@"; }
 
 cmd_questions() { director_exec questions "$@"; }
 
-cmd_notify() { director_send notify "$@"; }
+# notify --retry: after fixing the cause of a rejected bot (see doctor), clear the channel-broken mark,
+# give parked messages a fresh start and send what is due.
+cmd_notify() {
+  if [ "${1:-}" = "--retry" ] && [ "$#" = 1 ]; then director_send flush --retry; else director_send notify "$@"; fi
+}

@@ -345,13 +345,49 @@ doctor_channel_runtime() {
     esac
   fi
 
-  local ob queued parked
+  local ob
   if have jq && ob="$(director_exec outbox-status 2>/dev/null)"; then
+    local queued parked brk urgentq cap total limit refu stale
     queued="$(printf '%s' "$ob" | jq -r '.queued' 2>/dev/null)"
     parked="$(printf '%s' "$ob" | jq -r '.parked' 2>/dev/null)"
+    brk="$(printf '%s' "$ob" | jq -r '.broken.status // empty' 2>/dev/null)"
+    urgentq="$(printf '%s' "$ob" | jq -r '.byClass.urgent' 2>/dev/null)"
+    cap="$(printf '%s' "$ob" | jq -r '.capsFull | map(select(. == "urgent sends")) | length' 2>/dev/null)"
+    total="$(printf '%s' "$ob" | jq -r '.total' 2>/dev/null)"
+    limit="$(printf '%s' "$ob" | jq -r '.limit' 2>/dev/null)"
+    refu="$(printf '%s' "$ob" | jq -r '.refusedLastHour.urgent' 2>/dev/null)"
+    stale="$(printf '%s' "$ob" | jq -r '.oldestUrgentSeconds' 2>/dev/null)"
+    case "$brk" in
+      401) warn channel-telegram-auth channel "Telegram rejects the bot token" \
+        "replace TELEGRAM_BOT_TOKEN in the secret store (BotFather: /token), then run: bin/studio notify --retry" false \
+        "Telegram answered 401 to a send, so the token is wrong or revoked. Direct sends are queued instead; the channel retries with backoff, and any successful send clears this." ;;
+      403) warn channel-telegram-auth channel "the Director has blocked the bot" \
+        "open the bot chat in Telegram and press Start (unblock it), then run: bin/studio notify --retry" false \
+        "Telegram answered 403 to a send, so it will not deliver to this chat. Direct sends are queued instead; the channel retries with backoff, and any successful send clears this." ;;
+    esac
+    if [ "${urgentq:-0}" -gt 0 ] 2>/dev/null && [ "${cap:-0}" -gt 0 ] 2>/dev/null; then
+      warn channel-urgent-waiting channel "$urgentq urgent Director message(s) are waiting behind the hourly send limit" \
+        "wait for the next hour; if this keeps happening, find the project that is sending too many blockers (studio questions --open)" false \
+        "At most 20 blockers and approvals are sent an hour across all projects, so a flood cannot be used against the channel. They stay queued and go out when the hour turns."
+    fi
+    if [ "${stale:-0}" -gt 1800 ] 2>/dev/null; then
+      warn channel-urgent-stale channel "a blocker or approval has been waiting $((stale / 60)) minutes to be sent" \
+        "run bin/studio doctor for the cause (rejected bot, hourly limit, no token), fix it, then run: bin/studio notify --retry" false \
+        "Blockers and approvals should go out at once. One waiting more than 30 minutes means the channel is not delivering."
+    fi
+    if [ "${limit:-0}" -gt 0 ] 2>/dev/null && [ $((${total:-0} * 100)) -gt $((limit * 80)) ] 2>/dev/null; then
+      warn channel-outbox-full channel "the Director outbox is above 80% ($total of $limit messages)" \
+        "find out why messages are not being delivered (bin/studio channel logs), fix it, then run: bin/studio notify --retry" false \
+        "When the outbox is full, new routine messages are refused with an error."
+    fi
+    if [ "${refu:-0}" -gt 0 ] 2>/dev/null; then
+      warn channel-urgent-refused channel "$refu urgent Director message(s) were refused in the last hour" \
+        "check the outbox and the hourly limits above; the questions are still in studio questions --open" false \
+        "A refused message is not sent, but a question it was about is still recorded and shown in the dashboard."
+    fi
     if [ "${parked:-0}" -gt 0 ] 2>/dev/null; then
       warn channel-outbox channel "$parked Director message(s) could not be sent and are parked" \
-        "check bin/studio channel logs, fix the cause, then remove the parked lines from $CH_DIRECTOR/outbox.jsonl" false \
+        "check bin/studio channel logs, fix the cause, then run: bin/studio notify --retry" false \
         "A message is parked after repeated send failures, so it is not retried forever."
     elif [ "${queued:-0}" -gt 0 ] 2>/dev/null; then
       info channel-outbox channel "$queued Director message(s) queued (quiet hours or retry)"

@@ -611,6 +611,25 @@ test("doctor channel: a hook that cannot run fails; parked messages warn; channe
   assert.match(byId(c, "channel-outbox").title, /^1 Director message/);
   const st = sb.run({}, "channel", "status");
   assert.match(st.stdout, /WARN {2}1 Director message\(s\) could not be sent and are parked/);
+  for (const [status, title] of [[401, "Telegram rejects the bot token"], [403, "the Director has blocked the bot"]]) {
+    writeFileSync(join(sb.state, "director", "sent.json"), JSON.stringify({ entries: [], rate: [], broken: { status, ts: "2026-01-01T00:00:00Z" } }), { mode: 0o600 });
+    const bc = byId(doctorJson(sb), "channel-telegram-auth");
+    assert.equal(bc.status, "warn");
+    assert.equal(bc.title, title);
+    assert.match(bc.fix, /notify --retry/);
+  }
+  // Urgent messages refused, urgent messages waiting behind a full cap, and an outbox above 80%.
+  const nowIso = new Date().toISOString();
+  const rate = [{ p: "refused-urgent:studio", ts: nowIso }, ...Array.from({ length: 20 }, () => ({ p: "urgent:p", ts: nowIso }))];
+  writeFileSync(join(sb.state, "director", "sent.json"), JSON.stringify({ entries: [], rate }), { mode: 0o600 });
+  const many = Array.from({ length: 420 }, (_, i) => JSON.stringify({ ts: "2026-01-01T00:00:00Z", kind: i === 0 ? "blocker" : "info", project: "p", h: `h${i}`, text: `t${i}`, attempts: 0 })).join("\n");
+  writeFileSync(join(sb.state, "director", "outbox.jsonl"), `${many}\n`, { mode: 0o600 });
+  c = doctorJson(sb);
+  assert.equal(byId(c, "channel-urgent-refused").status, "warn");
+  assert.equal(byId(c, "channel-urgent-waiting").status, "warn");
+  assert.equal(byId(c, "channel-outbox-full").status, "warn");
+  // The blocker at the head of that outbox is from 2026-01-01: far older than 30 minutes.
+  assert.equal(byId(c, "channel-urgent-stale").status, "warn");
   const l = sb.run({}, "channel", "login", "--dry-run");
   assert.equal(l.status, 0);
   assert.ok(l.stdout.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`));
