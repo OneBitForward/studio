@@ -320,6 +320,18 @@ doctor_channel_runtime() {
       fail channel-settings channel "concierge settings differ from what install generated" "bin/studio channel install" false \
         "The settings are compared byte for byte with what install generates from its record (node path, Director ID). Any change (hooks disabled, another matcher, more allow rules, another permission mode) stops the concierge."
     fi
+    if channel_concierge_md_match; then
+      pass channel-instructions channel "concierge CLAUDE.md is exactly channel/concierge.md"
+    else
+      fail channel-instructions channel "concierge CLAUDE.md differs from channel/concierge.md" "bin/studio channel install" false \
+        "The concierge's instructions are compared byte for byte with the reviewed channel/concierge.md, and a symlink is refused. Any difference stops the concierge."
+    fi
+    if channel_no_mcp; then
+      pass channel-mcp channel "the concierge loads no MCP servers"
+    else
+      fail channel-mcp channel "the concierge would load MCP servers" "remove mcpServers from $CH_CLAUDE_CONFIG/.claude.json and any $CH_CONCIERGE/.mcp.json" false \
+        "The concierge may only use the Telegram plugin. An MCP server in its config or working directory would give it tools the hook was not designed for, so the channel refuses to start."
+    fi
     if channel_hook_works "$id"; then
       pass channel-hook channel "concierge tool hook blocks a reply with files and allows a plain reply"
     else
@@ -459,7 +471,11 @@ doctor_test_overrides() {
   [ -f "$CONFIG_FILE" ] || return 0
   local found="" k
   for k in STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE STUDIO_TEST_MODE; do
-    grep -qE "^[[:space:]]*(export[[:space:]]+)?$k=" "$CONFIG_FILE" 2>/dev/null && found="$found$k "
+    # Set by the file itself (bin/studio saw it appear while sourcing), or written in it anywhere.
+    case " ${TEST_ONLY_IGNORED:-} " in
+      *" $k "*) found="$found$k "; continue ;;
+    esac
+    grep -qE "(^|[[:space:];&|])(export[[:space:]]+)?$k=" "$CONFIG_FILE" 2>/dev/null && found="$found$k "
   done
   if [ -n "$found" ]; then
     fail test-overrides machine "test-only settings in $(basename "$CONFIG_FILE"): $found" "remove those lines from $CONFIG_FILE" false \

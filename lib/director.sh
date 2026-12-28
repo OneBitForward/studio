@@ -40,11 +40,24 @@ director_exec() {
     STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
     export STUDIO_STATE_DIR STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
     if [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ]; then
-      secrets_run --only TELEGRAM_BOT_TOKEN -- node "$REPO/lib/director-cli.js" "$@"
+      # The token-holding step starts from an empty environment with only listed variables, so
+      # NODE_OPTIONS, NODE_EXTRA_CA_CERTS, proxy variables and the like from the caller never reach
+      # the process that holds the token. "--" keeps message text such as --dry-run out of bin/studio's
+      # own option parsing.
+      exec "$REPO/lib/clean-exec.sh" director "$REPO/bin/studio" _director_token -- "$@"
     else
       exec node "$REPO/lib/director-cli.js" "$@"
     fi
   )
+}
+
+# director_token_step -- ARGS...: `studio _director_token`, run only by director_exec through
+# lib/clean-exec.sh. Adds the bot token (never in argv) and runs the sender.
+director_token_step() {
+  [ "${1:-}" = "--" ] && shift
+  [ -z "${STUDIO_TEST_MODE:-}" ] || { say "refusing: STUDIO_TEST_MODE is set; the bot token is not read" >&2; return 6; }
+  have node || { say "node is required: brew install node" >&2; return 1; }
+  secrets_run --only TELEGRAM_BOT_TOKEN -- node "$REPO/lib/director-cli.js" "$@"
 }
 
 # director_send ARGS...: first without the token (validation, dedup, quiet hours, queueing);

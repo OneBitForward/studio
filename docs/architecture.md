@@ -201,7 +201,7 @@ Leaves the machine:
 
 ### Decisions that need you
 
-Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. Passkey-signed approval is planned. _Enforced in code and by working agreement._
+Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned. _Enforced in code and by working agreement._
 
 ## Decisions and where they are made
 

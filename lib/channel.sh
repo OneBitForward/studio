@@ -340,6 +340,42 @@ channel_settings_match() {
   [ "$want" = "$have_" ]
 }
 
+# channel_no_mcp: the concierge loads no MCP servers. Its config (.claude.json) declares none, at the
+# top level or under any project, and its working directory has no .mcp.json. An empty
+# "mcpServers": {} (which Claude Code writes per project) is allowed; anything unreadable fails closed.
+# TODO(live-checklist): decide on --strict-mcp-config once the live test shows the telegram plugin
+# still loads with it (see "Not verified until the live test" in README.md).
+channel_no_mcp() {
+  local cfg="$CH_CLAUDE_CONFIG/.claude.json"
+  if [ -e "$CH_CONCIERGE/.mcp.json" ] || [ -L "$CH_CONCIERGE/.mcp.json" ]; then return 1; fi
+  if [ -L "$cfg" ]; then return 1; fi
+  [ -e "$cfg" ] || return 0
+  [ -f "$cfg" ] || return 1
+  have jq || return 1
+  jq -e '
+    def none: . == null or (type == "object" and length == 0);
+    type == "object"
+    and (.mcpServers | none)
+    and ((.projects // {}) | type == "object")
+    and ([(.projects // {})[] | (type == "object" and (.mcpServers | none))] | all)
+  ' "$cfg" >/dev/null 2>&1
+}
+
+# channel_concierge_md_match: the installed concierge CLAUDE.md is a regular file, byte for byte the
+# repo's channel/concierge.md.
+channel_concierge_md_match() {
+  local f="$CH_CONCIERGE/CLAUDE.md" want have_
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  if have cmp; then
+    cmp -s "$REPO/channel/concierge.md" "$f"
+    return
+  fi
+  # No cmp (minimal sandboxes): a trailing x keeps trailing newlines, so this is byte for byte.
+  want="$(cat "$REPO/channel/concierge.md"; printf x)" || return 1
+  have_="$(cat "$f"; printf x)" || return 1
+  [ "$want" = "$have_" ]
+}
+
 # channel_subscription_ok: the concierge's config dir is signed in with a claude.ai subscription
 # (API-key and provider variables unset, so they cannot make it look signed in).
 channel_subscription_ok() {
@@ -364,6 +400,10 @@ channel_preflight() {
     CH_WHY="access.json is not exactly the allowlist with the current STUDIO_DIRECTOR_TELEGRAM_ID, no groups, no pairing (run bin/studio channel install)"
   elif ! channel_settings_match "$id"; then
     CH_WHY="the concierge settings differ from what install generated (run bin/studio channel install)"
+  elif ! channel_concierge_md_match; then
+    CH_WHY="the concierge CLAUDE.md differs from channel/concierge.md or is a symlink (run bin/studio channel install)"
+  elif ! channel_no_mcp; then
+    CH_WHY="the concierge would load MCP servers (mcpServers in its .claude.json or a .mcp.json in its directory); remove them"
   elif ! channel_hook_works "$id"; then
     CH_WHY="the concierge tool hook does not block a reply with files or does not run (run bin/studio channel install)"
   fi

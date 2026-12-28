@@ -989,13 +989,9 @@
       "id": "director-boundary",
       "name": "Decisions that need you",
       "purpose": "Some decisions are never made by an agent.",
-      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. Passkey-signed approval is planned.",
+      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned.",
       "status": "live",
       "evidence": [
-        {
-          "type": "file",
-          "value": "claude/STUDIO.md"
-        },
         {
           "type": "file",
           "value": "lib/director.js"
@@ -1499,6 +1495,10 @@
       {
         "value": "_ollama_config",
         "why": "Internal step used by tests and bootstrap to switch off Ollama cloud features. Covered by the Installed harness description."
+      },
+      {
+        "value": "_director_token",
+        "why": "Internal step: ask and notify send through it, in a cleaned environment, once a message is ready. Not for people."
       }
     ],
     "modules": [],

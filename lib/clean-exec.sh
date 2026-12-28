@@ -6,10 +6,12 @@
 #   tmux     the tmux server and its panes
 #   session  `studio channel _claude`: studio settings to find the config and the secret store,
 #            plus the telegram and Claude settings for the concierge
+#   director `studio _director_token`: the token-holding sender of ask and notify, with the
+#            Director channel settings
 # Bash 3.2 compatible.
 set -u
 mode="${1:-}"
-[ $# -ge 2 ] || { printf 'usage: clean-exec.sh tmux|session CMD...\n' >&2; exit 2; }
+[ $# -ge 2 ] || { printf 'usage: clean-exec.sh tmux|session|director CMD...\n' >&2; exit 2; }
 shift
 
 BASE="PATH HOME USER LOGNAME SHELL TMPDIR"
@@ -17,8 +19,11 @@ LOCALE="LANG LC_ALL LC_CTYPE LC_MESSAGES LC_COLLATE LC_NUMERIC LC_TIME LC_MONETA
 STUDIO="STUDIO_CONFIG_FILE STUDIO_STATE_DIR STUDIO_SECRETS_MAP STUDIO_OS STUDIO_BIN_DIRS STUDIO_CLAUDE_HOME STUDIO_TEST_MODE STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS"
 KEYRING="XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS"
 CONCIERGE="TELEGRAM_STATE_DIR TELEGRAM_ACCESS_MODE CLAUDE_CONFIG_DIR CLAUDE_CODE_DISABLE_AUTO_MEMORY ENABLE_CLAUDEAI_MCP_SERVERS"
+# STUDIO_TELEGRAM_API_BASE is honoured only with the fixed test token and a loopback URL (lib/notify.js).
+DIRECTOR="STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL STUDIO_TELEGRAM_API_BASE"
 case "$mode" in
   tmux) NAMES="$BASE $STUDIO $KEYRING" ;;
+  director) NAMES="$BASE $STUDIO $KEYRING $DIRECTOR" ;;
   session) NAMES="$BASE $STUDIO $KEYRING $CONCIERGE" ;;
   *) printf 'clean-exec.sh: unknown mode %s\n' "$mode" >&2; exit 2 ;;
 esac

@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, openSync as openSyncReal, writeSync as writeSyncReal, renameSync as renameSyncReal } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, lutimesSync, openSync as openSyncReal, writeSync as writeSyncReal, renameSync as renameSyncReal } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   ask as rawAsk, record, state, ingest, findQuestion, rejectReason, secretKind, cleanText, validLink, validProject, validRef,
   isHighStakes, resolveTier, skeleton, mixedScriptWord, paths, withLock, readLines, writeSnapshot, DirectorError, LIMITS, ensureDir,
-  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier,
+  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS,
 } from "../lib/director.js";
 import { flush, outboxStatus, queueReceipt } from "../lib/notify.js";
 import { main, openTerminal } from "../lib/director-cli.js";
@@ -16,6 +16,12 @@ import { FAKE } from "./fake-secrets.js";
 const tmp = () => mkdtempSync(join(tmpdir(), "studio-director-"));
 const mode = (p) => statSync(p).mode & 0o777;
 const T0 = new Date("2026-03-01T10:00:00Z");
+// Reply files are ingested only once settled (REPLY_SETTLE_MS old), so test replies are back-dated.
+const SETTLED = new Date(T0.getTime() - 60_000);
+function writeReply(path, body) {
+  writeFileSync(path, body);
+  utimesSync(path, SETTLED, SETTLED);
+}
 const ask = (dir, input, now) => rawAsk(dir, { action: "question", ...input }, now);
 const TTY = { method: "tty", pid: 4242, ppid: 1, uid: 501, tty: "ttys001", at: T0.toISOString() };
 
@@ -251,15 +257,16 @@ test("ingest: replies become telegram answers whatever they claim; each reply ha
   ensureDir(p.replies);
   ask(dir, { project: "p", summary: "Proceed?", options: ["yes", "no"] }, T0);
   ask(dir, { project: "p", kind: "approval", summary: "Ship it" }, T0);
-  writeFileSync(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "yes", source: "cli", by: "dashboard", confirm: TTY }));
-  writeFileSync(join(p.replies, "Q-2-a.json"), JSON.stringify({ ref: "Q-2", answer: "approve", source: "dashboard", confirm: TTY }));
-  writeFileSync(join(p.replies, "junk.json"), "{not json");
-  writeFileSync(join(p.replies, "big.json"), JSON.stringify({ ref: "Q-1", answer: "x".repeat(5000) }));
-  writeFileSync(join(p.replies, "traversal.json"), JSON.stringify({ ref: "../../etc/passwd", answer: "x" }));
-  writeFileSync(join(p.replies, "secret.json"), JSON.stringify({ ref: "Q-1", answer: FAKE.op }));
-  writeFileSync(join(p.replies, "unknown.json"), JSON.stringify({ ref: "Q-77", answer: "x" }));
+  writeReply(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "yes", source: "cli", by: "dashboard", confirm: TTY }));
+  writeReply(join(p.replies, "Q-2-a.json"), JSON.stringify({ ref: "Q-2", answer: "approve", source: "dashboard", confirm: TTY }));
+  writeReply(join(p.replies, "junk.json"), "{not json");
+  writeReply(join(p.replies, "big.json"), JSON.stringify({ ref: "Q-1", answer: "x".repeat(5000) }));
+  writeReply(join(p.replies, "traversal.json"), JSON.stringify({ ref: "../../etc/passwd", answer: "x" }));
+  writeReply(join(p.replies, "secret.json"), JSON.stringify({ ref: "Q-1", answer: FAKE.op }));
+  writeReply(join(p.replies, "unknown.json"), JSON.stringify({ ref: "Q-77", answer: "x" }));
   writeFileSync(join(p.director, "target.txt"), "do not read");
   symlinkSync(join(p.director, "target.txt"), join(p.replies, "link.json"));
+  lutimesSync(join(p.replies, "link.json"), SETTLED, SETTLED);
   mkdirSync(join(p.replies, "sub"));
   const r = ingest(dir, T0);
   assert.equal(r.accepted, 1);
@@ -280,6 +287,31 @@ test("ingest: replies become telegram answers whatever they claim; each reply ha
   assert.deepEqual(ingest(tmp()), { accepted: 0, recorded: 0, dropped: 0, outcomes: [] });
 });
 
+test("ingest: only settled files with a reply name are taken; the rest stay in place", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Proceed?", options: ["yes", "no"] }, T0);
+  const body = JSON.stringify({ ref: "Q-1", answer: "yes" });
+  // Fresh: written 1 s before "now", still possibly being written.
+  writeFileSync(join(p.replies, "Q-1-a.json"), body);
+  const fresh = new Date(T0.getTime() - REPLY_SETTLE_MS + 1000);
+  utimesSync(join(p.replies, "Q-1-a.json"), fresh, fresh);
+  // Names the concierge may not write: left alone however old they are.
+  for (const name of ["notes.txt", ".hidden.json", "a b.json", "-dash.json", `${"x".repeat(81)}.json`, "Q-1.json.tmp"]) writeReply(join(p.replies, name), body);
+  const first = ingest(dir, T0);
+  assert.deepEqual(first, { accepted: 0, recorded: 0, dropped: 0, outcomes: [] });
+  assert.equal(readdirSync(p.replies).length, 7, "nothing was removed");
+  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  // Exactly the settle time later it is taken; the unmatched names are still left in place.
+  const later = new Date(fresh.getTime() + REPLY_SETTLE_MS);
+  const second = ingest(dir, later);
+  assert.equal(second.accepted, 1);
+  assert.equal(findQuestion(dir, "Q-1").answer.answer, "yes");
+  assert.equal(readdirSync(p.replies).length, 6);
+  assert.ok(!readdirSync(p.replies).includes("Q-1-a.json"));
+});
+
 test("ingest: a claimed file left by a dead ingester is recovered, and recorded at most once", () => {
   const dir = tmp();
   const p = paths(dir);
@@ -287,9 +319,9 @@ test("ingest: a claimed file left by a dead ingester is recovered, and recorded 
   ask(dir, { project: "p", summary: "Proceed?" }, T0);
   const body = JSON.stringify({ ref: "Q-1", answer: "go" });
   // Crash after the answer was recorded but before the file was removed.
-  writeFileSync(join(p.replies, "Q-1-a.json"), body);
+  writeReply(join(p.replies, "Q-1-a.json"), body);
   ingest(dir, T0);
-  writeFileSync(join(p.replies, ".claimed-999999-Q-1-a.json"), body);
+  writeReply(join(p.replies, ".claimed-999999-Q-1-a.json"), body);
   const again = ingest(dir, T0);
   assert.equal(again.outcomes.length, 0, "duplicate reply produces no second receipt");
   assert.equal(readLines(p.answers).length, 1);
@@ -338,7 +370,7 @@ test("cli: ask needs --action, prints the ref; answer get waits, exits 3 without
   mkdirSync(paths(dir).replies, { recursive: true });
   const w = cli(dir, {}, {
     sleep: () => {
-      if (++polls === 2) writeFileSync(join(paths(dir).replies, "Q-1-z.json"), JSON.stringify({ ref: "Q-1", answer: "b" }));
+      if (++polls === 2) writeReply(join(paths(dir).replies, "Q-1-z.json"), JSON.stringify({ ref: "Q-1", answer: "b" }));
     },
   });
   assert.equal(await w.run("answer", "get", "Q-1", "--wait", "5"), 0);
@@ -493,7 +525,7 @@ test("cli: usage errors, unknown commands and options, init, ingest receipts and
   assert.equal(await c.run("init"), 0);
   assert.equal(mode(paths(dir).replies), 0o700);
   await c.run("ask", "--project", "p", "--action", "question", "Q");
-  writeFileSync(join(paths(dir).replies, "a.json"), JSON.stringify({ ref: "Q-1", answer: "fine" }));
+  writeReply(join(paths(dir).replies, "a.json"), JSON.stringify({ ref: "Q-1", answer: "fine" }));
   // With the channel on, every ingested reply queues a receipt for the Director.
   const on = cli(dir, { STUDIO_CHANNEL: "telegram" });
   assert.equal(await on.run("ingest"), 0);
@@ -558,7 +590,7 @@ test("receipts: queued before the reply file is removed, once per reply even aft
   const p = paths(dir);
   ensureDir(p.replies);
   ask(dir, { project: "p", summary: "Proceed?" }, T0);
-  writeFileSync(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "go" }));
+  writeReply(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "go" }));
   // onOutcome sees the file still on disk; when it throws, the file stays for the next ingest.
   assert.throws(() => ingest(dir, T0, { onOutcome: () => { throw new Error("disk full"); } }), /disk full/);
   assert.equal(readdirSync(p.replies).length, 1, "kept");
@@ -580,7 +612,7 @@ test("receipts: queued before the reply file is removed, once per reply even aft
   const on = cli(dir, { STUDIO_CHANNEL: "telegram" });
   ask(dir, { project: "p", summary: "Second?" }, T0);
   const body = JSON.stringify({ ref: "Q-2", answer: "yes" });
-  writeFileSync(join(p.replies, "Q-2-a.json"), body);
+  writeReply(join(p.replies, "Q-2-a.json"), body);
   await on.run("ingest");
   writeFileSync(join(p.replies, `.claimed-999999-Q-2-a.json`), body); // crash before removal
   await on.run("ingest");

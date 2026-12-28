@@ -292,6 +292,30 @@ test("studio ask and notify: the token arrives only by env, never in argv, outpu
   assert.equal(argv.split("\n").filter((l) => l.startsWith("op read")).length, 2);
 });
 
+test("studio notify: caller NODE_OPTIONS, CA and proxy variables never reach the token-holding step", async () => {
+  requests = [];
+  const probeDir = tmp();
+  const marks = join(probeDir, "marks.log");
+  const probe = join(probeDir, "probe.cjs");
+  // Preloaded into every node that honours NODE_OPTIONS: records whether that process holds the token.
+  writeFileSync(probe, `require("fs").appendFileSync(${JSON.stringify(marks)}, (process.env.TELEGRAM_BOT_TOKEN ? "with-token" : "no-token") + "\\n");`);
+  const hostile = {
+    NODE_OPTIONS: `--require ${probe}`,
+    NODE_EXTRA_CA_CERTS: join(probeDir, "evil-ca.pem"),
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    HTTP_PROXY: "http://127.0.0.1:1",
+    NODE_USE_ENV_PROXY: "1",
+    GH_TOKEN: "caller-secret",
+  };
+  const sb = sandbox("", hostile);
+  const n = await sb.run("notify", "--project", "p", "--kind", "ci", "CI green");
+  assert.equal(n.status, 0, n.stderr);
+  assert.equal(requests.length, 1, "sent directly to the loopback API, not through the caller's proxy");
+  const seen = readFileSync(marks, "utf8").trim().split("\n");
+  assert.ok(seen.includes("no-token"), "the probe works: it ran in the token-free step");
+  assert.ok(!seen.includes("with-token"), "NODE_OPTIONS reached the process holding the token");
+});
+
 test("studio notify: quiet hours hold a digest without reading the secret; channel off says so", async () => {
   requests = [];
   const hour = new Date().getUTCHours();
@@ -393,6 +417,43 @@ test("rate cap per project; receipts have their own bucket and bypass quiet hour
     "[studio] Reply not accepted: the reply file could not be read",
   ]);
   assert.equal(composeReceipt({ ok: false }), "[studio] Reply not accepted: unknown reason");
+});
+
+test("send-time cap: 20 queued in each of two windows go out at most 20 per hour; the excess stays queued", async () => {
+  requests = [];
+  const dir = tmp();
+  const env = envFor(QUIET);
+  // Two admission windows during quiet hours, an hour apart: 20 messages each, all held.
+  const w1 = NIGHT;
+  const w2 = new Date(NIGHT.getTime() + RATE_WINDOW_MS + 60_000);
+  for (const [w, at] of [["a", w1], ["b", w2]]) {
+    for (let i = 0; i < RATE_MAX; i++) {
+      assert.equal((await notify({ stateDir: dir, kind: "info", project: "busy", text: `${w}${i}`, env, now: at })).code, EXIT.held);
+    }
+  }
+  assert.equal(outboxStatus(dir).queued, 2 * RATE_MAX);
+  assert.equal(requests.length, 0);
+  // Quiet hours over (08:10 in Bucharest): one flush sends at most the cap.
+  const morning = new Date("2026-01-13T06:10:00Z");
+  const first = await flush({ stateDir: dir, env, now: morning });
+  assert.equal(first.sent, RATE_MAX);
+  assert.equal(outboxStatus(dir).queued, RATE_MAX, "the excess stays queued, nothing is dropped");
+  assert.equal((await flush({ stateDir: dir, env, now: new Date(morning.getTime() + 60_000) })).sent, 0, "still inside the hour");
+  // A new message for the same project is accepted but queued, not sent past the cap.
+  const now = new Date(morning.getTime() + 120_000);
+  const fresh = await notify({ stateDir: dir, kind: "info", project: "busy", text: "fresh", env, now });
+  assert.equal(fresh.code, EXIT.held);
+  assert.match(fresh.message, /busy sent 20 messages in the last hour/);
+  assert.equal(requests.length, RATE_MAX, "at most 20 sent in the hour");
+  // Another project is not affected.
+  assert.equal((await notify({ stateDir: dir, kind: "info", project: "calm", text: "hello", env, now })).code, EXIT.sent);
+  // An hour after the first sends, the rest go out, again at most the cap.
+  const later = await flush({ stateDir: dir, env, now: new Date(morning.getTime() + RATE_WINDOW_MS + 1) });
+  assert.equal(later.sent, RATE_MAX);
+  assert.equal(outboxStatus(dir).queued, 1, "the 41st waits for the next hour");
+  const last = await flush({ stateDir: dir, env, now: new Date(morning.getTime() + 2 * RATE_WINDOW_MS + 2) });
+  assert.equal(last.sent, 1);
+  assert.equal(outboxStatus(dir).queued, 0);
 });
 
 test("test mode never reads the token: the token-carrying run refuses, nothing reaches the loopback API", async () => {
