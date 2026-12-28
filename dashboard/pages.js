@@ -92,6 +92,14 @@ export function unauthorizedPage() {
   return layout({ title: "Sign in needed", current: "", body, nav: false });
 }
 
+// statusPage: a small page for refused or unknown requests, with a way back to Health.
+export function statusPage(title, message) {
+  const body = `<div class="titlebar"><h1>${esc(title)}</h1></div>
+<div class="error" role="alert"><p>${esc(message)}</p></div>
+<p><a href="/">Back to Health</a></p>`;
+  return layout({ title, current: "", body });
+}
+
 export function errorPage(title, message) {
   const body = `<div class="titlebar"><h1>${esc(title)}</h1>
 <form method="get" action="/"><button type="submit">Try again</button></form></div>

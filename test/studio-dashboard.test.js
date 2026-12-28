@@ -122,7 +122,7 @@ test("security headers are on every response", async () => {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     assert.equal(r.headers["x-content-type-options"], "nosniff");
-    assert.equal(r.headers["referrer-policy"], "no-referrer");
+    assert.equal(r.headers["referrer-policy"], "same-origin");
     assert.equal(r.headers["cache-control"], "no-store");
   }
   const anon = await request("/", { headers: { Cookie: undefined } });
@@ -377,4 +377,31 @@ test("age labels", async () => {
   assert.equal(age(61), "1 min");
   assert.equal(age(3600), "1 h");
   assert.equal(age(86400 * 3), "3 d");
+});
+
+test("regression: Referrer-Policy lets browsers send the real Origin; Origin null is still refused, as a page", async () => {
+  // With "no-referrer" browsers send "Origin: null" on same-origin form POSTs, so every Save and
+  // Re-check failed with a bare "Forbidden". "same-origin" sends the real Origin.
+  const r = await request("/");
+  assert.equal(r.headers["referrer-policy"], "same-origin");
+  const csrf = await csrfToken();
+  const refused = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: "null" });
+  assert.equal(refused.status, 403);
+  assert.match(refused.headers["content-type"], /^text\/html/);
+  assert.match(refused.body, /<h1>Request refused<\/h1>/);
+  assert.match(refused.body, /<a href="\/">Back to Health<\/a>/);
+  const ok = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: origin(), "Sec-Fetch-Site": "same-origin" });
+  assert.equal(ok.status, 200);
+  const nf = await request("/nope");
+  assert.equal(nf.status, 404);
+  assert.match(nf.body, /Back to Health/);
+  const na = await request("/settings", { method: "DELETE" });
+  assert.equal(na.status, 405);
+  assert.match(na.body, /Method not allowed/);
+  const cross = await request("/", { headers: { "Sec-Fetch-Site": "cross-site" } });
+  assert.equal(cross.status, 403);
+  assert.match(cross.body, /Back to Health/);
+  const cli = await post({ key: "STUDIO_SECRETS", value: "keychain", csrf }, { Origin: origin() });
+  assert.equal(cli.status, 403);
+  assert.match(cli.body, /studio config set STUDIO_SECRETS VALUE/);
 });
