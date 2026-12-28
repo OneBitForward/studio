@@ -29,9 +29,27 @@ export function copyCode(text) {
 
 const safeUrl = (u) => (typeof u === "string" && /^https:\/\/github\.com\/[A-Za-z0-9_./#?=&%-]+$/.test(u) ? u : "");
 
+const EXTERNAL_ICON = '<svg class="ext" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+
+// A link to GitHub that opens in a new tab, marked with an external-link icon and a hidden text hint.
 export function externalLink(url, label) {
   const u = safeUrl(url);
-  return u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)} <span class="sr">(opens in a new tab)</span></a>` : "";
+  return u ? `<a class="ext-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}${EXTERNAL_ICON}<span class="sr"> (opens in a new tab)</span></a>` : "";
+}
+
+// "2 minutes ago" for an ISO time, as a <time> element that carries the exact time.
+export function relativeTime(iso, now = Date.now()) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "<span>at an unknown time</span>";
+  const sec = Math.max(0, Math.round((now - t) / 1000));
+  const unit = (n, w) => `${n} ${w}${n === 1 ? "" : "s"} ago`;
+  let text;
+  if (sec < 45) text = "just now";
+  else if (sec < 3600) text = unit(Math.max(1, Math.round(sec / 60)), "minute");
+  else if (sec < 86400) text = unit(Math.round(sec / 3600), "hour");
+  else text = unit(Math.round(sec / 86400), "day");
+  const exact = new Date(t).toISOString();
+  return `<time datetime="${esc(exact)}" title="${esc(exact)}">${esc(text)}</time>`;
 }
 
 // One check as an expandable block: what it verifies, why it matters, numbered steps to fix it.
@@ -60,16 +78,15 @@ export function checkList(checks, catalogue) {
   const list = Array.isArray(checks) ? checks : [];
   const order = { fail: 0, warn: 1, manual: 2 };
   const attention = list.filter((c) => Object.hasOwn(order, c.status)).sort((a, b) => order[a.status] - order[b.status]);
-  const quiet = list.filter((c) => !Object.hasOwn(order, c.status));
-  const passed = quiet.filter((c) => c.status === "pass");
-  const others = quiet.filter((c) => c.status !== "pass");
+  const passed = list.filter((c) => c.status === "pass");
+  const infos = list.filter((c) => !Object.hasOwn(order, c.status) && c.status !== "pass");
   const entry = (c) => (catalogue && Object.hasOwn(catalogue, c.id) ? catalogue[c.id] : {});
   const item = (c) => checkDetails(c, entry(c), { open: false });
   let html = "";
   if (attention.length) html += `<h3>Needs attention</h3><ul class="checks">${attention.map(item).join("\n")}</ul>`;
   else html += `<p class="ok-line">${statusIcon("pass")} Nothing needs attention.</p>`;
-  if (others.length) html += `<ul class="checks">${others.map(item).join("\n")}</ul>`;
   if (passed.length) html += `<details class="passed"><summary>${statusIcon("pass")} ${passed.length} check${passed.length === 1 ? "" : "s"} passed</summary><ul class="checks">${passed.map(item).join("\n")}</ul></details>`;
+  if (infos.length) html += `<details class="passed"><summary>${statusIcon("info")} ${infos.length} information item${infos.length === 1 ? "" : "s"}</summary><ul class="checks">${infos.map(item).join("\n")}</ul></details>`;
   return html;
 }
 

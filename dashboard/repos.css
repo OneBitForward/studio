@@ -40,3 +40,8 @@ select { padding-right: 2.25rem; }
 @media (prefers-reduced-motion: reduce) { .check details > summary::after { transition: none; } }
 .cbody ol + p { margin-top: .7rem; }
 .cbody a, .cbody a:visited { color: var(--accent); }
+.ext-link { display: inline-flex; align-items: center; gap: .3rem; text-decoration: underline; text-underline-offset: .15em; font-weight: 600; }
+.ext-link:visited { color: var(--accent); }
+.ext-link:hover { text-decoration-thickness: 2px; }
+.ext { flex: none; }
+.cbody .links { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }

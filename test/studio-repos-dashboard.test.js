@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
 import { settingsPage } from "../dashboard/pages.js";
 import { reposPage } from "../dashboard/repos-page.js";
-import { checkList, checkDetails, statusIcon, countsLine, externalLink, STATUS_LABEL } from "../dashboard/health-ui.js";
+import { relativeTime, checkList, checkDetails, statusIcon, countsLine, externalLink, STATUS_LABEL } from "../dashboard/health-ui.js";
 import { createRepoHealth } from "../dashboard/repos-route.js";
 import { catalogue } from "./repo-fixtures.js";
 
@@ -94,12 +94,17 @@ test("repos page layout: summary, cards, attention first, passed folded, details
   assert.equal(r.status, 200);
   const b = r.body;
   assert.match(b, /<a href="\/repos" aria-current="page">Repositories<\/a>/);
-  assert.match(b, /2 repositories: 1 passing, 0 with warnings, 1 failing, 0 need you/);
+  assert.match(b, /2 repositories &middot; 1 failing &middot; 1 warning &middot; 1 need you &middot; 3 passed/);
+  assert.match(b, /class="summary overall fail"/); // the overall badge is the worst status
+  assert.match(b, /Checked <time datetime="2026-01-01T00:00:00\.000Z" title="2026-01-01T00:00:00\.000Z">[^<]*ago<\/time>/);
   assert.equal((b.match(/<li class="card /g) || []).length, 2);
   assert.match(b, /<a href="#r-example-org-example-repo">/);
   assert.match(b, /<h2 id="r-example-org-example-repo">/);
   const sec = b.slice(b.indexOf('<section class="repo"'), b.indexOf("</section>"));
   assert.ok(sec.indexOf("Needs attention") < sec.indexOf("1 check passed"));
+  const attention = sec.slice(sec.indexOf("Needs attention"), sec.indexOf('<details class="passed">'));
+  assert.ok(!attention.includes("T access"), "info items are not under Needs attention");
+  assert.match(sec, /<details class="passed"><summary>[^]*?1 information item<\/summary>[^]*?T access/);
   assert.ok(sec.indexOf("T rules-required-checks") < sec.indexOf("T workflows-current") && sec.indexOf("T workflows-current") < sec.indexOf("T secret-scanning"), "fail, warn, manual order");
   assert.match(b, /<details class="passed"><summary>.*1 check passed<\/summary>/s);
   assert.match(b, /<h4>What this checks<\/h4>/);
@@ -177,6 +182,18 @@ test("helpers: unknown status, missing catalogue, counts, links", () => {
   assert.match(statusIcon("nonsense"), /class="icon info"/);
   assert.equal(countsLine(), "0 passed, 0 warnings, 0 failed, 0 need you");
   assert.equal(externalLink("http://example.com", "x"), "");
+  const ext = externalLink("https://github.com/example-org/example-repo/settings", "Open");
+  assert.match(ext, /class="ext-link"[^>]*target="_blank" rel="noopener noreferrer">Open<svg class="ext"[^>]*aria-hidden="true"/);
+  assert.match(ext, /\(opens in a new tab\)/);
+  const t0 = Date.parse("2026-01-01T12:00:00Z");
+  const rel = (iso) => relativeTime(iso, t0).replace(/<[^>]+>/g, "");
+  assert.equal(rel("2026-01-01T11:59:50Z"), "just now");
+  assert.equal(rel("2026-01-01T11:58:00Z"), "2 minutes ago");
+  assert.equal(rel("2026-01-01T11:30:00Z"), "30 minutes ago");
+  assert.equal(rel("2026-01-01T11:00:00Z"), "1 hour ago");
+  assert.equal(rel("2025-12-30T12:00:00Z"), "2 days ago");
+  assert.equal(rel("2026-01-02T12:00:00Z"), "just now"); // future times do not go negative
+  assert.equal(rel("junk"), "at an unknown time");
   assert.equal(Object.keys(STATUS_LABEL).length, 5);
   assert.match(checkDetails({ title: "t", status: "fail", fix: null }), /class="check fail"/);
   assert.match(checkDetails({ title: "t", status: "info" }, {}, { open: true }), /<details open>/);
@@ -185,7 +202,7 @@ test("helpers: unknown status, missing catalogue, counts, links", () => {
   assert.match(checkList(undefined, null), /Nothing needs attention/);
   assert.match(checkList([chk("a", "pass"), chk("b", "pass")], {}), /2 checks passed/);
   const page = reposPage({ repos: [{ repo: "a/b", kind: "product", status: "weird", counts: null, checks: [] }] }, {}, "t");
-  assert.match(page, /1 repository:/);
+  assert.match(page, /1 repository &middot;/);
   assert.match(reposPage({}, {}, "t"), /No repositories/);
 });
 

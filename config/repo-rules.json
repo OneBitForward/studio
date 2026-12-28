@@ -10,7 +10,8 @@
         "codeql",
         "CodeQL"
       ],
-      "sharedWorkflows": false
+      "sharedWorkflows": false,
+      "lintCheck": "workflow-lint"
     },
     "product": {
       "requiredChecks": [
@@ -21,7 +22,8 @@
         "security / codeql",
         "security / workflow-lint"
       ],
-      "sharedWorkflows": true
+      "sharedWorkflows": true,
+      "lintCheck": "security / workflow-lint"
     }
   },
   "common": {
@@ -43,5 +45,9 @@
     "CodeQL": [
       57789
     ]
+  },
+  "sharedWorkflowChecks": {
+    "reusable-quality.yml": "quality / test",
+    "reusable-security.yml": "security / workflow-lint"
   }
 }

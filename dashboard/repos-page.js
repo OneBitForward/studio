@@ -1,14 +1,21 @@
 // The Repositories page: one overall line, a card per repository, then each repository's checks.
 import { esc, layout } from "./pages.js";
-import { statusBadge, checkList, countsLine, STATUS_LABEL } from "./health-ui.js";
+import { statusBadge, checkList, countsLine, relativeTime, STATUS_LABEL } from "./health-ui.js";
 
 const anchor = (repo) => `r-${String(repo).replace(/[^A-Za-z0-9_.-]/g, "-")}`;
 const norm = (s) => (Object.hasOwn(STATUS_LABEL, s) ? s : "info");
 
-export function reposPage(report, catalogue, csrf, { throttled = false } = {}) {
+export function reposPage(report, catalogue, csrf, { throttled = false, now = Date.now() } = {}) {
   const repos = Array.isArray(report.repos) ? report.repos : [];
-  const total = { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 };
-  for (const r of repos) total[norm(r.status) === "info" ? "pass" : norm(r.status)]++;
+  // Count items (checks), not repositories, so the line agrees with the cards below it.
+  const items = { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 };
+  let worst = "pass";
+  const rank = { pass: 0, manual: 1, warn: 2, fail: 3 };
+  for (const r of repos) {
+    for (const k of Object.keys(items)) items[k] += Number(r.counts && r.counts[k]) || 0;
+    const st = Object.hasOwn(rank, r.status) ? r.status : "pass";
+    if (rank[st] > rank[worst]) worst = st;
+  }
   const notice = throttled ? `<div class="error" role="status"><p>The last check is less than a minute old, so it was not repeated. GitHub limits how often it can be asked. Try again in a minute.</p></div>` : "";
   const head = `<link rel="stylesheet" href="/repos.css">
 <div class="titlebar"><h1>Repositories</h1>
@@ -24,10 +31,10 @@ ${notice}`;
 <div class="fix"><pre><code>studio repo add example-org/example-repo</code></pre></div></div>`,
     });
   }
-  const overallStatus = total.fail ? "fail" : total.warn ? "warn" : total.manual ? "manual" : "pass";
-  const line = `<p class="summary overall ${overallStatus}" role="status">${statusBadge(overallStatus)}
-<span>${repos.length} repositor${repos.length === 1 ? "y" : "ies"}: ${total.pass} passing, ${total.warn} with warnings, ${total.fail} failing, ${total.manual} need you.</span>
-<span class="meta">Checked ${esc(report.at)}</span></p>`;
+  const noun = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const line = `<p class="summary overall ${worst}" role="status">${statusBadge(worst)}
+<span>${noun(repos.length, "repository", "repositories")} &middot; ${items.fail} failing &middot; ${noun(items.warn, "warning", "warnings")} &middot; ${items.manual} need you &middot; ${items.pass} passed</span>
+<span class="meta">Checked ${relativeTime(report.at, now)}</span></p>`;
   const cards = repos
     .map(
       (r) => `<li class="card ${norm(r.status)}"><a href="#${esc(anchor(r.repo))}"><span class="rname">${esc(r.repo)}</span>

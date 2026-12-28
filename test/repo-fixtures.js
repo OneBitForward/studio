@@ -13,8 +13,11 @@ export const err = (kind, status = 0, message = "") => ({ ok: false, status, kin
 export const ACTIONS = 15368;
 export const SCANNING = 57789;
 export const runsPath = (repo) => `repos/${repo}/actions/runs?branch=main&event=push&head_sha=${HEAD}&status=completed&per_page=100`;
-export const runsOf = (repo, list) => ({ workflow_runs: list.map((r) => ({ event: "push", head_sha: HEAD, head_repository: { full_name: repo }, ...r })) });
+export const runsOf = (repo, list) => ({ workflow_runs: list.map((r, i) => ({ id: 100 + i, workflow_id: 10 + i, event: "push", head_sha: HEAD, head_repository: { full_name: repo }, ...r })) });
 export const crOf = (...list) => ({ total_count: list.length, check_runs: list.map((c) => ({ app: { id: ACTIONS }, status: "completed", conclusion: "success", ...c })) });
+export const SUITE_Q = 5001;
+export const SUITE_S = 5002;
+export const refOf = (file, sha = SHA_A, extra = {}) => ({ path: `${HARNESS}/.github/workflows/${file}@${sha}`, sha, ...extra });
 
 export const ruleSet = (checks, { pr = true, threads = true, nff = true, del = true, id = 1, integration = ACTIONS } = {}) => {
   const out = [];
@@ -73,7 +76,13 @@ export function healthyRoutes(repo, kind, over = {}) {
       { name: "Tests", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/1` },
       { name: "Security", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/2` },
     ])),
-    [`repos/${repo}/commits/${HEAD}/check-runs?per_page=100`]: ok(crOf({ name: required.find((n) => n.endsWith("coverage-check")) })),
+    [`repos/${repo}/actions/runs/100`]: ok({ id: 100, check_suite_id: SUITE_Q, referenced_workflows: kind === "product" ? [refOf("reusable-quality.yml")] : [] }),
+    [`repos/${repo}/actions/runs/101`]: ok({ id: 101, check_suite_id: SUITE_S, referenced_workflows: kind === "product" ? [refOf("reusable-security.yml")] : [] }),
+    [`repos/${repo}/commits/${HEAD}/check-runs?per_page=100`]: ok(
+      kind === "product"
+        ? crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })
+        : crOf({ name: "coverage-check" }, { name: "workflow-lint" }),
+    ),
     [`repos/${repo}/pulls?state=open&per_page=100`]: ok([]),
     [`repos/${repo}/dependency-graph/sbom`]: ok({ sbom: {} }),
     [`repos/${repo}/vulnerability-alerts`]: ok(null),
