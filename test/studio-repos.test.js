@@ -216,7 +216,8 @@ case "$4" in
   junk*) printf 'not json' ;;
   *) echo boom >&2; exit 1 ;;
 esac`);
-  const gh = R.makeGh({ bin, timeoutMs: 400 });
+  // generous timeout for ordinary calls: a loaded machine can take over 400 ms to spawn a shell (the cause of a rare flake)
+  const gh = R.makeGh({ bin, timeoutMs: 8000 });
   assert.deepEqual((await gh("ok;touch pwned")).data, { a: 1 });
   assert.equal(readFileSync(`${bin}.args`, "utf8"), "api|--method|GET|ok;touch pwned|");
   assert.equal((await gh("empty")).status, 204);
@@ -224,7 +225,7 @@ esac`);
   assert.equal((await gh("rl")).kind, "ratelimit");
   assert.equal((await gh("fb")).kind, "forbidden");
   assert.equal((await gh("au")).kind, "noauth");
-  assert.equal((await gh("slow")).kind, "timeout");
+  assert.equal((await R.makeGh({ bin, timeoutMs: 300 })("slow")).kind, "timeout");
   assert.equal((await gh("junk")).data, null);
   const other = await gh("zzz");
   assert.equal(other.kind, "error");
@@ -618,8 +619,9 @@ test("scanner: line endings, case, escapes and explicit keys are never clean", (
   for (const nl of ["\r\n", "\r", "\u0085", "\u2028", "\u2029"]) {
     assert.equal(sc(`a: 1${nl}  - uses: actions/x@v1`).unpinned, 1, JSON.stringify(nl));
   }
-  assert.equal(sc("  - USES: actions/x@v1").unclear, 1);
-  assert.equal(sc("  - Uses: actions/x@v1").unclear, 1);
+  // keys in any case, and whitespace before the colon, are classified (and judged) like a plain uses key
+  for (const k of ["USES", "Uses", "uses ", "uses  "]) assert.deepEqual([sc(`  - ${k}: actions/x@v1`).unpinned, sc(`  - ${k}: actions/x@v1`).unclear], [1, 0], k);
+  assert.deepEqual([sc("  - Uses : actions/x@" + SHA_A).unpinned, sc("  - Uses : actions/x@" + SHA_A).unclear], [0, 0]);
   assert.equal(sc('  - "us\\u0065s": actions/x@v1').unclear, 1);
   assert.equal(sc("  - 'uses\\x': a").unclear, 1);
   assert.equal(sc("  ? uses\n  : actions/x@v1").unclear, 1);
@@ -1041,7 +1043,7 @@ test("truncated lists (runs, check runs, jobs) never pass", async () => {
   assert.equal(byId(r, "workflows-present").status, "warn");
   const many = Array.from({ length: 21 }, (_, i) => ({ name: `W${i}`, conclusion: "success" }));
   r = await goP({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, many)) });
-  assert.match(byId(r, "workflows-present").detail, /more than 20 workflows/);
+  assert.match(byId(r, "workflows-present").detail, /more than 20 runs/);
 });
 
 test("Dependabot security updates pass only when enabled and not paused", async () => {
@@ -1090,4 +1092,52 @@ test("files with NUL or a UTF-16 BOM, and non-array listings, are unscanned", as
 
 test("harness uses the same cap", async () => {
   assert.equal(byId(await goH({}), "workflows-other-unpinned").status, "warn");
+});
+
+// ---- round 6 ----
+
+test("a failed run-detail read caps the shared-workflow checks at warn", async () => {
+  const runs3 = runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, { name: "X", conclusion: "success", check_suite_id: 5003 }]);
+  const r = await goP({ [runsPath(PRODUCT)]: ok(runs3), [`repos/${PRODUCT}/actions/runs/102`]: err("error", 502, "bad gateway") });
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) {
+    assert.equal(byId(r, id).status, "warn", id);
+    assert.match(byId(r, id).detail, /run 102 details could not be read/);
+  }
+});
+
+test("two runs of the same workflow on the head are both inspected", async () => {
+  const runs = runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, { name: "Tests", workflow_id: 10, conclusion: "success", check_suite_id: 5004 }]);
+  const r = await goP({
+    [runsPath(PRODUCT)]: ok(runs),
+    [`repos/${PRODUCT}/actions/runs/102`]: ok({ id: 102, check_suite_id: 5004, referenced_workflows: [{ path: `${HARNESS}/.github/workflows/reusable-quality.yml@main`, sha: SHA_B, ref: "refs/heads/main" }] }),
+  });
+  assert.equal(byId(r, "workflows-pinned").status, "fail");
+});
+
+test("coverage: limits cap it, and it must belong to a completed push run on the head", async () => {
+  const cov = (extra) => goP(extra).then((r) => byId(r, "coverage"));
+  assert.equal((await cov({})).status, "pass");
+  const base = crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } });
+  assert.equal((await cov({ [crPath(PRODUCT)]: ok({ ...base, total_count: 250 }) })).status, "warn");
+  const pend = await cov({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, { name: "Later", status: "in_progress", conclusion: null }])) });
+  assert.equal(pend.status, "warn");
+  // a same-named check from another event or run (a suite that no completed push run owns)
+  const other = await cov({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / coverage-check", check_suite: { id: 7777 } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
+  assert.equal(other.status, "warn");
+  assert.match(other.detail, /does not belong to a completed push run/);
+});
+
+test("main-runs: skipped or neutral runs are not success", async () => {
+  const mix = (...c) => goP({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, c.map((conclusion, i) => ({ name: `W${i}`, conclusion })))) }).then((r) => byId(r, "main-runs"));
+  const allSkipped = await mix("skipped", "neutral");
+  assert.equal(allSkipped.status, "warn");
+  assert.match(allSkipped.detail, /No CI completed on this commit/);
+  assert.equal((await mix("success", "skipped")).status, "pass");
+  assert.equal((await mix("success", "failure")).status, "fail");
+});
+
+test("tree has no merge leftovers and ignores them", () => {
+  const ignore = readFileSync(new URL("../.gitignore", import.meta.url), "utf8");
+  assert.match(ignore, /^\*\.orig$/m);
+  assert.match(ignore, /^\*\.rej$/m);
 });

@@ -87,7 +87,7 @@ export function healthyRoutes(repo, kind, over = {}) {
     [`repos/${repo}/commits/${HEAD}/check-runs?per_page=100`]: ok(
       kind === "product"
         ? crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })
-        : crOf({ name: "coverage-check" }, { name: "workflow-lint", check_suite: { id: SUITE_S } }),
+        : crOf({ name: "coverage-check", check_suite: { id: SUITE_Q } }, { name: "workflow-lint", check_suite: { id: SUITE_S } }),
     ),
     [`repos/${repo}/pulls?state=open&per_page=100`]: ok([]),
     [`repos/${repo}/dependency-graph/sbom`]: ok({ sbom: {} }),
