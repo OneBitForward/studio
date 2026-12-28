@@ -31,6 +31,7 @@ config_effective() {
 # environment), or empty.
 config_file_value() {
   [ -f "$CONFIG_FILE" ] || return 0
+  # shellcheck disable=SC2016 # the script is single-quoted on purpose: the inner shell expands it
   env -i HOME="$HOME" PATH="$PATH" bash -c 'set -a; . "$1" >/dev/null 2>&1; printf "%s" "${!2-}"' _ "$CONFIG_FILE" "$1"
 }
 
