@@ -104,3 +104,13 @@ test("ollama config merge sets disable_ollama_cloud and keeps other keys", { ski
   execFileSync(studio, ["_ollama_config"], { env });
   assert.equal(JSON.parse(readFileSync(join(oh, "server.json"), "utf8")).other, 1);
 });
+
+test("model manifest lists the line-up and accepts tags with - . _ and :", () => {
+  const models = run(tmp(), "_manifest_models").split("\n").filter(Boolean);
+  assert.ok(models.includes("qwen3-coder:30b"));
+  assert.ok(models.includes("qwen3:30b-a3b-instruct-2507-q4_K_M"));
+  assert.ok(models.includes("qwen3-embedding:4b"));
+  assert.ok(!models.includes("qwen3:8b"));
+  assert.ok(!models.includes("qwen3:30b"));
+  for (const m of models) assert.match(m, /^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+});

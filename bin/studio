@@ -338,6 +338,7 @@ case "$CMD" in
   update) cmd_update ;;
   _apply) apply_all ;;
   _ollama_config) step_ollama_config ;;
+  _manifest_models) manifest_models ;;
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
