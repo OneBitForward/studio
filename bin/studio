@@ -327,6 +327,13 @@ cmd_dashboard() {
   STUDIO_DASHBOARD_PORT="$port" exec node "$REPO/dashboard/server.js"
 }
 
+cmd_bench() {
+  have node || { say "node is required: brew install node"; return 1; }
+  # --dry-run is swallowed by the dispatcher; bench honours it (checks arguments, contacts nothing).
+  [ "$DRY_RUN" = 1 ] && set -- "$@" --dry-run
+  node "$REPO/lib/bench.js" "$@"
+}
+
 cmd_help() {
   cat <<'USAGE'
 Usage: studio <command> [--dry-run]
@@ -338,6 +345,7 @@ Commands:
   link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
   dashboard   Local web dashboard (health and settings): dashboard [--port N]
+  bench       Benchmark local models: bench embed|prose|concurrency MODEL... | list | compare [files] [--json]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   secrets     Read secrets without showing them: status | get NAME [--show] | run [--only VAR,...] -- COMMAND...
   ask         Ask the Director and print the ref (Q-n):
@@ -398,6 +406,7 @@ case "$CMD" in
   questions) cmd_questions ${ARGS[@]+"${ARGS[@]}"} ;;
   notify) cmd_notify ${ARGS[@]+"${ARGS[@]}"} ;;
   channel) cmd_channel ${ARGS[@]+"${ARGS[@]}"} ;;
+  bench) cmd_bench ${ARGS[@]+"${ARGS[@]}"} ;;
   _director_token) director_token_step ${ARGS[@]+"${ARGS[@]}"} ;;
   review)
     # --dry-run means --no-post for review.

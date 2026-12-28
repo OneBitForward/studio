@@ -1,0 +1,269 @@
+{
+ "passages": [
+  "Decision 012: We chose PostgreSQL over MongoDB for the billing service because invoices need strong transactional guarantees and relational joins.",
+  "Decision 013: The public API uses cursor-based pagination instead of offset pagination to keep results stable while rows are inserted.",
+  "Decision 014: All background jobs are executed by a single queue worker pool with exponential backoff, maximum five retries, then moved to a dead-letter queue.",
+  "Runbook: To rotate the database password, create the new secret in the vault, update the deployment environment, restart the pods one at a time, then revoke the old secret.",
+  "Runbook: If the checkout service latency exceeds two seconds for five minutes, page the on-call engineer and check the payment provider status page first.",
+  "function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }",
+  "def retry(times, delay):\n    def deco(fn):\n        def wrapper(*a, **k):\n            for i in range(times):\n                try: return fn(*a, **k)\n                except Exception: time.sleep(delay)\n            raise\n        return wrapper\n    return deco",
+  "SELECT user_id, COUNT(*) AS orders FROM orders WHERE created_at > now() - interval '30 days' GROUP BY user_id HAVING COUNT(*) > 5;",
+  "git rebase -i HEAD~5 lets you squash, reorder or drop the last five commits before pushing a branch for review.",
+  "Dockerfile tip: copy package.json and run npm ci before copying the source tree so that the dependency layer is cached between builds.",
+  "The onboarding flow has four steps: create an account, verify the email address, connect a repository, and invite teammates.",
+  "Pricing: the Team plan costs 12 dollars per seat per month and includes unlimited projects, single sign-on and priority email support.",
+  "Pricing: the Enterprise plan is billed annually, adds audit logs, a dedicated success manager and a 99.95 percent uptime commitment.",
+  "The notification service sends email through a transactional provider and falls back to a second provider if the first returns a server error.",
+  "Feature spec: dark mode follows the operating system setting by default and can be overridden in the profile page; the choice is stored per user.",
+  "Feature spec: CSV export streams rows to the browser so that exports of a million rows do not exhaust server memory.",
+  "Incident 2024-03: A missing index on the sessions table caused full table scans, saturating the database CPU for forty minutes until the index was created.",
+  "Incident 2024-07: An expired TLS certificate on the internal gateway broke service-to-service calls; we now alert thirty days before expiry.",
+  "Security policy: all secrets live in the vault; they must never be committed to git, logged, or passed through chat messages.",
+  "Security policy: dependencies with known critical vulnerabilities must be patched within seven days, and high severity within thirty days.",
+  "Code review guideline: a pull request should be under four hundred changed lines; larger changes must be split into reviewable steps.",
+  "Code review guideline: reviewers check correctness, tests, naming and security, and leave style nits to the automatic formatter.",
+  "Testing strategy: unit tests run on every commit, integration tests against a throwaway database run on pull requests, and end-to-end tests run nightly.",
+  "CI pipeline: lint, type-check, unit tests and build run in parallel; the deploy job only starts when all four succeed on the main branch.",
+  "const user = await prisma.user.findUnique({ where: { email }, include: { teams: true } }); if (!user) throw new NotFoundError('user');",
+  "app.get('/health', (req, res) => res.json({ status: 'ok', uptime: process.uptime() }));",
+  "The caching layer uses Redis with a default time-to-live of ten minutes; product pages are invalidated explicitly when an editor publishes a change.",
+  "Rate limiting: each API key is allowed 100 requests per minute using a token bucket; exceeding the limit returns HTTP 429 with a Retry-After header.",
+  "Authentication uses short-lived JSON web tokens of fifteen minutes and rotating refresh tokens stored in an HTTP-only cookie.",
+  "Authorization is role based: viewers can read, editors can modify content, and admins can manage members and billing.",
+  "The search feature indexes documents in Elasticsearch and re-indexes changed documents every minute through a change-data-capture stream.",
+  "Logging convention: write structured JSON logs with a request id, never log personal data, and use the info level for business events only.",
+  "Metrics: we track the four golden signals, latency, traffic, errors and saturation, on a single dashboard per service.",
+  "Meeting notes 2024-05-02: The team agreed to postpone the mobile app launch by two weeks to finish accessibility fixes.",
+  "Meeting notes 2024-06-11: Marketing will publish the case study after legal approves the customer quote; engineering owns the demo environment.",
+  "Roadmap Q3: ship webhooks, a public status page and bulk user import; defer the dashboard redesign to Q4.",
+  "Roadmap Q4: dashboard redesign, usage-based billing pilot, and migration of the legacy reporting service.",
+  "Migration plan: move the monolith's email module into its own service first, using the strangler pattern, then the reporting module.",
+  "Architecture note: the system is split into an API gateway, a core service, a billing service and a worker pool communicating through a message bus.",
+  "Architecture note: the mobile clients talk only to the gateway, which handles authentication, rate limiting and request routing.",
+  "def parse_duration(s):\n    units = {'s': 1, 'm': 60, 'h': 3600}\n    return int(s[:-1]) * units[s[-1]]",
+  "fn main() { let args: Vec<String> = std::env::args().collect(); println!(\"{} arguments\", args.len()); }",
+  "CREATE INDEX CONCURRENTLY idx_orders_user_created ON orders (user_id, created_at DESC);",
+  "kubectl rollout undo deployment/api reverts the deployment to the previous revision when a release goes wrong.",
+  "Backups: the production database is snapshotted every six hours and retained for thirty days; restore drills happen quarterly.",
+  "Disaster recovery targets: recovery point objective of fifteen minutes and recovery time objective of two hours for the core service.",
+  "Internationalisation: all user-facing strings live in translation files keyed by message id; dates and currencies are formatted with the user's locale.",
+  "Accessibility: every interactive element must be reachable by keyboard, and colour contrast must meet WCAG AA.",
+  "Support playbook: refund requests under fifty dollars can be approved by first-line agents; larger ones need a manager.",
+  "Support playbook: when a customer reports data loss, collect the account id, timestamp and affected project, then escalate to engineering immediately.",
+  "Hiring note: the interview loop has a take-home exercise, a pairing session on a small bug, and a system design discussion.",
+  "Release process: releases are cut every other Tuesday; a changelog entry is required for every user-visible change.",
+  "Feature flags are managed in a central service; flags older than ninety days must be removed or documented as permanent.",
+  "Webhook delivery signs each payload with HMAC-SHA256 and retries failed deliveries with exponential backoff for up to 24 hours.",
+  "Data retention: deleted accounts are fully purged after thirty days, and analytics events are anonymised after thirteen months.",
+  "The billing service computes usage at midnight UTC and generates invoices on the first day of each month.",
+  "The image upload pipeline resizes pictures to three widths, strips metadata and stores the results in object storage behind a CDN.",
+  "The mobile app caches the last fifty items offline and syncs changes when the connection returns, resolving conflicts with last-write-wins.",
+  "Performance budget: the landing page must reach largest contentful paint under 2.5 seconds on a mid-range phone over a 4G connection.",
+  "Error handling: user-facing errors carry a stable machine-readable code and a human message; stack traces are only logged server-side.",
+  "Dependency policy: prefer well-maintained libraries with permissive licences; any new runtime dependency needs a short written justification in the pull request.",
+  "Scheduled jobs: the nightly cleanup job deletes expired sessions and temporary uploads older than seven days.",
+  "Environment setup: copy .env.example to .env, run npm install, start the database with docker compose up, then run npm run dev."
+ ],
+ "queries": [
+  [
+   0,
+   "why did we pick a relational database for invoices"
+  ],
+  [
+   1,
+   "how does the API paginate results"
+  ],
+  [
+   2,
+   "what happens when a background job keeps failing"
+  ],
+  [
+   3,
+   "steps to change the database credentials"
+  ],
+  [
+   4,
+   "what to do when checkout is slow"
+  ],
+  [
+   5,
+   "javascript helper that delays a function call until input stops"
+  ],
+  [
+   6,
+   "python decorator to re-run a failing function"
+  ],
+  [
+   7,
+   "query for customers with more than five orders this month"
+  ],
+  [
+   8,
+   "how can I combine several commits into one before opening a PR"
+  ],
+  [
+   9,
+   "make docker builds faster by caching npm dependencies"
+  ],
+  [
+   10,
+   "what are the steps a new user goes through when signing up"
+  ],
+  [
+   11,
+   "how much does the team subscription cost per person"
+  ],
+  [
+   12,
+   "which plan includes a dedicated success manager and audit logs"
+  ],
+  [
+   13,
+   "what if the primary email provider is down"
+  ],
+  [
+   14,
+   "does the app support a dark theme"
+  ],
+  [
+   15,
+   "how do we export very large datasets without running out of memory"
+  ],
+  [
+   16,
+   "why was the database CPU maxed out in March"
+  ],
+  [
+   17,
+   "outage caused by certificate expiration"
+  ],
+  [
+   18,
+   "can I paste an API token in Slack"
+  ],
+  [
+   19,
+   "how quickly must we patch critical CVEs in libraries"
+  ],
+  [
+   20,
+   "maximum recommended size of a pull request"
+  ],
+  [
+   21,
+   "what do reviewers look at versus the formatter"
+  ],
+  [
+   22,
+   "which tests run nightly"
+  ],
+  [
+   23,
+   "when does deployment start in the pipeline"
+  ],
+  [
+   24,
+   "prisma lookup of a user by email including teams"
+  ],
+  [
+   25,
+   "express endpoint that reports service uptime"
+  ],
+  [
+   26,
+   "how long is data cached in Redis and how is it cleared"
+  ],
+  [
+   27,
+   "what happens when a client sends too many requests"
+  ],
+  [
+   28,
+   "how long do access tokens last"
+  ],
+  [
+   29,
+   "who is allowed to edit content versus manage billing"
+  ],
+  [
+   30,
+   "how does the search index stay in sync with changes"
+  ],
+  [
+   31,
+   "what format should application logs have"
+  ],
+  [
+   32,
+   "which signals do we monitor on service dashboards"
+  ],
+  [
+   33,
+   "why was the mobile release delayed"
+  ],
+  [
+   35,
+   "what is planned for the third quarter"
+  ],
+  [
+   37,
+   "how will the monolith be broken up first"
+  ],
+  [
+   39,
+   "how do mobile clients reach the backend"
+  ],
+  [
+   40,
+   "convert a string like 5m into seconds"
+  ],
+  [
+   44,
+   "how often is the production database backed up and for how long are backups kept"
+  ],
+  [
+   45,
+   "how fast must we recover the core service after a disaster"
+  ],
+  [
+   43,
+   "undo a bad Kubernetes release"
+  ],
+  [
+   49,
+   "ticket handling when someone lost their data"
+  ],
+  [
+   48,
+   "who approves a 30 dollar refund"
+  ],
+  [
+   62,
+   "how do I get the project running locally"
+  ],
+  [
+   53,
+   "how are outgoing webhooks authenticated and retried"
+  ],
+  [
+   54,
+   "how long until a deleted account is erased permanently"
+  ],
+  [
+   55,
+   "when are invoices produced"
+  ],
+  [
+   50,
+   "what are the interview stages for engineering candidates"
+  ],
+  [
+   57,
+   "which items sync offline in the phone app"
+  ],
+  [
+   58,
+   "target page load speed for the landing page"
+  ]
+ ]
+}

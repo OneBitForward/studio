@@ -1,0 +1,237 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "qwen3:30b-a3b-instruct-2507-q4_K_M",
+  "digest": "19e422b02313",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3:30b-a3b-instruct-2507-q4_K_M",
+   "digest": "19e422b02313",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": true,
+   "sent": false,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 1.273763792,
+  "memory": {
+   "size_bytes": 19000000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "12 hours"
+    ],
+    "unsupported_numbers": [
+     "90"
+    ],
+    "words": 175,
+    "tps": 115.89112048354518,
+    "ttft_s": 0.7773883750000002,
+    "prompt_tokens": 1242,
+    "prompt_s": 0.771083,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [],
+    "words": 194,
+    "tps": 115.85975177048184,
+    "ttft_s": 0.7232245000000003,
+    "prompt_tokens": 1151,
+    "prompt_s": 0.714955,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "2h37m duration",
+     "heap alert 98 to 80"
+    ],
+    "unsupported_numbers": [],
+    "words": 203,
+    "tps": 114.83033817534591,
+    "ttft_s": 0.6728087080000005,
+    "prompt_tokens": 1054,
+    "prompt_s": 0.665512,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "212,000 MAU"
+    ],
+    "unsupported_numbers": [
+     "10"
+    ],
+    "words": 145,
+    "tps": 115.38381935964567,
+    "ttft_s": 0.6829918749999997,
+    "prompt_tokens": 1091,
+    "prompt_s": 0.675632,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "3 retries 10 minutes"
+    ],
+    "unsupported_numbers": [],
+    "words": 238,
+    "tps": 115.31712208573578,
+    "ttft_s": 0.6764588330000006,
+    "prompt_tokens": 1077,
+    "prompt_s": 0.668909,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [],
+    "words": 190,
+    "tps": 115.0041685072585,
+    "ttft_s": 0.7214133750000001,
+    "prompt_tokens": 1155,
+    "prompt_s": 0.713104,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 43,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.9333333333333333,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    },
+    {
+     "text": "We upgraded yesterday but I still see the free plan limits",
+     "gold": "billing",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    },
+    {
+     "text": "The magic link email never arrives in my inbox",
+     "gold": "account_access",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "My invitation link says it has expired",
+     "gold": "account_access",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 22,
+    "within_limit": true,
+    "musts": [
+     true,
+     false
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 31,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 30,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 15,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 29,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 115.38105339700216,
+   "ttft_avg_s": 0.7090476110000004,
+   "prompt_tps_avg": 1608.1507627697003,
+   "routing_ttft_avg_s": 0.05845589716666703
+  }
+ }
+}

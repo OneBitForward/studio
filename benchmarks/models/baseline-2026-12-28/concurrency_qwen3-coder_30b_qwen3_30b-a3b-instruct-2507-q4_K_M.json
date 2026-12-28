@@ -1,0 +1,95 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "concurrency",
+ "model": {
+  "name": "qwen3-coder:30b",
+  "digest": "06c1097efce0",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3-coder:30b",
+   "digest": "06c1097efce0",
+   "size_bytes": null
+  },
+  {
+   "name": "qwen3:30b-a3b-instruct-2507-q4_K_M",
+   "digest": "19e422b02313",
+   "size_bytes": null
+  }
+ ],
+ "dataset": null,
+ "options": {
+  "seed": 1,
+  "ctx": 8192
+ },
+ "results": {
+  "models": [
+   "qwen3-coder:30b",
+   "qwen3:30b-a3b-instruct-2507-q4_K_M"
+  ],
+  "alone": {
+   "a": {
+    "tps": 113.64213981250863,
+    "load_and_prompt_s": 9.941600041,
+    "wall_s": 12.717253667
+   },
+   "b": {
+    "tps": 118.41743388828677,
+    "load_and_prompt_s": 1.986725167,
+    "wall_s": 5.370578792
+   }
+  },
+  "simultaneous": {
+   "a": {
+    "tps": 82.67869827682145,
+    "load_and_prompt_s": 0.019822,
+    "wall_s": 3.5214611250000014
+   },
+   "b": {
+    "tps": 90.53141032546947,
+    "load_and_prompt_s": 0.014222,
+    "wall_s": 4.438940792000001
+   }
+  },
+  "repeat": {
+   "a": {
+    "tps": 111.87345061077484,
+    "load_and_prompt_s": 0.012331,
+    "wall_s": 2.599439875
+   },
+   "b": {
+    "tps": 116.58622702777696,
+    "load_and_prompt_s": 0.015067125,
+    "wall_s": 3.4509626249999963
+   }
+  },
+  "resident": [
+   {
+    "name": "qwen3:30b-a3b-instruct-2507-q4_K_M",
+    "size_bytes": 19000000000,
+    "vram_bytes": null
+   },
+   {
+    "name": "qwen3-coder:30b",
+    "size_bytes": 19000000000,
+    "vram_bytes": null
+   }
+  ],
+  "ram_bytes": 68719476736,
+  "note": "Both resident, 100% GPU, macOS free memory 39% afterwards."
+ }
+}

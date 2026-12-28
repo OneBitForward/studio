@@ -4,3 +4,4 @@ node_modules/
 *.sqlite-*
 machine.local.env
 .claude/
+benchmarks/results/
