@@ -16,6 +16,10 @@ Agents and reviewers can open Chrome to test local changes.
 
 Capture durable instructions and decisions from the Product Director when they are given. Update this file for working agreements and the relevant plan, specification or backlog for product decisions. When a correction exposes a recurring failure, record the rule that prevents it and add a regression check when the behavior can be tested. Replace superseded guidance and leave private details and conversation transcripts out of Git.
 
+## Dependencies
+
+The harness has one npm dependency, the `yaml` parser used by the pinned-actions check. A new dependency needs the Product Director's approval and a stated reason in the PR, zero transitive dependencies or ones that were each reviewed, an exact version pin, a release that has been public for at least 14 days, install scripts off (`.npmrc` and `--ignore-scripts`) and lockfile-only installs (`npm ci`, never `npm install` in CI or docs). Commit `package-lock.json` with its integrity hashes. Dependabot updates follow the same rules: check the age and the transitive dependencies before merging.
+
 ## Keeping the architecture current
 
 `architecture/model.json` is the single source of truth for the dashboard's Architecture page and `docs/architecture.md`. A change that adds or removes a `studio` command, a `lib/` module, a workflow, a config key in `config/schema.txt`, a dashboard page or an agent under `claude/agents` updates the model in the same PR, then runs `npm run architecture:docs`. When planned or in-review work lands, move its `wouldBe` entries to `evidence` and set it to `live`. Tests fail otherwise. Write the model in plain language for the Product Director.

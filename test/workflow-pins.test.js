@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import * as pins from "../lib/workflow-pins.js";
+import { selftestText, selftestTree } from "../.github/scripts/check-pinned-actions.selftest.mjs";
+import { SHA, DIGEST } from "../.github/scripts/pin-fixtures.mjs";
+
+const CLI = resolve(".github/scripts/check-pinned-actions.mjs");
+
+test("every file fixture passes or fails as declared", () => {
+  assert.ok(selftestText(pins) > 100);
+});
+
+test("repository, local action, symlink, limit and command cases", () => {
+  assert.ok(selftestTree(pins) > 30);
+});
+
+test("this repository and the rendered templates pass with no false failures", () => {
+  const own = pins.scanRepo(resolve("."));
+  assert.deepEqual(own.problems, []);
+  assert.ok(own.uses.length > 20);
+  assert.ok(own.uses.every((u) => u.pinned));
+  assert.ok(own.uses.some((u) => u.kind === "local-workflow"));
+  const dir = mkdtempSync(join(tmpdir(), "pins-render-"));
+  try {
+    for (const name of ["studio-quality.yml", "studio-security.yml"]) {
+      const src = spawnSync("sed", ["-e", `s/__STUDIO_SHA__/${SHA}/`, "-e", "s/__STUDIO_VERSION__/v0.0.0/", `templates/product-repo/.github/workflows/${name}`], { encoding: "utf8" }).stdout;
+      writeFileSync(join(dir, name), src);
+    }
+    assert.deepEqual(pins.scanRepo(resolve("."), { workflowsDir: dir }).problems, []);
+    const raw = pins.scanRepo(resolve("templates/product-repo"));
+    assert.equal(raw.problems.length, 2, "unrendered placeholders fail");
+    assert.ok(raw.problems.every((p) => p.code === "unpinned" && /__STUDIO_SHA__/.test(p.message)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scanText reports value, kind, file and line for each reference", () => {
+  const text = `on: push\njobs:\n  a:\n    uses: o/r/.github/workflows/w.yml@${SHA}\n  b:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker://alpine@sha256:${DIGEST}\n`;
+  const r = pins.scanText(text, { file: "w.yml" });
+  assert.deepEqual(r.uses, [
+    { value: `o/r/.github/workflows/w.yml@${SHA}`, kind: "reusable-workflow", file: "w.yml", line: 4, pinned: true },
+    { value: "actions/checkout@v4", kind: "action", file: "w.yml", line: 8, pinned: false },
+    { value: `docker://alpine@sha256:${DIGEST}`, kind: "docker", file: "w.yml", line: 9, pinned: true },
+  ]);
+  assert.equal(r.problems.length, 1);
+  assert.equal(r.problems[0].line, 8);
+  assert.equal(pins.formatProblem(r.problems[0]), `w.yml:8: ${r.problems[0].message}`);
+  assert.equal(pins.formatProblem({ file: "x", line: 0, message: "m" }), "x: m");
+});
+
+test("classifyUses explains each kind of failure", () => {
+  assert.match(pins.classifyUses(null).why, /not a text value/);
+  assert.match(pins.classifyUses(`a/b@${SHA.toUpperCase()}`).why, /lowercase/);
+  assert.match(pins.classifyUses("a/b@abc1234").why, /short/);
+  assert.match(pins.classifyUses("a/b@v1").why, /tag or branch/);
+  assert.match(pins.classifyUses("${{ x }}", "job").why, /expression/);
+  assert.equal(pins.classifyUses(`a/b/.github/workflows/w.yml@${SHA}`, "job").kind, "reusable-workflow");
+  assert.equal(pins.classifyUses("./.github/workflows/w.yml", "job").local, ".github/workflows/w.yml");
+  assert.equal(pins.classifyUses("./x/").local, "x");
+  assert.equal(pins.classifyUses("./a b").local, undefined);
+});
+
+test("decodeSource rejects what a loader may read differently", () => {
+  assert.equal(pins.decodeSource(42).problem.code, "bad-input");
+  assert.equal(pins.decodeSource("a\rb").problem.code, "unusual-character");
+  assert.match(pins.decodeSource("a\rb").problem.message, /carriage return/);
+  assert.equal(pins.decodeSource("x\n\0").problem.line, 2);
+  assert.equal(pins.decodeSource("x".repeat(pins.LIMITS.maxBytes + 1)).problem.code, "too-large");
+  assert.equal(pins.decodeSource("\uFEFFa: 1").text, "a: 1");
+  assert.throws(() => pins.scanText("a: 1", { kind: "other" }), /unknown kind/);
+});
+
+test("alias expansion is bounded and fails closed", () => {
+  // Each level doubles the work; 20 levels would be a million nodes.
+  let text = "a0: &a0 {k: v}\n";
+  for (let i = 1; i <= 20; i++) text += `a${i}: &a${i} [*a${i - 1}, *a${i - 1}]\n`;
+  const r = pins.scanText(text);
+  assert.ok(r.problems.some((p) => p.code === "too-complex"));
+});
+
+test("the command refuses to run when yaml is not the harness's own copy", () => {
+  const root = mkdtempSync(join(tmpdir(), "pins-guard-"));
+  try {
+    const h = join(root, "harness");
+    mkdirSync(join(h, ".github/scripts"), { recursive: true });
+    mkdirSync(join(h, "lib"), { recursive: true });
+    copyFileSync(CLI, join(h, ".github/scripts/check-pinned-actions.mjs"));
+    copyFileSync("lib/workflow-pins.js", join(h, "lib/workflow-pins.js"));
+    writeFileSync(join(h, "package.json"), '{"type":"module"}');
+    const run = () => spawnSync(process.execPath, [join(h, ".github/scripts/check-pinned-actions.mjs")], { cwd: root, encoding: "utf8" });
+    let r = run();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /not installed for the harness/);
+    // A yaml package further up (for example committed to a product repository) is refused.
+    mkdirSync(join(root, "node_modules/yaml"), { recursive: true });
+    writeFileSync(join(root, "node_modules/yaml/package.json"), '{"name":"yaml","version":"9.9.9","main":"index.js"}');
+    writeFileSync(join(root, "node_modules/yaml/index.js"), "throw new Error('foreign yaml was loaded')");
+    r = run();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /resolves outside the harness folder/);
+    assert.doesNotMatch(r.stderr, /foreign yaml was loaded/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

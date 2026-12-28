@@ -363,7 +363,7 @@
       "name": "Health check (doctor)",
       "short": "Health check",
       "purpose": "A read-only check of everything the studio needs, with a fix for each problem.",
-      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
+      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules, and that the harness's own packages match its lockfile. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
       "status": "live",
       "evidence": [
         {
@@ -373,6 +373,10 @@
         {
           "type": "file",
           "value": "lib/doctor.sh"
+        },
+        {
+          "type": "file",
+          "value": "lib/harness-deps.js"
         }
       ],
       "try": [
@@ -471,7 +475,7 @@
       "name": "Installed harness",
       "short": "Installed harness",
       "purpose": "This repository on the machine, kept current with one command.",
-      "description": "bootstrap sets up a new machine: Homebrew packages, the Claude configuration links, Ollama and the models, then a health check. update pulls the latest main branch and applies the same steps again, so every machine runs the same harness. By working agreement, agents never edit this folder; they work in their own copies.",
+      "description": "bootstrap sets up a new machine: Homebrew packages, the harness's npm packages from its lockfile, the Claude configuration links, Ollama and the models, then a health check. update pulls the latest main branch and applies the same steps again, so every machine runs the same harness. By working agreement, agents never edit this folder; they work in their own copies.",
       "status": "live",
       "evidence": [
         {
@@ -501,6 +505,10 @@
         {
           "type": "config",
           "value": "STUDIO_CLAUDE_HOME"
+        },
+        {
+          "type": "file",
+          "value": "package-lock.json"
         }
       ],
       "try": [
@@ -701,7 +709,7 @@
       "name": "Automatic checks (CI)",
       "short": "Automatic checks",
       "purpose": "Tests, coverage and security scans that run on every pull request.",
-      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. With the branch rules on, a failing check blocks the merge.",
+      "description": "GitHub runs the tests and a shell linter, then checks coverage (90% of lines overall and of changed lines). Security checks scan for leaked secrets, risky dependencies and code issues, and check that every workflow step is pinned. The pin check reads workflows with a real YAML parser and fails on anything it cannot classify for certain, including local actions it cannot follow. With the branch rules on, a failing check blocks the merge.",
       "status": "live",
       "evidence": [
         {
@@ -719,6 +727,14 @@
         {
           "type": "file",
           "value": ".github/dependabot.yml"
+        },
+        {
+          "type": "file",
+          "value": "lib/workflow-pins.js"
+        },
+        {
+          "type": "file",
+          "value": ".github/scripts/check-pinned-actions.mjs"
         }
       ],
       "col": 4
@@ -1003,6 +1019,36 @@
         "code",
         "agreement"
       ]
+    },
+    {
+      "id": "dependency-boundary",
+      "name": "Third-party code in the harness",
+      "purpose": "Which outside packages the harness runs, and how they get in.",
+      "description": "The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json (npm ci), at exact versions with integrity hashes, and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package needs a stated reason, no unreviewed packages underneath it and a release at least 14 days old; that part is a working agreement.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "file",
+          "value": "package-lock.json"
+        },
+        {
+          "type": "file",
+          "value": ".github/scripts/check-pinned-actions.mjs"
+        },
+        {
+          "type": "file",
+          "value": "lib/harness-deps.js"
+        }
+      ],
+      "stays": [
+        "Only the packages listed in package-lock.json, at exact versions with integrity hashes.",
+        "No install scripts: switched off in .npmrc and on every npm ci command line."
+      ],
+      "leaves": [],
+      "enforcedBy": [
+        "code",
+        "agreement"
+      ]
     }
   ],
   "decisions": [
@@ -1111,6 +1157,33 @@
         {
           "type": "file",
           "value": "docs/github-setup.md"
+        }
+      ]
+    },
+    {
+      "id": "decide-dependency",
+      "name": "Adding a harness dependency",
+      "purpose": "You approve each new package; the rules for it are fixed.",
+      "description": "A new npm package for the harness needs your approval, a stated reason, zero or reviewed packages underneath it, an exact version pin, a release at least 14 days old, install scripts off and installs from the lockfile only. CI installs with npm ci, which fails when package.json and the lockfile disagree, and the health check fails when the installed packages differ from the lockfile or a pin is not exact. Dependabot waits 14 days before proposing an npm update. The reason, the age of a newly added package and the review of the packages underneath are a working agreement.",
+      "status": "live",
+      "who": "You, on an agent's proposal",
+      "where": "The pull request that adds the package",
+      "enforcedBy": [
+        "agreement",
+        "code"
+      ],
+      "evidence": [
+        {
+          "type": "file",
+          "value": "AGENTS.md"
+        },
+        {
+          "type": "file",
+          "value": ".npmrc"
+        },
+        {
+          "type": "file",
+          "value": "lib/harness-deps.js"
         }
       ]
     }

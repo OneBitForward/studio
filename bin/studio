@@ -258,10 +258,22 @@ step_agent_clis() {
   return "$rc"
 }
 
+# step_harness_deps: install the harness's own npm packages from the lockfile only, scripts off.
+step_harness_deps() {
+  [ -f "$REPO/package-lock.json" ] || return 0
+  if [ "$DRY_RUN" = 0 ] && ! have npm; then
+    say "warn    npm missing; cannot install the harness dependencies (brew install node)"
+    return 1
+  fi
+  say "install harness dependencies from package-lock.json (npm ci, scripts off)"
+  run npm ci --prefix "$REPO" --ignore-scripts --no-audit --no-fund
+}
+
 # apply_all: run every step; return non-zero if any step failed.
 apply_all() {
   local rc=0
   step_brew || exit 1
+  step_harness_deps || rc=1
   step_agent_clis || rc=1
   cmd_link || rc=1
   if have brew; then step_ollama_service || rc=1; fi

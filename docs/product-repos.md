@@ -17,6 +17,25 @@ Rules in force (same as studio's own): total lines 90%, branches 80%, functions
 dependency review failing on high severity; CodeQL; actionlint plus the check
 that every `uses:` is pinned to a 40-character commit SHA.
 
+The pin check parses YAML with a real parser (aliases, merge keys, tags, flow
+collections and every document in a file are resolved) and fails on anything
+it cannot classify for certain. It scans `.github/workflows/**` (nested files
+too), every `action.yml` under `.github/actions`, and every local `./` action a
+workflow reaches. Pinned means `owner/repo[/path]@<40 lowercase hex>`,
+`docker://...@sha256:<64 hex>`, or a local `./path` inside the repository whose
+`action.yml` exists, is not reached through a symbolic link and is itself
+clean. Job `container` and `services` images must be pinned to a digest too.
+It fails on: tags, branches, short or uppercase SHAs, expressions in `uses`, a
+`uses` key anywhere GitHub does not read it, symbolic links, files that are not
+plain UTF-8 text (NUL bytes, UTF-16/32, invalid UTF-8, line breaks other than
+LF and CRLF), files over 1 MB, more than one YAML document, and any YAML error
+or warning.
+
+The check needs the studio's one npm package (`yaml`). `workflow-lint`
+installs it in `.studio-ci` with `npm ci --ignore-scripts` from the studio
+lockfile; a failed install fails the job, and the check refuses to start if
+`yaml` resolves to any copy outside `.studio-ci`.
+
 Trust separation: product code runs only in `test` and `coverage-report`, with a
 read-only token and no secrets. The scripts that judge coverage and lint come
 from this repository at the same commit as the called workflow (checked out

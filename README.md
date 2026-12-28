@@ -16,7 +16,7 @@ cd studio
 bin/studio bootstrap
 ```
 
-`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS; on Linux `bootstrap` installs the `claude` and `codex` CLIs with `npm install -g`, since Homebrew has them as casks only), links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
+`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS; on Linux `bootstrap` installs the `claude` and `codex` CLIs with `npm install -g`, since Homebrew has them as casks only), installs the harness's own npm packages with `npm ci --ignore-scripts` (lockfile only, install scripts off), links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
 
 Add `--dry-run` to any of `bootstrap` or `update` to see the actions without running them.
 
@@ -65,7 +65,7 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 
 ## Doctor and dashboard
 
-`bin/studio doctor` is read-only. Every check is one record, shown as text (`PASS`/`WARN`/`FAIL`/`INFO` lines, non-zero exit on `FAIL`) or, with `--json` (needs `jq`), as `{"version", "os", "checks": [...]}`. Each check is `{id, group, status, title, detail, fix, manual}`: `id` is a stable kebab-case string, `group` is one of `machine`, `agents`, `local-models`, `secrets`, `channel`, `github`, `settings`, `status` is `pass`, `warn`, `fail` or `info`, and `manual` is true when only a human can do the step (log in, create a 1Password item, change a branch ruleset). Secret values are never printed. Login checks use `claude auth status` and `codex login status`, which exit non-zero when logged out.
+`bin/studio doctor` is read-only. Every check is one record, shown as text (`PASS`/`WARN`/`FAIL`/`INFO` lines, non-zero exit on `FAIL`) or, with `--json` (needs `jq`), as `{"version", "os", "checks": [...]}`. Each check is `{id, group, status, title, detail, fix, manual}`: `id` is a stable kebab-case string, `group` is one of `machine`, `agents`, `local-models`, `secrets`, `channel`, `github`, `settings`, `status` is `pass`, `warn`, `fail` or `info`, and `manual` is true when only a human can do the step (log in, create a 1Password item, change a branch ruleset). Secret values are never printed. Login checks use `claude auth status` and `codex login status`, which exit non-zero when logged out. `harness-deps` checks that `node_modules` matches `package-lock.json` (every locked package present at its locked version, nothing extra, exact pins in `package.json`); why: the pinned-actions check parses workflows with those packages; fix: `cd <harness> && npm ci`.
 
 ## Dashboard
 
@@ -193,6 +193,8 @@ The only secret the harness keeps is the 1Password service-account token. It liv
   - `output-styles/ste.md`: Simplified Technical English for agent prose
 - `models/`: Ollama model manifest and Modelfile
 - `architecture/model.json`: the architecture model behind the dashboard's Architecture page and `docs/architecture.md`. `lib/architecture.js` validates it against the repository (`npm run architecture:check`) and regenerates the doc (`npm run architecture:docs`)
+- `package.json`, `package-lock.json`, `.npmrc`: the harness's one npm dependency (`yaml`, exact pin, install scripts off). Install with `npm ci`; see [AGENTS.md](AGENTS.md#dependencies) for the rules
+- `lib/workflow-pins.js`: the pinned-actions scan (`scanText`, `scanRepo`), used by `.github/scripts/check-pinned-actions.mjs`; `lib/harness-deps.js`: the doctor check that installed packages match the lockfile
 - `test/`: tests (`npm test`)
 
 `bin/studio link` never overwrites `~/.claude/settings.json`. It backs up any existing file it would replace and appends one import line to `~/.claude/CLAUDE.md`.

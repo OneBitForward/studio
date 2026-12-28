@@ -203,6 +203,15 @@ Leaves the machine:
 
 Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned. _Enforced in code and by working agreement._
 
+### Third-party code in the harness
+
+The harness has one npm package: the yaml parser the pin check uses. Installs read only package-lock.json (npm ci), at exact versions with integrity hashes, and never run install scripts. The pin check refuses to start if the parser it finds is not the harness's own copy, so a product repository cannot slip in its own. Adding a package needs a stated reason, no unreviewed packages underneath it and a release at least 14 days old; that part is a working agreement. _Enforced in code and by working agreement._
+
+Stays on the machine:
+
+- Only the packages listed in package-lock.json, at exact versions with integrity hashes.
+- No install scripts: switched off in .npmrc and on every npm ci command line.
+
 ## Decisions and where they are made
 
 | Decision | Who | Where | How it is enforced | Status |
@@ -213,6 +222,7 @@ Agents may merge a pull request on their own once every required check passes an
 | Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | Live |
 | Passkey-signed approvals | You | The dashboard, with your passkey | Enforced in code | Planned |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
+| Adding a harness dependency | You, on an agent's proposal | The pull request that adds the package | By working agreement and enforced in code | Live |
 
 ## Flows
 
