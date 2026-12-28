@@ -61,14 +61,32 @@ dir_real_path() {
   printf '%s/%s' "$d" "$(basename "$1")"
 }
 
-# director_recorded_config: the config path recorded in the installed supervisor unit, if any.
-director_recorded_config() {
-  local svc
-  svc="$(channel_paths && printf '%s' "$CH_SERVICE_FILE")" || return 0
-  [ -f "$svc" ] || return 0
+# account_home: the real home directory of the current account, from the system, never from $HOME
+# (the caller controls that). Prints nothing when it cannot be determined.
+account_home() {
+  local me h=""
+  me="$(id -un 2>/dev/null)" || return 0
   if os_is_macos; then
+    h="$(dscl . -read "/Users/$me" NFSHomeDirectory 2>/dev/null | awk '/^NFSHomeDirectory:/ { print $2; exit }')"
+  else
+    h="$(getent passwd "$me" 2>/dev/null | cut -d: -f6)"
+  fi
+  case "$h" in /*) printf '%s' "$h" ;; esac
+}
+
+# director_recorded_config: the config path recorded in the installed supervisor unit, if any. The unit
+# is read only from the account's real home; if that cannot be found, nothing is trusted.
+director_recorded_config() {
+  local home svc
+  home="$(account_home)"
+  [ -n "$home" ] || return 0
+  if os_is_macos; then
+    svc="$home/Library/LaunchAgents/$CHANNEL_LABEL.plist"
+    [ -f "$svc" ] || return 0
     sed -n 's|.*<key>STUDIO_CONFIG_FILE</key><string>\(.*\)</string>.*|\1|p' "$svc" | head -n 1
   else
+    svc="$home/.config/systemd/user/$CHANNEL_UNIT"
+    [ -f "$svc" ] || return 0
     sed -n 's/^Environment=STUDIO_CONFIG_FILE=//p' "$svc" | head -n 1
   fi
 }
@@ -101,8 +119,9 @@ director_token_step() {
   have node || { say "node is required: brew install node" >&2; return 1; }
   unset STUDIO_PIN_RELAXED
   if ! director_pinned; then
-    # Only a test (loopback API override) may use other settings, and lib/notify.js then refuses to
-    # send unless the token is the fixed fake one. Anything else is refused before the secret is read.
+    # Only a test (loopback API override) may use other settings. It never touches the secret store:
+    # director-cli.js runs with the fixed fake token, and lib/notify.js refuses anything else.
+    # Anything else is refused before the secret is read.
     if [ -z "${STUDIO_TELEGRAM_API_BASE:-}" ]; then
       say "refusing: the settings file, secrets map or state directory is not the harness's own; the bot token is not read" >&2
       return 6
@@ -116,6 +135,7 @@ director_token_step() {
   STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
   STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
   export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+  if [ "${STUDIO_PIN_RELAXED:-}" = 1 ]; then exec node "$REPO/lib/director-cli.js" "$@"; fi
   secrets_run --only TELEGRAM_BOT_TOKEN -- node "$REPO/lib/director-cli.js" "$@"
 }
 

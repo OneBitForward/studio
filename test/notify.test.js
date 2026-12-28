@@ -230,7 +230,7 @@ function sandbox(envText, extraEnv = {}) {
   const dir = tmp();
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep"]) {
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "id", "dscl", "getent"]) {
     const p = which(t);
     if (p) symlinkSync(p, join(bin, t));
   }
@@ -279,7 +279,7 @@ test("studio ask and notify: the token arrives only by env, never in argv, outpu
   assert.equal(bad.status, 2);
   assert.equal(requests.length, 2, "the duplicate and the refused message were not sent");
   const argv = readFileSync(sb.log, "utf8");
-  assert.ok(argv.includes("op read op://Studio/telegram-bot-token/credential"));
+  assert.ok(!argv.includes("op read") && !argv.includes("security "), "relaxed (test) mode never touches the secret store");
   for (const r of [a, n, dup, bad]) {
     assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN));
     assert.ok(!r.stdout.includes(OP_TOKEN) && !r.stderr.includes(OP_TOKEN));
@@ -288,8 +288,6 @@ test("studio ask and notify: the token arrives only by env, never in argv, outpu
   assert.ok(!argv.includes(OP_TOKEN), "1Password token in argv");
   assertNoToken(sb.state);
   assert.equal(readLines(paths(sb.state).outbox).length, 0);
-  // The secret was fetched only for messages that were ready to send.
-  assert.equal(argv.split("\n").filter((l) => l.startsWith("op read")).length, 2);
 });
 
 test("studio notify: caller NODE_OPTIONS, CA and proxy variables never reach the token-holding step", async () => {
@@ -851,4 +849,29 @@ test("status exposes the age of the oldest queued blocker", async () => {
   await notify({ stateDir: dir, kind: "blocker", project: "p", text: "old blocker", env: noToken, now: DAY });
   assert.equal(outboxStatus(dir, new Date(DAY.getTime() + 31 * 60_000)).oldestUrgentSeconds, 31 * 60);
   assert.equal(outboxStatus(tmp(), DAY).oldestUrgentSeconds, 0);
+});
+
+test("hostile HOME: a planted supervisor unit under the caller's HOME is not trusted", async () => {
+  requests = [];
+  const sb = sandbox("", { STUDIO_TELEGRAM_API_BASE: "" });
+  const cfg = join(sb.dir, "machine.local.env");
+  mkdirSync(join(sb.dir, "Library", "LaunchAgents"), { recursive: true });
+  mkdirSync(join(sb.dir, ".config", "systemd", "user"), { recursive: true });
+  writeFileSync(join(sb.dir, "Library", "LaunchAgents", "com.onebitstudio.channel.plist"), `<dict><key>STUDIO_CONFIG_FILE</key><string>${cfg}</string></dict>\n`);
+  writeFileSync(join(sb.dir, ".config", "systemd", "user", "studio-channel.service"), `Environment=STUDIO_CONFIG_FILE=${cfg}\n`);
+  const r = await sb.run("notify", "--project", "p", "--kind", "ci", "hostile home");
+  assert.equal(r.status, 6, r.stderr);
+  assert.match(r.stderr, /refusing/);
+  assert.equal(requests.length, 0);
+});
+
+test("parked receipts count toward the receipt bound too", () => {
+  const dir = tmp();
+  mkdirSync(paths(dir).director, { recursive: true });
+  const parked = Array.from({ length: RECEIPT_QUEUE_MAX }, (_, i) => JSON.stringify({ ts: new Date(DAY.getTime() + i * 1000).toISOString(), kind: "receipt", project: "p", h: `pk${i}`, text: `r${i}`, attempts: 8, parked: true }));
+  writeFileSync(paths(dir).outbox, `${parked.join("\n")}\n`);
+  for (let i = 0; i < 20; i++) queueReceipt(dir, { ok: true, ref: `Q-${i}`, project: "p", answer: "A", key: `n${i}` }, new Date(DAY.getTime() + 500_000 + i * 1000));
+  const list = readLines(paths(dir).outbox);
+  assert.equal(list.length, RECEIPT_QUEUE_MAX);
+  assert.ok(list.some((e) => /earlier answers were processed/.test(e.text)));
 });
