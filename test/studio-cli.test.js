@@ -1,0 +1,106 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const studio = resolve("bin/studio");
+
+function run(home, ...args) {
+  return execFileSync(studio, args, {
+    env: { ...process.env, STUDIO_CLAUDE_HOME: home },
+    encoding: "utf8",
+  });
+}
+
+const tmp = () => mkdtempSync(join(tmpdir(), "studio-test-"));
+
+test("help lists all subcommands", () => {
+  const out = run(tmp(), "help");
+  for (const c of ["bootstrap", "update", "doctor", "link", "version", "help"]) {
+    assert.match(out, new RegExp(`^  ${c}\\b`, "m"));
+  }
+});
+
+test("link creates per-file symlinks and is idempotent", () => {
+  const home = tmp();
+  run(home, "link");
+  const agent = join(home, "agents", "implementer-sonnet.md");
+  assert.ok(lstatSync(agent).isSymbolicLink());
+  assert.ok(readlinkSync(agent).endsWith("claude/agents/implementer-sonnet.md"));
+  assert.ok(lstatSync(join(home, "agents")).isDirectory());
+  assert.ok(!lstatSync(join(home, "agents")).isSymbolicLink());
+  run(home, "link");
+  assert.equal(readdirSync(join(home, "agents")).filter((f) => f.includes(".bak.")).length, 0);
+});
+
+test("link backs up existing files instead of destroying them", () => {
+  const home = tmp();
+  mkdirSync(join(home, "agents"), { recursive: true });
+  const target = join(home, "agents", "security-gate.md");
+  writeFileSync(target, "my own agent\n");
+  run(home, "link");
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  assert.equal(backups.length, 1);
+  assert.equal(readFileSync(join(home, "agents", backups[0]), "utf8"), "my own agent\n");
+  assert.ok(lstatSync(target).isSymbolicLink());
+});
+
+test("CLAUDE.md import line is appended once and content is kept", () => {
+  const home = tmp();
+  writeFileSync(join(home, "CLAUDE.md"), "# Mine\nkeep this");
+  run(home, "link");
+  run(home, "link");
+  const text = readFileSync(join(home, "CLAUDE.md"), "utf8");
+  assert.ok(text.startsWith("# Mine\nkeep this\n"));
+  assert.equal(text.split("\n").filter((l) => l === "@STUDIO.md").length, 1);
+});
+
+test("dry-run link changes nothing", () => {
+  const home = tmp();
+  const out = run(home, "link", "--dry-run");
+  assert.match(out, /\[dry-run\]/);
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test("settings.json is never touched", () => {
+  const home = tmp();
+  writeFileSync(join(home, "settings.json"), "{}");
+  run(home, "link");
+  assert.equal(readFileSync(join(home, "settings.json"), "utf8"), "{}");
+});
+
+test("symlinked CLAUDE.md is left untouched with a warning", () => {
+  const home = tmp();
+  const real = join(tmp(), "real.md");
+  writeFileSync(real, "# Real\n");
+  symlinkSync(real, join(home, "CLAUDE.md"));
+  const out = run(home, "link");
+  assert.match(out, /WARN/);
+  assert.equal(readFileSync(real, "utf8"), "# Real\n");
+});
+
+test("backups never overwrite an existing backup", () => {
+  const home = tmp();
+  mkdirSync(join(home, "agents"), { recursive: true });
+  const target = join(home, "agents", "security-gate.md");
+  writeFileSync(target, "one\n");
+  run(home, "link");
+  rmSync(target);
+  writeFileSync(target, "two\n");
+  run(home, "link");
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  assert.equal(backups.length, 2);
+});
+
+test("ollama config merge sets disable_ollama_cloud and keeps other keys", { skip: spawnSync("jq", ["--version"]).error !== undefined }, () => {
+  const oh = tmp();
+  writeFileSync(join(oh, "server.json"), '{"other": 1}');
+  const env = { ...process.env, STUDIO_CLAUDE_HOME: tmp(), STUDIO_OLLAMA_HOME: oh };
+  const out = execFileSync(studio, ["_ollama_config"], { env, encoding: "utf8" });
+  assert.match(out, /disable_ollama_cloud/);
+  assert.deepEqual(JSON.parse(readFileSync(join(oh, "server.json"), "utf8")), { other: 1, disable_ollama_cloud: true });
+  execFileSync(studio, ["_ollama_config"], { env });
+  assert.equal(JSON.parse(readFileSync(join(oh, "server.json"), "utf8")).other, 1);
+});

@@ -1,0 +1,4 @@
+# One Ollama model per line, then an optional "# role" comment.
+qwen3-coder:30b   # code helper
+qwen3:8b          # classification and routing
+# TODO: an embedding model and a general prose model will be chosen later by benchmark.
