@@ -98,12 +98,12 @@
   },
   "workflows-other-unpinned": {
     "title": "Other workflows pinned",
-    "what": "Every action used by the other workflow files is pinned to a full commit SHA.",
-    "why": "Unpinned actions run whatever code the tag points to today, which is a supply-chain risk.",
+    "what": "Every action used by the other workflow files is pinned to a full commit SHA. Today this check can at best warn: the workflow-lint gate and a quick text scan cannot fully prove pinning until the gate uses a YAML parser.",
+    "why": "Unpinned actions run whatever code the tag points to today, which is a supply-chain risk. A warning that says pinning is not fully verified is expected for now.",
     "steps": [
-      "For each file listed, find the uses lines that end in a tag or branch.",
-      "Replace each with the action's commit SHA and keep the old tag in a trailing comment.",
-      "Or move the file onto the shared workflows. Then open a pull request."
+      "If the result is a warning that says pinning is not fully verified, nothing is required from you. It stays a warning by design until the harness gate uses a YAML parser.",
+      "If it is a failure, find the uses lines the detail names that end in a tag or branch.",
+      "Replace each with the action's commit SHA and keep the old tag in a trailing comment, then open a pull request."
     ],
     "settings": "/actions"
   },

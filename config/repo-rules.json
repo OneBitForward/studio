@@ -41,6 +41,7 @@
     "coverage-check",
     "quality / coverage-check"
   ],
+  "pinningVerifiable": false,
   "actionsIntegrationId": 15368,
   "allowedIntegrations": {
     "CodeQL": [

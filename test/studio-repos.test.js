@@ -23,20 +23,24 @@ test("healthy harness repo passes every rule", async () => {
   assert.equal(res.kind, "harness");
   assert.equal(byId(res, "rules-required-checks").status, "pass");
   assert.equal(res.counts.fail, 0);
-  assert.equal(res.counts.warn, 0);
+  // pinning cannot be proven by text, so the only warning is workflows-other-unpinned
+  assert.deepEqual(res.checks.filter((c) => c.status === "warn").map((c) => c.id), ["workflows-other-unpinned"]);
   // Settings the account cannot read are manual, never pass.
   for (const id of ["secret-scanning", "push-protection"]) assert.equal(byId(res, id).status, "manual");
-  assert.equal(res.status, "manual");
+  assert.equal(res.status, "warn");
   assert.equal(byId(res, "workflows-present"), undefined);
 });
 
 test("healthy product repo passes, with current pin", async () => {
   const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product"));
   assert.equal(res.kind, "product");
-  for (const id of ["workflows-present", "workflows-pinned", "workflows-current", "workflows-other-unpinned", "main-runs", "coverage", "dependency-graph", "open-prs"]) {
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current", "main-runs", "coverage", "dependency-graph", "open-prs"]) {
     assert.equal(byId(res, id).status, "pass", id);
   }
   assert.match(byId(res, "workflows-current").detail, /is the current main/);
+  // pinningVerifiable is false: the best result is a warning that names why
+  assert.equal(byId(res, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(res, "workflows-other-unpinned").detail, /gate passed on ccccccc and a quick scan found nothing, but pinning is not fully verified until the gate uses a YAML parser/);
   assert.match(byId(res, "access").detail, /public/);
 });
 
@@ -174,7 +178,7 @@ test("checkAll bounds concurrency and overall counts", async () => {
   assert.ok(peak <= 3, `peak ${peak}`);
   assert.equal(report.at, "1970-01-01T00:00:00.000Z");
   assert.equal(report.repos[1].status, "fail"); // unknown repo answers 404
-  assert.deepEqual(R.overall(report), { pass: 0, warn: 0, fail: 1, manual: 1, info: 0 });
+  assert.deepEqual(R.overall(report), { pass: 0, warn: 1, fail: 1, manual: 0, info: 0 });
   // A rejected call becomes an error result, not a crash.
   const lim = R.limited(async () => { throw new Error("boom\n"); }, 1);
   assert.equal((await lim("x")).kind, "error");
@@ -799,8 +803,8 @@ test("no completed run on the head: the latest completed push run is used and re
 test("the lint gate decides whether other actions are pinned", async () => {
   const lint = (extra) => ({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S }, ...extra })) });
   let r = await goP(lint({}));
-  assert.equal(byId(r, "workflows-other-unpinned").status, "pass");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /gate passed on ccccccc in the security workflow run/);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(r, "workflows-other-unpinned").detail, /pinning is not fully verified/);
   r = await goP(lint({ conclusion: "failure" }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   r = await goP(lint({ conclusion: "cancelled" }));
@@ -817,7 +821,10 @@ test("the lint gate decides whether other actions are pinned", async () => {
   // harness uses its own check name
   const h = await run(HARNESS, healthyRoutes(HARNESS, "harness"));
   assert.match(byId(h, "workflows-other-unpinned").detail, /workflow-lint gate/);
-  assert.equal(byId(h, "workflows-other-unpinned").status, "pass");
+  assert.equal(byId(h, "workflows-other-unpinned").status, "warn");
+  // the cap is one rule: lifting it restores the pass
+  const lifted = await R.checkRepo(HARNESS, { gh: fakeGh(healthyRoutes(HARNESS, "harness")), rules: { ...rules, pinningVerifiable: true }, catalogue, harness: HARNESS });
+  assert.equal(byId(lifted, "workflows-other-unpinned").status, "pass");
 });
 
 test("runs are evaluated per workflow id, so a same-named failing run cannot be hidden", async () => {
@@ -982,4 +989,105 @@ test("the harness may name its own shared workflow paths (a paths filter) withou
   const text = "on:\n  pull_request:\n    paths:\n      - .github/workflows/reusable-*.yml\n";
   assert.equal(R.scanWorkflow(text, "workflows/selftest.yml", rules.sharedWorkflowFiles, HARNESS).unclear, 1);
   assert.equal(R.scanWorkflow(text, "workflows/selftest.yml", rules.sharedWorkflowFiles, HARNESS, true).unclear, 0);
+});
+
+// ---- round 5: no text scan proves pinning; every reference, pending run and truncation counts ----
+
+const goH = (extra) => run(HARNESS, healthyRoutes(HARNESS, "harness", extra));
+
+test("a second, unpinned caller of a shared workflow makes workflows-pinned fail and currency uses every sha", async () => {
+  const r = await goP({
+    [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [
+      { name: "Tests", path: ".github/workflows/studio-quality.yml", check_suite_id: SUITE_Q },
+      { name: "Security", path: ".github/workflows/security.yml", check_suite_id: SUITE_S },
+      { name: "X", path: ".github/workflows/x.yml", check_suite_id: 5003 }])),
+    [`repos/${PRODUCT}/actions/runs/102`]: ok({ id: 102, check_suite_id: 5003, referenced_workflows: [{ path: `${HARNESS}/.github/workflows/reusable-quality.yml@main`, sha: SHA_B, ref: "refs/heads/main" }] }),
+    [`repos/${PRODUCT}/actions/runs/102/jobs?per_page=100`]: ok(jobsOf({ name: "q2 / test", id: 9300 })),
+  });
+  assert.equal(byId(r, "workflows-pinned").status, "fail");
+  assert.match(byId(r, "workflows-pinned").detail, /reusable-quality\.yml@main/);
+  // two pinned callers at different commits: both are compared
+  const two = await goP({
+    [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "A" }, { name: "B" }, { name: "C" }])),
+    [`repos/${PRODUCT}/actions/runs/102`]: ok({ id: 102, check_suite_id: 5003, referenced_workflows: [refOf("reusable-quality.yml", SHA_B)] }),
+    [`repos/${PRODUCT}/actions/runs/102/jobs?per_page=100`]: ok(jobsOf({ name: "q2 / test", id: 9300 })),
+    [cmpPath(SHA_B)]: ok({ status: "diverged", merge_base_commit: { sha: SHA_A } }),
+  });
+  assert.equal(byId(two, "workflows-pinned").status, "pass");
+  assert.equal(byId(two, "workflows-current").status, "fail");
+});
+
+test("runs still running on the head: main-runs and the run-based checks are at most warn", async () => {
+  const runs = (extra) => ({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success" }, { name: "Security", conclusion: "success" }, { name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150 }, ...extra])) });
+  const r = await goP(runs([]));
+  assert.equal(byId(r, "main-runs").status, "warn");
+  assert.match(byId(r, "main-runs").detail, /still running/);
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) {
+    assert.equal(byId(r, id).status, "warn", id);
+    assert.match(byId(r, id).detail, /still running/);
+  }
+  // only unfinished runs
+  const only = await goP({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Slow", status: "queued", conclusion: null }])) });
+  assert.equal(byId(only, "main-runs").status, "warn");
+});
+
+test("truncated lists (runs, check runs, jobs) never pass", async () => {
+  let r = await goP({ [runsPath(PRODUCT)]: ok({ ...runsOf(PRODUCT, [{ name: "Tests" }, { name: "Security" }]), total_count: 250 }) });
+  assert.equal(byId(r, "main-runs").status, "warn");
+  assert.equal(byId(r, "workflows-present").status, "warn");
+  assert.match(byId(r, "workflows-present").detail, /run list is longer than one page/);
+  r = await goP({ [crPath(PRODUCT)]: ok({ ...crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } }), total_count: 300 }) });
+  assert.match(byId(r, "workflows-present").detail, /check list is longer than one page/);
+  assert.equal(byId(r, "workflows-present").status, "warn");
+  const many = Array.from({ length: 21 }, (_, i) => ({ name: `W${i}`, conclusion: "success" }));
+  r = await goP({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, many)) });
+  assert.match(byId(r, "workflows-present").detail, /more than 20 workflows/);
+});
+
+test("Dependabot security updates pass only when enabled and not paused", async () => {
+  const st = async (data) => byId(await goP({ [`repos/${PRODUCT}/automated-security-fixes`]: ok(data) }), "dependabot-updates");
+  assert.equal((await st({ enabled: true, paused: false })).status, "pass");
+  assert.equal((await st({ enabled: true })).status, "pass");
+  assert.equal((await st({ enabled: true, paused: true })).status, "warn");
+  assert.equal((await st({ enabled: false, paused: false })).status, "fail");
+  assert.equal((await st({})).status, "warn");
+  assert.equal((await st(null)).status, "warn");
+  const off = byId(await goP({ [`repos/${PRODUCT}/automated-security-fixes`]: err("notfound", 404) }), "dependabot-updates");
+  assert.equal(off.status, "manual");
+});
+
+test("scanner round 5: [ prefix, comments before block scalars, ambiguous # lines", () => {
+  const sc = (t) => R.scanWorkflow(t, "workflows/x.yml", rules.sharedWorkflowFiles, HARNESS);
+  // a comment that looks like a block indicator no longer hides the steps below it
+  const hidden = "on: push\njobs:\n  a:\n    steps: # note: >\n      - uses: actions/checkout@v4\n      - uses: evil/act@main\n";
+  assert.equal(sc(hidden).unpinned, 2);
+  assert.equal(sc("jobs:\n  a: # x: |\n    steps:\n      - uses: a/b@v1\n").unpinned, 1);
+  // a real block scalar with a trailing comment is still skipped
+  assert.equal(sc("    run: | # script\n      uses: not a key\n    other: x\n").unclear, 0);
+  assert.equal(sc("    run: | # script\n      - uses: a/b@v1\n    other: x\n").unpinned, 0);
+  // a # that may sit inside a quote next to an indicator cannot be told apart
+  assert.equal(sc("    name: \"a # b: |\"\n").unclear, 1); // quote and # next to an indicator: ambiguous, so unclear
+  assert.equal(sc("    name: \"a #: |\n      - uses: a/b@v1\n").unclear >= 1, true);
+  // flow sequence with a uses pair
+  assert.ok(sc("      - [uses: a/b@v1]\n").unclear >= 1);
+});
+
+test("files with NUL or a UTF-16 BOM, and non-array listings, are unscanned", async () => {
+  const bin = (name, buf) => ({ name, path: `.github/workflows/${name}`, type: "file", encoding: "base64", content: buf.toString("base64") });
+  const mkFiles = (...fs) => ({
+    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok(fs.map((f) => ({ type: "file", path: f.path }))),
+    ...Object.fromEntries(fs.map((f) => [`repos/${PRODUCT}/contents/${f.path}?ref=main`, ok(f)])),
+  });
+  for (const buf of [Buffer.from("a: b\0\n"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("u\0s\0", "binary")])]) {
+    const r = await goP(mkFiles(file("studio-quality.yml", callerText(SHA_A, HARNESS)), bin("w.yml", buf)));
+    assert.match(byId(r, "workflows-other-unpinned").detail, /binary or UTF-16 content/);
+  }
+  let r = await goP({ [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok({ message: "not a list" }) });
+  assert.match(byId(r, "workflows-other-unpinned").detail, /unexpected listing/);
+  r = await goP({ [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok({ message: "not a list" }) });
+  assert.match(byId(r, "workflows-other-unpinned").detail, /\.github\/actions \(unexpected listing\)/);
+});
+
+test("harness uses the same cap", async () => {
+  assert.equal(byId(await goH({}), "workflows-other-unpinned").status, "warn");
 });

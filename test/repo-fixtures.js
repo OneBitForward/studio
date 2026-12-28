@@ -12,8 +12,8 @@ export const err = (kind, status = 0, message = "") => ({ ok: false, status, kin
 
 export const ACTIONS = 15368;
 export const SCANNING = 57789;
-export const runsPath = (repo) => `repos/${repo}/actions/runs?branch=main&event=push&head_sha=${HEAD}&status=completed&per_page=100`;
-export const runsOf = (repo, list) => ({ workflow_runs: list.map((r, i) => ({ id: 100 + i, workflow_id: 10 + i, event: "push", head_sha: HEAD, head_repository: { full_name: repo }, ...r })) });
+export const runsPath = (repo) => `repos/${repo}/actions/runs?branch=main&event=push&head_sha=${HEAD}&per_page=100`;
+export const runsOf = (repo, list) => ({ workflow_runs: list.map((r, i) => ({ id: 100 + i, workflow_id: 10 + i, event: "push", status: "completed", head_sha: HEAD, head_repository: { full_name: repo }, ...r })) });
 // stable check run ids for the named jobs, so a check run and its job can be matched
 const JOB_IDS = { "quality / coverage-check": 9000, "quality / test": 9001, "security / workflow-lint": 9002 };
 export const crOf = (...list) => ({ total_count: list.length, check_runs: list.map((c, i) => ({ id: JOB_IDS[c.name] || 9100 + i, app: { id: ACTIONS }, status: "completed", conclusion: "success", ...c })) });
