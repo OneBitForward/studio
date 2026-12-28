@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { EXIT, TEST_TOKEN, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS } from "../lib/notify.js";
+import { EXIT, TEST_TOKEN, apiBase, composeNotice, composeQuestion, composeReceipt, flush, notify, outboxStatus, queueReceipt, quietPolicy, isQuiet, redact, sendMessage, DEDUP_WINDOW_MS, MAX_ATTEMPTS, RATE_MAX, RATE_WINDOW_MS, URGENT_SEND_MAX } from "../lib/notify.js";
 import { ask, paths, readLines, LIMITS } from "../lib/director.js";
 import { main } from "../lib/director-cli.js";
 import { mayBypassQuietHours } from "../lib/notification-policy.js";
@@ -481,4 +481,91 @@ test("an unknown time zone falls back to the system zone instead of disabling qu
   assert.equal(quietPolicy(env).timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
   assert.equal(isQuiet("digest", env, new Date()), true, "still quiet, in the system zone");
   assert.equal(quietPolicy({ STUDIO_QUIET_HOURS: always, STUDIO_TIMEZONE: "UTC" }).timeZone, "UTC");
+});
+
+const texts = (from) => requests.slice(from).map((q) => JSON.parse(q.body).text);
+const MORNING = new Date("2026-01-13T06:10:00Z");
+
+test("priority lane: 160 routine messages queued overnight never delay a blocker raised after quiet hours", async () => {
+  requests = [];
+  const dir = tmp();
+  const env = envFor(QUIET);
+  for (let w = 0; w < 8; w++) {
+    const at = new Date(NIGHT.getTime() + w * (RATE_WINDOW_MS + 60_000));
+    for (let i = 0; i < RATE_MAX; i++) {
+      assert.equal((await notify({ stateDir: dir, kind: "digest", project: "busy", text: `d${w}-${i}`, env, now: at })).code, EXIT.held);
+    }
+  }
+  assert.equal(outboxStatus(dir).queued, 8 * RATE_MAX);
+  // Quiet hours are over. The blocker is accepted even though the routine accept bucket is full.
+  const asked = await notify({ stateDir: dir, kind: "blocker", project: "busy", text: "BLOCKER now", env, now: MORNING });
+  assert.equal(asked.code, EXIT.sent, "an urgent message is sent at once, not paced behind the backlog");
+  assert.deepEqual(texts(0), ["BLOCKER now"]);
+  // A blocker queued without a token goes first in the next flush, ahead of 160 older digests.
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = env;
+  await notify({ stateDir: dir, kind: "approval", project: "busy", text: "APPROVAL later", env: noToken, now: new Date(MORNING.getTime() + 1000) });
+  const first = await flush({ stateDir: dir, env, now: new Date(MORNING.getTime() + 2000) });
+  assert.equal(texts(1)[0], "APPROVAL later", "urgent first");
+  assert.equal(first.sent, 1 + RATE_MAX);
+});
+
+test("priority lane: routine send cap and urgent send cap each hold, independently", async () => {
+  requests = [];
+  const dir = tmp();
+  const env = envFor(QUIET);
+  for (let i = 0; i < RATE_MAX; i++) await notify({ stateDir: dir, kind: "info", project: "p", text: `r${i}`, env, now: NIGHT });
+  const f1 = await flush({ stateDir: dir, env, now: MORNING });
+  assert.equal(f1.sent, RATE_MAX);
+  // Routine bucket is full, but urgent still goes out.
+  assert.equal((await notify({ stateDir: dir, kind: "blocker", project: "p", text: "b0", env, now: MORNING })).code, EXIT.sent);
+  // Flood urgent messages queued with no token: only URGENT_SEND_MAX go out per hour.
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = env;
+  const dir2 = tmp();
+  for (let w = 0; w < 2; w++) {
+    const at = new Date(MORNING.getTime() + w * (RATE_WINDOW_MS + 60_000));
+    for (let i = 0; i < RATE_MAX; i++) await notify({ stateDir: dir2, kind: "blocker", project: "p", text: `u${w}-${i}`, env: noToken, now: at });
+  }
+  const t0 = new Date(MORNING.getTime() + 2 * RATE_WINDOW_MS);
+  const before = requests.length;
+  const r = await flush({ stateDir: dir2, env, now: t0 });
+  assert.equal(r.sent, URGENT_SEND_MAX);
+  assert.equal(requests.length - before, URGENT_SEND_MAX);
+  assert.equal(outboxStatus(dir2).queued, 2 * RATE_MAX - URGENT_SEND_MAX, "the excess stays queued");
+  assert.equal((await flush({ stateDir: dir2, env, now: new Date(t0.getTime() + 1000) })).sent, 0);
+});
+
+test("priority lane: a failed send gives its slot back and still backs off", async () => {
+  requests = [];
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  await notify({ stateDir: dir, kind: "info", project: "p", text: "flaky", env: noToken, now: DAY });
+  reply = () => ({ status: 502, body: { ok: false } });
+  try {
+    assert.equal((await flush({ stateDir: dir, env: envFor(), now: DAY })).code, EXIT.failed);
+  } finally {
+    reply = () => ({ status: 200, body: { ok: true } });
+  }
+  const doc = JSON.parse(readFileSync(paths(dir).sent, "utf8"));
+  assert.equal(doc.rate.filter((r) => r.p === "send:p").length, 0, "the failed send did not consume a slot");
+  // Backoff still applies: not retried a second later.
+  const n = requests.length;
+  assert.equal((await flush({ stateDir: dir, env: noToken, now: new Date(DAY.getTime() + 1000) })).message, "nothing to send");
+  assert.equal(requests.length, n);
+  // The full send quota is still available afterwards (the one queued message is not due yet).
+  for (let i = 0; i < RATE_MAX - 1; i++) {
+    assert.equal((await notify({ stateDir: dir, kind: "info", project: "p", text: `x${i}`, env: envFor(), now: new Date(DAY.getTime() + 2000) })).code, EXIT.sent);
+  }
+});
+
+test("priority lane: within a class messages go out oldest first, urgent before routine", async () => {
+  requests = [];
+  const dir = tmp();
+  const { TELEGRAM_BOT_TOKEN, ...noToken } = envFor();
+  const at = (m) => new Date(DAY.getTime() + m * 1000);
+  await notify({ stateDir: dir, kind: "info", project: "p", text: "info1", env: noToken, now: at(1) });
+  await notify({ stateDir: dir, kind: "blocker", project: "p", text: "blocker1", env: noToken, now: at(2) });
+  await notify({ stateDir: dir, kind: "digest", project: "p", text: "digest2", env: noToken, now: at(3) });
+  await notify({ stateDir: dir, kind: "approval", project: "p", text: "approval2", env: noToken, now: at(4) });
+  await flush({ stateDir: dir, env: envFor(), now: at(10) });
+  assert.deepEqual(texts(0), ["blocker1", "approval2", "info1", "digest2"]);
 });
