@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='lib/*.js' --test-coverage-include='dashboard/**/*.js' --test-coverage-exclude='dashboard/app.js' --test-coverage-include-all --test-coverage-lines=90"
   }
 }
