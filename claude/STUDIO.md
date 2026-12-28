@@ -14,6 +14,15 @@ These rules apply to every project on this machine.
 - Agents may auto-merge a PR after checks and agent reviews pass.
 - Production deploys, schema migrations, spending, public publishing and security exceptions always need the Director.
 
+## Escalating to the Director
+- To ask the Director anything, run `studio ask`. It prints a ref such as `Q-12`. Then wait with `studio answer get Q-12 --wait 600`, which exits 3 while there is no answer. Repeat or continue other work, and resume when it prints the answer. Never ask through other channels.
+- Use `--tier chat` for routine questions: pick an option (`--option A --option B`), feedback, proceed or hold, a low-risk proposal.
+- Use `--kind approval --tier dashboard` for production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules. Telegram answers never count for these.
+- Use `--kind blocker` when work cannot continue. Blockers and approvals reach the Director during quiet hours; other kinds wait.
+- Use `studio notify` for digests, CI results and information that needs no answer.
+- Put a short summary and a link in questions, never secrets, customer data or code.
+- Never answer or approve a Director question yourself.
+
 ## Spend and data
 - Spend stays inside the Claude subscription. Never use a paid API key.
 - Local models never send data off the machine.

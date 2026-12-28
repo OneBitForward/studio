@@ -10,7 +10,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { healthPage, settingsPage, errorPage, unauthorizedPage } from "./pages.js";
+import { healthPage, settingsPage, questionsPage, errorPage, unauthorizedPage } from "./pages.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..");
@@ -18,6 +18,7 @@ const MAX_BODY = 8 * 1024;
 const MAX_OUTPUT = 4 * 1024 * 1024;
 const DOCTOR_TIMEOUT_MS = 30_000;
 const CONFIG_TIMEOUT_MS = 10_000;
+const QUESTIONS_TIMEOUT_MS = 10_000;
 const DOCTOR_CACHE_MS = 60_000;
 const COOKIE = "studio_session";
 const MAX_SESSIONS = 50;
@@ -155,13 +156,13 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
         sessions.push(sid);
         if (sessions.length > MAX_SESSIONS) sessions.shift();
         return send(303, "text/plain; charset=utf-8", "", {
-          Location: url.pathname === "/settings" ? "/settings" : "/",
+          Location: ["/settings", "/questions"].includes(url.pathname) ? url.pathname : "/",
           "Set-Cookie": `${COOKIE}=${sid}; HttpOnly; SameSite=Strict; Path=/`,
         });
       }
       if (!authenticated(req)) return html(401, unauthorizedPage());
 
-      const known = { "/": "GET", "/settings": "GET, POST", "/recheck": "POST" };
+      const known = { "/": "GET", "/settings": "GET, POST", "/questions": "GET", "/recheck": "POST" };
       const allowed = known[url.pathname];
       if (!allowed) return text(404, "Not found");
       if (!allowed.split(", ").includes(req.method)) return text(405, "Method not allowed", { Allow: allowed });
@@ -169,6 +170,7 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
       if (req.method === "GET") {
         const site = req.headers["sec-fetch-site"];
         if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+        if (url.pathname === "/questions") return questions(html);
         return url.pathname === "/" ? health(html) : settings(html);
       }
 
@@ -241,6 +243,20 @@ export function createServer({ studioBin = process.env.STUDIO_BIN || join(REPO, 
       // fall through
     }
     return null;
+  }
+
+  // questions: read-only list of open questions. Answering comes with remote identity (separate PR).
+  async function questions(html) {
+    const r = await studio(["questions", "--open", "--json"], QUESTIONS_TIMEOUT_MS);
+    let list = null;
+    try {
+      const parsed = JSON.parse(r.stdout);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      // stays null
+    }
+    if (!list) return html(502, errorPage("Questions unavailable", 'Could not read the Director questions. Run "studio questions" in a terminal.'));
+    return html(200, questionsPage(list));
   }
 
   const UNAVAILABLE = ["Settings unavailable", 'Could not read settings. Run "studio config list" in a terminal.'];

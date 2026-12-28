@@ -55,3 +55,9 @@ input[type="text"], select { font: inherit; min-height: 2.5rem; padding: .3rem .
   .default::before { content: "Default: "; }
 }
 .cli { margin: .3rem 0 0; color: var(--muted); font-size: .9rem; }
+.question { background: var(--card); border: 1px solid var(--line); border-left-width: .35rem; border-left-color: var(--info); border-radius: .4rem; padding: .6rem .8rem; }
+.question.blocker, .question.approval { border-left-color: var(--warn); }
+.question .head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.question h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.question p, .question ol { margin: .4rem 0 0; }
+.question .tier.dashboard { color: var(--warn); }

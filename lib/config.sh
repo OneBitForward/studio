@@ -52,6 +52,23 @@ config_validate() {
         "" | *[!A-Za-z0-9_.-]*) say "may only contain letters, digits and _ . -"; return 1 ;;
       esac
       ;;
+    timerange)
+      [ -z "$val" ] && return 0
+      case "$val" in
+        [0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]) ;;
+        *) say "must look like 22:00-08:00 (24-hour HH:MM-HH:MM)"; return 1 ;;
+      esac
+      case "${val%%:*}" in 2[4-9]) say "hours must be 00-23"; return 1 ;; esac
+      local end="${val#*-}"
+      case "${end%%:*}" in 2[4-9]) say "hours must be 00-23"; return 1 ;; esac
+      [ "${val%%-*}" != "${val#*-}" ] || { say "start and end must differ"; return 1; }
+      ;;
+    timezone)
+      [ -z "$val" ] && return 0
+      case "$val" in
+        *[!A-Za-z0-9_+/-]* | /* | */ | *..*) say "must be an IANA time zone name such as Europe/Bucharest"; return 1 ;;
+      esac
+      ;;
     path)
       # shellcheck disable=SC2088 # a literal "~/" prefix is what we accept
       case "$val" in
@@ -110,6 +127,8 @@ config_allowed_for_list() {
     path) printf '<path>' ;;
     ident) printf '<name>' ;;
     digits) printf '<digits>' ;;
+    timerange) printf '<HH:MM-HH:MM>' ;;
+    timezone) printf '<time zone>' ;;
     *) printf '<text>' ;;
   esac
 }

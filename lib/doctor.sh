@@ -234,6 +234,100 @@ doctor_channel() {
   else
     warn tmux channel "tmux not on PATH (a cmux shim does not count)" "brew install tmux" false "Long-running sessions need a real tmux."
   fi
+  doctor_channel_runtime
+}
+
+# doctor_mode_ok PATH MAX: true when PATH grants nothing beyond MAX (octal, e.g. 700 or 600).
+doctor_mode_ok() {
+  local m
+  m="$(os_file_mode "$1" 2>/dev/null)" || return 1
+  [ $((8#$m & ~8#$2 & 8#777)) -eq 0 ]
+}
+
+# doctor_channel_runtime: plugin, state files, access policy, no plaintext token, service, session.
+doctor_channel_runtime() {
+  channel_paths
+  local claude envs id bad="" f n tmuxbin
+  if claude="$(real_bin claude)"; then
+    if channel_plugin_installed "$claude"; then
+      pass channel-plugin channel "Telegram channel plugin installed"
+    else
+      warn channel-plugin channel "Telegram channel plugin not installed" "bin/studio channel install"
+    fi
+  fi
+
+  envs="$(channel_env_files)"
+  if [ -n "$envs" ]; then
+    fail channel-no-env-file channel "plaintext bot token file found: $(printf '%s' "$envs" | tr '\n' ' ')" \
+      "delete the file, then rotate the bot token with BotFather and update telegram-bot-token in 1Password" true \
+      "The token must come only from studio secrets run. Never use /telegram:configure."
+  else
+    pass channel-no-env-file channel "no plaintext bot token file"
+  fi
+
+  if [ ! -d "$CH_STATE" ]; then
+    warn channel-state channel "channel state not set up ($CH_STATE)" "bin/studio channel install"
+    return 0
+  fi
+  for f in "$CH_STATE" "$CH_DIRECTOR" "$CH_TELEGRAM" "$CH_CONCIERGE" "$CH_REPLIES" "$CH_RUNDIR"; do
+    if [ -L "$f" ]; then bad="$bad $f(symlink)"; continue; fi
+    [ -d "$f" ] || continue
+    doctor_mode_ok "$f" 700 || bad="$bad $f"
+  done
+  for f in "$CH_DIRECTOR"/*.jsonl "$CH_DIRECTOR/sent.json" "$CH_TELEGRAM/access.json" "$CH_SETTINGS"; do
+    [ -e "$f" ] || continue
+    doctor_mode_ok "$f" 600 || bad="$bad $f"
+  done
+  if [ -n "$bad" ]; then
+    fail channel-state channel "channel state readable by others:$bad" "chmod 700 on the directories and 600 on the files, or run bin/studio channel install"
+  else
+    pass channel-state channel "channel state is private (700/600)"
+  fi
+
+  id="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
+  f="$CH_TELEGRAM/access.json"
+  if [ ! -f "$f" ]; then
+    warn channel-access channel "access.json missing" "bin/studio channel install"
+  elif ! have jq; then
+    warn channel-access channel "cannot check access.json without jq" "brew install jq"
+  elif jq -e --arg id "$id" '
+      (keys - ["dmPolicy", "allowFrom", "groups", "pending"]) == [] and .dmPolicy == "allowlist" and
+      .allowFrom == [$id] and $id != "" and (.groups // {}) == {} and (.pending // {}) == {}' "$f" >/dev/null 2>&1; then
+    if [ -w "$f" ]; then
+      warn channel-access channel "access.json is writable" "chmod 400 $f"
+    else
+      pass channel-access channel "access.json allows only the Director, no groups"
+    fi
+  else
+    fail channel-access channel "access.json is not exactly: allowlist, the Director's ID, no groups" "bin/studio channel install"
+  fi
+
+  if [ ! -f "$CH_SERVICE_FILE" ]; then
+    warn channel-service channel "channel service not installed" "bin/studio channel install"
+  elif channel_service_loaded; then
+    pass channel-service channel "channel service loaded"
+  else
+    warn channel-service channel "channel service installed but not running" "bin/studio channel start"
+  fi
+  if ! os_is_macos && have loginctl; then
+    if [ "$(loginctl show-user "${USER:-$(id -un)}" --property=Linger --value 2>/dev/null)" = yes ]; then
+      pass channel-linger channel "user services keep running after logout (linger)"
+    else
+      warn channel-linger channel "user services stop when you log out" "sudo loginctl enable-linger \$USER" true
+    fi
+  fi
+
+  if tmuxbin="$(real_bin tmux)"; then
+    if "$tmuxbin" -L "$CHANNEL_SOCKET" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
+      pass channel-session channel "concierge session running"
+    else
+      warn channel-session channel "concierge session not running" "bin/studio channel start (then bin/studio channel logs)"
+    fi
+  fi
+
+  if have jq && n="$(director_exec questions --open --json 2>/dev/null | jq 'length' 2>/dev/null)" && [ -n "$n" ]; then
+    info director-open-questions channel "open questions for the Director: $n"
+  fi
 }
 
 # doctor_github: repository in the current directory, when it is a GitHub repo and gh is logged in.
@@ -337,6 +431,14 @@ doctor_collect() {
   fi
 }
 
+doctor_render_text() {
+  awk -F'\t' '{
+    s = toupper($1)
+    if (s == "WARN" || s == "FAIL") printf "%s  %s  -> %s\n", s, $4, $6
+    else printf "%s  %s\n", s, $4
+  }' "$DOCTOR_FILE"
+}
+
 cmd_doctor() {
   local json=0 a
   for a in "$@"; do
@@ -363,11 +465,7 @@ cmd_doctor() {
       {version: $version, os: $os, checks: .}' "$DOCTOR_FILE"
   else
     say "Studio doctor ($(version_string))"
-    awk -F'\t' '{
-      s = toupper($1)
-      if (s == "WARN" || s == "FAIL") printf "%s  %s  -> %s\n", s, $4, $6
-      else printf "%s  %s\n", s, $4
-    }' "$DOCTOR_FILE"
+    doctor_render_text
     if [ "$FAILS" -gt 0 ]; then say "Result: $FAILS FAIL"; else say "Result: no FAIL"; fi
   fi
   rm -f "$DOCTOR_FILE"
