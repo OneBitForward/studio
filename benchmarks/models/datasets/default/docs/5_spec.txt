@@ -1,0 +1,49 @@
+Product specification: Scheduled reports
+
+Version 1.2, owner: Hannah Cole (product), engineering lead: Viktor Sandoval. Status: approved for build.
+
+1. Purpose
+
+Customers currently run the same reports by hand every week and download them as files. This feature lets users schedule a saved report to be generated automatically and delivered by email, so that managers receive the numbers without logging in. Interviews with 18 customers showed that 14 of them repeat at least one report weekly, and the average time spent is about 25 minutes per week per person.
+
+2. Users and scenarios
+
+The main user is a team manager who wants a Monday morning summary. A second user is a finance analyst who needs a month-end export for an external auditor. A third is an executive who wants a short high-level digest. All three need reliability above all: a missing report is worse than a late one.
+
+3. Functional requirements
+
+3.1 Creating a schedule. From any saved report the user chooses Schedule. They select a frequency of daily, weekly or monthly, a time of day and a time zone. The default time zone is the one in the user's profile. Weekly schedules choose one or more weekdays. Monthly schedules choose a day from 1 to 28 or the last day of the month; days 29 to 31 are not offered to avoid skipped months.
+
+3.2 Recipients. A schedule can have up to 20 recipients. Recipients can be users in the workspace or external email addresses. External recipients must be confirmed once by clicking a link, and unsubscribe links are included in every email to external recipients. Workspace users can manage their subscriptions from their profile.
+
+3.3 Formats. Reports can be delivered as a PDF attachment, a CSV attachment or an inline summary with a link. PDF is the default. Attachments larger than 10 megabytes are replaced by a secure link that remains valid for 7 days.
+
+3.4 Permissions. Only users with the editor role or above can create schedules. A report is always generated with the permissions of the schedule owner, so recipients never see data the owner cannot see. If the owner is removed from the workspace, their schedules are paused and the workspace admins are notified.
+
+3.5 Failure handling. If generation fails, the system retries three times with a delay of ten minutes between attempts. If all retries fail, the owner receives an email explaining the failure and the schedule stays active for the next run. After five consecutive failures the schedule is paused automatically.
+
+3.6 Run history. Each schedule keeps a history of the last 30 runs with status, duration and recipient count. Owners can trigger a manual run using a Send now button, which does not affect the regular timing.
+
+4. Non-functional requirements
+
+Reports must be delivered within 15 minutes of the scheduled time in 99 percent of cases. The system must support at least 5,000 active schedules in the first year, with a burst of up to 800 reports starting at 08:00 on Mondays. Report generation runs on a separate worker pool so it cannot slow interactive use. Email delivery uses the existing transactional email service, and the daily sending limit is 100,000 messages.
+
+5. Out of scope for version 1
+
+Conditional schedules, such as sending only if a value exceeds a threshold, are deferred. Delivery to chat tools is also deferred, though a webhook delivery option is planned for version 2. Editing report content for individual recipients is not planned.
+
+6. Edge cases
+
+Daylight saving transitions: a schedule set for 02:30 on a day when that time does not exist runs at 03:00; a schedule set for a time that occurs twice runs only once, on the first occurrence. Reports that contain no data are still sent, with a clear statement that no rows matched, unless the owner enables the option Skip empty reports. If a saved report is deleted, its schedules are deleted and owners are notified by email.
+
+7. Analytics and success metrics
+
+We will track the number of schedules created, the share of workspaces with at least one schedule, the delivery success rate and the time to deliver. The target for the first quarter after launch is that 25 percent of paying workspaces have at least one active schedule and that the delivery success rate is at least 99.5 percent. A second target is to cut support tickets about manual exports by 30 percent.
+
+8. Rollout
+
+The feature launches behind a flag to 10 percent of workspaces in the first week, then to all paid plans after two weeks of stable metrics. It will not be offered on the free plan, which is a deliberate upsell lever. Documentation and a short video are due the day before the beta starts.
+
+9. Open items
+
+Legal still needs to confirm the text of the external recipient confirmation email. Design will deliver final mockups for the schedule dialog next Wednesday.

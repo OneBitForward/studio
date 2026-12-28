@@ -1,0 +1,271 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "qwen3:8b",
+  "digest": "500a1f067a9f",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3:8b",
+   "digest": "500a1f067a9f",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "on"
+ },
+ "results": {
+  "think": {
+   "requested": "on",
+   "model_supports_thinking": true,
+   "sent": true,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 2.524054667,
+  "memory": {
+   "size_bytes": 5200000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [
+     "90"
+    ],
+    "words": 217,
+    "tps": 75.52937449444843,
+    "ttft_s": 1.4709291660000017,
+    "prompt_tokens": 1244,
+    "prompt_s": 1.423061,
+    "thinking_chars": 2640
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "422 on key reuse",
+     "409 in progress",
+     "p99 118 to 126"
+    ],
+    "unsupported_numbers": [],
+    "words": 144,
+    "tps": 76.17891305560129,
+    "ttft_s": 1.3630350000000035,
+    "prompt_tokens": 1153,
+    "prompt_s": 1.321481,
+    "thinking_chars": 1241
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "38 unassigned shards",
+     "heap alert 98 to 80",
+     "212 tickets"
+    ],
+    "unsupported_numbers": [],
+    "words": 199,
+    "tps": 76.01323570101204,
+    "ttft_s": 1.25009604199999,
+    "prompt_tokens": 1056,
+    "prompt_s": 1.210342,
+    "thinking_chars": 2163
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "212,000 MAU",
+     "40,000 cap",
+     "dark mode hack week"
+    ],
+    "unsupported_numbers": [
+     "10",
+     "2024",
+     "16"
+    ],
+    "words": 139,
+    "tps": 76.45855064341082,
+    "ttft_s": 1.2877659580000036,
+    "prompt_tokens": 1093,
+    "prompt_s": 1.247877,
+    "thinking_chars": 1768
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "10 MB link 7 days"
+    ],
+    "unsupported_numbers": [],
+    "words": 137,
+    "tps": 75.58166052106237,
+    "ttft_s": 1.278023125000007,
+    "prompt_tokens": 1079,
+    "prompt_s": 1.238714,
+    "thinking_chars": 2125
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "Node 16 dropped",
+     "version 5 removes legacy-output"
+    ],
+    "unsupported_numbers": [],
+    "words": 142,
+    "tps": 75.9116947633752,
+    "ttft_s": 1.3632151670000021,
+    "prompt_tokens": 1157,
+    "prompt_s": 1.306387,
+    "thinking_chars": 2386
+   }
+  ],
+  "facts": {
+   "kept": 36,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.8666666666666667,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "How do I get a copy of last year's invoices for my accountant?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "Our card expired, where do I update the payment method?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    },
+    {
+     "text": "We upgraded yesterday but I still see the free plan limits",
+     "gold": "billing",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    },
+    {
+     "text": "Where can I change the time zone for my reports?",
+     "gold": "how_to",
+     "pred": "account_access",
+     "raw": "{\"category\": \"account_access\"}"
+    },
+    {
+     "text": "How do I report a vulnerability responsibly to your team?",
+     "gold": "security",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "The magic link email never arrives in my inbox",
+     "gold": "account_access",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    },
+    {
+     "text": "My invitation link says it has expired",
+     "gold": "account_access",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 21,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 21,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 43,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 15,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 28,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 75.94557152981835,
+   "ttft_avg_s": 1.3355107430000015,
+   "prompt_tps_avg": 875.2932588795192,
+   "routing_ttft_avg_s": 0.08361070278333137
+  }
+ }
+}

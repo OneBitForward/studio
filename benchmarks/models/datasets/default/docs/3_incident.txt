@@ -1,0 +1,51 @@
+Incident report: Search outage on 14 September
+
+Severity: SEV-2. Duration: 2 hours 37 minutes. Incident commander: Daniel Okafor. Report author: Mei Tanaka.
+
+Summary
+
+Between 09:12 and 11:49 UTC the search feature returned errors for roughly 61 percent of requests. Browsing and checkout were unaffected, but customers who relied on search saw a blank results page with the message "Something went wrong". Our estimate is that about 14,000 search sessions were affected, and the conversion rate for those sessions was 22 percent lower than normal.
+
+Impact
+
+Search is the entry point for about 40 percent of purchases. During the incident, support received 212 tickets, 140 of them in the first hour. No data was lost and no customer data was exposed. Two partner integrations that call the search API also received errors and one partner opened a formal complaint.
+
+Timeline
+
+09:05 UTC: A scheduled reindex job started on the search cluster as part of the weekly maintenance. The job had been changed two days earlier to include the new product attributes.
+09:12 UTC: Latency alerts fire for search; error rate climbs above 5 percent.
+09:20 UTC: On-call engineer Jonas acknowledges the page and sees that two of the five data nodes show heap usage above 95 percent.
+09:41 UTC: The incident is declared SEV-2 and Daniel Okafor becomes incident commander. A first mitigation, restarting the two overloaded nodes, makes things worse because shards rebalance and put additional load on the remaining nodes.
+10:10 UTC: The team identifies the reindex job as the cause and stops it. The error rate does not recover because the cluster is stuck in a yellow-to-red state with 38 unassigned shards.
+10:35 UTC: Mei Tanaka raises the disk watermark threshold temporarily so shards can be allocated and cluster recovery starts.
+11:20 UTC: Error rate falls below 5 percent.
+11:49 UTC: Full recovery confirmed; the incident is closed after a 30 minute observation period.
+
+Root cause
+
+The new product attributes added a nested field with up to 300 values per document. Combined with the existing analyzer settings, the reindex job created segments that were about eight times larger than before, and the nodes ran out of heap while merging them. The reindex was scheduled during business hours in Europe because the maintenance window had been set in local time of the US east coast and nobody noticed that daylight saving time had shifted it. There was also no limit on the reindex throughput, so the job ran at full speed against the live cluster.
+
+Contributing factors
+
+The change that added attributes was tested on a staging cluster with only 2 percent of the production data. The alert on heap usage was set at 98 percent, which is too late to be useful. The runbook for the search cluster did not mention that restarting nodes during a rebalance can make the situation worse. Finally, the dashboard did not show unassigned shards, so the team lost time before understanding the cluster state.
+
+What went well
+
+The on-call response time was nine minutes. The customer-facing status page was updated within 25 minutes. Support created a canned response quickly, which reduced duplicate tickets.
+
+What went poorly
+
+The first mitigation made things worse. We had no safe way to stop a reindex job from the dashboard, and it took 30 minutes to find who had permission to cancel it.
+
+Action items
+
+1. Throttle reindex jobs to a maximum of 20 percent of cluster indexing capacity. Owner: Jonas Weber, due 30 September.
+2. Lower the heap alert threshold from 98 to 80 percent and add an alert on unassigned shards. Owner: Mei Tanaka, due 21 September.
+3. Update the runbook with an explicit warning against restarting nodes during rebalancing. Owner: Daniel Okafor, due 19 September.
+4. Run reindex rehearsals on a staging cluster loaded with at least 50 percent of production data. Owner: the search team, due 15 October.
+5. Move the maintenance window to a fixed UTC time outside business hours in all regions. Owner: platform team, due 20 September.
+6. Give all on-call engineers permission to cancel maintenance jobs. Owner: security team, due 25 September.
+
+Lessons learned
+
+Large maintenance operations need throttling, rehearsal on realistic data, and an obvious abort button. We also learned that the first instinct to restart overloaded nodes should be questioned when a cluster is mid-rebalance. A follow-up review will be held in 30 days to confirm that all action items are complete.

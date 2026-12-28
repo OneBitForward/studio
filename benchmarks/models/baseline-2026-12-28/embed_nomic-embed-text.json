@@ -1,0 +1,106 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "embed",
+ "model": {
+  "name": "nomic-embed-text",
+  "digest": "0a109f422b47",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "nomic-embed-text",
+   "digest": "0a109f422b47",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 1,
+  "ctx": null
+ },
+ "results": {
+  "n_passages": 63,
+  "n_queries": 50,
+  "prefixes_used": true,
+  "modes": [
+   {
+    "mode": "plain",
+    "dims": 768,
+    "r1": 0.92,
+    "r5": 0.96,
+    "mrr": 0.9397777777777779,
+    "passages_per_s": 199.53678959558354,
+    "queries_per_s": 320.4677968416487,
+    "load_s": 0.3662446249999994,
+    "memory": {
+     "size_bytes": 323000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": [
+     {
+      "query": "javascript helper that delays a function call until input stops",
+      "rank": 10
+     },
+     {
+      "query": "can I paste an API token in Slack",
+      "rank": 18
+     },
+     {
+      "query": "express endpoint that reports service uptime",
+      "rank": 3
+     },
+     {
+      "query": "how are outgoing webhooks authenticated and retried",
+      "rank": 2
+     }
+    ]
+   },
+   {
+    "mode": "prefixed",
+    "dims": 768,
+    "r1": 0.94,
+    "r5": 0.96,
+    "mrr": 0.9504848484848485,
+    "passages_per_s": 196.8359661976801,
+    "queries_per_s": 283.7184609054298,
+    "load_s": 0.2650046670000011,
+    "memory": {
+     "size_bytes": 323000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": [
+     {
+      "query": "javascript helper that delays a function call until input stops",
+      "rank": 10
+     },
+     {
+      "query": "can I paste an API token in Slack",
+      "rank": 11
+     },
+     {
+      "query": "express endpoint that reports service uptime",
+      "rank": 3
+     }
+    ]
+   }
+  ]
+ }
+}

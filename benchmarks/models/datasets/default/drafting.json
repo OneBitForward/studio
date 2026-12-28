@@ -1,0 +1,7 @@
+[
+{"prompt":"Write a status message for the team chat, at most 40 words, plain language, no jargon and no emojis: the nightly build failed because a test depends on the current date; Maria fixed it and the build is green again; no user impact.","maxw":40,"must":["maria|fixed","green"]},
+{"prompt":"Write a status update for a non-technical stakeholder in at most 60 words, three short sentences: the new report export feature is two days late because the PDF library needed an upgrade; the new target is Thursday; nothing else is blocked.","maxw":60,"must":["thursday","two days|2 days|late|delay"]},
+{"prompt":"Draft an incident notification for customers in at most 50 words. Fact: search was slow for 35 minutes this morning due to a database issue, it is fully resolved, no data was lost. Apologise once, plainly.","maxw":50,"must":["35","resolved|fixed","data"]},
+{"prompt":"Write one sentence (max 25 words) announcing that the weekly release is postponed from Tuesday to Wednesday because the security review is not finished yet.","maxw":25,"must":["wednesday","tuesday","security"]},
+{"prompt":"Write a short message of at most 45 words asking a reviewer to look at pull request 482, which refactors the login form, touches 6 files, and is not urgent but would be nice to have reviewed by Friday.","maxw":45,"must":["482","friday","login"]}
+]

@@ -1,0 +1,43 @@
+Meeting notes: Quarterly product planning, Q4 kickoff
+
+Date: 8 October. Attendees: Sofia Alvarez (product lead), Tom Brandt (engineering manager), Lena Hoffmann (design), Raj Patel (data), Kim Nguyen (customer success), Omar Haddad (finance, joined for item 4). Notes taken by Lena Hoffmann.
+
+Item 1: Review of last quarter
+
+Sofia opened by summarising the results. Monthly active users grew 18 percent to 212,000, and the paid conversion rate rose from 3.1 to 3.6 percent, mostly thanks to the redesigned onboarding. Churn was flat at 2.4 percent per month. Tom noted that engineering delivered 11 of 14 planned features; the three that slipped were the bulk import tool, the audit log export and the offline mode. Raj pointed out that the onboarding gains were concentrated in the self-serve segment, and enterprise trials did not improve. Kim said customer success heard repeatedly that the lack of audit log export blocks two large prospects in regulated industries.
+
+Item 2: Priorities for Q4
+
+After a long discussion the group agreed on three priorities in order. First, finish the audit log export, because of the blocked prospects. Tom estimated six engineer-weeks. Second, ship the bulk import tool, which has been requested by 31 customers. Third, start a pilot of usage-based pricing with ten volunteer customers. Offline mode was moved to next year because it needs a new sync architecture and cannot be done safely in one quarter. Lena asked whether the design system refresh could be postponed; Sofia decided it will continue at a low priority with one designer at 30 percent capacity.
+
+Item 3: Hiring and capacity
+
+Tom reported that two engineering roles are open: one senior backend engineer and one mobile engineer. An offer to a backend candidate was accepted on Friday, with a start date of 4 November. The mobile search continues. Because of this, capacity for Q4 is calculated at 4.5 full-time engineers for the first month and 5.5 afterwards. Sofia asked Tom to hold back 20 percent of capacity for incidents and maintenance, which he agreed to, noting that the number was 30 percent in Q3 and that the team would be tested to hit the new target.
+
+Item 4: Budget and pricing pilot
+
+Omar joined to discuss the pilot. Finance can accept revenue volatility from the pilot as long as the total at-risk revenue stays under 40,000 dollars per quarter. Raj proposed selecting pilot customers by stratified sampling across three size bands so results are comparable. Omar asked that no customer be moved to usage-based billing without written consent. It was agreed that the pilot lasts 90 days and that either side can opt out at any time with a fully refunded difference. The decision on a wider rollout will be made at the January planning meeting, based on a report from Raj.
+
+Item 5: Customer feedback themes
+
+Kim shared the top three themes from support: slow exports of large reports, confusing permission settings and requests for a dark mode. Lena said dark mode is cheap to build with the new design tokens and could be done in two weeks by one engineer, but Sofia held it off the list because it does not support the revenue priorities. Tom proposed it as a good candidate for the next hack week in November. Everyone agreed to revisit it then.
+
+Item 6: Risks
+
+The group listed three risks. The audit log export depends on a change to the storage format that the data team must finish by 25 October. The bulk import tool depends on a third-party library whose licence is being reviewed by legal. The pricing pilot depends on the billing service handling usage events, which is not yet built. Raj said a prototype is feasible by the end of November if one engineer is assigned part-time.
+
+Decisions
+
+1. Q4 priorities are audit log export, bulk import, usage-based pricing pilot, in that order.
+2. Offline mode is postponed to next year.
+3. Engineering holds back 20 percent capacity for incidents.
+4. The pricing pilot runs for 90 days with ten volunteer customers and requires written consent, with at-risk revenue capped at 40,000 dollars per quarter.
+5. Dark mode is deferred to the November hack week.
+
+Action items
+
+Tom Brandt will publish the Q4 delivery plan by 15 October. Raj Patel will deliver the pilot customer shortlist by 22 October. Kim Nguyen will contact the two blocked prospects with a revised timeline by 12 October. Lena Hoffmann will update the roadmap page and share it with the company. Sofia Alvarez will confirm the licence decision with legal before the end of the week. Omar Haddad will draft the consent form for pilot customers by 20 October.
+
+Next meeting
+
+A progress check will take place on 5 November in the same room, with a short written update from each owner circulated beforehand. The January planning meeting is tentatively set for 14 January.

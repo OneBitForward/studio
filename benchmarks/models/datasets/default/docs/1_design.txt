@@ -1,0 +1,47 @@
+Design note: Moving session storage from the application database to a dedicated cache tier
+
+Author: Priya Ramanathan. Status: proposed. Reviewers: platform team, security team.
+
+Background
+
+Our web application currently stores user sessions in the primary PostgreSQL database, in a table called sessions. Every authenticated request reads this table to validate the session, and every response that changes session state writes to it. When we started, this was a sensible choice because it kept the architecture simple and gave us transactional guarantees for free. Over the past year the request volume has grown roughly fourfold, and the sessions table is now the single most frequently queried table in the system. At peak traffic it accounts for 38 percent of all queries hitting the primary database. In the March incident review, we found that session lookups were among the first operations to degrade when the database came under load, which turned a partial slowdown into a full outage for logged-in users.
+
+Problem statement
+
+There are three concrete problems. First, session reads compete with business queries for the same connection pool, so a slow report can make logins fail. Second, session rows are short-lived and update-heavy, which produces a large amount of dead tuples and forces aggressive autovacuum settings that in turn affect other tables. Third, the table is difficult to scale horizontally; read replicas lag by up to several seconds, which is not acceptable for session validation because a user who has just logged in may appear logged out.
+
+Proposal
+
+We propose to move session storage to a managed Redis cluster. Sessions will be stored as hashes keyed by the session identifier, with an expiry set equal to the idle timeout. The idle timeout stays at 30 minutes and the absolute lifetime stays at 12 hours. Each access refreshes the idle expiry using a single EXPIRE command inside the same pipeline as the read, so validation costs one network round trip.
+
+The cluster will use three primary nodes with one replica each, spread across three availability zones. We chose a replicated setup rather than a single node because losing the cache would log out every user at once. Persistence will be set to append-only file with one-second fsync, which limits worst-case loss to about one second of session writes.
+
+Alternatives considered
+
+We looked at three alternatives. The first was to keep PostgreSQL but move sessions into a separate database instance. This isolates the load but does not fix the update-heavy storage pattern and still costs a connection per request. The second was stateless signed tokens with no server-side storage. We rejected this because it makes immediate revocation impossible, and the security team requires that an administrator can terminate a session within seconds. The third was an in-process memory cache per application server, which fails as soon as a load balancer sends a user to a different instance.
+
+Migration plan
+
+The migration will be done in four phases over six weeks. Phase one adds a dual-write layer so that every session write goes to both PostgreSQL and Redis while reads still come from PostgreSQL. Phase two switches reads to Redis for 5 percent of traffic, selected by a hash of the session identifier, and compares results against PostgreSQL in shadow mode, logging any mismatch. Phase three ramps reads to 100 percent once the mismatch rate has stayed below 0.01 percent for a full week. Phase four removes the dual write and drops the sessions table after a final backup is stored for ninety days.
+
+Rollback is simple during the first three phases because PostgreSQL remains the source of truth; we only need to flip the feature flag session_store_backend back to postgres. After phase four, rollback requires restoring the backup and is explicitly not supported without approval from the engineering director.
+
+Risks and mitigations
+
+The main risk is a Redis outage. To limit the blast radius, the application will fail closed for administrative routes, meaning those requests are rejected, and fail open to a read-only anonymous experience for public pages. A second risk is key enumeration; session identifiers will be 256-bit random values so they cannot be guessed. A third risk is cost: the managed cluster is estimated at 1,450 dollars per month, which is offset by a planned downsizing of the primary database instance that saves about 2,100 dollars per month.
+
+Operational concerns
+
+Monitoring will include cache hit rate, memory usage, replication lag and eviction count, with an alert if memory exceeds 70 percent. We will set the eviction policy to noeviction so that the cluster rejects writes rather than silently dropping sessions; the application treats a rejected write as a login failure and shows a retry message. The on-call runbook will be updated before phase two begins, and a game day will exercise a primary node failover to confirm the failover completes in under 30 seconds.
+
+Open questions
+
+We have not yet decided whether to encrypt session payloads at rest in Redis. The security team leans towards encrypting because payloads contain the user email, but this adds CPU cost and key management. A decision is expected after the phase one review. We also need to confirm that the compliance team accepts a managed cache in the same region as the primary data, which should be a formality.
+
+Timeline and ownership
+
+Priya Ramanathan owns the overall delivery. The platform team provisions the cluster by the end of the first week. The security team reviews the encryption question during phase one. The first phase starts on the Monday after approval and the final removal of the sessions table is scheduled for week six.
+
+Success criteria
+
+The project is a success when session validation p99 latency falls below 5 milliseconds, the primary database query volume drops by at least a third, and no increase in login failure rate is observed during the ramp. We will publish a short retrospective after phase four with the final numbers and lessons learned for any further migrations of hot, short-lived data away from the primary database.
