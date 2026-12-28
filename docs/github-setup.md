@@ -35,7 +35,7 @@ them on once. The workflows in `.github/workflows/` assume they are in place.
 - [ ] Require status checks to pass, with "Require branches to be up to date
       before merging" ticked, and these checks added (exact job names):
   - [ ] `test` (Tests workflow: unit tests and shellcheck)
-  - [ ] `coverage` (Tests workflow: at least 90% line coverage)
+  - [ ] `coverage-check` (Tests workflow: coverage rules from `.github/coverage-thresholds.json`: total lines 90%, branches 80%, functions 85%, per-file lines 75%, changed lines 90%)
   - [ ] `secret-scan` (Security workflow: gitleaks over the PR commits)
   - [ ] `dependency-review` (Security workflow: fails on high severity). Add it
         last, only after the dependency graph is on and the check has passed once.
