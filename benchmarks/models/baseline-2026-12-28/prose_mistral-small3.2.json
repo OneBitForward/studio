@@ -1,0 +1,239 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "mistral-small3.2",
+  "digest": "5a408ab55df5",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "mistral-small3.2",
+   "digest": "5a408ab55df5",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": false,
+   "sent": null,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 5.284157167,
+  "memory": {
+   "size_bytes": null,
+   "vram_bytes": null,
+   "context": 8192,
+   "note": "the original run reported 2.0 GB, which is implausible for this model; treated as unknown"
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [
+     "150",
+     "90",
+     "33"
+    ],
+    "words": 205,
+    "tps": 31.3438566600658,
+    "ttft_s": 4.481404375000001,
+    "prompt_tokens": 1763,
+    "prompt_s": 4.475228,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "422 on key reuse",
+     "409 in progress",
+     "p99 118 to 126"
+    ],
+    "unsupported_numbers": [],
+    "words": 178,
+    "tps": 31.523019685125064,
+    "ttft_s": 4.1958042499999975,
+    "prompt_tokens": 1679,
+    "prompt_s": 4.180624,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 4,
+    "total": 8,
+    "missed": [
+     "38 unassigned shards",
+     "restart made worse",
+     "heap alert 98 to 80",
+     "throttle 20 percent"
+    ],
+    "unsupported_numbers": [],
+    "words": 196,
+    "tps": 31.681201052967918,
+    "ttft_s": 3.8343003329999994,
+    "prompt_tokens": 1569,
+    "prompt_s": 3.820236,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "40,000 cap"
+    ],
+    "unsupported_numbers": [
+     "150",
+     "10"
+    ],
+    "words": 145,
+    "tps": 31.456728998618228,
+    "ttft_s": 3.9261747500000057,
+    "prompt_tokens": 1593,
+    "prompt_s": 3.910696,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [],
+    "words": 266,
+    "tps": 31.666497799747262,
+    "ttft_s": 3.841682375000004,
+    "prompt_tokens": 1590,
+    "prompt_s": 3.827311,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "exit code 3"
+    ],
+    "unsupported_numbers": [],
+    "words": 324,
+    "tps": 31.694883917487655,
+    "ttft_s": 4.2294520840000045,
+    "prompt_tokens": 1675,
+    "prompt_s": 4.213807,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 39,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.95,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    },
+    {
+     "text": "Your site is serving a page with mixed content and an old TLS version",
+     "gold": "security",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    },
+    {
+     "text": "Login with Google keeps sending me back to the sign in page",
+     "gold": "account_access",
+     "pred": "bug_report",
+     "raw": "{\"category\": \"bug_report\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 22,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 28,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 39,
+    "within_limit": true,
+    "musts": [
+     false,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 15,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 31,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 31.56103135233532,
+   "ttft_avg_s": 4.084803027833336,
+   "prompt_tps_avg": 404.4251889393879,
+   "routing_ttft_avg_s": 0.09502102019999922
+  }
+ }
+}

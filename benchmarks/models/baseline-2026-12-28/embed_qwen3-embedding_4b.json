@@ -1,0 +1,76 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "embed",
+ "model": {
+  "name": "qwen3-embedding:4b",
+  "digest": "df5bd2e3c74c",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3-embedding:4b",
+   "digest": "df5bd2e3c74c",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 1,
+  "ctx": null
+ },
+ "results": {
+  "n_passages": 63,
+  "n_queries": 50,
+  "prefixes_used": true,
+  "modes": [
+   {
+    "mode": "plain",
+    "dims": 2560,
+    "r1": 1,
+    "r5": 1,
+    "mrr": 1,
+    "passages_per_s": 22.036845518258733,
+    "queries_per_s": 55.222001840661896,
+    "load_s": 0.5972894580000002,
+    "memory": {
+     "size_bytes": 5900000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": []
+   },
+   {
+    "mode": "prefixed",
+    "dims": 2560,
+    "r1": 1,
+    "r5": 1,
+    "mrr": 1,
+    "passages_per_s": 22.025174599764544,
+    "queries_per_s": 23.23353182938423,
+    "load_s": 0.5490177500000009,
+    "memory": {
+     "size_bytes": 5900000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": []
+   }
+  ]
+ }
+}

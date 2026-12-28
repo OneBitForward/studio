@@ -1,0 +1,240 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "gemma3:12b",
+  "digest": "b92b218582c5",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "gemma3:12b",
+   "digest": "b92b218582c5",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": false,
+   "sent": null,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 1.538348584,
+  "memory": {
+   "size_bytes": 7200000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "30 minutes idle",
+     "12 hours"
+    ],
+    "unsupported_numbers": [
+     "33"
+    ],
+    "words": 176,
+    "tps": 48.97783582076195,
+    "ttft_s": 2.5069869579999997,
+    "prompt_tokens": 1259,
+    "prompt_s": 2.498004,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "422 on key reuse",
+     "409 in progress",
+     "23 unit tests"
+    ],
+    "unsupported_numbers": [],
+    "words": 149,
+    "tps": 48.20138608460661,
+    "ttft_s": 2.256902749999999,
+    "prompt_tokens": 1215,
+    "prompt_s": 2.223844,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 4,
+    "total": 8,
+    "missed": [
+     "2h37m duration",
+     "38 unassigned shards",
+     "heap alert 98 to 80",
+     "throttle 20 percent"
+    ],
+    "unsupported_numbers": [],
+    "words": 161,
+    "tps": 48.74988568685564,
+    "ttft_s": 2.016055958000001,
+    "prompt_tokens": 1074,
+    "prompt_s": 1.99617,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 8,
+    "total": 8,
+    "missed": [],
+    "unsupported_numbers": [
+     "10"
+    ],
+    "words": 195,
+    "tps": 49.034349228264524,
+    "ttft_s": 2.0636666250000015,
+    "prompt_tokens": 1098,
+    "prompt_s": 2.044777,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "10 MB link 7 days",
+     "3 retries 10 minutes"
+    ],
+    "unsupported_numbers": [],
+    "words": 194,
+    "tps": 49.258087112291925,
+    "ttft_s": 2.061510666999995,
+    "prompt_tokens": 1094,
+    "prompt_s": 2.041346,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "4.2.1 revert timeout 30s",
+     "exit code 3"
+    ],
+    "unsupported_numbers": [],
+    "words": 182,
+    "tps": 48.97947652455146,
+    "ttft_s": 2.236114582999995,
+    "prompt_tokens": 1185,
+    "prompt_s": 2.216339,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 35,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.95,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "How do I get a copy of last year's invoices for my accountant?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\": \"how_to\"}"
+    },
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    },
+    {
+     "text": "What is included in the Team plan compared to Enterprise, and what does it cost?",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 27,
+    "within_limit": true,
+    "musts": [
+     true,
+     false
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 39,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 45,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 16,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 32,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 48.86683674288869,
+   "ttft_avg_s": 2.190206256833332,
+   "prompt_tps_avg": 532.6580457724478,
+   "routing_ttft_avg_s": 0.23031122498333362
+  }
+ }
+}

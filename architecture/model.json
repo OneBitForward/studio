@@ -444,7 +444,7 @@
       "name": "Local models (Ollama)",
       "short": "Local models",
       "purpose": "Small AI models that run on the machine for summaries, drafts, classification, routing and search.",
-      "description": "Ollama runs Qwen models on the machine itself: a code helper, a prose model for summaries, drafts, classification and routing, and an embedding model for search. Setup switches Ollama's cloud features off, and the health check confirms they stay off; while they are off, nothing sent to these models leaves the machine. Agents use them for bounded routine work and always check the output. Small machines can skip them (STUDIO_SKIP_MODELS).",
+      "description": "Ollama runs Qwen models on the machine itself: a code helper, a prose model for summaries, drafts, classification and routing, and an embedding model for search. Setup switches Ollama's cloud features off, and the health check confirms they stay off; while they are off, nothing sent to these models leaves the machine. Agents use them for bounded routine work and always check the output. Small machines can skip them (STUDIO_SKIP_MODELS). The benchmark (studio bench) measures candidate models on small repeatable tasks, talks only to the local Ollama, never downloads or deletes models, and keeps dated results so a model choice can be repeated when a new model appears or real project documents are available.",
       "status": "live",
       "evidence": [
         {
@@ -458,10 +458,23 @@
         {
           "type": "config",
           "value": "STUDIO_SKIP_MODELS"
+        },
+        {
+          "type": "command",
+          "value": "bench"
+        },
+        {
+          "type": "file",
+          "value": "lib/bench.js"
+        },
+        {
+          "type": "file",
+          "value": "benchmarks/models/README.md"
         }
       ],
       "try": [
-        "ollama list"
+        "ollama list",
+        "bin/studio bench list"
       ],
       "col": 4
     },

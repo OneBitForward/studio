@@ -1,0 +1,261 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "gpt-oss:20b",
+  "digest": "f38aa0c53da5",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "gpt-oss:20b",
+   "digest": "f38aa0c53da5",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": true,
+   "sent": "low",
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 2.293219042,
+  "memory": {
+   "size_bytes": 12000000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 5,
+    "total": 8,
+    "missed": [
+     "38 percent",
+     "30 minutes idle",
+     "12 hours"
+    ],
+    "unsupported_numbers": [
+     "33"
+    ],
+    "words": 208,
+    "tps": 97.97512144461645,
+    "ttft_s": 0.9186912909999997,
+    "prompt_tokens": 1285,
+    "prompt_s": 0.823348,
+    "thinking_chars": 15
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "24 hours expiry",
+     "60 days optional"
+    ],
+    "unsupported_numbers": [],
+    "words": 251,
+    "tps": 99.53744364424146,
+    "ttft_s": 0.7213873750000003,
+    "prompt_tokens": 1165,
+    "prompt_s": 0.682124,
+    "thinking_chars": 15
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "2h37m duration",
+     "heap alert 98 to 80"
+    ],
+    "unsupported_numbers": [],
+    "words": 280,
+    "tps": 99.49184294946622,
+    "ttft_s": 0.6691226660000011,
+    "prompt_tokens": 1057,
+    "prompt_s": 0.628444,
+    "thinking_chars": 15
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 4,
+    "total": 8,
+    "missed": [
+     "audit log export first",
+     "212,000 MAU",
+     "pilot 90 days",
+     "40,000 cap"
+    ],
+    "unsupported_numbers": [
+     "10"
+    ],
+    "words": 232,
+    "tps": 99.43580683404095,
+    "ttft_s": 0.680421624999999,
+    "prompt_tokens": 1115,
+    "prompt_s": 0.640616,
+    "thinking_chars": 15
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "10 MB link 7 days",
+     "15 minutes delivery 99 percent"
+    ],
+    "unsupported_numbers": [],
+    "words": 288,
+    "tps": 99.37998932719144,
+    "ttft_s": 0.6750307909999974,
+    "prompt_tokens": 1102,
+    "prompt_s": 0.635984,
+    "thinking_chars": 15
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 6,
+    "total": 8,
+    "missed": [
+     "Node 16 dropped",
+     "exit code 3"
+    ],
+    "unsupported_numbers": [],
+    "words": 284,
+    "tps": 99.12595687525246,
+    "ttft_s": 0.7214734160000007,
+    "prompt_tokens": 1189,
+    "prompt_s": 0.681988,
+    "thinking_chars": 15
+   }
+  ],
+  "facts": {
+   "kept": 33,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.9,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "Our card expired, where do I update the payment method?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\":\"how_to\"}"
+    },
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\":\"feature_request\"}"
+    },
+    {
+     "text": "What is included in the Team plan compared to Enterprise, and what does it cost?",
+     "gold": "billing",
+     "pred": "how_to",
+     "raw": "{\"category\":\"how_to\"}"
+    },
+    {
+     "text": "We upgraded yesterday but I still see the free plan limits",
+     "gold": "billing",
+     "pred": "bug_report",
+     "raw": "{\"category\":\"bug_report\"}"
+    },
+    {
+     "text": "My invitation link says it has expired",
+     "gold": "account_access",
+     "pred": "bug_report",
+     "raw": "{\"category\":\"bug_report\"}"
+    },
+    {
+     "text": "Login with Google keeps sending me back to the sign in page",
+     "gold": "account_access",
+     "pred": "bug_report",
+     "raw": "{\"category\":\"bug_report\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 25,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 25,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 30,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 17,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 31,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 99.15769351246816,
+   "ttft_avg_s": 0.7310211939999995,
+   "prompt_tps_avg": 1694.537688036332,
+   "routing_ttft_avg_s": 0.08953284789999974
+  }
+ }
+}

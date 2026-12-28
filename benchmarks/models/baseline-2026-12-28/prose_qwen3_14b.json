@@ -1,0 +1,228 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "prose",
+ "model": {
+  "name": "qwen3:14b",
+  "digest": "bdbd181c33f2",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "qwen3:14b",
+   "digest": "bdbd181c33f2",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 42,
+  "ctx": 8192,
+  "think": "off"
+ },
+ "results": {
+  "think": {
+   "requested": "off",
+   "model_supports_thinking": true,
+   "sent": false,
+   "note": "old script sent think by model name, not by capability"
+  },
+  "cold_load_s": 1.021048792,
+  "memory": {
+   "size_bytes": 9200000000,
+   "vram_bytes": null,
+   "context": 8192
+  },
+  "summaries": [
+   {
+    "doc": "1_design.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "5 ms p99"
+    ],
+    "unsupported_numbers": [],
+    "words": 163,
+    "tps": 46.41641820121651,
+    "ttft_s": 2.670066584,
+    "prompt_tokens": 1250,
+    "prompt_s": 2.664209,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "2_pr.txt",
+    "kept": 4,
+    "total": 8,
+    "missed": [
+     "422 on key reuse",
+     "409 in progress",
+     "23 unit tests",
+     "p99 118 to 126"
+    ],
+    "unsupported_numbers": [],
+    "words": 149,
+    "tps": 46.20876996245117,
+    "ttft_s": 2.496154624999999,
+    "prompt_tokens": 1159,
+    "prompt_s": 2.484594,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "3_incident.txt",
+    "kept": 2,
+    "total": 8,
+    "missed": [
+     "2h37m duration",
+     "38 unassigned shards",
+     "restart made worse",
+     "heap alert 98 to 80",
+     "throttle 20 percent",
+     "212 tickets"
+    ],
+    "unsupported_numbers": [],
+    "words": 121,
+    "tps": 46.504562881119426,
+    "ttft_s": 2.376304249999999,
+    "prompt_tokens": 1062,
+    "prompt_s": 2.353972,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "4_meeting.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "dark mode hack week"
+    ],
+    "unsupported_numbers": [
+     "10"
+    ],
+    "words": 145,
+    "tps": 46.34605539099869,
+    "ttft_s": 2.4780840839999985,
+    "prompt_tokens": 1099,
+    "prompt_s": 2.455554,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "5_spec.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "10 MB link 7 days"
+    ],
+    "unsupported_numbers": [],
+    "words": 171,
+    "tps": 46.53763609089651,
+    "ttft_s": 2.3334683750000003,
+    "prompt_tokens": 1085,
+    "prompt_s": 2.323084,
+    "thinking_chars": 0
+   },
+   {
+    "doc": "6_changelog.txt",
+    "kept": 7,
+    "total": 8,
+    "missed": [
+     "version 5 removes legacy-output"
+    ],
+    "unsupported_numbers": [],
+    "words": 154,
+    "tps": 46.30177161704989,
+    "ttft_s": 2.5326873330000015,
+    "prompt_tokens": 1163,
+    "prompt_s": 2.52167,
+    "thinking_chars": 0
+   }
+  ],
+  "facts": {
+   "kept": 34,
+   "total": 48
+  },
+  "routing": {
+   "n": 60,
+   "accuracy": 0.9833333333333333,
+   "strict_json_valid": 1,
+   "lenient_json_valid": 1,
+   "errors": [
+    {
+     "text": "I need the VAT number added to our invoices",
+     "gold": "billing",
+     "pred": "feature_request",
+     "raw": "{\"category\": \"feature_request\"}"
+    }
+   ]
+  },
+  "drafts": [
+   {
+    "words": 27,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 37,
+    "within_limit": true,
+    "musts": [
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 30,
+    "within_limit": true,
+    "musts": [
+     false,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 16,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   },
+   {
+    "words": 31,
+    "within_limit": true,
+    "musts": [
+     true,
+     true,
+     true
+    ],
+    "has_emoji": false
+   }
+  ],
+  "speed": {
+   "gen_tps_avg": 46.385869023955365,
+   "ttft_avg_s": 2.481127541833333,
+   "prompt_tps_avg": 460.4366773162785,
+   "routing_ttft_avg_s": 0.10922436590000022
+  }
+ }
+}

@@ -1,0 +1,94 @@
+{
+ "schema": 1,
+ "created": "2026-12-28T00:00:00.000Z",
+ "environment": {
+  "ollama_version": null,
+  "machine": {
+   "cpu": "Apple M4 Max",
+   "cores": 16,
+   "ram_gb": 64,
+   "arch": "arm64",
+   "platform": "darwin",
+   "assumed": true
+  }
+ },
+ "converted_from": "ad-hoc scripts of 2026-12-28 (raw outputs not kept)",
+ "kind": "embed",
+ "model": {
+  "name": "mxbai-embed-large",
+  "digest": "468836162de7",
+  "size_bytes": null
+ },
+ "models": [
+  {
+   "name": "mxbai-embed-large",
+   "digest": "468836162de7",
+   "size_bytes": null
+  }
+ ],
+ "dataset": {
+  "name": "default",
+  "hash": null
+ },
+ "options": {
+  "seed": 1,
+  "ctx": null
+ },
+ "results": {
+  "n_passages": 63,
+  "n_queries": 50,
+  "prefixes_used": true,
+  "modes": [
+   {
+    "mode": "plain",
+    "dims": 1024,
+    "r1": 0.96,
+    "r5": 0.98,
+    "mrr": 0.9706060606060606,
+    "passages_per_s": 89.85898557763281,
+    "queries_per_s": 146.25720499556132,
+    "load_s": 0.26647950000000126,
+    "memory": {
+     "size_bytes": 620000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": [
+     {
+      "query": "javascript helper that delays a function call until input stops",
+      "rank": 2
+     },
+     {
+      "query": "can I paste an API token in Slack",
+      "rank": 33
+     }
+    ]
+   },
+   {
+    "mode": "prefixed",
+    "dims": 1024,
+    "r1": 0.96,
+    "r5": 0.98,
+    "mrr": 0.970625,
+    "passages_per_s": 90.37774670345404,
+    "queries_per_s": 94.74547148291317,
+    "load_s": 0.2674327080000003,
+    "memory": {
+     "size_bytes": 620000000,
+     "vram_bytes": null,
+     "context": null
+    },
+    "misses": [
+     {
+      "query": "javascript helper that delays a function call until input stops",
+      "rank": 2
+     },
+     {
+      "query": "can I paste an API token in Slack",
+      "rank": 32
+     }
+    ]
+   }
+  ]
+ }
+}

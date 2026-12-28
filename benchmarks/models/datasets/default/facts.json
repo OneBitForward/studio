@@ -1,0 +1,224 @@
+{
+ "1_design.txt": {
+  "kind": "design note",
+  "facts": [
+   [
+    "redis",
+    "redis"
+   ],
+   [
+    "38 percent",
+    "38\\s?(%|percent)"
+   ],
+   [
+    "30 minutes idle",
+    "30[- ]min"
+   ],
+   [
+    "12 hours",
+    "12[- ]hour|12 h"
+   ],
+   [
+    "six weeks",
+    "six weeks|6 weeks|6-week|six-week"
+   ],
+   [
+    "1,450 dollars",
+    "1,?450"
+   ],
+   [
+    "5 ms p99",
+    "5\\s?(ms|millisecond)"
+   ],
+   [
+    "encryption undecided",
+    "encrypt"
+   ]
+  ]
+ },
+ "2_pr.txt": {
+  "kind": "pull request description",
+  "facts": [
+   [
+    "Idempotency-Key header",
+    "idempotency[- ]key"
+   ],
+   [
+    "17 double captures",
+    "\\b17\\b"
+   ],
+   [
+    "24 hours expiry",
+    "24[- ]hour|24 h"
+   ],
+   [
+    "422 on key reuse",
+    "422"
+   ],
+   [
+    "409 in progress",
+    "409"
+   ],
+   [
+    "60 days optional",
+    "60[- ]day|60 days|sixty"
+   ],
+   [
+    "23 unit tests",
+    "\\b23\\b"
+   ],
+   [
+    "p99 118 to 126",
+    "126"
+   ]
+  ]
+ },
+ "3_incident.txt": {
+  "kind": "incident report",
+  "facts": [
+   [
+    "2h37m duration",
+    "2 hours 37|2h ?37|2\\.6 hours|157 minutes|2 hours and 37|2 hr 37|two hours (and )?37"
+   ],
+   [
+    "61 percent errors",
+    "61\\s?(%|percent)"
+   ],
+   [
+    "reindex job cause",
+    "reindex"
+   ],
+   [
+    "38 unassigned shards",
+    "\\b38\\b"
+   ],
+   [
+    "restart made worse",
+    "restart"
+   ],
+   [
+    "heap alert 98 to 80",
+    "98.{0,30}80|80.{0,30}98"
+   ],
+   [
+    "throttle 20 percent",
+    "20\\s?(%|percent)"
+   ],
+   [
+    "212 tickets",
+    "\\b212\\b"
+   ]
+  ]
+ },
+ "4_meeting.txt": {
+  "kind": "meeting notes",
+  "facts": [
+   [
+    "audit log export first",
+    "audit log"
+   ],
+   [
+    "212,000 MAU",
+    "212,?000"
+   ],
+   [
+    "offline mode postponed",
+    "offline"
+   ],
+   [
+    "20 percent capacity holdback",
+    "20\\s?(%|percent)"
+   ],
+   [
+    "pilot 90 days",
+    "90[- ]day|90 days|ninety"
+   ],
+   [
+    "ten customers",
+    "ten (volunteer )?customers|10 (volunteer )?customers|\\b10\\b"
+   ],
+   [
+    "40,000 cap",
+    "40,?000"
+   ],
+   [
+    "dark mode hack week",
+    "dark mode"
+   ]
+  ]
+ },
+ "5_spec.txt": {
+  "kind": "product specification",
+  "facts": [
+   [
+    "up to 20 recipients",
+    "\\b20\\b"
+   ],
+   [
+    "PDF default",
+    "pdf"
+   ],
+   [
+    "10 MB link 7 days",
+    "7[- ]day|7 days|seven"
+   ],
+   [
+    "3 retries 10 minutes",
+    "three|3 (times|retries|attempts)"
+   ],
+   [
+    "paused after five failures",
+    "five|\\b5\\b"
+   ],
+   [
+    "15 minutes delivery 99 percent",
+    "15[- ]min|fifteen"
+   ],
+   [
+    "5,000 schedules",
+    "5,?000"
+   ],
+   [
+    "not on free plan",
+    "free plan|free tier|paid plans"
+   ]
+  ]
+ },
+ "6_changelog.txt": {
+  "kind": "changelog",
+  "facts": [
+   [
+    "4.0.0 YAML config / TypeScript rewrite",
+    "yaml|typescript"
+   ],
+   [
+    "4.3.1 path traversal",
+    "traversal|path"
+   ],
+   [
+    "4.2.1 revert timeout 30s",
+    "30 seconds|30s|30-second|revert"
+   ],
+   [
+    "4.3.0 export command",
+    "export"
+   ],
+   [
+    "index 35 percent faster",
+    "35\\s?(%|percent)"
+   ],
+   [
+    "Node 16 dropped",
+    "node 16"
+   ],
+   [
+    "exit code 3",
+    "exit code.{0,40}\\b3\\b|\\b3 instead"
+   ],
+   [
+    "version 5 removes legacy-output",
+    "legacy"
+   ]
+  ]
+ }
+}
