@@ -1,0 +1,268 @@
+# How the studio is built
+
+<!-- Generated from architecture/model.json by `npm run architecture:docs`. Do not edit by hand. -->
+
+OneBit Studio is a team of AI agents that runs on one computer, the Studio machine. You set direction and approve the decisions that matter. The agents plan, build, review and ship. This page shows every part, who talks to whom, and what never leaves the machine.
+
+The same model drives the dashboard's Architecture page (`bin/studio dashboard`, then Architecture). Tests fail when the harness gains or loses a command, module, workflow, setting, page or agent and this model is not updated.
+
+Status: **Live** is in the repository now. **In review** is in an open pull request. **Planned** is agreed but not built.
+
+## System map
+
+```mermaid
+flowchart TB
+  subgraph zone_you["You"]
+    subgraph layer_people["You"]
+      director_phone["You, on your phone"]
+      director_desk["You, at the machine"]
+    end
+  end
+  subgraph zone_internet["Internet"]
+    subgraph layer_services["Online services"]
+      telegram["Telegram"]
+      onepassword["1Password vault"]
+      ai_services["Claude and Codex"]
+    end
+  end
+  subgraph zone_machine["The Studio machine (stays local)"]
+    subgraph layer_doors["Ways in"]
+      front_desk["Telegram front desk (In review)"]
+      dashboard["Dashboard"]
+      studio_cli["studio command"]
+    end
+    subgraph layer_foundations["Foundations"]
+      director_inbox["Questions for you (In review)"]
+      health_check["Health check"]
+      settings["Machine settings"]
+      secrets["Secrets on demand"]
+      local_models["Local models"]
+      harness_checkout["Installed harness"]
+    end
+    subgraph layer_team["Agent team"]
+      security_gate["Security gate"]
+      architecture_gate["Architecture gate"]
+      second_reviewer["Second reviewer"]
+      brain["Lead agent"]
+      implementers["Builders"]
+    end
+  end
+  subgraph zone_github["GitHub"]
+    subgraph layer_repos["Code and gates"]
+      shared_workflows["Shared gates"]
+      product_repos["Product repos"]
+      branch_rules["Branch rules"]
+      ci_gates["Automatic checks"]
+      harness_repo["Studio repository"]
+    end
+  end
+  subgraph zone_next["Coming next"]
+    subgraph layer_planned["Planned"]
+      setup_wizard["Setup wizard (Planned)"]
+      remote_access["Remote access (Planned)"]
+      passkey_approvals["Passkey approvals (Planned)"]
+      repo_health["Repository health (Planned)"]
+      costs["Costs (Planned)"]
+      learning_loop["The Loop (Planned)"]
+    end
+  end
+  director_phone <-->|"you read pings and reply"| telegram
+  telegram <-->|"your replies reach the front desk"| front_desk
+  front_desk -->|"writes your answer as a reply file"| director_inbox
+  director_desk -->|"you open the dashboard in a browser"| dashboard
+  director_desk -->|"you approve high-stakes questions at the terminal"| studio_cli
+  dashboard -->|"every page calls the studio command"| studio_cli
+  brain -->|"asks you, runs reviews, reads secrets"| studio_cli
+  brain -->|"hands out tasks"| implementers
+  brain -->|"asks for a second review of each pull request"| second_reviewer
+  brain -->|"asks for an architecture review"| architecture_gate
+  brain -->|"asks for a security review"| security_gate
+  brain -->|"agents think on the Claude and Codex subscriptions"| ai_services
+  studio_cli -->|"studio doctor"| health_check
+  studio_cli -->|"studio config"| settings
+  studio_cli -->|"studio secrets"| secrets
+  studio_cli -->|"studio ask and answer"| director_inbox
+  secrets -->|"reads one secret when needed"| onepassword
+  implementers -->|"routine drafts and summaries"| local_models
+  implementers -->|"open pull requests"| product_repos
+  implementers -->|"open pull requests"| harness_repo
+  harness_repo -->|"studio update pulls main"| harness_checkout
+  ci_gates -->|"check every pull request"| harness_repo
+  branch_rules -->|"make the checks required"| ci_gates
+  product_repos -->|"call the shared gates"| shared_workflows
+  classDef inreview stroke-dasharray: 6 3
+  classDef planned stroke-dasharray: 2 3,opacity:0.8
+  class front_desk,director_inbox inreview
+  class setup_wizard,remote_access,passkey_approvals,repo_health,costs,learning_loop planned
+```
+
+## Parts, layer by layer
+
+### You
+
+The Product Director: on a phone, or at the Studio machine.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| You, on your phone | You get pings and answer routine questions in Telegram. | Live |
+| You, at the Studio machine | You check health, change settings and approve high-stakes decisions. | Live |
+
+### Online services
+
+Services on the internet that the studio uses.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| Telegram | The chat app that carries short messages between you and the studio. | Live |
+| 1Password vault | Holds the secrets the agents need, such as bot tokens. | Live |
+| Claude and Codex subscriptions | The AI services the agents think with, paid by subscription only. | Live |
+
+### Ways in
+
+How you and the agents reach the harness.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | In review (PR #44) |
+| Dashboard | A private web page on the machine for health, settings and this map. | Live |
+| The studio command | One command line tool that does every harness job. | Live |
+
+### Foundations
+
+What the agents stand on: settings, secrets, health checks, local models.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| Questions for you | The record of every question an agent asks you and every answer you give. | In review (PR #44) |
+| Health check (doctor) | A read-only check of everything the studio needs, with a fix for each problem. | Live |
+| Machine settings | A small list of per-machine choices, such as which reviewer to use. | Live |
+| Secrets on demand | Hands a secret to one program for one run, without showing or saving it. | Live |
+| Local models (Ollama) | Small AI models that run on the machine for summaries, drafts and routing. | Live |
+| Installed harness | This repository on the machine, kept current with one command. | Live |
+
+### Agent team
+
+The AI agents that plan, build and review.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| Security gate | A read-only reviewer that looks for security problems before every merge. | Live |
+| Architecture gate | A read-only reviewer that checks structure before merge. | Live |
+| Second reviewer | A different AI model that reviews every pull request. | Live |
+| Lead agent (the brain) | The top-tier model that plans, decides and reviews. | Live |
+| Builders (Opus and Sonnet) | Agents that write the code, chosen by how hard the task is. | Live |
+
+### Code and gates
+
+Where the code lives and the automatic checks every change must pass.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| Shared gates and templates | The studio's checks, packaged so every product repo uses the same standard. | Live |
+| Product repositories | Where the products themselves are built, starting with the platform monorepo. | Live |
+| Branch rules | GitHub settings that make the checks mandatory before anything reaches main. | Live |
+| Automatic checks (CI) | Tests, coverage and security scans that run on every pull request. | Live |
+| Studio repository | The public GitHub repository that defines the harness itself. | Live |
+
+### Planned
+
+Agreed pieces that are not built yet.
+
+| Part | What it does | Status |
+| --- | --- | --- |
+| Setup wizard | A guided first-time setup in the dashboard, starting with this tour. | Planned |
+| Remote access (Tailscale) | Open the dashboard from your phone or laptop over a private network. | Planned |
+| Passkey approvals | Approve high-stakes decisions in the dashboard with your passkey. | Planned |
+| Repository health | A dashboard page with the state of every product repository. | Planned |
+| Costs | A view of subscription usage, so spend stays visible. | Planned |
+| The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
+
+## What leaves the machine
+
+### The machine boundary
+
+The dashboard, settings, local models, the vault key and the record of your questions stay on the machine. The dashboard answers only on the machine itself, with a one-time link and a session cookie.
+
+Stays on the machine:
+
+- Prompts to the local models (Ollama cloud features are switched off).
+- The key to the 1Password vault, in the OS secret store.
+- Secret values: never written to disk, the command line or chat.
+- Machine settings (machine.local.env is never committed).
+- The dashboard: it listens on 127.0.0.1 only.
+
+Leaves the machine:
+
+- Code and task text, to the Claude and Codex subscriptions the agents run on.
+- Commits, pull requests and review comments, to GitHub.
+- Short summaries and links, to you in Telegram. Never secrets, customer data or code.
+- Requests for one secret at a time, to 1Password.
+
+### Decisions that need you
+
+Agents may merge a pull request on their own once every check and agent review passes. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you.
+
+## Decisions and where they are made
+
+| Decision | Who | Where | Status |
+| --- | --- | --- | --- |
+| Merging a reviewed pull request | Agents | GitHub, after the required checks pass | Live |
+| Routine choices and feedback | You | Telegram, or the terminal | In review (PR #44) |
+| Deploys, migrations, spending, publishing, security exceptions, harness rules | You | The machine's terminal today; the dashboard with a passkey later | In review (PR #44) |
+| GitHub branch rules and admin settings | You | GitHub repository settings | Live |
+
+## Flows
+
+### How a change gets built and merged
+
+From your direction to merged, checked code.
+
+1. You give direction. The lead agent turns it into a task and picks a builder by difficulty. _(You, at the Studio machine, Lead agent (the brain))_
+2. A builder works in its own copy of the code and may use the local models for routine drafts. _(Lead agent (the brain), Builders (Opus and Sonnet), Local models (Ollama))_
+3. The builder opens a pull request on GitHub. _(Builders (Opus and Sonnet), Studio repository, Product repositories)_
+4. The automatic checks run: tests, coverage and security scans. The branch rules make them mandatory. _(Automatic checks (CI), Branch rules, Studio repository)_
+5. The second reviewer posts findings; the architecture and security gates review the change too. _(Second reviewer, Architecture gate, Security gate, Studio repository)_
+6. The lead agent addresses the findings and merges when everything is green. Deploys and other high-stakes steps still wait for you. _(Lead agent (the brain), Studio repository)_
+7. Each machine picks up the merged harness with studio update. _(Studio repository, Installed harness)_
+
+### How a question reaches you and how your answer comes back
+
+Agents never ask through other channels. This part is in review (PR #44).
+
+1. An agent runs studio ask with a short summary, and says what the question is about. _(Lead agent (the brain), The studio command, Questions for you)_
+2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. _(Questions for you)_
+3. The studio fetches the bot token for that one send and pings you in Telegram. _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
+4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
+5. High-stakes question: Telegram is not accepted. You approve at the machine's terminal. _(You, at the Studio machine, The studio command, Questions for you)_
+6. The harness checks the answer, records it and sends you a receipt. _(Questions for you, Telegram, You, on your phone)_
+7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent (the brain))_
+
+### How a secret is used
+
+A secret is used once and never stored or shown.
+
+1. A program needs a secret, for example the Telegram bot token. It is started through studio secrets run. _(Lead agent (the brain), The studio command, Secrets on demand)_
+2. The studio reads the vault key from the machine's OS secret store. _(Secrets on demand)_
+3. With that key, only the named secret is read from the 1Password vault. _(Secrets on demand, 1Password vault)_
+4. The program gets the secret as an environment variable, for that run only. Nothing is written to disk, the command line or chat. _(Secrets on demand)_
+5. The health check confirms the vault key works, without printing any value. _(Health check (doctor), Secrets on demand)_
+
+### How a new machine is set up
+
+One command installs the same harness on any supported machine.
+
+1. Clone the studio repository onto the machine. _(Studio repository, Installed harness)_
+2. Run bin/studio bootstrap. It installs the Homebrew packages and links the Claude configuration, so every agent follows the same rules. _(Installed harness, Lead agent (the brain), Builders (Opus and Sonnet))_
+3. It starts Ollama with cloud features off and pulls the local models. _(Local models (Ollama))_
+4. It creates the machine settings file from the example. _(Machine settings)_
+5. It runs the health check. Steps only you can do, such as signing in, are marked Needs you. _(Health check (doctor), Claude and Codex subscriptions, 1Password vault)_
+6. Open the dashboard to see the results, then take the Start here tour of this page. _(You, at the Studio machine, Dashboard)_
+
+### How a product repo is governed
+
+Every product repo gets the same gates, and cannot weaken them.
+
+1. Copy the product repo templates. They call the studio's shared gates, pinned to an exact version. _(Shared gates and templates, Product repositories)_
+2. Every pull request in the product repo runs the shared tests, coverage and security checks. _(Product repositories, Shared gates and templates)_
+3. You set the branch rules in GitHub so those checks are required and workflow files need your review. _(You, at the Studio machine, Branch rules, Product repositories)_
+4. When the studio improves a gate, Dependabot proposes the upgrade in each product repo as a pull request. _(Studio repository, Shared gates and templates, Product repositories)_

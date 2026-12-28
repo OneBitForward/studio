@@ -26,7 +26,7 @@ const STATUS = {
   info: ["i", "Info"],
 };
 
-function layout({ title, current, body, nav = true }) {
+export function layout({ title, current, body, nav = true }) {
   const link = (href, label, key) =>
     `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${label}</a>`;
   return `<!doctype html>
@@ -41,7 +41,7 @@ function layout({ title, current, body, nav = true }) {
 </head>
 <body>
 <header class="top"><strong>OneBit Studio</strong>
-${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/settings", "Settings", "settings")}</nav>` : ""}</header>
+${nav ? `<nav aria-label="Main">${link("/", "Health", "health")}${link("/settings", "Settings", "settings")}${link("/architecture", "Architecture", "architecture")}</nav>` : ""}</header>
 <main>
 ${body}
 </main>
