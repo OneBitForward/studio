@@ -138,7 +138,7 @@ What the agents stand on: settings, secrets, health checks, local models.
 | Health check (doctor) | A read-only check of everything the studio needs, with a fix for each problem. | Live |
 | Machine settings | A small list of per-machine choices, such as which reviewer to use. | Live |
 | Secrets on demand | Hands a secret to one program for one run, without showing or saving it. | Live |
-| Local models (Ollama) | Small AI models that run on the machine for summaries, drafts and routing. | Live |
+| Local models (Ollama) | Small AI models that run on the machine for summaries, drafts, classification, routing and search. | Live |
 | Installed harness | This repository on the machine, kept current with one command. | Live |
 
 ### Agent team
