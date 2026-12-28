@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isValidRepo, parseRepoList } from "../lib/repos.js";
 
 const studio = resolve("bin/studio");
 const hasJq = spawnSync("sh", ["-c", "command -v jq"]).status === 0;
@@ -127,4 +128,64 @@ test("doctor: info without repos, not-checked line without a cache, no network",
   const c = JSON.parse(sb.run("doctor", "--json").stdout).checks.find((x) => x.id === "repo-example-org-example-repo");
   assert.equal(c.status, "info");
   assert.match(c.detail, /studio repo check/);
+});
+
+const HOSTILE = [
+  "a/b\n'; touch PWNED; '",
+  "a/b\r'; touch PWNED; '",
+  "a/b'; touch PWNED; '",
+  'a/b"; touch PWNED; "',
+  "a/b$(touch PWNED)",
+  "a/b`touch PWNED`",
+  "a/b\\",
+  "a/b\ta/c",
+  " a/b",
+  "a/b ",
+  "a/b,\n",
+  "a/b\n",
+  "a/b,c/d\n'; touch PWNED; '",
+  "a/b\u0007",
+  "a/b\u2028c",
+  "a/\u00e9",
+  "a/b,,c/d",
+  "a/b,",
+];
+
+test("hostile values are rejected by shell and JS alike, and the config file never changes", () => {
+  const sb = sandbox({ env: "# keep\nSTUDIO_CHANNEL=none\nSTUDIO_REPOS=o/keep\n" });
+  const before = readFileSync(sb.cfg);
+  for (const bad of HOSTILE) {
+    assert.ok(!parseRepoList(bad).repos.length || parseRepoList(bad).invalid.length > 0, `js accepts ${JSON.stringify(bad)}`);
+    assert.ok(!isValidRepo(bad), `js isValidRepo ${JSON.stringify(bad)}`);
+    for (const args of [["repo", "add", bad], ["repo", "remove", bad], ["config", "set", "STUDIO_REPOS", bad], ["config", "set", "STUDIO_REPOS", `o/keep,${bad}`]]) {
+      const r = sb.run(...args);
+      assert.notEqual(r.status, 0, `${args.join(" ")} ${JSON.stringify(bad)}`);
+    }
+    assert.ok(readFileSync(sb.cfg).equals(before), `config changed after ${JSON.stringify(bad)}`);
+  }
+  assert.ok(!existsSync(join(sb.dir, "PWNED")) && !existsSync("PWNED"));
+  // sourcing the untouched file still works
+  assert.equal(sb.run("repo", "list").stdout, "o/keep\n");
+});
+
+test("valid entries are accepted by shell and JS alike", () => {
+  const sb = sandbox();
+  for (const good of ["a/b", "A-1/x_y.z", "x".repeat(39) + "/" + "y".repeat(100), "a/b..c"]) {
+    assert.ok(isValidRepo(good), good);
+    assert.equal(sb.run("config", "set", "STUDIO_REPOS", good).status, 0, good);
+  }
+});
+
+test("config set cannot break out of its quoting for any key", () => {
+  const sb = sandbox();
+  const marker = join(sb.dir, "PWNED");
+  for (const v of [`x'; touch ${marker}; '`, `$(touch ${marker})`, `\`touch ${marker}\``, `x\ntouch ${marker}`, `x\\`, `a "b" $HOME`, `x\rtouch ${marker}`]) {
+    sb.run("config", "set", "STUDIO_CODEX_MODEL", v);
+    assert.equal(sb.run("config", "list").status, 0);
+    assert.ok(!existsSync(marker), JSON.stringify(v));
+  }
+  // values that are allowed round-trip literally and are never evaluated
+  assert.equal(sb.run("config", "set", "STUDIO_CODEX_MODEL", "$(touch x) `y` \\z").status, 0);
+  assert.equal(sb.run("config", "get", "STUDIO_CODEX_MODEL").stdout.trim(), "$(touch x) `y` \\z");
+  assert.ok(!existsSync(marker));
 });

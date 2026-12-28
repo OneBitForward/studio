@@ -33,3 +33,9 @@ select { padding-right: 2.25rem; }
 .repo h3 { margin: 1rem 0 .4rem; flex: none; }
 .cbody .fix { margin: .3rem 0; }
 @media (max-width: 40rem) { .cards { grid-template-columns: 1fr; } }
+.card .badge { justify-self: start; }
+.check details > summary { position: relative; padding-right: 1.75rem; }
+.check details > summary::after { content: ""; position: absolute; right: .3rem; top: .55rem; width: .55rem; height: .55rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+.check details[open] > summary::after { transform: rotate(-135deg); top: .8rem; }
+@media (prefers-reduced-motion: reduce) { .check details > summary::after { transition: none; } }
+.cbody ol + p { margin-top: .7rem; }

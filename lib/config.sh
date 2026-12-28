@@ -75,12 +75,21 @@ REPO_NAME_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$'
 REPO_MAX=20
 
 # config_validate_repos VALUE: comma-separated owner/name list, at most REPO_MAX (empty is valid).
+# The whole value is checked before it is split: anything that could break out of the quoting used by
+# config_write (newline, CR, quotes, backslash, $, backtick, any space or control character) rejects it.
+# Each entry must match the full pattern; bash regex matching sees the whole string, not line by line.
 config_validate_repos() {
   local rest="$1" item n=0
   [ -n "$rest" ] || return 0
+  case "$rest" in
+    *[[:space:]]* | *[[:cntrl:]]* | *"'"* | *'"'* | *\\* | *'$'* | *'`'*)
+      say "value must not contain spaces, quotes, backslashes, \$, backticks or control characters"
+      return 1
+      ;;
+  esac
   while :; do
     item="${rest%%,*}"
-    if ! printf '%s\n' "$item" | grep -Eq -e "$REPO_NAME_RE"; then
+    if ! (LC_ALL=C; [[ $item =~ $REPO_NAME_RE ]]); then
       say "each entry must be owner/name (letters, digits, _ . -), comma-separated"
       return 1
     fi
@@ -101,7 +110,12 @@ config_allowed_display() {
 
 # config_write KEY VALUE: replace or append KEY in CONFIG_FILE atomically.
 config_write() {
-  local key="$1" val="$2" dir tmp lit src
+  local key="$1" val="$2" dir tmp lit src nl=$'\n'
+  # Defence in depth: a value that could break out of its single quotes is refused, not escaped.
+  case "$val" in
+    *"'"* | *"$nl"* | *$'\r'*) return 1 ;;
+  esac
+  if printf '%s' "$val" | LC_ALL=C grep -q '[[:cntrl:]]'; then return 1; fi
   case "$val" in
     *[!A-Za-z0-9_./:@+~-]*) lit="'$val'" ;;
     *) lit="$val" ;;

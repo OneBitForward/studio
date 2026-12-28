@@ -203,6 +203,13 @@ test("forced re-check is allowed once per minute: cached result and a notice oth
   t += 2_000;
   assert.equal((await rh.get(true)).throttled, undefined);
   assert.equal(n, 2);
+  // a failed attempt counts too: no retry storm
+  const bad = createRepoHealth({ studio: async () => ({ code: 3, stdout: "nope", stderr: "", timedOut: false }), csrf: () => "t", now: () => t });
+  assert.equal((await bad.get(true)).report, null);
+  t += 5_000;
+  const again = await bad.get(true);
+  assert.equal(again.throttled, true);
+  assert.equal(again.report, null);
   let out;
   await rh.page((status, body) => (out = body), { throttled: true });
   assert.match(out, /less than a minute old/);

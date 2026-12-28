@@ -40,7 +40,7 @@ export const callerText = (sha, repo = "example-org/studio-example") => `jobs:
   security:
     uses: ${repo}/.github/workflows/reusable-security.yml@${sha} # v1
 `;
-export const PINNED_OTHER = `steps:\n  - uses: actions/checkout@${SHA_A}\n  - uses: ./local\n`;
+export const PINNED_OTHER = `steps:\n  - uses: actions/checkout@${SHA_A}\n`;
 export const LOOSE_OTHER = `steps:\n  - uses: actions/checkout@v4\n  - uses: 'actions/setup-node@main'\n  - uses: docker://alpine:3\n`;
 
 // A fake gh: routes by exact path, falls back to a 404.
@@ -64,11 +64,11 @@ export function healthyRoutes(repo, kind, over = {}) {
       ? [file("studio-quality.yml", callerText(SHA_A, HARNESS)), file("other.yml", PINNED_OTHER)]
       : [file("tests.yml", PINNED_OTHER)];
   const r = {
-    [`repos/${repo}`]: ok({ default_branch: "main", visibility: "public", private: false, security_and_analysis: null }),
+    [`repos/${repo}`]: ok({ default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true }),
     [`repos/${repo}/rules/branches/main`]: ok(ruleSet(required)),
     [`repos/${repo}/contents/.github/workflows?ref=main`]: ok(workflows.map((f) => ({ type: "file", path: f.path }))),
     [`repos/${repo}/rulesets/1`]: ok({ name: "main rules", enforcement: "active", bypass_actors: [] }),
-    [`repos/${repo}/branches/main`]: ok({ commit: { sha: HEAD } }),
+    [`repos/${repo}/branches/main`]: ok({ commit: { sha: HEAD, commit: { committer: { date: new Date().toISOString() } } } }),
     [runsPath(repo)]: ok(runsOf(repo, [
       { name: "Tests", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/1` },
       { name: "Security", conclusion: "success", html_url: `https://github.com/${repo}/actions/runs/2` },
@@ -78,7 +78,7 @@ export function healthyRoutes(repo, kind, over = {}) {
     [`repos/${repo}/dependency-graph/sbom`]: ok({ sbom: {} }),
     [`repos/${repo}/vulnerability-alerts`]: ok(null),
     [`repos/${repo}/automated-security-fixes`]: ok({ enabled: true }),
-    [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 0, behind_by: 0, status: "identical" }),
+    [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 0, behind_by: 0, status: "identical", merge_base_commit: { sha: SHA_A } }),
   };
   for (const f of workflows) r[`repos/${repo}/contents/${f.path}?ref=main`] = ok(f);
   return { ...r, ...over };

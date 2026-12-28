@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, chmodSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/repos.js";
@@ -13,7 +14,7 @@ test("name validation", () => {
   for (const good of ["a/b", "Org-1/repo_name.x", "example-org/example-repo"]) assert.ok(R.isValidRepo(good), good);
   for (const bad of ["", "a", "a/b/c", "a b/c", "a/b;ls", "../x", "a/..", "a/.", "a/.hidden", "a/-x", "-a/b", "a_b/c", "a.b/c", "a/b\n", "a/$(id)", "-", 5, null, "a/" + "x".repeat(101), "x".repeat(40) + "/r"]) assert.ok(!R.isValidRepo(bad), String(bad));
   for (const good of ["x".repeat(39) + "/" + "y".repeat(100), "a-b/_x", "a/b..c", "A/b.-_"]) assert.ok(R.isValidRepo(good), good);
-  assert.deepEqual(R.parseRepoList("a/b, c/d,a/b,bad,;x/y,a/.."), { repos: ["a/b", "c/d"], invalid: ["bad", ";x/y", "a/.."] });
+  assert.deepEqual(R.parseRepoList("a/b,c/d,a/b,bad,;x/y,a/..,,\u0020e/f, g/h "), { repos: ["a/b", "c/d"], invalid: ["bad", ";x/y", "a/..", "", " e/f", " g/h "] });
   assert.deepEqual(R.parseRepoList(undefined), { repos: [], invalid: [] });
 });
 
@@ -292,7 +293,14 @@ const cmpPath = (sha = SHA_A) => `repos/${HARNESS}/compare/${sha}...main`;
 
 test("pin currency: identical passes; ahead is behind main; diverged or not on main fails", async () => {
   const cur = async (cmp) => byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [cmpPath()]: cmp })), "workflows-current");
-  assert.equal((await cur(ok({ status: "identical", ahead_by: 0, behind_by: 0 }))).status, "pass");
+  assert.equal((await cur(ok({ status: "identical", ahead_by: 0, behind_by: 0, merge_base_commit: { sha: SHA_A } }))).status, "pass");
+  // no merge base reported: never a pass
+  for (const status of ["identical", "ahead"]) {
+    const c = await cur(ok({ status, ahead_by: 1 }));
+    assert.equal(c.status, "warn", status);
+    assert.match(c.detail, /did not report the merge base/);
+  }
+  assert.equal((await cur(ok({ status: "identical", merge_base_commit: { sha: SHA_B } }))).status, "fail");
   const behind = await cur(ok({ status: "ahead", ahead_by: 3, behind_by: 0, merge_base_commit: { sha: SHA_A } }));
   assert.equal(behind.status, "warn");
   assert.match(behind.detail, /3 commits behind main/);
@@ -361,7 +369,7 @@ test("workflow scan: unscanned files and unclassifiable lines are warnings", asy
   const odd = file("odd.yml", `steps:\n  - {uses: actions/checkout@v4, with: {a: 1}}\n  - "uses": actions/x@v1\n  - uses:\n      actions/y@v1\n  # uses: ignored@main\n`);
   r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...listing([...base, odd]), ...all, ...fetchOf(odd) }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /could not classify a uses line in: workflows\/odd\.yml \(3\)/);
+  assert.match(byId(r, "workflows-other-unpinned").detail, /could not classify a uses line or local reference in: workflows\/odd\.yml \(3\)/);
   assert.equal(R.scanWorkflow("steps:\n  - uses: 'actions/a@v1'  # tag\n", "f", [], "").unpinned, 1);
 });
 
@@ -384,9 +392,11 @@ test("workflow reading failures and odd entries", async () => {
   const rl = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: err("ratelimit", 429) }));
   assert.equal(byId(rl, "workflows-present").status, "warn");
   const weird = await run(PRODUCT, healthyRoutes(PRODUCT, "product", {
-    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "dir", path: ".github/workflows/x" }, { type: "file", path: "../../etc/passwd.yml" }, null]),
+    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "dir", path: ".github/workflows/x.yml" }, { type: "file", path: "../../etc/passwd.yml" }, null]),
   }));
-  assert.equal(byId(weird, "workflows-present").status, "fail");
+  assert.equal(byId(weird, "workflows-present").status, "warn");
+  assert.match(byId(weird, "workflows-other-unpinned").detail, /passwd\.yml \(unusual file name\)/);
+  assert.match(byId(weird, "workflows-other-unpinned").detail, /workflows\/x\.yml \(dir entry\)/);
   const text = R.scanWorkflow('uses: "actions/x@' + SHA_A + '"\n  uses: docker://img@sha256:' + "0".repeat(64) + "\n", "f.yml", [], "");
   assert.equal(text.unpinned, 0);
 });
@@ -588,4 +598,134 @@ test("main refuses more than 20 repositories", async () => {
   let e = "";
   assert.equal(await R.main(["check"], { STUDIO_REPOS: list }, { out() {}, err: (s) => (e += s) }), 2);
   assert.match(e, /limit is 20/);
+});
+
+const wfRoutes = (extra) => healthyRoutes(PRODUCT, "product", extra);
+const base2 = [file("studio-quality.yml", callerText(SHA_A, HARNESS)), file("studio-security.yml", callerText(SHA_A, HARNESS).replace("quality", "security"))];
+const listAll = (files) => ({
+  [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok(files.map((f) => ({ type: "file", path: f.path }))),
+  ...Object.fromEntries(files.map((f) => [`repos/${PRODUCT}/contents/${f.path}?ref=main`, ok(f)])),
+});
+
+test("scanner: line endings, case, escapes and explicit keys are never clean", () => {
+  const sc = (t) => R.scanWorkflow(t, "workflows/x.yml", [], "");
+  for (const nl of ["\r\n", "\r", "\u0085", "\u2028", "\u2029"]) {
+    assert.equal(sc(`a: 1${nl}  - uses: actions/x@v1`).unpinned, 1, JSON.stringify(nl));
+  }
+  assert.equal(sc("  - USES: actions/x@v1").unclear, 1);
+  assert.equal(sc("  - Uses: actions/x@v1").unclear, 1);
+  assert.equal(sc('  - "us\\u0065s": actions/x@v1').unclear, 1);
+  assert.equal(sc("  - 'uses\\x': a").unclear, 1);
+  assert.equal(sc("  ? uses\n  : actions/x@v1").unclear, 1);
+  assert.equal(sc("  - uses: actions/x@v1 # c").unpinned, 1);
+  assert.deepEqual([sc("  - uses: actions/x@" + SHA_A).unpinned, sc("  - uses: actions/x@" + SHA_A).unclear], [0, 0]);
+});
+
+test("shared references count only as job-level uses in workflow files", () => {
+  const text = callerText(SHA_A, HARNESS);
+  const wf = R.scanWorkflow(text, "workflows/a.yml", rules.sharedWorkflowFiles, HARNESS);
+  assert.equal(wf.shared.length, 2);
+  const act = R.scanWorkflow(text, "actions/setup/action.yml", rules.sharedWorkflowFiles, HARNESS);
+  assert.equal(act.shared.length, 0);
+  const step = R.scanWorkflow(`jobs:\n  a:\n    steps:\n      - uses: ${HARNESS}/.github/workflows/reusable-quality.yml@${SHA_A}\n`, "workflows/a.yml", rules.sharedWorkflowFiles, HARNESS);
+  assert.equal(step.shared.length, 0);
+});
+
+test("a composite action that mentions the reusable workflows is not a caller", async () => {
+  const act = file("action.yml", callerText(SHA_A, HARNESS));
+  const routes = wfRoutes({
+    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "file", path: ".github/workflows/other.yml" }]),
+    [`repos/${PRODUCT}/contents/.github/workflows/other.yml?ref=main`]: ok(file("other.yml", PINNED_OTHER)),
+    [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }]),
+    [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: ok([{ type: "file", path: ".github/actions/setup/action.yml" }]),
+    [`repos/${PRODUCT}/contents/.github/actions/setup/action.yml?ref=main`]: ok(act),
+  });
+  const res = await run(PRODUCT, routes);
+  assert.equal(byId(res, "workflows-present").status, "fail");
+});
+
+test("nothing is dropped silently: odd names, deep or many directories, stray local references", async () => {
+  // unusual names
+  let r = await run(PRODUCT, wfRoutes({ ...listAll(base2), [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([...base2.map((f) => ({ type: "file", path: f.path })), { type: "file", path: ".github/workflows/my flow.yml" }, { type: "file", path: ".github/workflows/\u00e9.yaml" }, { type: "file", path: ".github/workflows/README.md" }]) }));
+  const d = byId(r, "workflows-other-unpinned");
+  assert.equal(d.status, "warn");
+  assert.match(d.detail, /my flow\.yml \(unusual file name\)/);
+  assert.match(d.detail, /\u00e9\.yaml \(unusual file name\)/);
+  assert.doesNotMatch(d.detail, /README/);
+  // depth beyond the cap
+  const chain = {};
+  let path = ".github/actions/a";
+  chain[`repos/${PRODUCT}/contents/.github/actions?ref=main`] = ok([{ type: "dir", path }]);
+  for (let i = 0; i < 6; i++) {
+    const next = `${path}/d${i}`;
+    chain[`repos/${PRODUCT}/contents/${path}?ref=main`] = ok([{ type: "dir", path: next }]);
+    path = next;
+  }
+  r = await run(PRODUCT, wfRoutes({ ...listAll(base2), ...chain }));
+  assert.match(byId(r, "workflows-other-unpinned").detail, /directory too deep to scan/);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  // more than 50 directories at one level, odd directory names, odd action files
+  const dirs = Array.from({ length: 52 }, (_, i) => ({ type: "dir", path: `.github/actions/d${i}` }));
+  const wide = { [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([...dirs, { type: "dir", path: ".github/actions/sp ace" }, { type: "symlink", path: ".github/actions/action.yml" }]) };
+  r = await run(PRODUCT, wfRoutes({ ...listAll(base2), ...wide }));
+  const w = byId(r, "workflows-other-unpinned").detail;
+  assert.match(w, /over the 50 directory limit/);
+  assert.match(w, /sp ace \(unusual directory name\)/);
+  assert.match(w, /action\.yml \(symlink entry\)/);
+  // local references must point at scanned files
+  const stray = file("local.yml", `jobs:\n  a:\n    steps:\n      - uses: ./tools/anything\n      - uses: ./.github/actions/setup\n`);
+  const setup = file("action.yml", "runs:\n  using: composite\n  steps: []\n");
+  const withSetup = {
+    ...listAll([...base2, stray]),
+    [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }]),
+    [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: ok([{ type: "file", path: ".github/actions/setup/action.yml" }]),
+    [`repos/${PRODUCT}/contents/.github/actions/setup/action.yml?ref=main`]: ok(setup),
+  };
+  r = await run(PRODUCT, wfRoutes(withSetup));
+  const l = byId(r, "workflows-other-unpinned");
+  assert.equal(l.status, "warn");
+  assert.match(l.detail, /local reference \.\/tools\/anything not in the scanned set/);
+  assert.doesNotMatch(l.detail, /\.\/\.github\/actions\/setup/);
+});
+
+test("pull requests: only success counts as passing", async () => {
+  const listPath = `repos/${PRODUCT}/pulls?state=open&per_page=100`;
+  const req = rules.kinds.product.requiredChecks;
+  for (const conclusion of ["cancelled", "timed_out", "action_required", "stale", "failure", "startup_failure", "skipped", "neutral"]) {
+    const sha = "d".repeat(40);
+    const res = await run(PRODUCT, wfRoutes({ [listPath]: ok([{ number: 7, title: "t", head: { sha } }]), [`repos/${PRODUCT}/commits/${sha}/check-runs?per_page=100`]: ok(crOf({ name: req[0], conclusion }, ...req.slice(1).map((name) => ({ name })))) }));
+    assert.equal(byId(res, "open-prs").status, "warn", conclusion);
+    assert.match(byId(res, "open-prs").detail, /#7 t: failing 1/);
+  }
+});
+
+test("clean strips the extra invisible characters", () => {
+  assert.equal(R.clean("a\u2028b\u2029c\u00add\u061ce\u180ef\u2060g\u2064h"), "a b c d e f g h");
+});
+
+test("no completed run on the head: warn when old, info when recent", async () => {
+  const P = PRODUCT;
+  const go = (date, now) => R.checkRepo(P, { gh: fakeGh(wfRoutes({ [runsPath(P)]: ok({ workflow_runs: [] }), [`repos/${P}/branches/main`]: ok({ commit: { sha: HEAD, commit: { committer: { date } } } }) })), rules, catalogue, harness: HARNESS, now });
+  const t0 = Date.parse("2026-01-01T12:00:00Z");
+  assert.equal(byId(await go("2026-01-01T11:45:00Z", () => t0), "main-runs").status, "info");
+  const old = byId(await go("2026-01-01T11:00:00Z", () => t0), "main-runs");
+  assert.equal(old.status, "warn");
+  assert.match(old.detail, /more than 30 minutes old/);
+  assert.equal(byId(await go("garbage", () => t0), "main-runs").status, "warn");
+});
+
+test("auto-delete-branches reads delete_branch_on_merge", async () => {
+  const go = (v) => run(PRODUCT, wfRoutes({ [`repos/${PRODUCT}`]: ok({ default_branch: "main", visibility: "public", delete_branch_on_merge: v }) }));
+  assert.equal(byId(await go(true), "auto-delete-branches").status, "pass");
+  const off = byId(await go(false), "auto-delete-branches");
+  assert.equal(off.status, "warn");
+  assert.equal(off.fix.url, `https://github.com/${PRODUCT}/settings`);
+  assert.ok(off.fix.steps.length >= 2);
+  assert.equal(byId(await go(undefined), "auto-delete-branches").status, "manual");
+});
+
+test("main sets the exit code and never calls process.exit", () => {
+  const src = readFileSync(fileURLToPath(new URL("../lib/repos.js", import.meta.url)), "utf8");
+  assert.doesNotMatch(src, /process\.exit\(/);
+  assert.match(src, /process\.exitCode = code/);
 });

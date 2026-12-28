@@ -12,12 +12,14 @@ const CATALOGUE = join(dirname(fileURLToPath(import.meta.url)), "..", "config", 
 export function createRepoHealth({ studio, csrf, now = Date.now, cacheMs = CACHE_MS, recheckMs = CACHE_MS }) {
   let cache = null; // { at, report }
   let flight = null;
+  let lastAttempt = null; // time of the last check started, whether or not it succeeded
 
   async function get(fresh) {
     if (!fresh && cache && now() - cache.at < cacheMs) return { report: cache.report };
-    // A forced re-check is allowed once per minute; GitHub's rate limit is shared with every other tool.
-    if (fresh && cache && now() - cache.at < recheckMs) return { report: cache.report, throttled: true };
+    // At most one attempt per minute, forced or not, success or failure: GitHub's rate limit is shared with every other tool.
+    if (!flight && lastAttempt !== null && now() - lastAttempt < recheckMs) return { report: cache ? cache.report : null, throttled: true };
     if (!flight) {
+      lastAttempt = now();
       flight = studio(["repo", "check", "--json"], CHECK_TIMEOUT_MS)
         .then((r) => {
           let report = null;

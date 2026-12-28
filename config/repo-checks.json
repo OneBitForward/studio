@@ -219,5 +219,16 @@
       "Remove any actor that should not be able to bypass the rules, or confirm that each one is intended."
     ],
     "settings": "/settings/rules"
+  },
+  "auto-delete-branches": {
+    "title": "Delete branches after merge",
+    "what": "The repository deletes a pull request's head branch automatically once it is merged.",
+    "why": "Without it, every merged pull request leaves a stale branch behind, and old branches pile up and hide the ones that matter.",
+    "steps": [
+      "Open the repository's General settings with the link below.",
+      "Scroll to the Pull Requests section.",
+      "Turn on Automatically delete head branches."
+    ],
+    "settings": "/settings"
   }
 }

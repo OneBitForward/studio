@@ -13,15 +13,23 @@ repo_list() {
   printf '%s\n' "$v" | tr ',' '\n' | grep -v -e '^[[:space:]]*$'
 }
 
-repo_set() {
-  # repo_set LIST...: write the lines given as the comma-separated value.
+# repo_join LIST...: the comma-separated value.
+repo_join() {
   local joined="" item
   for item in "$@"; do joined="${joined:+$joined,}$item"; done
+  printf '%s' "$joined"
+}
+
+repo_set() {
+  # repo_set LIST...: validate and write the comma-separated value.
+  local joined
+  joined="$(repo_join "$@")"
+  config_validate STUDIO_REPOS "$joined" >/dev/null || { say "invalid repository list"; return 2; }
   config_write STUDIO_REPOS "$joined" || { say "could not write $CONFIG_FILE"; return 1; }
 }
 
 cmd_repo() {
-  local sub="${1:-}" name cur item next
+  local sub="${1:-}" name cur item next reason
   [ "$#" -gt 0 ] && shift
   case "$sub" in
     list)
@@ -31,7 +39,7 @@ cmd_repo() {
     add | remove)
       [ "$#" -eq 1 ] || { say "usage: studio repo $sub owner/name"; return 2; }
       name="$1"
-      if [ -z "$name" ] || ! config_validate_repos "$name" >/dev/null; then
+      if [ -z "$name" ] || ! config_validate STUDIO_REPOS "$name" >/dev/null; then
         say "invalid repository name: use owner/name (letters, digits, _ . -)"
         return 2
       fi
@@ -44,7 +52,7 @@ cmd_repo() {
       if [ "$sub" = add ]; then
         if printf '%s\n' "$cur" | grep -qxF -- "$name"; then say "already managed: $name"; return 0; fi
         next+=("$name")
-        if [ "${#next[@]}" -gt "$REPO_MAX" ]; then say "at most $REPO_MAX repositories can be managed"; return 2; fi
+        if ! reason="$(config_validate STUDIO_REPOS "$(repo_join "${next[@]}")")"; then say "$reason"; return 2; fi
         repo_set "${next[@]}" || return 1
         say "added $name"
       else
