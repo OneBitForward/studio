@@ -39,11 +39,22 @@ test("linkedHere: only when the first studio on PATH (else in the install folder
   rmSync(join(a, "studio"));
   writeFileSync(join(a, "studio"), "not executable");
   assert.equal(linkedHere(ROOT, opts(`${a}:${b}`)), true);
-  // Not on the Console's PATH: the standard install folders decide (the shell's PATH may differ).
-  assert.equal(linkedHere(ROOT, opts("/nonexistent", [std])), false);
+  // A standard install folder that is not on PATH is never relied on (its studio may not be on the
+  // Director's PATH either), so nothing on PATH means the full path.
   symlinkSync(join(ROOT, "bin", "studio"), join(std, "studio"));
-  assert.equal(linkedHere(ROOT, opts("/nonexistent", [std])), true);
-  assert.equal(linkedHere(ROOT, opts("", [join(dir, "none"), std])), true);
+  assert.equal(linkedHere(ROOT, opts("/nonexistent", [std])), false);
+  assert.equal(linkedHere(ROOT, opts("", [std])), false);
+  // On PATH: every studio in a standard folder on PATH must be this checkout too.
+  assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [std])), true);
+  rmSync(join(std, "studio"));
+  symlinkSync(otherCheckout(dir), join(std, "studio"));
+  assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [std])), false, "a later standard folder runs another checkout");
+  rmSync(join(std, "studio"));
+  symlinkSync(join(dir, "gone", "bin", "studio"), join(std, "studio"));
+  assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [std])), false, "a broken studio in a standard folder");
+  assert.equal(linkedHere(ROOT, opts(`${b}`, [std])), true, "not on PATH, so not counted");
+  rmSync(join(std, "studio"));
+  assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [std])), true, "an empty standard folder is fine");
   // A checkout without bin/studio is never "linked".
   assert.equal(linkedHere(dir, opts(b, [std])), false);
 });
@@ -63,6 +74,8 @@ test("createStudioCommand: short form once linked, picked up after the cache tim
   assert.equal(cmd(), "studio");
   assert.equal(tildeCommand("/h/me/s/bin/studio", "/h/me"), "~/s/bin/studio");
   assert.equal(tildeCommand("/x y/bin/studio", "/h/me"), "'/x y/bin/studio'");
+  assert.equal(tildeCommand("/h/me/it's $here/bin/studio", "/h/me"), "'/h/me/it'\\''s $here/bin/studio'");
+  assert.equal(tildeCommand("/h/me/a;b/bin/studio", "/h/me"), "'/h/me/a;b/bin/studio'");
 });
 
 function get(port, path) {
@@ -100,6 +113,21 @@ test("Console pages show `studio` only while it runs this checkout; the copy sou
     symlinkSync(otherCheckout(dir), join(bin, "studio"));
     t = 2000;
     assert.match(await shown(), /\/bin\/studio console open$/, "another checkout: never the short form");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("a checkout path with spaces or shell characters is shown and copied single-quoted", async () => {
+  const studioCommand = createStudioCommand({ cwd: "/srv/my studio's", env: { PATH: "" }, standardDirs: [], home: "/nonexistent-home" });
+  const server = createServer({ studioCommand, studioBin: "/bin/false", harnessStatus: async () => null });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { body } = await get(server.address().port, "/health");
+    const m = /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>([^<]*console open)<\/code>/.exec(body);
+    assert.ok(m, body);
+    const text = m[1].replace(/&#39;/g, "'").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    assert.equal(text, "'/srv/my studio'\\''s/bin/studio' console open");
   } finally {
     await new Promise((r) => server.close(r));
   }

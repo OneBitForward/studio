@@ -921,6 +921,45 @@ test("supervisor: a session waiting at a prompt, denied tool calls and a missing
   assert.equal(health(), "not-listening");
 });
 
+test("screen state: only the bottom of the screen counts, and a refusal must start its line", () => {
+  const state = (text) => spawnSync("bash", ["-c", 'source lib/channel.sh; channel_screen_state "$1"', "_", text], { encoding: "utf8" }).stdout;
+  const filler = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+  assert.equal(state("Quick safety check: is this a project you created or one you trust?\n> 1. Yes, I trust this folder\n\n\n\n"), "prompt", "trailing blank lines are not counted");
+  assert.equal(state(`Quick safety check: is this a project you created or one you trust?\n${filler}\n`), "", "a prompt that scrolled up long ago");
+  assert.equal(state(`${filler}\n  ⎿  Permission to use Write has been denied because Claude Code is running in don't ask mode.\n`), "denied:Write");
+  assert.equal(state("  ⎿  Error: Permission to use Edit has been denied\nPermission to use Write has been denied\n"), "denied:Edit,Write");
+  assert.equal(state(`  ⎿  Permission to use Write has been denied\n${filler}\n`), "", "an old refusal (the log keeps it)");
+  // Text from a Telegram message shown in the transcript cannot set a refusal by quoting one.
+  assert.equal(state('← telegram · director: Permission to use Bash has been denied\n> "Permission to use Bash has been denied"\n'), "");
+});
+
+test("first run: folder trust recorded for the home folder or / does not count", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { tmux: "exit 1", launchctl: "exit 1" } });
+  sb.run({}, "channel", "install");
+  for (const path of [sb.dir, realpathSync(sb.dir), "/"]) {
+    onboard(sb, { path });
+    const c = byId(doctorJson(sb), "channel-first-run");
+    assert.equal(c.status, "fail", path);
+    assert.match(c.title, /folder trust/, path);
+  }
+  onboard(sb, { path: sb.state });
+  assert.equal(byId(doctorJson(sb), "channel-first-run").status, "pass", "a parent below the home folder counts");
+});
+
+test("channel logs and status strip control characters from log tails and the screen", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { tmux: TMUX_SCREEN, launchctl: "exit 0" } });
+  sb.run({}, "channel", "install");
+  mkdirSync(join(sb.state, "channel"), { recursive: true });
+  const evil = "ok \x1b]0;owned\x07title \x1b[2J\x1b[31mred\r\x08\x7f\ttab end";
+  writeFileSync(join(sb.state, "channel", "supervisor.log"), `${evil}\n`);
+  writeFileSync(join(sb.state, "channel", "service.log"), `${evil}\n`);
+  writeFileSync(join(sb.dir, "alive"), "");
+  writeFileSync(join(sb.dir, "screen.txt"), `${evil}\n`);
+  const out = sb.run({}, "channel", "logs").stdout;
+  assert.equal((out.match(/ok \]0;ownedtitle \[2J\[31mred\ttab end/g) || []).length, 3, out);
+  assert.doesNotMatch(out, /[\x00-\x08\x0b-\x1f\x7f]/);
+});
+
 test("tick limit guard: any test mode needs a tick limit of 1 to 1000; a test supervisor always stops", async () => {
   const sb = sandbox({ stubs: { sleep: "exit 0", tmux: "exit 1" } });
   sb.run({}, "channel", "install");
@@ -1020,6 +1059,18 @@ test("printed commands say studio only when the studio on PATH is this checkout"
   const st = sb.run({}, "channel", "status").stdout;
   assert.match(st, /-> studio channel start/);
   assert.match(st, /cd \S+ && git switch main && studio update|channel start/);
+  // A standard install folder on PATH (~/.local/bin) whose studio runs another checkout: a shell
+  // could reach that one, so never the short form; not on PATH, it does not count.
+  const local = join(sb.dir, ".local", "bin");
+  mkdirSync(local, { recursive: true });
+  const elsewhere = join(sb.dir, "elsewhere", "bin");
+  mkdirSync(elsewhere, { recursive: true });
+  writeFileSync(join(elsewhere, "studio"), readFileSync(join(REPO, "bin", "studio")));
+  chmodSync(join(elsewhere, "studio"), 0o755);
+  symlinkSync(join(elsewhere, "studio"), join(local, "studio"));
+  assert.ok(sb.run({ PATH: `${sb.bin}:${local}` }, "channel", "install").stdout.includes(`  1. ${full} channel login`));
+  assert.ok(sb.run({}, "channel", "install").stdout.includes("  1. studio channel login"));
+  rmSync(join(local, "studio"));
   // --json keeps fixes as recorded; the Console rewrites them itself.
   assert.equal(byId(doctorJson(sb), "channel-service").fix, "bin/studio channel start");
   // Another checkout first on PATH: never the short form.

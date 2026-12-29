@@ -330,7 +330,7 @@ function questionItem(q, ctx) {
     ? `<div><h3 class="studio-subhead">Options</h3><ol class="studio-options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol></div>`
     : "";
   const how = dashboardTier
-    ? `${callout("warning", "Approve at the Studio machine's terminal for now", "Type the reference again when asked, to confirm. Approving in the Console comes later. Telegram answers are not accepted for this question.", { extra: codeBlock(cliCommand(ctx, `answer set ${ref} ANSWER --source cli`), { label: "Approve or answer" }) })}`
+    ? `${callout("warning", "Approve at the Studio machine's terminal for now", "Confirm in the terminal when asked. Approving in the Console comes later. Telegram answers are not accepted for this question.", { extra: codeBlock(cliCommand(ctx, `answer set ${ref} ANSWER --source cli`), { label: "Approve or answer" }) })}`
     : `<p>Answer in Telegram with <code>${esc(ref)} &lt;answer&gt;</code>, or in a terminal:</p>${codeBlock(cliCommand(ctx, `answer set ${ref} VALUE --source cli`), { label: "Answer" })}`;
   const ago = age(q.ageSeconds);
   return `<li class="ob-card studio-question" data-kind="${kind}">

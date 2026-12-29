@@ -15,7 +15,9 @@ resolve_link() {
     n=$((n + 1))
   done
   [ -e "$f" ] || return 1
-  d="$(cd "$(dirname "$f")" 2>/dev/null && pwd -P)" || return 1
+  # cd -P: resolve the folder physically, as the kernel does when it runs the file (a relative
+  # target's ".." after a linked folder is the real parent, not the logical one).
+  d="$(cd -P "$(dirname "$f")" 2>/dev/null && pwd -P)" || return 1
   printf '%s/%s' "$d" "$(basename "$f")"
 }
 
@@ -23,7 +25,7 @@ resolve_link() {
 # everything generated from it (service files, the concierge hook, printed commands) names the
 # checkout itself, never the link.
 SELF="$(resolve_link "${BASH_SOURCE[0]}")" || { printf 'error: cannot resolve %s\n' "${BASH_SOURCE[0]}" >&2; exit 1; }
-REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
+REPO="$(cd -P "$(dirname "$SELF")/.." && pwd -P)"
 # Per-machine overrides (gitignored). STUDIO_CONFIG_FILE selects another file (tests, wizards).
 CONFIG_FILE="${STUDIO_CONFIG_FILE:-$REPO/machine.local.env}"
 if [ -f "$CONFIG_FILE" ]; then
@@ -224,26 +226,44 @@ studio_on_path() {
   return 1
 }
 
-# studio_cmd: the studio command to print for the Director: "studio" when the studio on PATH is
-# this checkout's bin/studio (real paths), else the path to it (home folder as ~). Never "studio"
-# when that would run another checkout or nothing.
+# studio_cmd: the studio command to print for the Director: "studio" only when the studio found on
+# PATH is this checkout's bin/studio AND every studio in the standard folders that is on PATH is too
+# (real paths); a folder that is not on PATH is never relied on. Otherwise the path to this
+# checkout's bin/studio (home folder as ~), shell-quoted when it has spaces or shell characters.
 studio_cmd() {
-  local p real
+  local p real d here=1
   if p="$(studio_on_path)" && real="$(resolve_link "$p")" && [ "$real" = "$REPO/bin/studio" ]; then
-    printf 'studio'
-    return 0
+    # Where `studio link` may have put the command (Homebrew's bins, ~/.local/bin).
+    for d in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.local/bin"; do
+      on_path "$d" || continue
+      if [ -L "$d/studio" ] || [ -e "$d/studio" ]; then
+        real="$(resolve_link "$d/studio")" && [ "$real" = "$REPO/bin/studio" ] || here=0
+      fi
+    done
+    if [ "$here" = 1 ]; then printf 'studio'; return 0; fi
   fi
-  case "$REPO" in
-    "$HOME"/*) printf '~%s/bin/studio' "${REPO#"$HOME"}" ;;
-    *) printf '%s/bin/studio' "$REPO" ;;
+  studio_path_cmd
+}
+
+# studio_path_cmd: this checkout's bin/studio as the Director would type it: ~ for the home folder
+# when the rest needs no quoting, else the whole path in single quotes when it has spaces or shell
+# characters (copied commands must run as shown).
+studio_path_cmd() {
+  local full="$REPO/bin/studio" short q="'\\''"
+  case "$full" in "$HOME"/*) short="~${full#"$HOME"}" ;; *) short="$full" ;; esac
+  case "$short" in
+    *[!A-Za-z0-9_./~+-]*) printf "'%s'" "${full//\'/$q}" ;;
+    *) printf '%s' "$short" ;;
   esac
 }
 
 # studio_cli_dir: where `studio link` puts the command: Homebrew's bin when brew exists and that
-# directory is on PATH and writable by this user, else ~/.local/bin.
+# directory is on PATH, writable by this user and by no one else, else ~/.local/bin.
 studio_cli_dir() {
   local prefix
-  if have brew && prefix="$(brew --prefix 2>/dev/null)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin"; then
+  # A brew bin that the group or everyone may write to is refused: another user could replace the link.
+  if have brew && have find && prefix="$(brew --prefix 2>/dev/null)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ ! -L "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin" &&
+    [ -z "$(find "$prefix/bin" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]; then
     printf '%s' "$prefix/bin"
   else
     printf '%s' "$HOME/.local/bin"

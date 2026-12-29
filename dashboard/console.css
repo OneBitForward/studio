@@ -143,11 +143,14 @@
   @media (width >= 760px) {
     .studio-gallery { display: block; }
     .studio-gallery-narrow { display: none; }
-    .studio-shell:has(.studio-main--fill) { block-size: 100vh; block-size: 100dvh; overflow: hidden; }
+    /* overflow-y: auto, not hidden: in a window too short for the heading and a usable frame (the
+       frame keeps at least 20rem), the page scrolls instead of squeezing the gallery; in any normal
+       window nothing overflows, so the gallery's is the only scrollbar. */
+    .studio-shell:has(.studio-main--fill) { block-size: 100vh; block-size: 100dvh; overflow-y: auto; }
     .studio-shell:has(.studio-main--fill) > .ob-shell__layout { block-size: 100%; grid-template-rows: minmax(0, 1fr); }
     .studio-main--fill { display: flex; flex-direction: column; min-block-size: 0; padding-block-end: calc(var(--ob-space-inset) + 4px); }
     .studio-main--fill > * { flex: none; }
-    .studio-main--fill > .studio-gallery { flex: 1 1 auto; min-block-size: 0; }
+    .studio-main--fill > .studio-gallery { flex: 1 1 auto; min-block-size: 20rem; }
   }
 
   /* Settings */

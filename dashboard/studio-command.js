@@ -1,14 +1,12 @@
 // How the Console writes the studio command for the Director to copy: plain `studio` only when the
 // studio a terminal would run is THIS checkout's bin/studio (real paths compared), otherwise the
-// path to this checkout's bin/studio (home folder as ~ when safe). Never `studio` when it would run
-// another checkout or nothing. Node built-ins only.
-import { realpathSync, statSync } from "node:fs";
+// path to this checkout's bin/studio (home folder as ~ when safe, single-quoted when the path has
+// spaces or shell characters). Never `studio` when it would run another checkout or nothing. Node built-ins only.
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-// Where `studio link` puts the command (Homebrew's bin, else ~/.local/bin). The Console's own PATH
-// can differ from the Director's shell (a service, an app launcher), so these are checked as well
-// when no studio is on the Console's PATH.
+// Where `studio link` may have put the command (Homebrew's bins; ~/.local/bin is added at run time).
 export const STANDARD_DIRS = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
 
 const SAFE = /^[A-Za-z0-9_./~+-]+$/;
@@ -31,21 +29,31 @@ function runnable(p, real, stat) {
   }
 }
 
-// linkedHere: true when the first studio on PATH (or, with none on PATH, the first one in the
-// standard install folders) is this checkout's bin/studio.
+// linkedHere: true only when the studio a shell finds first on PATH is this checkout's bin/studio,
+// and every studio in a standard install folder that is on PATH is too. A folder that is not on
+// PATH is never relied on: a command that works for the Console could fail in the Director's shell.
 export function linkedHere(cwd, { env = process.env, real = realpathSync, stat = statSync, standardDirs = [...STANDARD_DIRS, join(homedir(), ".local", "bin")] } = {}) {
   const target = runnable(join(cwd, "bin", "studio"), real, stat);
   if (!target) return false;
-  for (const d of String(env.PATH ?? "").split(":")) {
-    if (!isAbsolute(d)) continue;
-    const r = runnable(join(d, "studio"), real, stat);
-    if (r) return r === target; // a shell runs the first one it finds
-  }
+  const path = String(env.PATH ?? "").split(":").filter((d) => isAbsolute(d));
+  const first = path.map((d) => runnable(join(d, "studio"), real, stat)).find(Boolean);
+  if (first !== target) return false;
   for (const d of standardDirs) {
-    const r = runnable(join(d, "studio"), real, stat);
-    if (r) return r === target;
+    if (!path.includes(d)) continue;
+    if (!exists(join(d, "studio"))) continue;
+    if (runnable(join(d, "studio"), real, stat) !== target) return false;
   }
-  return false;
+  return true;
+}
+
+// exists: anything at P, a dangling link included.
+function exists(p) {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // createStudioCommand: a function that returns the command prefix, worked out at render time and

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const studio = resolve("bin/studio");
 
@@ -211,6 +211,35 @@ test("studio link: ~/.local/bin when Homebrew's bin is not usable, with the PATH
     assert.deepEqual(readdirSync(sb.home).filter((f) => f !== ".local"), [], "no shell profile written");
     assert.deepEqual(readdirSync(join(sb.prefix, "bin")), []);
   }
+});
+
+test("studio link: a Homebrew bin the group or everyone can write to is not used", () => {
+  for (const mode of [0o775, 0o757]) {
+    const sb = cliSandbox();
+    chmodSync(join(sb.prefix, "bin"), mode);
+    const r = linkIn(sb);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readlinkSync(join(sb.home, ".local", "bin", "studio")), join(REPO, "bin", "studio"), mode.toString(8));
+    assert.deepEqual(readdirSync(join(sb.prefix, "bin")), []);
+  }
+});
+
+test("a checkout path with spaces or quotes prints a single-quoted command that runs as shown", { skip: spawnSync("jq", ["--version"]).error !== undefined }, () => {
+  const sb = cliSandbox();
+  const copy = join(sb.dir, "my studio's");
+  for (const f of execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { encoding: "utf8" }).split("\n").filter(Boolean)) {
+    if (!existsSync(f) || lstatSync(f).isSymbolicLink() || !lstatSync(f).isFile()) continue;
+    mkdirSync(dirname(join(copy, f)), { recursive: true });
+    copyFileSync(f, join(copy, f));
+  }
+  chmodSync(join(copy, "bin", "studio"), 0o755);
+  const r = spawnSync(join(copy, "bin", "studio"), ["doctor"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), STUDIO_SKIP_NETWORK_CHECK: "1", STUDIO_SKIP_MODELS: "1" }, encoding: "utf8" });
+  const quoted = `'${realpathSync(copy).replace(/'/g, "'\\''")}/bin/studio'`;
+  const line = r.stdout.split("\n").find((l) => l.includes("studio is not on PATH") || /studio-on-path|not on PATH/.test(l));
+  assert.ok(line && line.endsWith(`-> ${quoted} link`), `${line}\n${r.stdout}`);
+  // The printed form runs as shown.
+  const v = spawnSync("/bin/sh", ["-c", `${quoted} version`], { env: { ...process.env, ...sb.env }, encoding: "utf8" });
+  assert.equal(v.status, 0, v.stderr);
 });
 
 test("studio link: re-points a link to a moved or another studio checkout; never replaces anything else", () => {

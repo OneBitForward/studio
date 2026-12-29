@@ -82,7 +82,7 @@ test("design system page: one scroll area (the frame fills a locked shell when w
   assert.doesNotMatch(html, /style=/);
   const css = readFileSync(new URL("../dashboard/console.css", import.meta.url), "utf8");
   const wide = css.slice(css.indexOf("@media (width >= 760px)"));
-  assert.match(wide, /\.studio-shell:has\(\.studio-main--fill\) \{ block-size: 100vh; block-size: 100dvh; overflow: hidden; \}/);
-  assert.match(wide, /\.studio-main--fill > \.studio-gallery \{ flex: 1 1 auto; min-block-size: 0; \}/);
+  assert.match(wide, /\.studio-shell:has\(\.studio-main--fill\) \{ block-size: 100vh; block-size: 100dvh; overflow-y: auto; \}/);
+  assert.match(wide, /\.studio-main--fill > \.studio-gallery \{ flex: 1 1 auto; min-block-size: 20rem; \}/);
   assert.match(wide, /\.studio-gallery-narrow \{ display: none; \}/);
 });

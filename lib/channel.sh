@@ -444,8 +444,11 @@ channel_onboarded() {
   CH_ONBOARD_MISSING="first-run screens and folder trust"
   [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 1
   have jq || return 1
+  # Trust recorded for the home folder or / does not count: Claude Code trusts those for one run only,
+  # and a folder this broad is not a decision about the concierge's folder.
   for p in "$CH_CONCIERGE" "$(cd -P "$CH_CONCIERGE" 2>/dev/null && pwd)"; do
     while [ -n "$p" ] && [ "$p" != / ]; do
+      case "$p" in "${HOME%/}" | "$(cd -P "$HOME" 2>/dev/null && pwd)") break ;; esac
       list="$list$p
 "
       p="$(dirname "$p")"
@@ -749,13 +752,18 @@ channel_capture() {
 #   prompt        a first-run or folder-trust screen is waiting for a key press (not listening)
 #   denied:TOOLS  its permission rules refused tool calls (TOOLS: the tool names, comma-separated)
 channel_screen_state() {
-  case "$1" in
+  # Only the bottom of the screen counts (the last 30 lines with text): a first-run screen fills it,
+  # and a refusal is the latest tool result. Telegram messages shown higher up in the transcript, or
+  # in an earlier turn, cannot set a state. A refusal must also start its line (after the tool-result
+  # mark), as Claude Code prints it, not sit inside a quoted message.
+  local tail tools
+  tail="$(printf '%s\n' "$1" | awk '{ l[NR] = $0; if ($0 ~ /[^[:space:]]/) last = NR } END { for (i = last - 29; i <= last; i++) if (i > 0) print l[i] }')"
+  case "$tail" in
     *"Quick safety check"* | *"Yes, I trust this folder"* | *"Choose the text style"* | *"Security notes:"* | *"Use Claude Code's terminal setup?"*)
       printf 'prompt'
       return 0 ;;
   esac
-  local tools
-  tools="$(printf '%s\n' "$1" | sed -n 's/.*Permission to use \([A-Za-z_][A-Za-z0-9_]*\) has been denied.*/\1/p' | awk '!seen[$0]++' | tr '\n' ',')"
+  tools="$(printf '%s\n' "$tail" | sed -n 's/^[[:space:]]*\(⎿[[:space:]]*\)\{0,1\}\(Error: \)\{0,1\}Permission to use \([A-Za-z_][A-Za-z0-9_]*\) has been denied.*/\3/p' | awk '!seen[$0]++' | tr '\n' ',')"
   tools="${tools%,}"
   if [ -n "$tools" ]; then printf 'denied:%s' "$tools"; fi
 }
@@ -784,22 +792,28 @@ channel_plugin_listening() {
     }'
 }
 
+# channel_printable: the input with control characters (escape sequences, carriage returns, bells)
+# removed, tabs and newlines kept, so a log line or screen text cannot drive the terminal it is shown in.
+channel_printable() {
+  LC_ALL=C tr -d '\000-\010\013-\037\177'
+}
+
 channel_logs() {
   channel_paths
   local tmux
   if [ -f "$CH_LOG" ]; then
     say "== supervisor log ($CH_LOG)"
-    tail -n 100 "$CH_LOG"
+    tail -n 100 "$CH_LOG" | channel_printable
   else
     say "no supervisor log yet"
   fi
   if [ -f "$CH_RUNDIR/service.log" ]; then
     say "== service log ($CH_RUNDIR/service.log, last 20 lines)"
-    tail -n 20 "$CH_RUNDIR/service.log"
+    tail -n 20 "$CH_RUNDIR/service.log" | channel_printable
   fi
   if channel_session_alive && tmux="$(real_bin tmux)"; then
     say "== concierge screen"
-    channel_tmux "$tmux" capture-pane -p -t "=$CHANNEL_SESSION"
+    channel_tmux "$tmux" capture-pane -p -t "=$CHANNEL_SESSION" | channel_printable
   fi
 }
 
@@ -821,7 +835,7 @@ channel_status() {
   if [ -n "$CHANNEL_SERVICE_EXIT" ] && [ -f "$CH_RUNDIR/service.log" ]; then
     say ""
     say "== service log ($CH_RUNDIR/service.log, last 20 lines)"
-    tail -n 20 "$CH_RUNDIR/service.log"
+    tail -n 20 "$CH_RUNDIR/service.log" | channel_printable
   fi
   [ "$fails" -eq 0 ]
 }

@@ -896,7 +896,9 @@ doctor_collect() {
 doctor_render_text() {
   # Fix hints are recorded as "bin/studio ..."; shown as the command that works from any folder
   # ("studio" once studio link points at this checkout). --json keeps them as recorded.
-  awk -F'\t' -v cli="$(studio_cmd)" '{
+  # Passed through the environment, not awk -v, which would turn the backslash of a quoted path's
+  # '\'' into an escape.
+  STUDIO_CLI="$(studio_cmd)" awk -F'\t' 'BEGIN { cli = ENVIRON["STUDIO_CLI"] } {
     s = toupper($1)
     fix = $6
     out = ""
