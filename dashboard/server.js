@@ -32,7 +32,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, readProducts, readSessions, readSessionList, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, readProducts, readSessions, readSessionList, readGuards, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
@@ -697,7 +697,7 @@ export function createServer({
     if (validateLifecycle(model).length > 0) return unavailable();
     const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
     // The menu's count after this read, not the one from before it.
-    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList)));
+    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList), readGuards(sessionList)));
   }
 
   // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),

@@ -83,8 +83,13 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   const other = P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"] });
   for (const d of ["Read(//work/co/.claude/worktrees/product-meals/**)", "Edit(//work/co/.claude/worktrees/product-meals/**)"]) assert.ok(other.permissions.deny.includes(d), d);
   assert.equal(Object.keys(s).sort().join(), "hooks,permissions");
-  assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "UserPromptSubmit"]);
+  assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "PreToolUse", "UserPromptSubmit"]);
   assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-hook\.js' '\/state\/planner\/pantry' 'pantry' notify \|\| true$/);
+  // The checks guard: every tool (Monitor runs commands too), failing closed, within its timeout.
+  assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ["*"]);
+  assert.match(s.hooks.PreToolUse[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-guard\.js' '\/state\/planner\/pantry' 'pantry' \|\| exit 2$/);
+  assert.equal(s.hooks.PreToolUse[0].hooks[0].timeout, P.GUARD_TIMEOUT_S);
+  for (const d of [`Edit(/${WT}/node_modules/**)`, `Edit(/${WT}/**/node_modules/**)`, `Edit(/${WT}/.husky/**)`, `Edit(/${WT}/.npmrc)`]) assert.ok(s.permissions.deny.includes(d), d);
   const bad = (change, why) => {
     const c = structuredClone(ok);
     change(c);
@@ -107,6 +112,15 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   bad((c) => (c.settings.env = { X: "1" }), "env");
   bad((c) => (c.settings.hooks.Stop = []), "other hook");
   bad((c) => (c.settings.hooks.Notification[0].hooks[0].command = "curl evil"), "hook command");
+  bad((c) => delete c.settings.hooks.PreToolUse, "no guard");
+  bad((c) => (c.settings.hooks.PreToolUse = []), "empty guard");
+  bad((c) => (c.settings.hooks.PreToolUse[0].matcher = "Bash"), "guard misses Monitor");
+  bad((c) => (c.settings.hooks.PreToolUse[0].hooks[0].command = c.settings.hooks.PreToolUse[0].hooks[0].command.replace("|| exit 2", "|| true")), "guard fails open");
+  bad((c) => (c.settings.hooks.PreToolUse[0].hooks[0].command = c.settings.hooks.Notification[0].hooks[0].command), "not the guard");
+  bad((c) => (c.settings.hooks.PreToolUse[0].hooks[0].timeout = 600), "guard timeout");
+  bad((c) => c.settings.hooks.PreToolUse.push({ matcher: "*", hooks: [{ type: "command", command: "x" }] }), "a second PreToolUse hook");
+  bad((c) => c.settings.hooks.PreToolUse[0].hooks.push({ type: "command", command: "x" }), "a second guard hook");
+  assert.throws(() => P.guardCommand("/odd path/node", "/d", "x1"), /plain path/);
   bad((c) => (c.settings = []), "not object");
   assert.throws(() => P.plannerSettings({ wt: "/a b", stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [] }), /plain path/);
   assert.throws(() => P.hookCommand("/odd path/node", "/d", "x1", "notify"), /plain path/);
