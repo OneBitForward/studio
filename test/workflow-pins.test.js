@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as pins from "../lib/workflow-pins.js";
@@ -192,5 +192,93 @@ test("the self-test fails unless cases ran, and runs from a path reached through
     assert.match(l.stdout, /all pinned/);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// An in-memory adapter: { path: contents | { symlink } | { type } }; every operation is asynchronous.
+function memoryAdapter(files, { failList = [], failRead = [] } = {}) {
+  const dirs = new Map([["", new Map()]]);
+  for (const [path, value] of Object.entries(files)) {
+    const parts = path.split("/");
+    let cur = "";
+    for (const part of parts.slice(0, -1)) {
+      const next = cur ? `${cur}/${part}` : part;
+      if (!dirs.has(next)) {
+        dirs.set(next, new Map());
+        dirs.get(cur).set(part, { name: part, type: "dir" });
+      }
+      cur = next;
+    }
+    const name = parts.at(-1);
+    const type = typeof value === "string" ? "file" : value.symlink ? "symlink" : value.type;
+    dirs.get(cur).set(name, { name, type, size: typeof value === "string" ? Buffer.byteLength(value) : 0 });
+  }
+  return {
+    async list(p) {
+      if (failList.includes(p)) throw Object.assign(new Error("x"), { code: "HTTP 502" });
+      return dirs.has(p) ? [...dirs.get(p).values()] : null;
+    },
+    async read(p) {
+      if (failRead.includes(p)) throw Object.assign(new Error("x"), { code: "HTTP 502" });
+      return Buffer.from(files[p]);
+    },
+  };
+}
+
+test("scanTree gives the same result as scanRepo over the local disk", async () => {
+  const sync = pins.scanRepo(resolve("."));
+  const viaTree = await pins.scanTree(pins.localAdapter(resolve(".")));
+  assert.deepEqual(viaTree, sync);
+  await assert.rejects(pins.scanTree({ list() {} }), /needs an adapter/);
+});
+
+test("scanTree resolves local actions and workflows through the adapter and fails closed", async () => {
+  const wf = (uses) => `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ${uses}\n`;
+  const act = (uses) => `runs:\n  using: composite\n  steps:\n    - uses: ${uses}\n`;
+  const codes = async (files, opts) => [...new Set((await pins.scanTree(memoryAdapter(files, opts))).problems.map((p) => p.code))].sort();
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`actions/checkout@${SHA}`) }), []);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act("actions/checkout@v4") }), ["unpinned"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/b.yml\n", ".github/workflows/b.yml": wf(`a/b@${SHA}`) }), []);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act": { symlink: "x" } }), ["local-target"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": { symlink: "x" } }), ["local-target"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": { type: "submodule" } }), ["local-target"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`), ".github/workflows/c.yml": { type: "submodule" } }), ["not-a-file"]);
+  // a failed read anywhere is `unreadable`, never silently skipped
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`a/b@${SHA}`) }, { failList: ["tools/act"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`a/b@${SHA}`) }, { failList: ["tools"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`a/b@${SHA}`) }, { failRead: ["tools/act/action.yml"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`) }, { failList: [".github/workflows"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`) }, { failList: [""] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`) }, { failRead: [".github/workflows/a.yml"] }), ["unreadable"]);
+  // a listing that is not a list, or holds a name with a slash, is unreadable
+  const bad = (value) => ({ list: async (p) => (p === ".github/workflows" ? value : [{ name: p === "" ? ".github" : "workflows", type: "dir" }]), read: async () => "" });
+  assert.deepEqual((await pins.scanTree(bad({ x: 1 }))).problems.map((p) => p.code), ["unreadable"]);
+  assert.deepEqual((await pins.scanTree(bad([{ name: "../a.yml", type: "file" }]))).problems.map((p) => p.code), ["unreadable"]);
+  // a directory that vanishes between the stat and the listing
+  const gone = { list: async (p) => (p === "" ? [{ name: ".github", type: "dir" }] : p === ".github" ? [{ name: "workflows", type: "dir" }] : null), read: async () => "" };
+  assert.match((await pins.scanTree(gone)).problems[0].message, /cannot be read \(gone\)/);
+});
+
+test("tree scan limits and local read errors fail closed", async () => {
+  // more directory entries than LIMITS.maxEntries
+  const many = { ".github/workflows/a.yml": `on: push\njobs: {}\n` };
+  for (let i = 0; i <= pins.LIMITS.maxEntries; i++) many[`.github/workflows/n${i}.md`] = "x";
+  const r = await pins.scanTree(memoryAdapter(many));
+  assert.ok(r.problems.some((p) => p.code === "too-many-files" && /directory entries/.test(p.message)));
+  // a directory the local adapter cannot list is unreadable (skipped when running as root)
+  if (process.getuid && process.getuid() !== 0) {
+    const root = mkdtempSync(join(tmpdir(), "pins-perm-"));
+    try {
+      mkdirSync(join(root, ".github/workflows"), { recursive: true });
+      writeFileSync(join(root, ".github/workflows/a.yml"), "on: push\njobs: {}\n");
+      chmodSync(join(root, ".github/workflows"), 0o000);
+      const res = pins.scanRepo(root);
+      assert.ok(res.problems.some((p) => p.code === "unreadable" && /EACCES/.test(p.message)), JSON.stringify(res.problems));
+      chmodSync(join(root, ".github/workflows"), 0o700);
+      assert.throws(() => pins.localAdapter(root).read(".github"), /not a regular file/);
+    } finally {
+      chmodSync(join(root, ".github/workflows"), 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
