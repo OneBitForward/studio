@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
+import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, homeAsTilde, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
 import { ask, record } from "../lib/director.js";
 import { monorepo, g, use, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
@@ -154,6 +154,10 @@ test("new: refusals say exactly how to fix them", async (t) => {
     write(join(m.checkouts, "platform2"), { "packages/design-system/components.manifest.json": "{}" });
     await refuse(m, ["new", "pantry"], /several product monorepo checkouts: acme\/platform, acme\/platform2. Pick one with --repo/, env2);
     await refuse(m, ["new", "pantry", "--repo", "acme/platform2"], /not the top of a git checkout/, env2);
+    const several = await run(m, ["list", "--json"], { env: env2 });
+    assert.equal(several.code, 1);
+    assert.equal(JSON.parse(several.out).code, "several-repos", "a reader can tell this refusal apart");
+    assert.equal(JSON.parse((await run(m, ["list", "--json", "--repo", "acme/platform2"], { env: env2 })).out).code, undefined, "other refusals carry no code");
     // the origin must be the managed repository
     g(m.dir, "config", "remote.origin.url", "https://github.com/acme/elsewhere.git");
     await refuse(m, ["new", "pantry"], /is a checkout of acme\/elsewhere, not acme\/platform/);
@@ -631,9 +635,29 @@ test("approval refs in STATUS.md must be real answered questions of this product
   r = await run(m, ["check", "pantry"], { env });
   assert.equal(r.code, 1);
   assert.match(r.out, /approval-ref {2}STATUS.md stage Spec and prototype/);
+  // list --json runs the same check: an unverified approval is not a finished stage.
+  const listed = async (e = env) => JSON.parse((await run(m, ["list", "--json"], { env: e })).out).products.find((p) => p.name === "pantry");
+  let p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[1].verified, p.branch], ["Spec and prototype", 1, false, null]);
+  assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 1, "no question store: nothing verifies");
+  g(m.dir, "checkout", "--quiet", "-b", "try-out");
+  assert.equal((await listed()).branch, "try-out", "the main checkout's branch, when it is not the default branch");
+  g(m.dir, "checkout", "--quiet", "-");
   write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
   assert.equal((await run(m, ["status", "pantry"], { env })).code, 0);
   assert.equal((await run(m, ["check", "pantry"], { env })).code, 0);
+  p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[1].verified], ["Architecture", 0, true]);
+  // Any stage with a ref problem counts, not only approved ones: a done Brief with a bogus ref, and a current
+  // stage with one (current stays where STATUS.md says, since nothing before it is unverified).
+  const bogus = stages.map((s) => (s[0] === "Brief" ? [s[0], s[1], s[2], "Q-998"] : s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s));
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: bogus }) });
+  assert.equal((await run(m, ["status", "pantry"], { env })).code, 1, "status fails");
+  p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[0].verified, p.stages[1].verified], ["Brief", 1, false, true], "and the list is not cleaner");
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[0] === "Architecture" ? [s[0], s[1], s[2], "Q-997"] : s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
+  p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[2].verified], ["Architecture", 1, false]);
 });
 
 test("shotPages and small helpers", () => {
@@ -708,4 +732,34 @@ test("bin/studio link links every skill folder, and doctor checks each one", { s
   assert.equal(checks.filter((c) => c.id.startsWith("claude-link-skills-")).length, 0);
   assert.equal(checks.find((c) => c.id === "claude-config-linked")?.status, "pass");
   assert.equal(checks.find((c) => c.id === "products")?.status, "info");
+});
+
+test("list --json: one JSON document with each product's stage table and no paths; refusals are JSON too", async () => {
+  const m = monorepo();
+  await run(m, ["new", "pantry", "--accent", "violet"]);
+  let r = await run(m, ["list", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  const data = JSON.parse(r.out);
+  assert.equal(data.ok, true);
+  assert.equal(data.repo, "acme/platform");
+  const pantry = data.products.find((p) => p.name === "pantry");
+  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 5, unverified: 0, leftover: false });
+  assert.deepEqual(pantry.stages[0], { stage: "Brief", state: "in progress", date: pantry.stages[0].date, approval: "", verified: true });
+  assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], unverified: 0, leftover: false });
+  assert.ok(!r.out.includes(m.dir), "no checkout paths in the JSON");
+  writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "| Product | pantry |\n");
+  assert.deepEqual(JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry").status, "malformed");
+  r = await run({ ...m, env: { ...m.env, STUDIO_REPOS: "" } }, ["list", "--json"]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(JSON.parse(r.out), { ok: false, message: "no managed repositories. Add the product monorepo first: studio repo add owner/name" });
+  assert.equal((await run(m, ["list", "--json", "extra"])).code, 2);
+  // A refusal that names a folder shows the home folder as ~.
+  const gone = join(m.root, "gone");
+  r = await run({ ...m, env: { ...m.env, HOME: m.root } }, ["list", "--json", "--checkout", gone]);
+  assert.equal(r.code, 1);
+  assert.match(JSON.parse(r.out).message, /^the checkout ~\/gone does not exist/);
+  assert.ok(!r.out.includes(m.root));
+  assert.equal(homeAsTilde("at /h/me/x and /h/me", "/h/me"), "at ~/x and ~");
+  assert.equal(homeAsTilde("at /h/meadow/x", "/h/me"), "at /h/meadow/x", "only the whole folder name");
+  for (const home of [undefined, "", "relative", "/"]) assert.equal(homeAsTilde("/h/x", home), "/h/x");
 });

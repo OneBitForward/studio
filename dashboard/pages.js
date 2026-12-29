@@ -14,6 +14,7 @@ const NAV = [
   ["/questions", "questions", "Questions", "info"],
   ["/settings", "settings", "Settings", "menu"],
   ["/architecture", "architecture", "Architecture", "monitor"],
+  ["/lifecycle", "lifecycle", "Product lifecycle", "help"],
   ["/design-system", "design-system", "Design system", "mark"],
 ];
 

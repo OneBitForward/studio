@@ -407,3 +407,73 @@ function startArchitecture(m, data) {
   });
   apply(state.mode !== "idle");
 }
+
+// Product lifecycle page: the logic lives in lifecycle-client.js (pure, tested); this only touches the DOM.
+// Without this script every stage's section is on the page and the diagram's links jump to it.
+const lcPage = document.querySelector("[data-lc][data-lc-stages]");
+if (lcPage) {
+  import("/lifecycle-client.js").then((m) => startLifecycle(m, lcPage));
+}
+
+function startLifecycle(m, page) {
+  const ids = page.dataset.lcStages.split(" ").filter(Boolean);
+  // hidden="until-found" keeps hidden sections reachable by Find in page; without it nothing is hidden.
+  const canHide = "onbeforematch" in HTMLElement.prototype;
+  const panes = new Map(ids.map((id) => [id, document.getElementById(`stage-${id}`)]));
+  let current = m.initialStage(ids, location.hash);
+  page.classList.add("js");
+
+  function show(id, { focus = false, scroll = focus, address = false } = {}) {
+    if (!panes.get(id)) return;
+    current = id;
+    for (const p of m.plan(ids, id, canHide)) {
+      const pane = panes.get(p.id);
+      if (!pane) continue;
+      if (p.hidden) pane.setAttribute("hidden", "until-found");
+      else pane.removeAttribute("hidden");
+      pane.classList.toggle("is-selected", p.selected);
+    }
+    for (const el of page.querySelectorAll(".node[data-stage]")) {
+      const on = el.dataset.stage === id;
+      el.classList.toggle("selected", on);
+      if (on) el.setAttribute("aria-current", "step");
+      else el.removeAttribute("aria-current");
+    }
+    if (address) history.replaceState(null, "", `#stage-${id}`);
+    const card = panes.get(id).querySelector(".lc-stage");
+    if (focus) card.focus({ preventScroll: true });
+    if (scroll) card.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+
+  page.addEventListener("click", (ev) => {
+    const link = ev.target instanceof Element && ev.target.closest('a[href^="#stage-"]');
+    if (!link || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const id = m.stageFromHash(ids, link.getAttribute("href"));
+    if (!id) return;
+    ev.preventDefault();
+    // From the diagram, focus stays on the stage (arrow keys keep working); from elsewhere it moves to the details.
+    show(id, { focus: !link.closest(".node[data-stage]"), scroll: true, address: true });
+  });
+  // Arrow keys move between the stages of the diagram and select them.
+  page.addEventListener("keydown", (ev) => {
+    const node = ev.target instanceof Element && ev.target.closest(".node[data-stage]");
+    if (!node) return;
+    const id = m.keyStage(ids, node.dataset.stage, ev.key);
+    if (!id) return;
+    ev.preventDefault();
+    const box = node.closest(".map-wide, .map-narrow");
+    const next = box && box.querySelector(`.node[data-stage="${id}"]`);
+    show(id, { address: true });
+    if (next) next.focus();
+  });
+  // Find in page reached a hidden section: select its stage.
+  page.addEventListener("beforematch", (ev) => {
+    const id = m.stageFromHash(ids, `#${ev.target.id}`);
+    if (id) show(id, { address: true });
+  });
+  addEventListener("hashchange", () => {
+    const id = m.stageFromHash(ids, location.hash);
+    if (id && id !== current) show(id, { focus: true });
+  });
+  show(current, { focus: m.stageFromHash(ids, location.hash) !== null });
+}

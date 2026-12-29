@@ -89,7 +89,13 @@ No code, secrets or personal data in the message.
 - its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`; Launch uses `deploy`;
 - no other stage uses the same ref: every stage gets its own question.
 
-2.13. On changes (now or in any later stage): update `spec.md` and the prototype TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10; ask again (2.11). Set the stage to changes requested while you work.
+2.13. On changes (to this or any later approval question: spec and prototype, architecture, launch), set the stage to changes requested and find out WHAT to change first. Immediately ask ONE follow-up question, with no options, and wait for it (`studio answer get Q-n --wait 600`):
+
+```sh
+studio ask --project <name> --action question "What should change in the spec and prototype for <name>? Answer in your own words."
+```
+
+For the architecture ask about "the architecture", for Launch about "the launch plan". The answer is free text: at most 1000 characters, in Telegram or at the terminal (`studio answer set`); if the Director needs more, ask a second follow-up. Record it under Decisions in `STATUS.md`. Then apply it. Spec and prototype always change TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10. Then ask for approval again with a NEW question (2.11, 2.16 or 2.26). Never reuse the follow-up or the earlier approval question: a free-text answer never counts as approval.
 
 ### Stage 3: Architecture
 
@@ -104,7 +110,7 @@ No code, secrets or personal data in the message.
 
 2.15. For anything security-sensitive (auth, payments, personal data, secrets, uploads), run `security-gate` on the APPROACH, before any code. Run `architecture-gate` on the boundaries. Ask each for ALL findings in one pass. Fix and send BLOCK fixes back to the same gate for a delta check.
 
-2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`.
+2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`. Changes: 2.13 (the follow-up asks what should change in the architecture).
 
 ### Stage 4: Build
 
@@ -143,7 +149,7 @@ No code, secrets or personal data in the message.
 
 2.25. `--kind blocker` only when work cannot continue. `studio notify` for digests and CI results that need no answer.
 
-2.26. Launch is approved when the Director approved the production deploy: `studio ask --project <name> --action deploy ... --option approve --option changes` (dashboard tier, confirmed on a terminal). Record that Q ref.
+2.26. Launch is approved when the Director approved the production deploy: `studio ask --project <name> --action deploy ... --option approve --option changes` (dashboard tier, confirmed on a terminal). Record that Q ref. Changes: 2.13 (the follow-up asks what should change in the launch plan, with `--action question`; the new approval question is again `--action deploy`).
 
 ## 3. Talking to the Director
 

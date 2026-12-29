@@ -27,6 +27,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
+import { lifecyclePage, readProducts } from "./lifecycle-page.js";
+import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { createRepoHealth, loadRepoCatalogue } from "./repos-route.js";
@@ -48,6 +50,7 @@ const MAX_OUTPUT = 4 * 1024 * 1024;
 const DOCTOR_TIMEOUT_MS = 30_000;
 const CONFIG_TIMEOUT_MS = 10_000;
 const QUESTIONS_TIMEOUT_MS = 10_000;
+const PRODUCTS_TIMEOUT_MS = 15_000;
 const DOCTOR_CACHE_MS = 60_000;
 const COOKIE = "studio_session";
 const MAX_SESSION_COOKIES = 8;
@@ -93,6 +96,8 @@ const STATIC = {
   "/console-client.js": ["console-client.js", JS],
   "/architecture.css": ["architecture.css", CSS],
   "/architecture-client.js": ["architecture-client.js", JS],
+  "/lifecycle.css": ["lifecycle.css", CSS],
+  "/lifecycle-client.js": ["lifecycle-client.js", JS],
   "/favicon.svg": ["favicon.svg", SVG],
   "/vendor/design-system/design-system.css": ["vendor/design-system/design-system.css", CSS],
   "/vendor/design-system/theme-init.js": ["vendor/design-system/theme-init.js", JS],
@@ -148,6 +153,7 @@ export function createServer({
   studioBin = process.env.STUDIO_BIN || join(REPO, "bin", "studio"),
   cwd = REPO,
   architectureFile = join(REPO, "architecture", "model.json"),
+  lifecycleFile = join(REPO, "lifecycle", "model.json"),
   repoCacheMs,
   repoRecheckMs,
   codexHome,
@@ -351,6 +357,7 @@ export function createServer({
       }
       if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
+      if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !sameOrigin(req, hosts) : !navigationSite(req)) return await page(403, ...FORBIDDEN);
@@ -464,6 +471,34 @@ export function createServer({
     // Render only a model that passes the schema; a broken one gets the same friendly page, never a 500.
     if (validateModel(model).length > 0) return unavailable();
     return html(200, architecturePage(model, { tour: url.searchParams.get("tour") === "1" }, ctx));
+  }
+
+  // productList: single-flight `studio product list --json`; concurrent page loads share one run, nothing is cached.
+  let productsFlight = null;
+  const productList = () =>
+    (productsFlight ??= studio(["product", "list", "--json"], PRODUCTS_TIMEOUT_MS).finally(() => {
+      productsFlight = null;
+    }));
+
+  // lifecycle: the read-only Product lifecycle page, rendered from the model file on every request, with the
+  // products from `studio product list --json` (read-only; git runs inside it, never a shell). If the list
+  // cannot be read, the page still renders with a short notice.
+  async function lifecycle(req, url, html, text) {
+    if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const ctx = await context(url);
+    const unavailable = () =>
+      html(502, errorPage("Product lifecycle unavailable", "Could not read lifecycle/model.json, or it does not pass its schema.", ctx, { command: `cd ${shellQuote(cwd)} && npm run lifecycle:check`, retry: "/lifecycle", current: "lifecycle" }));
+    let model;
+    try {
+      model = JSON.parse(await readFile(lifecycleFile, "utf8"));
+    } catch {
+      return unavailable();
+    }
+    if (validateLifecycle(model).length > 0) return unavailable();
+    const products = readProducts(await productList());
+    return html(200, lifecyclePage(model, products, ctx));
   }
 
   // readForm: parse a small urlencoded body. Too large: answer 413 at once, drop the connection, return null.

@@ -1,0 +1,96 @@
+/* Product lifecycle page. Loaded after architecture.css, whose map, node, chip, legend, card and status
+   styles it reuses; this file adds only what the lifecycle needs. Design system tokens only; no inline
+   styles (CSP). */
+@layer product {
+  /* "Partly built": dashed outline in the warning colour (the label says it in words too) */
+  .node.s-partly .box { stroke: var(--arch-review); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .node.s-partly .st { color: var(--arch-review); }
+  .chip.s-partly { border-style: dashed; border-color: var(--arch-review); }
+  .chip.s-partly .st { color: var(--arch-review); }
+  .lg.s-partly .swatch { border-style: dashed; border-color: var(--arch-review); }
+  .card.s-partly { border-style: dashed; border-color: var(--arch-review); }
+  .lc-swatch-you { border: 1.5px solid var(--ob-color-accent); background: var(--arch-tint); }
+
+  /* The diagram */
+  .lc-num { fill: var(--ob-color-background); stroke: var(--arch-line-strong); stroke-width: 1.25; }
+  .lc-num-text { fill: var(--ob-color-text-secondary); font-size: 12px; font-weight: var(--ob-font-weight-bold); }
+  .node.selected .lc-num { fill: var(--ob-color-accent); stroke: var(--ob-color-accent); }
+  .node.selected .lc-num-text { fill: var(--ob-color-on-accent); }
+  .lc-loop { stroke: var(--ob-color-accent); stroke-width: 1.75; stroke-dasharray: 5 4; }
+  .lc-loop + .lc-link text, .lc-loop-title { fill: var(--ob-color-text); font-size: 13px; font-weight: var(--ob-font-weight-semibold); }
+  .lc-loop-sub { fill: var(--ob-color-text-secondary); font-size: 11.5px; }
+  .lc-gate { stroke: var(--ob-color-accent); stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .lc-gate--terminal { stroke-width: 2.5; stroke-dasharray: none; }
+  .lc-gate-title { fill: var(--ob-color-text); font-size: 12.5px; font-weight: var(--ob-font-weight-semibold); }
+  .lc-gate-sub { fill: var(--ob-color-text-secondary); font-size: 11.5px; }
+  .lc-lane rect { fill: var(--arch-tint); stroke: var(--ob-color-accent); stroke-width: 1.5; }
+  .lc-lane-title { fill: var(--ob-color-text); font-size: 14px; font-weight: var(--ob-font-weight-semibold); }
+  .lc-lane-sub { fill: var(--ob-color-text-secondary); font-size: 12.5px; }
+  .lc-link { cursor: pointer; }
+  .lc-link:hover .lc-loop-title, .lc-link:hover .lc-lane-title { fill: var(--ob-color-accent-text); }
+  .lc-link:hover rect { stroke-width: 2.5; }
+  .lc-link:focus { outline: none; }
+  .lc-link:focus-visible rect { stroke: var(--ob-color-focus); stroke-width: 3.5; }
+  .lc-link:focus-visible .lc-loop-title { fill: var(--ob-color-accent-text); }
+
+  /* Narrow screens: the stages stacked, with a short line between them */
+  .lc-stack { display: grid; gap: var(--ob-space-4); margin: 0 0 var(--ob-space-4); padding: 0; list-style: none; }
+  .lc-stack > li { position: relative; }
+  .lc-stack > li + li::before { position: absolute; inset-block-start: calc(-1 * var(--ob-space-4)); inset-inline-start: var(--ob-space-6); block-size: var(--ob-space-4); border-inline-start: 1.5px solid var(--arch-edge); content: ""; }
+  .lc-chip { gap: var(--ob-space-1); }
+  .lc-chip .chip-name { display: flex; align-items: center; gap: var(--ob-space-2); }
+  .lc-chip-num { display: inline-grid; flex: none; place-items: center; inline-size: 22px; block-size: 22px; border: 1.25px solid var(--arch-line-strong); border-radius: 50%; color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-bold); }
+  .lc-chip.selected .lc-chip-num { border-color: var(--ob-color-accent); background: var(--ob-color-accent); color: var(--ob-color-on-accent); }
+  .lc-chip-note { display: inline-flex; align-items: center; gap: var(--ob-space-1); color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
+  .lc-chip--you { border-color: var(--ob-color-accent); background: var(--arch-tint); }
+  .lc-chip:hover { border-color: var(--ob-color-accent); }
+  .lc-hint { margin-block-start: var(--ob-space-2); }
+  .lc.js .lc-hint { display: block; }
+
+  /* Stage details: every section is on the page; with script only the selected one shows */
+  .lc-stages > h2 { margin-block-end: 0; }
+  .lc-roles { border: var(--ob-size-border) solid var(--arch-line); border-radius: var(--ob-radius-card); background: var(--ob-color-surface); }
+  .lc-roles summary { padding: var(--ob-space-3) var(--ob-space-4); cursor: pointer; font-weight: var(--ob-font-weight-semibold); }
+  .lc-roles dl { display: grid; gap: var(--ob-space-2); margin: 0; padding: 0 var(--ob-space-4) var(--ob-space-4); }
+  .lc-roles dt { font-weight: var(--ob-font-weight-semibold); }
+  .lc-roles dd { margin: 0; color: var(--ob-color-text-secondary); }
+  .lc-pane { scroll-margin-block-start: var(--ob-space-4); }
+  .lc-stage h3 { display: flex; align-items: center; gap: var(--ob-space-2); font-size: var(--ob-font-size-lg); }
+  .lc-step-num { display: inline-grid; place-items: center; inline-size: 28px; block-size: 28px; border-radius: 50%; background: var(--ob-color-accent); color: var(--ob-color-on-accent); font-size: var(--ob-font-size-sm); font-weight: var(--ob-font-weight-bold); }
+  .lc-cols { display: grid; gap: var(--ob-space-2) var(--ob-space-6); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+  .lc-cols ul, .lc-where, .lc-missing { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-5); }
+  .lc-who { display: flex; flex-wrap: wrap; gap: var(--ob-space-1); margin: 0; padding: 0; list-style: none; }
+  .lc-cols .lc-who { display: flex; padding: 0; }
+  .lc-who li { padding: 0 var(--ob-space-2); border: var(--ob-size-border) solid var(--arch-line-strong); border-radius: var(--ob-radius-chip); font-size: var(--ob-font-size-sm); }
+  .lc-who li.lc-you { border-color: var(--ob-color-accent); background: var(--arch-tint); font-weight: var(--ob-font-weight-semibold); }
+  .lc-artefacts code, .lc-facts code { overflow-wrap: anywhere; }
+  .lc-artefacts li > span:first-child { display: block; }
+  .lc-gate-block { display: grid; gap: var(--ob-space-2); }
+  .lc-gate-block h5, .lc-built h5 { margin: var(--ob-space-2) 0 0; font-size: var(--ob-font-size-sm); font-weight: var(--ob-font-weight-semibold); }
+  .lc-facts { display: grid; gap: var(--ob-space-2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin: 0; }
+  .lc-facts > div { padding: var(--ob-space-2) var(--ob-space-3); border: var(--ob-size-border) solid var(--arch-line); border-radius: var(--ob-radius-control); }
+  .lc-facts dt { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
+  .lc-facts dd { margin: var(--ob-space-1) 0 0; }
+  .lc-commands { display: grid; gap: var(--ob-space-2); }
+  .lc-built { display: grid; gap: var(--ob-space-1); }
+  .lc-pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--ob-space-2); margin-block-start: var(--ob-space-3); padding-block-start: var(--ob-space-3); border-block-start: var(--ob-size-border) solid var(--arch-line); }
+  .lc-pager a { display: inline-flex; align-items: center; gap: var(--ob-space-1); }
+
+  /* Products */
+  .lc-products-list { display: grid; gap: var(--ob-space-3); margin: 0; padding: 0; list-style: none; }
+  .lc-product { display: grid; gap: var(--ob-space-2); }
+  .lc-track { display: flex; flex-wrap: wrap; gap: var(--ob-space-1); margin: 0; padding: 0; list-style: none; }
+  .lc-track a { display: inline-flex; align-items: center; gap: var(--ob-space-1); padding: 2px var(--ob-space-2); border: var(--ob-size-border) solid var(--arch-line); border-radius: var(--ob-radius-chip); color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-sm); }
+  .lc-track .is-done a { border-color: var(--arch-live); color: var(--ob-color-text); }
+  .lc-track .is-done .ob-icon { color: var(--arch-live); }
+  .lc-track .is-current a { border: 2px solid var(--ob-color-accent); background: var(--arch-tint); color: var(--ob-color-text); font-weight: var(--ob-font-weight-semibold); }
+  .lc-track__num { font-variant-numeric: tabular-nums; font-weight: var(--ob-font-weight-bold); }
+  .lc-waiting.is-you { padding: var(--ob-space-2) var(--ob-space-3); border-inline-start: 3px solid var(--ob-color-accent); background: var(--arch-tint); }
+
+  /* Loops, channels and planned work */
+  .lc-loop-card { scroll-margin-block-start: var(--ob-space-4); }
+  .lc-loop-card:target, .lc-loop-card:focus { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
+  .lc-cards { margin: 0; padding: 0; list-style: none; }
+  .lc-future { font-family: var(--ob-font-family-mono); overflow-wrap: anywhere; }
+  .lc-planned:target { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
+}
