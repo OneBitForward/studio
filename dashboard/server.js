@@ -33,6 +33,7 @@ import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, readProducts, readSessions, readSessionList, readGuards, PLANNER_ACCEPT, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
@@ -168,6 +169,7 @@ const TOASTS = {
   "planner-failed": "The planner command did not succeed. Run it in a terminal to see why.",
   "planner-hooks-off": "The planner did not start: Claude Code hooks are switched off in your settings or by policy, so the checks guard would not run. Run studio product start in a terminal to see which setting.",
   "planner-accepted": "Accepted the check files as they are now. The planner's check commands run without asking until they change again.",
+  "planner-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
   "planner-accept-failed": "The check files were not accepted. Run studio product accept-check-files in a terminal to see why.",
   answered: "Answer recorded.",
   withdrawn: "Question withdrawn.",
@@ -770,14 +772,17 @@ export function createServer({
       done = r.code === 0 && out?.ok === true ? "planner-started" : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "planner-failed");
     } else if (url.pathname === PLANNER_ACCEPT) {
       // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
-      const r = await studio(["product", "accept-check-files", name, "--json", "--source", "console"], PLANNER_TIMEOUT_MS);
+      // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
+      const expect = form.get("expect");
+      if (typeof expect !== "string" || !DIGEST_RE.test(expect)) return await page(400, "Nothing to accept", "The form did not say which changes to accept. Reload the page.");
+      const r = await studio(["product", "accept-check-files", name, "--json", "--source", "console", "--expect", expect], PLANNER_TIMEOUT_MS);
       let out = null;
       try {
         out = JSON.parse(r.stdout);
       } catch {
         out = null;
       }
-      done = r.code === 0 && out?.ok === true ? "planner-accepted" : "planner-accept-failed";
+      done = r.code === 0 && out?.ok === true && out.accepted === true ? "planner-accepted" : out?.code === "stale" ? "planner-accept-stale" : "planner-accept-failed";
     } else {
       const r = await studio(["product", "stop", name], PLANNER_TIMEOUT_MS);
       done = r.code === 0 ? "planner-stopped" : "planner-failed";

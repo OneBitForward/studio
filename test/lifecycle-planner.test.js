@@ -138,19 +138,38 @@ test("start and stop: refused without a session, cross-site, without the token, 
 });
 
 test("Accept these changes: POST with the CSRF token runs accept-check-files from the Console, a fixed toast, back to where it came from", async () => {
-  writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, changed: 1 }));
-  let r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  const D = `sha256:${"c".repeat(64)}`;
+  const body = (extra = "") => `csrf=${csrf}&name=pantry&expect=${D}${extra}`;
+  writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, accepted: true, changed: 1 }));
+  let r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: body() });
   assert.equal(r.status, 303);
   assert.equal(r.headers.location, "/lifecycle?done=planner-accepted#planner-pantry");
-  assert.deepEqual(calls().at(-1), ["product", "accept-check-files", "pantry", "--json", "--source", "console"]);
+  assert.deepEqual(calls().at(-1), ["product", "accept-check-files", "pantry", "--json", "--source", "console", "--expect", D], "the digest the page showed is what it accepts");
+  // Without the digest, or with one of another form, nothing runs.
+  const n = calls().length;
+  for (const bad of ["", "&expect=", "&expect=sha256:abc", `&expect=${D}%20--x`, "&expect=--json"]) {
+    const x = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry${bad}` });
+    assert.equal(x.status, 400, bad);
+  }
+  assert.equal(calls().length, n);
+  // The files changed since the page was shown: a fixed toast saying so.
+  writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: false, code: "stale", message: "x" }));
+  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: body() });
+  assert.equal(r.headers.location, "/lifecycle?done=planner-accept-stale#planner-pantry");
+  assert.match((await request("/lifecycle?done=planner-accept-stale")).body, /Nothing was accepted: the check files changed since the page was shown/);
+  // Only accepted:true counts.
+  writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, accepted: false }));
+  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: body() });
+  assert.equal(r.headers.location, "/lifecycle?done=planner-accept-failed#planner-pantry");
+  writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, accepted: true, changed: 1 }));
   assert.match((await request("/lifecycle?done=planner-accepted")).body, /Accepted the check files as they are now/);
-  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry&from=home` });
+  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: body("&from=home") });
   assert.equal(r.headers.location, "/?done=planner-accepted");
-  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry&from=elsewhere` });
+  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: body("&from=elsewhere") });
   assert.equal(r.headers.location, "/lifecycle?done=planner-accepted#planner-pantry", "only home is another place to return to");
   for (const out of [JSON.stringify({ ok: false, code: "agent", message: "<script>" }), "not json"]) {
     writeFileSync(join(dir, "accept.json"), out);
-    r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+    r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: body() });
     assert.equal(r.headers.location, "/lifecycle?done=planner-accept-failed#planner-pantry");
     const page = await request("/lifecycle?done=planner-accept-failed");
     assert.match(page.body, /The check files were not accepted/);

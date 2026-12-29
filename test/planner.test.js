@@ -205,6 +205,12 @@ test("hooks check: start refuses when user or managed settings switch hooks off"
   P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: alt }, { platform: "darwin" });
   writeFileSync(join(alt, "settings.json"), JSON.stringify({ disableAllHooks: 1 }));
   assert.throws(() => P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: alt }), /alt\/settings\.json sets disableAllHooks/);
+  // The same user settings file, read the same way, as userSettingsCheck (CLAUDE_CONFIG_DIR first; not JSON refuses).
+  writeFileSync(join(home, ".claude/settings.json"), "{");
+  assert.throws(() => P.hooksCheck(env), (e) => e.code === "user-settings");
+  assert.throws(() => P.userSettingsCheck(env), (e) => e.code === "user-settings");
+  P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: join(home, "none") });
+  P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: "relative" });
   writeFileSync(join(home, ".claude/settings.json"), "{}");
   writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ allowManagedHooksOnly: true }));
   assert.throws(() => P.hooksCheck(env), (e) => e.code === "hooks-off" && /managed-settings\.json sets allowManagedHooksOnly/.test(e.message));

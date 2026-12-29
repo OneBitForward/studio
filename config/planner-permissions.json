@@ -177,7 +177,7 @@
     {
       "rule": "Bash(studio product accept-check-files*)",
       "spellings": true,
-      "reason": "Only the Director accepts the planner's changed check files (studio product start* is denied too, so --accept-check-files is)."
+      "reason": "Only the Director accepts the planner's changed check files."
     },
     {
       "rule": "Bash(studio channel*)",

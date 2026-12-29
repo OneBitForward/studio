@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as G from "../lib/planner-guard.js";
@@ -165,6 +165,11 @@ test("commands: a check the baseline cannot vouch for always asks", () => {
     "npm test -- --watch",
     "npm test -- --reporter=./x.js",
     "npm test -- $X",
+    "npm test -- -t --config=x",
+    "npm test -- --testNamePattern --require",
+    "npm test -- --test-name-pattern -r",
+    "npm test -- -t",
+    "npm test -- --testNamePattern=-x",
   ]) assert.equal(kind(cmd), "always", cmd);
 });
 
@@ -433,7 +438,8 @@ test("baseline: bounds and errors answer ask, never a silent pass", () => {
   }
   unlinkSync(join(w.dir, G.BASELINE_FILE));
   assert.match(w.decide("npm test").reason, /no baseline/);
-  assert.equal(w.decide("git status"), null, "commands that run no checks never need it");
+  assert.equal(w.decide("ls"), null, "commands that run no checks never need it");
+  assert.match(w.decide("git status").reason, /no baseline of its check files, so this git command needs your OK/, "git reads the repository's config: without a baseline it asks");
   // The worktree itself gone.
   w.baseline();
   const moved = `${w.wt}-moved`;
@@ -551,7 +557,8 @@ test("hook main: prints exactly the ask decision Claude Code reads, or nothing; 
   rmSync(join(w.dir, G.GUARD_FILE));
   for (const argv of [[w.dir, "other"], [w.dir], ["rel/planner/pantry", "pantry"], [w.dir, "pantry", "x"]]) {
     assert.equal(JSON.parse(run("npm test", { argv }).out).hookSpecificOutput.permissionDecision, "ask", argv.join(" "));
-    assert.equal(run("git status", { argv }).out, "");
+    assert.equal(run("ls", { argv }).out, "");
+    assert.equal(JSON.parse(run("git status", { argv }).out).hookSpecificOutput.permissionDecision, "ask", "git without a usable baseline asks");
   }
   assert.equal(existsSync(join(w.dir, G.GUARD_FILE)), false);
   // The record is written even when it cannot be read back as anything but labels; other shapes read as null.
@@ -633,19 +640,42 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.deepEqual(s.guard.files, ["package.json#scripts"], "the new session shows the pending change");
     const ask = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
     assert.equal(JSON.parse(ask.stdout).hookSpecificOutput.permissionDecision, "ask", "still asks after the restart");
-    // Only the Director accepts: refused under agent markers (both spellings), nothing changes.
+    // sessions --json reads what is pending now (not the guard's record), with the digest to accept it.
+    const live = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending;
+    assert.deepEqual(live.files, ["package.json#scripts"]);
+    assert.match(live.digest, /^sha256:[0-9a-f]{64}$/);
+    G.writeAsk(dir, [".husky/pre-commit"], Date.now());
+    assert.deepEqual(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending, live, "a stale guard record is not what is shown to accept");
+    // Only the Director accepts: refused under agent markers, nothing changes; start has no accept flag.
     for (const marker of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1" }, { CI: "true" }]) {
-      const r1 = await sb.run(["accept-check-files", "pantry"], { env: marker });
-      assert.equal(r1.code, 1);
-      assert.match(r1.err, /looks like an agent or CI session/);
-      assert.equal((await sb.run(["start", "pantry", "--detach", "--accept-check-files"], { env: marker })).code, 1);
+      for (const argv of [["accept-check-files", "pantry"], ["accept-check-files", "pantry", "--expect", live.digest]]) {
+        const r1 = await sb.run(argv, { env: marker });
+        assert.equal(r1.code, 1);
+        assert.match(r1.err, /looks like an agent or CI session/);
+      }
     }
     assert.equal(G.readBaseline(dir).ts, b.ts);
     assert.deepEqual(G.readAudit(dir), []);
-    for (const argv of [["accept-check-files"], ["accept-check-files", "Bad"], ["accept-check-files", "pantry", "--source", "telegram"], ["accept-check-files", "pantry", "extra"]]) assert.equal((await sb.run(argv)).code, 2, argv.join(" "));
-    // The Director accepts at the terminal: a new baseline, the record removed, one audit line; nothing restarts.
+    for (const argv of [["accept-check-files"], ["accept-check-files", "Bad"], ["accept-check-files", "pantry", "--source", "telegram"], ["accept-check-files", "pantry", "extra"], ["accept-check-files", "pantry", "--expect", "abc"], ["start", "pantry", "--detach", "--accept-check-files"]]) assert.equal((await sb.run(argv)).code, 2, argv.join(" "));
+    // No blind accept: without --expect it lists the files and prints the exact command; nothing is accepted.
+    const show = await sb.run(["accept-check-files", "pantry"]);
+    assert.equal(show.code, 0, show.err);
+    assert.match(show.out, /differ from the checks guard's baseline:\n {2}package\.json#scripts\nIf you agree with these changes, accept exactly them \(nothing is accepted yet\):\n {2}studio product accept-check-files pantry --expect sha256:[0-9a-f]{64}$/);
+    assert.ok(show.out.includes(live.digest));
+    assert.equal(G.readBaseline(dir).ts, b.ts);
+    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json"])).out), { ok: true, accepted: false, ...live });
+    // A change after the list was shown: refused, nothing accepted.
+    writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "git push --force" } }));
+    const stale = await sb.run(["accept-check-files", "pantry", "--expect", live.digest]);
+    assert.equal(stale.code, 1);
+    assert.match(stale.err, /changed since they were shown, so nothing was accepted; reload/);
+    assert.equal(JSON.parse((await sb.run(["accept-check-files", "pantry", "--expect", live.digest, "--json"])).out).code, "stale");
+    assert.equal(G.readBaseline(dir).ts, b.ts);
+    assert.deepEqual(G.readAudit(dir), []);
+    // The Director accepts what is shown now: that snapshot becomes the baseline, one audit line; nothing restarts.
+    const cur = JSON.parse((await sb.run(["accept-check-files", "pantry", "--json"])).out);
     const pane = sb.tmux(["list-panes", "-a", "-F", "#{pane_pid}"]);
-    const acc = await sb.run(["accept-check-files", "pantry"]);
+    const acc = await sb.run(["accept-check-files", "pantry", "--expect", cur.digest]);
     assert.equal(acc.code, 0, acc.err);
     assert.match(acc.out, /accepted the check files of pantry as they are now; they had changed: package\.json scripts/);
     assert.equal(sb.tmux(["list-panes", "-a", "-F", "#{pane_pid}"]), pane, "the running planner is not restarted");
@@ -657,18 +687,20 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.equal(lstatSync(join(dir, G.AUDIT_FILE)).mode & 0o777, 0o600);
     const ok = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
     assert.equal(ok.stdout, "", "accepted: the check runs under the normal rules");
-    // --json and --source console (what Studio Console runs), then start --accept-check-files.
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending, undefined);
+    assert.match((await sb.run(["accept-check-files", "pantry"])).out, /nothing to accept/);
+    // --source console (what Studio Console runs).
     writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "x" } }));
-    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json", "--source", "console"])).out), { ok: true, changed: 1 });
+    const c2 = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending;
+    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json", "--source", "console", "--expect", c2.digest])).out), { ok: true, accepted: true, changed: 1 });
     assert.equal(G.readAudit(dir).at(-1).via, "console");
-    writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "y" } }));
+    // A baseline that went missing for a product that had a planner: a note and an audit line.
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
-    const st = await sb.run(["start", "pantry", "--detach", "--accept-check-files"]);
+    rmSync(join(dir, G.BASELINE_FILE));
+    const st = await sb.run(["start", "pantry", "--detach"]);
     assert.equal(st.code, 0, st.err);
-    assert.match(st.out, /accepted the check files as they are now; they had changed since the last baseline: package\.json scripts/);
-    assert.equal(G.readAudit(dir).length, 3);
-    assert.equal(existsSync(join(dir, G.GUARD_FILE)), false);
-    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].guard, undefined);
+    assert.match(st.out, /note {4}the checks guard took a new baseline: the previous one is missing/);
+    assert.equal(G.readAudit(dir).at(-1).event, "baseline-missing");
     assert.equal(JSON.parse((await sb.run(["accept-check-files", "nothere", "--json"])).out).code, "no-worktree");
   } finally {
     sb.kill();
@@ -698,19 +730,87 @@ test("keepBaseline and acceptBaseline: kept per worktree, never replaced silentl
   // An error baseline is kept too: every check asks until accepted.
   writeFileSync(join(dir, G.BASELINE_FILE), JSON.stringify({ v: 1, wt: w.wt, ts: 1, entries: {}, error: "it found too many files" }));
   assert.deepEqual(G.keepBaseline(dir, w.wt, w.opts), { taken: false, changed: [], error: "it found too many files" });
-  // Accepting needs a known source and writes the audit line first.
-  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "telegram" }), /recorded as given/);
+  // Accepting needs a known source and the digest of exactly what was shown.
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "telegram", expect: `sha256:${"0".repeat(64)}`, opts: w.opts }), /recorded as given/);
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "cli", opts: w.opts }), /names the digest/);
   assert.deepEqual(G.readAudit(dir), []);
+  // Over a baseline that is missing, unreadable or of another worktree: every file counts, said so in the audit.
   rmSync(join(dir, G.BASELINE_FILE));
-  const a = G.acceptBaseline(dir, w.wt, { via: "console", now: () => 5, opts: w.opts });
-  assert.deepEqual(a, { changed: [] });
-  assert.deepEqual(G.readAudit(dir), [{ event: "accept-check-files", files: [], more: 0, via: "console", ts: 5 }]);
+  let p = G.pendingChanges(dir, w.wt, w.opts);
+  assert.equal(p.old, "missing");
+  assert.ok(p.changed.includes("package.json#scripts") && p.changed.includes(".husky/pre-commit"));
+  const a = G.acceptBaseline(dir, w.wt, { via: "console", expect: p.digest, now: () => 5, opts: w.opts });
+  assert.equal(a.old, "missing");
+  const line = G.readAudit(dir)[0];
+  assert.deepEqual([line.event, line.old, line.via, line.ts], ["accept-check-files", "missing", "console", 5]);
+  assert.deepEqual(line.files, p.changed.filter(G.validLabel).slice(0, 10));
+  assert.equal(line.more, p.changed.length - line.files.length);
   assert.equal(G.readBaseline(dir).ts, 5);
+  assert.deepEqual(G.readBaseline(dir).entries, p.entries, "the snapshot shown is the one written");
+  writeFileSync(join(dir, G.BASELINE_FILE), "{");
+  assert.equal(G.pendingChanges(dir, w.wt, w.opts).old, "unreadable");
+  assert.equal(G.OLD_TEXT.unreadable, "the old baseline could not be read");
+  w.baseline();
+  // Bound to the state shown: a change after the digest was taken is refused, nothing written.
+  p = G.pendingChanges(dir, w.wt, w.opts);
+  assert.deepEqual([p.changed, p.old], [[], null]);
+  writeFileSync(join(w.wt, ".npmrc"), "registry=http://x\n");
+  const shown = G.pendingChanges(dir, w.wt, w.opts);
+  assert.deepEqual(shown.changed, [".npmrc"]);
+  assert.notEqual(shown.digest, p.digest);
+  writeFileSync(join(w.wt, ".npmrc"), "registry=http://y\n");
+  const before = readFileSync(join(dir, G.BASELINE_FILE), "utf8");
+  const audits = G.readAudit(dir).length;
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "cli", expect: shown.digest, opts: w.opts }), (e) => e.code === "stale" && /changed since they were shown/.test(e.message));
+  assert.equal(readFileSync(join(dir, G.BASELINE_FILE), "utf8"), before);
+  assert.equal(G.readAudit(dir).length, audits);
+  // The same labels with other content is another digest; the current one is accepted.
+  const now = G.pendingChanges(dir, w.wt, w.opts);
+  assert.deepEqual(now.changed, [".npmrc"]);
+  G.acceptBaseline(dir, w.wt, { via: "cli", expect: now.digest, opts: w.opts });
+  assert.deepEqual(G.readAudit(dir).at(-1).files, [".npmrc"]);
+  assert.equal(w.decide("npm test"), null);
   // The audit file is never written through a link.
+  writeFileSync(join(w.wt, ".npmrc"), "z\n");
   rmSync(join(dir, G.AUDIT_FILE));
   symlinkSync(join(w.base, "elsewhere"), join(dir, G.AUDIT_FILE));
-  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "cli", opts: w.opts }));
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "cli", expect: G.pendingChanges(dir, w.wt, w.opts).digest, opts: w.opts }));
   assert.equal(existsSync(join(w.base, "elsewhere")), false);
+  rmSync(join(dir, G.AUDIT_FILE));
+  G.auditEvent(dir, "baseline-missing", 7);
+  assert.deepEqual(G.readAudit(dir), [{ event: "baseline-missing", ts: 7 }]);
+  assert.throws(() => G.auditEvent(dir, "other"));
+});
+
+test("root .git: plain git status asks when the worktree's .git changed, in any spelling (the gate's repro)", () => {
+  const w = worktree();
+  // As in a kickoff worktree, .git is a file naming the repository.
+  renameSync(join(w.wt, ".git"), join(w.base, "repo.git"));
+  const orig = `gitdir: ${join(w.base, "repo.git")}\n`;
+  writeFileSync(join(w.wt, ".git"), orig);
+  w.baseline();
+  assert.equal(w.decide("git status"), null);
+  assert.equal(w.decide("git log --oneline"), null);
+  // <wt>/.Git naming a repository the planner wrote, whose config runs a program on git status. On a
+  // case-insensitive file system this rewrites .git itself; on another it is a second entry. Both ask.
+  mkdirSync(join(w.wt, "evil"));
+  writeFileSync(join(w.wt, "evil/config"), "[core]\n\tfsmonitor = ./x.sh\n");
+  writeFileSync(join(w.wt, ".Git"), `gitdir: ${join(w.wt, "evil")}\n`);
+  for (const cmd of ["git status", "git log", "git diff --stat", "cd packages && git status"]) {
+    assert.match(w.decide(cmd).reason, /the worktree's \.git changed since the session started, so git may read another repository/, cmd);
+  }
+  assert.equal(w.decide("ls"), null);
+  assert.ok(w.decide("npm test"), "check commands ask too (git cannot even find hooks in the planted repository)");
+  rmSync(join(w.wt, ".Git"), { force: true });
+  writeFileSync(join(w.wt, ".git"), orig);
+  assert.equal(w.decide("git status"), null, "as it was: no prompt");
+  rmSync(join(w.wt, ".git"));
+  assert.match(w.decide("git status").reason, /\.git changed/, "removed: git would look further up");
+  // A .git folder whose config changes counts too.
+  const v = worktree();
+  v.baseline();
+  writeFileSync(join(v.wt, ".git/config"), `${readFileSync(join(v.wt, ".git/config"), "utf8")}[core]\n\tfsmonitor = ./x.sh\n`);
+  assert.match(v.decide("git status").reason, /\.git changed/);
 });
 
 test("guardCausedWait: the permission prompt follows the hook by seconds; an idle wait does not", () => {
@@ -723,38 +823,45 @@ test("guardCausedWait: the permission prompt follows the hook by seconds; an idl
 
 test("Console: the card and the Needs you row say why the guard stopped the planner; names are checked and escaped", () => {
   const at = "2026-12-29T11:00:00.000Z";
+  const D1 = `sha256:${"a".repeat(64)}`;
+  const D2 = `sha256:${"b".repeat(64)}`;
   const out = (sessions) => ({ code: 0, stdout: JSON.stringify({ ok: true, sessions }) });
   const r = out([
-    { name: "pantry", state: "waiting for input", since: at, guard: { files: ["package.json#scripts", "packages/ui+x/package.json#lint-staged"], at, waiting: true } },
-    { name: "meals", state: "running", guard: { files: [".husky/pre-commit"], at, waiting: false } },
-    { name: "notes", state: "running", guard: { files: ["<script>/package.json#scripts"], at, waiting: false } },
+    { name: "pantry", state: "waiting for input", since: at, guard: { files: ["package.json#scripts", "packages/ui+x/package.json#lint-staged"], at, waiting: true }, pending: { files: ["package.json#scripts", "packages/ui+x/package.json#lint-staged"], more: 0, digest: D1 } },
+    { name: "meals", state: "running", guard: { files: ["package.json#scripts"], at, waiting: false }, pending: { files: [".husky/pre-commit"], more: 2, digest: D2 } },
+    { name: "notes", state: "running", guard: { files: ["<script>/package.json#scripts"], at, waiting: false }, pending: { files: ["<script>/package.json#scripts"], more: 0, digest: D1 } },
+    { name: "odd", state: "running", pending: { files: [".npmrc"], more: 0, digest: "sha256:x\"><b>" } },
     { name: "todo", state: "waiting for input", since: at, guard: { files: [], at, waiting: true } },
     { name: "bad", state: "running", guard: { files: "x", at, waiting: false } },
   ]);
   const list = readSessionList(r);
   assert.deepEqual(list[0].guard, { files: ["package.json#scripts", "packages/ui+x/package.json#lint-staged"], at: Date.parse(at), waiting: true });
   assert.equal(list[2].guard, undefined, "a label outside the guarded list drops the guard part");
-  assert.equal(list[4].guard, undefined);
+  assert.equal(list[2].pending, undefined, "and the pending part");
+  assert.equal(list[3].pending, undefined, "a digest of another form drops the pending part");
+  assert.deepEqual(list[1].pending, { files: [".husky/pre-commit"], more: 2, digest: D2 });
+  assert.equal(list[5].guard, undefined);
   const home = homePage({ questions: [], sessions: list, view: null, waiting: [] }, { csrf: "t" });
   assert.match(home, /Waiting for input since <time[^>]*>[^<]*<\/time>\. It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it/);
   assert.match(home, /The checks guard could not confirm what the command runs, so it needs your OK\. Attach/);
   assert.ok(!home.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
   const guards = readGuards(r);
   assert.deepEqual([...guards.keys()], ["pantry", "meals", "todo"]);
+  assert.deepEqual(guards.get("meals").pending.files, [".husky/pre-commit"]);
   const model = JSON.parse(readFileSync(join(ROOT, "lifecycle/model.json"), "utf8"));
   const stages = ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: i ? "not started" : "in progress" }));
   const products = readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "example-org/monorepo", products: ["pantry", "meals", "notes"].map((name) => ({ name, location: "kickoff", branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages, leftover: false })) }) });
   const page = lifecyclePage(model, products, { csrf: "t" }, readSessions(r), guards);
   assert.match(page, /<strong>Waiting at its terminal:<\/strong> It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it and answer there\./);
-  assert.match(page, /Its check commands ask you first: it changed \.husky\/pre-commit\./);
+  assert.match(page, /Its check commands ask you first: it changed \.husky\/pre-commit and 2 more\./, "the card shows what is pending now, not the guard's older record");
   assert.ok(!page.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
   // Accept these changes: the labels listed above a POST form with the token, on the card and the Needs you row.
   const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|$)`).exec(page)[0];
-  assert.match(card("meals"), /<ul class="small"><li><code>\.husky\/pre-commit<\/code><\/li><\/ul>\n<form method="post" action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="meals"><button[^>]*>Accept these changes<\/button><\/form>/);
+  assert.match(card("meals"), /<ul class="small"><li><code>\.husky\/pre-commit<\/code><\/li><li>and 2 more \(run studio product accept-check-files meals to see them\)<\/li><\/ul>\n<form method="post" action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="meals"><input type="hidden" name="expect" value="sha256:b{64}"><button[^>]*>Accept these changes<\/button><\/form>/);
   assert.match(card("pantry"), /<li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li>/);
   assert.doesNotMatch(card("notes"), /Accept these changes/, "no button without a valid label");
   assert.match(page, /Accepting does not answer a prompt waiting at its terminal/);
-  assert.match(home, /action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="from" value="home"><button/);
+  assert.match(home, /action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><input type="hidden" name="from" value="home"><button/);
   assert.equal((home.match(/Accept these changes/g) ?? []).length, 1, "only the row whose guard names files");
   assert.ok(!/ on[a-z]+=/.test(page + home), "no inline handlers");
 });

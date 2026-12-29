@@ -9,7 +9,7 @@ import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
-import { changedText, describe, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
+import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -171,7 +171,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 // readSessionList: `studio product sessions --json` as the Console uses it: [{name, state, since, guard?}] for
 // well-formed entries only (since: when a waiting planner started waiting, ms, or null; guard: {files, at,
 // waiting} when the checks guard asked in that session, files being labels from the guarded list, checked
-// again here). null when the sessions cannot be read.
+// again here; pending: {files, more, digest} the check files that differ from the baseline now, read live by
+// studio product sessions, with the digest Accept these changes must name). null when the sessions cannot be read.
 export function readSessionList(result) {
   if (!result || result.timedOut || result.code !== 0) return null;
   let data = null;
@@ -186,7 +187,8 @@ export function readSessionList(result) {
     if (!x || typeof x.name !== "string" || !NAME_RE.test(x.name) || !SESSION_STATES.includes(x.state)) continue;
     const since = x.state === "waiting for input" && typeof x.since === "string" && ISO.test(x.since) ? Date.parse(x.since) : NaN;
     const guard = readGuard(x.guard);
-    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}) });
+    const pending = readPending(x.pending);
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}) });
   }
   return out;
 }
@@ -199,10 +201,19 @@ function readGuard(g) {
   return { files: [...g.files], at: Date.parse(g.at), waiting: g.waiting };
 }
 
-// readGuards: name -> guard for the Lifecycle page's cards (empty when the sessions cannot be read).
+// readPending: the sessions entry's pending part, or null for anything of another shape.
+function readPending(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  if (!Array.isArray(v.files) || v.files.length > MAX_LABELS || !v.files.every(validLabel)) return null;
+  if (!Number.isInteger(v.more) || v.more < 0 || v.more > 1e6 || typeof v.digest !== "string" || !DIGEST_RE.test(v.digest)) return null;
+  if (!v.files.length && !v.more) return null;
+  return { files: [...v.files], more: v.more, digest: v.digest };
+}
+
+// readGuards: name -> { guard, pending } for the Lifecycle page's cards (empty when the sessions cannot be read).
 export function readGuards(result) {
   const list = readSessionList(result) ?? [];
-  return new Map(list.filter((x) => x.guard).map((x) => [x.name, x.guard]));
+  return new Map(list.filter((x) => x.guard || x.pending).map((x) => [x.name, { guard: x.guard ?? null, pending: x.pending ?? null }]));
 }
 
 // guardLine: why a planner the checks guard stopped is waiting ("it changed package.json scripts, so running
@@ -223,13 +234,15 @@ export function readSessions(result) {
 const plannerForm = (action, name, csrf, label, primary) =>
   `<form method="post" action="${action}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
-// acceptBlock: the check files the planner changed since the guard's baseline, listed above Accept these changes
-// (a POST with the CSRF token; the server re-baselines and restarts nothing). from: "home" returns to Needs you.
-export function acceptBlock(name, guard, csrf, from = "lifecycle") {
-  const items = guard.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("");
-  return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(guard.files))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
+// acceptBlock: the check files that differ from the guard's baseline now (pending, read live), listed above Accept
+// these changes: a POST with the CSRF token and the digest of exactly this state, so the server accepts only
+// what is shown here (it refuses when the files changed since). It restarts nothing. from: "home" returns to
+// Needs you.
+export function acceptBlock(name, pending, csrf, from = "lifecycle") {
+  const items = pending.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("") + (pending.more ? `<li>and ${esc(String(pending.more))} more (run studio product accept-check-files ${esc(name)} to see them)</li>` : "");
+  return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(pending.files, pending.more))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
 <ul class="small">${items}</ul>
-<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
+<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
 }
 
 // plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
@@ -237,7 +250,9 @@ export function acceptBlock(name, guard, csrf, from = "lifecycle") {
 function plannerBlock(p, sessions, ctx, guards) {
   if (!sessions) return `<p class="muted small lc-planner">Planner session: unknown (the session list could not be read).</p>`;
   const state = sessions.get(p.name) ?? "none";
-  const guard = state !== "none" ? guards?.get(p.name) : null;
+  const g = state !== "none" ? guards?.get(p.name) : null;
+  const guard = g?.guard ?? null;
+  const pending = g?.pending ?? null;
   const words = { none: "not running", running: "running", "waiting for input": "waiting for input", ended: "ended" }[state];
   const attach = `studio product attach ${p.name}`;
   let detail = "";
@@ -250,7 +265,7 @@ function plannerBlock(p, sessions, ctx, guards) {
   if (state !== "none") actions.push(plannerForm(PLANNER_STOP, p.name, ctx.csrf, "Stop", false));
   // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
   // card, with the button.
-  if (guard?.files.length) detail += acceptBlock(p.name, guard, ctx.csrf);
+  if (pending) detail += acceptBlock(p.name, pending, ctx.csrf);
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }
