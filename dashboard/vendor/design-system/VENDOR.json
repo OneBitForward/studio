@@ -1,0 +1,29 @@
+{
+  "source": "OneBitForward/platform packages/design-system",
+  "commit": "07baeb78b4bbb320a5ce0a2f95aa5247cdc52f82",
+  "version": "0.1.0",
+  "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
+  "rewritten": [
+    "gallery/index.html"
+  ],
+  "generated": [
+    "csp-masks.css",
+    "masks/*.svg"
+  ],
+  "files": {
+    "design-system.css": "3ce55aa73b2def37e1bc13a03d7f3328837bc8e51f65997a24cbc3942e85ea51",
+    "csp-masks.css": "45b996053b81d3893500fc0b86c0955833ea721167224fc0ac0c162acfb2ae6c",
+    "masks/1.svg": "0cd415f2fbba44474cd9cbcf3429a226689079e63645225836939c2f1d7e80db",
+    "masks/2.svg": "4cf1709144e02f5665a28e8cf70f1d53b68180497382699962e638cf796970e5",
+    "masks/3.svg": "99190c8a6bbfdb26ea01a45cd351dafbbfea5fb40b60012619daa7de2c8f35fe",
+    "icons.svg": "b2eb3b994c6639425bde7d94d3c62665a89a62850e917bd3e1724d9abe3e3439",
+    "theme-init.js": "19bffa6d52e175f87ff5bdfb947a3956fc78f184e3768ff9040f17ffcb7b23b6",
+    "validate.mjs": "c53ce47da15c5f19a4f99c99b3f9d20e9601fb1041b3f6f6054e0e4b8a2581af",
+    "validate-rules.json": "fa2f575ff094a8a4ec2dc3e27f119dea966cc3f089e61c9919fc414d58353e1d",
+    "theme.mjs": "fb42f4237a571130e8ce893183beeddfaf10c7dd51f3562080ea1793c3ddbf55",
+    "gallery/index.html": "51b3ba00355621a33169f28e9730b7510db95db91075441ecc34906a4ee1a4be",
+    "gallery/gallery.js": "5f4d6299d5415c888c0a55a57a5a49caadc5786102fb9316b7d0042519af0aea",
+    "gallery/gallery.css": "84b42eb1b005d479062cd6b8f394c31599ab5d01165540cc6cf4fb293f5482c5",
+    "gallery/foundations.css": "2af8cc1933a7964df13b34f73159df9ee39b4ffafd3c316c0376b8956f8fd57b"
+  }
+}

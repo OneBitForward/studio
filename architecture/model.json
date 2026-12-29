@@ -99,7 +99,7 @@
       "name": "You, at the Studio machine",
       "short": "You, at the machine",
       "purpose": "You check health, change settings and approve high-stakes decisions.",
-      "description": "At the machine you open the dashboard in a browser and use the terminal. High-stakes approvals such as production deploys or spending are confirmed at the machine's terminal until passkey approvals exist. Your role is to review architecture and outcomes, not code.",
+      "description": "At the machine you open Studio Console in a browser and use the terminal. High-stakes approvals such as production deploys or spending are confirmed at the machine's terminal until passkey approvals exist. Your role is to review architecture and outcomes, not code.",
       "status": "live",
       "evidence": [
         {
@@ -108,7 +108,7 @@
         }
       ],
       "try": [
-        "bin/studio dashboard"
+        "bin/studio console"
       ],
       "col": 1
     },
@@ -219,15 +219,19 @@
     {
       "id": "dashboard",
       "layer": "doors",
-      "name": "Dashboard",
-      "short": "Dashboard",
-      "purpose": "A private web page on the machine for health, settings and this map.",
-      "description": "The dashboard listens on the machine only (127.0.0.1), so other computers cannot reach it. You open it with a one-time link printed in the terminal. It shows the health check, the settings and this Architecture page. Security-relevant settings can only be changed on the command line.",
+      "name": "Studio Console",
+      "short": "Studio Console",
+      "purpose": "A private web app on the machine for health, repositories, questions, settings and this map.",
+      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same) and open it with a one-time link printed in the terminal. It shows the health check with an explanation and a copyable fix for each result, the managed repositories, open questions, the settings and this Architecture page. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its gallery is shown on the Design system page.",
       "status": "live",
       "evidence": [
         {
           "type": "command",
           "value": "dashboard"
+        },
+        {
+          "type": "command",
+          "value": "console"
         },
         {
           "type": "route",
@@ -260,10 +264,30 @@
         {
           "type": "file",
           "value": "lib/architecture.js"
+        },
+        {
+          "type": "route",
+          "value": "/design-system"
+        },
+        {
+          "type": "route",
+          "value": "/design-system/"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/vendor/design-system/VENDOR.json"
+        },
+        {
+          "type": "file",
+          "value": "scripts/vendor-design-system.mjs"
+        },
+        {
+          "type": "file",
+          "value": "config/health-checks.json"
         }
       ],
       "try": [
-        "bin/studio dashboard"
+        "bin/studio console"
       ],
       "col": 1
     },
@@ -273,7 +297,7 @@
       "name": "The studio command",
       "short": "studio command",
       "purpose": "One command line tool that does every harness job.",
-      "description": "bin/studio is the single entry point. Agents and people use it to set up the machine, check health, change settings, read secrets, run reviews and start the dashboard. The dashboard itself works only by calling this command, so there is one way to do each thing.",
+      "description": "bin/studio is the single entry point. Agents and people use it to set up the machine, check health, change settings, read secrets, run reviews and start Studio Console. The Console itself works only by calling this command, so there is one way to do each thing.",
       "status": "live",
       "evidence": [
         {
@@ -296,7 +320,7 @@
       "name": "Questions for you",
       "short": "Questions for you",
       "purpose": "The record of every question an agent asks you and every answer you give.",
-      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The open questions are also on the dashboard's Questions page.",
+      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The open questions are also on the Console's Questions page.",
       "status": "live",
       "evidence": [
         {
@@ -363,7 +387,7 @@
       "name": "Health check (doctor)",
       "short": "Health check",
       "purpose": "A read-only check of everything the studio needs, with a fix for each problem.",
-      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules, that the harness's own packages match its lockfile by name and version, and that Node is new enough. It also checks that an always-on machine does not sleep, restarts after a power failure, can reach GitHub and Telegram, and has the two web-browsing tools agents are allowed to use. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
+      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules, that the harness's own packages match its lockfile by name and version, and that Node is new enough. It also checks that an always-on machine does not sleep, restarts after a power failure, can reach GitHub and Telegram, and has the two web-browsing tools agents are allowed to use. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The Console's Health page shows the same results, with an explanation and a copyable fix for each.",
       "status": "live",
       "evidence": [
         {
@@ -785,8 +809,8 @@
       "layer": "planned",
       "name": "Setup wizard",
       "short": "Setup wizard",
-      "purpose": "A guided first-time setup in the dashboard, starting with this tour.",
-      "description": "It will walk a new Director through setup step by step, using the same health checks and settings the dashboard already reads. It will start with the Start here tour of this page.",
+      "purpose": "A guided first-time setup in Studio Console, starting with this tour.",
+      "description": "It will walk a new Director through setup step by step, using the same health checks and settings the Console already reads. It will start with the Start here tour of this page.",
       "status": "planned",
       "evidence": [],
       "groundwork": [
@@ -805,8 +829,8 @@
       "layer": "planned",
       "name": "Remote access (Tailscale)",
       "short": "Remote access",
-      "purpose": "Open the dashboard from your phone or laptop over a private network.",
-      "description": "Tailscale is a private network between your own devices. The dashboard will be reachable over it, and only after you prove who you are. Until then the dashboard answers only on the machine itself. The health check already reports whether Tailscale is installed and connected.",
+      "purpose": "Open Studio Console from your phone or laptop over a private network.",
+      "description": "Tailscale is a private network between your own devices. The Console will be reachable over it, and only after you prove who you are. Until then the Console answers only on the machine itself. The health check already reports whether Tailscale is installed and connected.",
       "status": "planned",
       "evidence": [],
       "groundwork": [
@@ -821,7 +845,7 @@
       "layer": "planned",
       "name": "Passkey approvals",
       "short": "Passkey approvals",
-      "purpose": "Approve high-stakes decisions in the dashboard with your passkey.",
+      "purpose": "Approve high-stakes decisions in Studio Console with your passkey.",
       "description": "A passkey is a sign-in tied to your device and fingerprint or face. Approvals for deploys, migrations, spending, publishing, security exceptions and harness rules will be signed this way, so no agent can give them for you. Today they are given at the machine's terminal.",
       "status": "planned",
       "evidence": []
@@ -831,7 +855,7 @@
       "layer": "repos",
       "name": "Repository health",
       "short": "Repository health",
-      "purpose": "A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules.",
+      "purpose": "A report, in the terminal and on a Console page, of whether each managed repository follows the harness rules.",
       "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
       "status": "live",
       "evidence": [
@@ -934,7 +958,7 @@
     {
       "from": "director-desk",
       "to": "dashboard",
-      "label": "you open the dashboard in a browser"
+      "label": "you open Studio Console in a browser"
     },
     {
       "from": "director-desk",
@@ -1047,7 +1071,7 @@
       "id": "machine-boundary",
       "name": "The machine boundary",
       "purpose": "The dashed box on the map: what stays on the Studio machine.",
-      "description": "The dashboard, settings, local models, the vault key and the record of your questions stay on the machine. The dashboard answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements.",
+      "description": "Studio Console, settings, local models, the vault key and the record of your questions stay on the machine. The Console answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements.",
       "status": "live",
       "evidence": [
         {
@@ -1064,7 +1088,7 @@
         "The key to the 1Password vault, in the OS secret store.",
         "Secret values passed by studio secrets run: never written to disk or put on the command line.",
         "Machine settings (machine.local.env is never committed).",
-        "The dashboard: it listens on 127.0.0.1 only."
+        "Studio Console: it listens on 127.0.0.1 only."
       ],
       "leaves": [
         "Code and task text, to the Claude and Codex subscriptions the agents run on.",
@@ -1213,10 +1237,10 @@
       "id": "passkey-signed-approval",
       "name": "Passkey-signed approvals",
       "purpose": "Approvals signed with your passkey, so no agent can give them for you.",
-      "description": "High-stakes approvals will be given in the dashboard and signed with your passkey. This is the real boundary against a misbehaving agent.",
+      "description": "High-stakes approvals will be given in Studio Console and signed with your passkey. This is the real boundary against a misbehaving agent.",
       "status": "planned",
       "who": "You",
-      "where": "The dashboard, with your passkey",
+      "where": "Studio Console, with your passkey",
       "enforcedBy": [
         "code"
       ],
@@ -1515,7 +1539,7 @@
           ]
         },
         {
-          "text": "Open the dashboard to see the results, then take the Start here tour of this page.",
+          "text": "Open Studio Console to see the results, then take the Start here tour of this page.",
           "nodes": [
             "director-desk",
             "dashboard"
@@ -1581,7 +1605,7 @@
   "tour": [
     {
       "title": "You are the Product Director",
-      "text": "You set direction and approve what matters. You reach the studio from your phone through Telegram, or at the Studio machine through this dashboard.",
+      "text": "You set direction and approve what matters. You reach the studio from your phone through Telegram, or at the Studio machine through Studio Console.",
       "nodes": [
         "director-phone",
         "director-desk"
@@ -1589,7 +1613,7 @@
     },
     {
       "title": "Everything runs on one machine",
-      "text": "The dashed box is the Studio machine. The dashboard, the settings, the local models and the key to your secrets stay inside it.",
+      "text": "The dashed box is the Studio machine. Studio Console, the settings, the local models and the key to your secrets stay inside it.",
       "nodes": [
         "dashboard",
         "settings",

@@ -21,7 +21,7 @@ const model = () => loadModel(ROOT);
 // fixture: a throwaway copy of the repository files the inventory reads.
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "studio-arch-"));
-  for (const p of ["bin", "lib", "config", "dashboard", "claude", "channel", "templates", ".github", "architecture", "docs", "models", "review", "benchmarks",
+  for (const p of ["bin", "lib", "config", "dashboard", "claude", "channel", "templates", ".github", "architecture", "docs", "models", "review", "benchmarks", "scripts",
     "README.md", "AGENTS.md", "Brewfile", "machine.local.env.example", "package.json", "package-lock.json", ".npmrc"]) {
     cpSync(join(ROOT, p), join(dir, p), { recursive: true });
   }

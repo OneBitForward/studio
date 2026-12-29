@@ -4,7 +4,7 @@
 
 OneBit Studio is a team of AI agents that runs on one computer, the Studio machine. You set direction and approve the decisions that matter. The agents plan, build, review and ship. This page shows every part, who talks to whom, and what never leaves the machine.
 
-The same model drives the dashboard's Architecture page (`bin/studio dashboard`, then Architecture). Tests fail when the harness gains or loses a command, module, workflow, setting, page or agent and this model is not updated.
+The same model drives the Architecture page of Studio Console (`bin/studio console`, then Architecture). Tests fail when the harness gains or loses a command, module, workflow, setting, page or agent and this model is not updated.
 
 Status: **Live** is in the repository now. **In review** is in an open pull request. **Planned** is agreed but not built.
 
@@ -30,7 +30,7 @@ flowchart TB
   subgraph zone_machine["The Studio machine (stays local)"]
     subgraph layer_doors["Ways in"]
       front_desk["Telegram front desk"]
-      dashboard["Dashboard"]
+      dashboard["Studio Console"]
       studio_cli["studio command"]
     end
     subgraph layer_foundations["Foundations"]
@@ -71,7 +71,7 @@ flowchart TB
   director_phone <-->|"you read pings and reply"| telegram
   telegram <-->|"your replies reach the front desk"| front_desk
   front_desk -->|"writes your answer as a reply file"| director_inbox
-  director_desk -->|"you open the dashboard in a browser"| dashboard
+  director_desk -->|"you open Studio Console in a browser"| dashboard
   director_desk -->|"you approve high-stakes questions at the terminal"| studio_cli
   dashboard -->|"every page calls the studio command"| studio_cli
   brain -->|"asks you, runs reviews, reads secrets"| studio_cli
@@ -126,7 +126,7 @@ How you and the agents reach the harness.
 | Part | What it does | Status |
 | --- | --- | --- |
 | Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | Live |
-| Dashboard | A private web page on the machine for health, settings and this map. | Live |
+| Studio Console | A private web app on the machine for health, repositories, questions, settings and this map. | Live |
 | The studio command | One command line tool that does every harness job. | Live |
 
 ### Foundations
@@ -165,7 +165,7 @@ Where the code lives and the automatic checks every change must pass.
 | Branch rules | GitHub settings that make the checks mandatory before anything reaches main. | Live |
 | Automatic checks (CI) | Tests, coverage and security scans that run on every pull request. | Live |
 | Studio repository | The public GitHub repository that defines the harness itself. | Live |
-| Repository health | A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules. | Live |
+| Repository health | A report, in the terminal and on a Console page, of whether each managed repository follows the harness rules. | Live |
 
 ### Planned
 
@@ -173,9 +173,9 @@ Agreed pieces that are not built yet.
 
 | Part | What it does | Status |
 | --- | --- | --- |
-| Setup wizard | A guided first-time setup in the dashboard, starting with this tour. | Planned |
-| Remote access (Tailscale) | Open the dashboard from your phone or laptop over a private network. | Planned |
-| Passkey approvals | Approve high-stakes decisions in the dashboard with your passkey. | Planned |
+| Setup wizard | A guided first-time setup in Studio Console, starting with this tour. | Planned |
+| Remote access (Tailscale) | Open Studio Console from your phone or laptop over a private network. | Planned |
+| Passkey approvals | Approve high-stakes decisions in Studio Console with your passkey. | Planned |
 | Costs | A view of subscription usage, so spend stays visible. | Planned |
 | The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
 
@@ -183,7 +183,7 @@ Agreed pieces that are not built yet.
 
 ### The machine boundary
 
-The dashboard, settings, local models, the vault key and the record of your questions stay on the machine. The dashboard answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements. _Enforced in code and by working agreement._
+Studio Console, settings, local models, the vault key and the record of your questions stay on the machine. The Console answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements. _Enforced in code and by working agreement._
 
 Stays on the machine:
 
@@ -191,7 +191,7 @@ Stays on the machine:
 - The key to the 1Password vault, in the OS secret store.
 - Secret values passed by studio secrets run: never written to disk or put on the command line.
 - Machine settings (machine.local.env is never committed).
-- The dashboard: it listens on 127.0.0.1 only.
+- Studio Console: it listens on 127.0.0.1 only.
 
 Leaves the machine:
 
@@ -221,7 +221,7 @@ Stays on the machine:
 | Routine choices and feedback | You | Telegram, or the terminal | Enforced in code | Live |
 | Deploys, migrations, spending, publishing, security exceptions, harness rules | You | Wherever you answer the question | By working agreement | Live |
 | Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | Live |
-| Passkey-signed approvals | You | The dashboard, with your passkey | Enforced in code | Planned |
+| Passkey-signed approvals | You | Studio Console, with your passkey | Enforced in code | Planned |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
 | Adding a harness dependency | You, on an agent's proposal | The pull request that adds the package | By working agreement and enforced in code | Live |
 
@@ -270,7 +270,7 @@ One command installs the same harness on any supported machine.
 3. It starts Ollama with cloud features off and pulls the local models. _(Local models (Ollama))_
 4. It creates the machine settings file from the example. _(Machine settings)_
 5. It runs the health check. Steps only you can do, such as signing in, are marked Needs you. _(Health check (doctor), Claude and Codex subscriptions, 1Password vault)_
-6. Open the dashboard to see the results, then take the Start here tour of this page. _(You, at the Studio machine, Dashboard)_
+6. Open Studio Console to see the results, then take the Start here tour of this page. _(You, at the Studio machine, Studio Console)_
 
 ### How a product repo is governed
 

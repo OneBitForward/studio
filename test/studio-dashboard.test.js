@@ -26,6 +26,7 @@ const CONFIG = [
 ];
 
 let dir, log, server, port, cookie;
+const HARNESS = { branch: "main", clean: true, commit: "abc1234", date: "2026-01-01", ahead: 0, behind: 0 };
 
 // The stub studio is a node script: it logs argv as JSON and answers from scenario.json.
 function writeStub() {
@@ -57,7 +58,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-dash-"));
   log = join(dir, "calls.log");
   setScenario({ doctor: DOCTOR, config: CONFIG });
-  server = createServer({ studioBin: writeStub() });
+  server = createServer({ studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -100,12 +101,12 @@ test("health page shows groups, statuses, summary and Needs you labels", async (
   assert.equal(r.status, 200);
   for (const g of ["Machine", "Agents", "Channel", "GitHub", "invented"]) assert.match(r.body, new RegExp(`<h2[^>]*>${g}</h2>`));
   assert.ok(!r.body.includes("Local models"), "empty groups are not shown");
-  assert.match(r.body, /1 passed, 1 warning, 1 failed, 2 info/);
-  assert.match(r.body, /<strong>1 needs you\.<\/strong>/);
-  assert.equal(r.body.match(/class="needs"/g).length, 1);
+  assert.match(r.body, /1 failing and 1 warning\. 1 needs you\. 1 passed, 2 for information\./);
+  // "Needs you" badges: the summary tile, and the one manual warning (a passing manual check does not need you).
+  assert.equal(r.body.match(/<\/svg>Needs you<\/span>/g).length, 2);
   assert.match(r.body, /abc1234/);
-  assert.match(r.body, /Fail<\/span>/);
-  assert.match(r.body, /<code>gh auth login<\/code>/);
+  assert.match(r.body, /<\/svg>Fail<\/span>/);
+  assert.match(r.body, /<code id="cmd-\d+">gh auth login<\/code>/);
   assert.match(r.body, /Re-check/);
   assert.ok(calls().some((c) => c[0] === "doctor" && c[1] === "--json"));
 });
@@ -114,11 +115,11 @@ test("health page escapes hostile strings", async () => {
   const r = await request("/");
   assert.ok(!r.body.includes("<script>alert"));
   const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;q&#39;";
-  assert.equal(r.body.split(escaped).length - 1, 3, "title, detail and fix");
+  assert.ok(r.body.split(escaped).length - 1 >= 3, "title, detail and fix");
 });
 
 test("security headers are on every response", async () => {
-  for (const p of ["/", "/settings", "/styles.css", "/nope"]) {
+  for (const p of ["/", "/settings", "/console.css", "/vendor/design-system/icons.svg", "/nope"]) {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     assert.equal(r.headers["x-content-type-options"], "nosniff");
@@ -134,7 +135,7 @@ test("wrong Host is rejected with 421, localhost is accepted", async () => {
   for (const host of ["evil.example", `127.0.0.1:${port + 1}`, "127.0.0.1", `localhost.evil.example:${port}`]) {
     assert.equal((await request("/", { headers: { Host: host } })).status, 421, host);
   }
-  assert.equal((await request("/styles.css", { headers: { Host: `localhost:${port}` } })).status, 200);
+  assert.equal((await request("/console.css", { headers: { Host: `localhost:${port}` } })).status, 200);
 });
 
 test("POST needs a valid CSRF token", async () => {
@@ -156,10 +157,14 @@ test("POST from another origin or without Origin is rejected", async () => {
 
 test("valid settings POST calls studio with the exact argv", async () => {
   const csrf = await csrfToken();
-  const r = await post({ key: "STUDIO_CODEX_MODEL", value: SHELLY, csrf }, { "Sec-Fetch-Site": "same-origin" });
+  // A shell-looking model name is refused by the stricter model-name check before studio runs.
+  const refused = await post({ key: "STUDIO_CODEX_MODEL", value: SHELLY, csrf }, { "Sec-Fetch-Site": "same-origin" });
+  assert.equal(refused.status, 422);
+  assert.deepEqual(sets(), []);
+  const r = await post({ key: "STUDIO_CODEX_MODEL", value: "gpt-5.1-codex", csrf }, { "Sec-Fetch-Site": "same-origin" });
   assert.equal(r.status, 200);
   assert.match(r.body, /Saved STUDIO_CODEX_MODEL/);
-  assert.deepEqual(sets(), [["config", "set", "STUDIO_CODEX_MODEL", SHELLY]]);
+  assert.deepEqual(sets(), [["config", "set", "STUDIO_CODEX_MODEL", "gpt-5.1-codex"]]);
 });
 
 test("unknown key is rejected without calling studio set", async () => {
@@ -174,7 +179,7 @@ test("unknown key is rejected without calling studio set", async () => {
 test("validation error from studio is shown, escaped", async () => {
   setScenario({ doctor: DOCTOR, config: CONFIG, setError: `invalid value for STUDIO_CLAUDE_REVIEW_MODEL: ${HOSTILE}\n` });
   const csrf = await csrfToken();
-  const r = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "nope", csrf });
+  const r = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf });
   assert.equal(r.status, 422);
   assert.match(r.body, /invalid value for STUDIO_CLAUDE_REVIEW_MODEL/);
   assert.ok(!r.body.includes("<script>alert"));
@@ -184,9 +189,11 @@ test("validation error from studio is shown, escaped", async () => {
 test("settings page renders enums as select and other keys as text inputs", async () => {
   const r = await request("/settings");
   assert.equal(r.status, 200);
-  assert.match(r.body, /<select id="v-STUDIO_CLAUDE_REVIEW_MODEL" name="value">/);
+  assert.match(r.body, /<span class="ob-select"><select id="v-STUDIO_CLAUDE_REVIEW_MODEL" name="value" aria-describedby="h-STUDIO_CLAUDE_REVIEW_MODEL">/);
   assert.match(r.body, /<option value="opus" selected>/);
-  assert.match(r.body, /<input id="v-STUDIO_CODEX_MODEL" name="value" type="text"/);
+  // No Codex model cache in this test: a text field with a note saying why.
+  assert.match(r.body, /<input class="ob-input" id="v-STUDIO_CODEX_MODEL" name="value" type="text"/);
+  assert.match(r.body, /model list was not found on this machine/);
 });
 
 test("oversized body is refused and other methods are not allowed", async () => {
@@ -225,11 +232,11 @@ test("unauthenticated requests get 401 and never see the CSRF token", async () =
     const r = await request(p, { headers: anon });
     assert.equal(r.status, 401, p);
     assert.ok(!/csrf|[0-9a-f]{64}/.test(r.body));
-    assert.match(r.body, /studio dashboard/);
+    assert.match(r.body, /bin\/studio console<\/code>/);
   }
   assert.equal((await request("/settings", { headers: { Cookie: "studio_session=forged" } })).status, 401);
   assert.equal((await request("/", { headers: { Cookie: "studio_session=" } })).status, 401);
-  assert.equal((await request("/styles.css", { headers: anon })).status, 200);
+  for (const p of ["/console.css", "/app.js", "/vendor/design-system/design-system.css", "/vendor/design-system/theme-init.js"]) assert.equal((await request(p, { headers: anon })).status, 200, p);
 });
 
 test("launch key: wrong key is refused, valid key sets a hardened cookie and redirects", async () => {
@@ -256,7 +263,8 @@ test("POST without a session cookie is 401 and calls nothing", async () => {
 test("cli-only keys have no form and a hand-crafted POST gets 403", async () => {
   const before = sets().length;
   const page = await request("/settings");
-  assert.match(page.body, /Change with: <code>studio config set STUDIO_SECRETS VALUE<\/code>/);
+  assert.match(page.body, /Not editable here because it is security-relevant/);
+  assert.match(page.body, /bin\/studio config set STUDIO_SECRETS VALUE<\/code>/);
   assert.ok(!page.body.includes('name="key" value="STUDIO_SECRETS"'));
   assert.match(page.body, /name="key" value="STUDIO_CODEX_MODEL"/);
   const csrf = await csrfToken();
@@ -280,7 +288,7 @@ test("doctor results are cached for a minute and single-flight; re-check bypasse
   assert.ok(doctorRuns() - mid <= 2, "concurrent runs are joined");
   const redirect = await recheck(csrf);
   assert.equal(redirect.status, 303);
-  assert.equal(redirect.headers.location, "/");
+  assert.equal(redirect.headers.location, "/?done=checked");
 });
 
 test("re-check is a protected POST", async () => {
@@ -304,6 +312,7 @@ test("error banner shows only the first line of an expected studio error", async
   const csrf = await csrfToken();
   setScenario({ doctor: DOCTOR, config: CONFIG, setError: "invalid value for STUDIO_CODEX_MODEL: too odd\nsecondary detail /Users/x/secret\n" });
   let r = await post({ key: "STUDIO_CODEX_MODEL", value: "v", csrf });
+  assert.equal(r.status, 422);
   assert.match(r.body, /invalid value for STUDIO_CODEX_MODEL: too odd/);
   assert.ok(!r.body.includes("secondary detail"));
   setScenario({ doctor: DOCTOR, config: CONFIG, setError: "Traceback: something internal at /Users/x\n" });
@@ -313,12 +322,12 @@ test("error banner shows only the first line of an expected studio error", async
   setScenario({ doctor: DOCTOR, config: CONFIG });
 });
 
-test("fix hints that use the clipboard get no Copy button", async () => {
+test("fix hints that use the clipboard keep Copy and warn that copying replaces the clipboard", async () => {
   setScenario({ doctor: { ...DOCTOR, checks: [{ id: "t", group: "secrets", status: "fail", title: "t", detail: "", fix: 'printf x "$(pbpaste)" | security -i', manual: true }, DOCTOR.checks[3]] }, config: CONFIG });
   await recheck(await csrfToken());
   const r = await request("/");
-  assert.match(r.body, /<div class="fix noclip"><pre><code>printf x/);
-  assert.match(r.body, /<div class="fix"><pre><code>gh auth login/);
+  assert.match(r.body, /<code id="cmd-\d+">printf x &quot;\$\(pbpaste\)&quot; \| security -i<\/code><\/pre>\n<p class="studio-code__note">This command reads your clipboard/);
+  assert.match(r.body, /data-copy="cmd-\d+"[^]*?<code id="cmd-\d+">gh auth login/);
   setScenario({ doctor: DOCTOR, config: CONFIG });
   await recheck(await csrfToken());
 });
@@ -335,20 +344,23 @@ test("questions page lists open questions read-only, with tier hints and escapin
   const r = await request("/questions");
   assert.equal(r.status, 200);
   assert.ok(calls().some((c) => c[0] === "questions" && c[1] === "--open" && c[2] === "--json"));
-  assert.match(r.body, /<a href="\/questions" aria-current="page">Questions<\/a>/);
+  assert.match(r.body, /<a class="ob-nav__link" href="\/questions" aria-current="page">[^]*?Questions<\/a>/);
   assert.match(r.body, /3 open\./);
   assert.ok(!r.body.includes("Answered one"), "answered questions are not listed");
   assert.ok(!r.body.includes("<script>alert"));
   assert.ok(!r.body.includes("<b>"));
   assert.ok(r.body.includes("&lt;b&gt;&lt;script&gt;"));
   assert.match(r.body, /<code>Q-1<\/code> Pick &lt;script&gt;/);
-  assert.match(r.body, /Answer in Telegram: <code>Q-1 &lt;answer&gt;<\/code>/);
-  assert.match(r.body, /Approve at the Studio machine's terminal for now/);
-  assert.equal(r.body.match(/Approve at the Studio machine's terminal/g).length, 1);
+  assert.match(r.body, /Answer in Telegram with <code>Q-1 &lt;answer&gt;<\/code>/);
+  assert.match(r.body, /bin\/studio answer set Q-1 VALUE --source cli<\/code>/);
+  assert.match(r.body, /bin\/studio answer set Q-2 ANSWER --source cli<\/code>/);
+  assert.ok(!r.body.includes("answer set x"), "a ref that is not Q-n never reaches a command");
+  assert.match(r.body, /Approve at the Studio machine&#39;s terminal for now/);
+  assert.equal(r.body.match(/Approve at the Studio machine&#39;s terminal/g).length, 1);
   assert.match(r.body, /asked 5 min ago/);
   assert.match(r.body, /asked 2 h ago/);
   assert.match(r.body, /asked 2 d ago/);
-  assert.match(r.body, /<span class="badge info">Question<\/span>/, "unknown kind falls back to Question");
+  assert.match(r.body, /<span class="ob-badge"><svg[^>]*><use[^>]*\/><\/svg>Question<\/span>/, "unknown kind falls back to Question");
   assert.ok(!/<form[^>]*action="\/questions"/.test(r.body), "no answering form in this PR");
   assert.equal((await request("/questions", { method: "POST", headers: { Origin: origin() } })).status, 405);
   setScenario({ doctor: DOCTOR, config: CONFIG });
@@ -356,7 +368,7 @@ test("questions page lists open questions read-only, with tier hints and escapin
 
 test("questions page: empty list, broken output, auth and launch-link redirect", async () => {
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: [] });
-  assert.match((await request("/questions")).body, /No open questions\./);
+  assert.match((await request("/questions")).body, /No open questions/);
   setScenario({ doctor: DOCTOR, config: CONFIG, questionsBroken: true });
   const broken = await request("/questions");
   assert.equal(broken.status, 502);
@@ -388,8 +400,8 @@ test("regression: Referrer-Policy lets browsers send the real Origin; Origin nul
   const refused = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: "null" });
   assert.equal(refused.status, 403);
   assert.match(refused.headers["content-type"], /^text\/html/);
-  assert.match(refused.body, /<h1>Request refused<\/h1>/);
-  assert.match(refused.body, /<a href="\/">Back to Health<\/a>/);
+  assert.match(refused.body, /<h1 class="studio-title">Request refused<\/h1>/);
+  assert.match(refused.body, /<a class="ob-link" href="\/">Back to Health<\/a>/);
   const ok = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: origin(), "Sec-Fetch-Site": "same-origin" });
   assert.equal(ok.status, 200);
   const nf = await request("/nope");

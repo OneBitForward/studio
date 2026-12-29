@@ -333,11 +333,11 @@ cmd_dashboard() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --port)
-        [ $# -ge 2 ] || { say "usage: studio dashboard [--port N]"; return 2; }
+        [ $# -ge 2 ] || { say "usage: studio console [--port N]  (same as: studio dashboard)"; return 2; }
         port="$2"
         shift
         ;;
-      *) say "usage: studio dashboard [--port N]"; return 2 ;;
+      *) say "usage: studio console [--port N]  (same as: studio dashboard)"; return 2 ;;
     esac
     shift
   done
@@ -365,7 +365,8 @@ Commands:
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL; --json for machines
   link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
-  dashboard   Local web dashboard (health and settings): dashboard [--port N]
+  console     Studio Console, the local web app (health, repositories, questions, settings): console [--port N]
+  dashboard   Same as console (the original name)
   bench       Benchmark local models: bench embed|prose|concurrency MODEL... | list | compare [files] [--json]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   secrets     Read secrets without showing them: status | get NAME [--show] | run [--only VAR,...] -- COMMAND...
@@ -423,7 +424,7 @@ case "$CMD" in
   repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
-  dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;
+  console | dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;
   ask) cmd_ask ${ARGS[@]+"${ARGS[@]}"} ;;
   answer) cmd_answer ${ARGS[@]+"${ARGS[@]}"} ;;
   questions) cmd_questions ${ARGS[@]+"${ARGS[@]}"} ;;

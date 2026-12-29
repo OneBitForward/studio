@@ -47,7 +47,7 @@ process.exit(9);
 `);
   chmodSync(stub, 0o755);
   setScenario({ report: REPORT });
-  server = createServer({ studioBin: stub, repoCacheMs: 0, repoRecheckMs: 0 });
+  server = createServer({ studioBin: stub, repoCacheMs: 0, repoRecheckMs: 0, harnessStatus: async () => ({ branch: "main", clean: true, commit: "abc1234", date: "2026-01-01", ahead: 0, behind: 0 }) });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -93,31 +93,31 @@ test("repos page layout: summary, cards, attention first, passed folded, details
   const r = await request("/repos");
   assert.equal(r.status, 200);
   const b = r.body;
-  assert.match(b, /<a href="\/repos" aria-current="page">Repositories<\/a>/);
+  assert.match(b, /<a class="ob-nav__link" href="\/repos" aria-current="page" data-slow>[^]*?Repositories<\/a>/);
   assert.match(b, /2 repositories &middot; 1 failing &middot; 1 warning &middot; 1 need you &middot; 3 passed/);
-  assert.match(b, /class="summary overall fail"/); // the overall badge is the worst status
+  assert.match(b, /class="ob-card ob-card__body studio-overall" data-status="fail"/); // the overall badge is the worst status
   assert.match(b, /Checked <time datetime="2026-01-01T00:00:00\.000Z" title="2026-01-01T00:00:00\.000Z">[^<]*ago<\/time>/);
-  assert.equal((b.match(/<li class="card /g) || []).length, 2);
-  assert.match(b, /<a href="#r-example-org-example-repo">/);
-  assert.match(b, /<h2 id="r-example-org-example-repo">/);
-  const sec = b.slice(b.indexOf('<section class="repo"'), b.indexOf("</section>"));
+  assert.equal((b.match(/class="ob-card ob-card--interactive studio-repo-card"/g) || []).length, 2);
+  assert.match(b, /href="#r-example-org-example-repo">/);
+  assert.match(b, /<h2 class="ob-card__title" id="r-example-org-example-repo">/);
+  const sec = b.slice(b.indexOf('<section class="ob-card studio-repo"'), b.indexOf("</section>"));
   assert.ok(sec.indexOf("Needs attention") < sec.indexOf("1 check passed"));
-  const attention = sec.slice(sec.indexOf("Needs attention"), sec.indexOf('<details class="passed">'));
+  const attention = sec.slice(sec.indexOf("Needs attention"), sec.indexOf('<details class="studio-fold">'));
   assert.ok(!attention.includes("T access"), "info items are not under Needs attention");
-  assert.match(sec, /<details class="passed"><summary>[^]*?1 information item<\/summary>[^]*?T access/);
+  assert.match(sec, /<details class="studio-fold"><summary>[^]*?1 information item<\/summary>[^]*?T access/);
   assert.ok(sec.indexOf("T rules-required-checks") < sec.indexOf("T workflows-current") && sec.indexOf("T workflows-current") < sec.indexOf("T secret-scanning"), "fail, warn, manual order");
-  assert.match(b, /<details class="passed"><summary>.*1 check passed<\/summary>/s);
-  assert.match(b, /<h4>What this checks<\/h4>/);
-  assert.match(b, /<ol><li>Do this<\/li>/);
-  assert.match(b, /<code>quality \/ test<\/code>/);
-  assert.match(b, /<code>gh auth status<\/code>/);
+  assert.match(b, /<details class="studio-fold"><summary>.*1 check passed<\/summary>/s);
+  assert.match(b, /<h4 class="studio-check__h">What this checks<\/h4>/);
+  assert.match(b, /<ol class="studio-steps"><li>Do this<\/li>/);
+  assert.match(b, /<code id="cmd-\d+">quality \/ test<\/code>/);
+  assert.match(b, /<code id="cmd-\d+">gh auth status<\/code>/);
   assert.match(b, /target="_blank" rel="noopener noreferrer"/);
   assert.match(b, /https:\/\/github\.com\/example-org\/example-repo\/settings\/rules/);
   assert.ok(!b.includes("javascript:alert"), "only github links are rendered");
-  for (const label of ["Pass", "Warning", "Fail", "Needs you", "Info"]) assert.ok(b.includes(`</svg> ${label}</span>`), label);
+  for (const label of ["Pass", "Warning", "Fail", "Needs you", "Info"]) assert.ok(b.includes(`</svg>${label}</span>`), label);
   assert.equal((b.match(/aria-hidden="true"/g) || []).length > 5, true);
   assert.match(b, /action="\/repos\/recheck"/);
-  assert.match(b, /href="\/repos\.css"/);
+  assert.match(b, /href="\/console\.css"/);
 });
 
 test("repos page escapes every dynamic string", async () => {
@@ -129,12 +129,12 @@ test("repos page escapes every dynamic string", async () => {
 });
 
 test("static css is served; POST re-check runs a fresh check", async () => {
-  assert.equal((await request("/repos.css")).status, 200);
+  assert.equal((await request("/console.css")).status, 200);
   const token = /name="csrf" value="([0-9a-f]+)"/.exec((await request("/repos")).body)[1];
   const n = checkCalls().length;
   const done = await postRecheck({ csrf: token });
   assert.equal(done.status, 303);
-  assert.equal(done.headers.location, "/repos");
+  assert.equal(done.headers.location, "/repos?done=checked");
   assert.equal(checkCalls().length, n + 1);
   await Promise.all([postRecheck({ csrf: token }), postRecheck({ csrf: token })]);
   assert.ok(checkCalls().length <= n + 3);
@@ -171,7 +171,7 @@ test("empty and broken results", async () => {
 });
 
 test("timeout shows a timed-out message", async () => {
-  const rh = createRepoHealth({ studio: async () => ({ code: -1, stdout: "", stderr: "", timedOut: true }), csrf: () => "t" });
+  const rh = createRepoHealth({ studio: async () => ({ code: -1, stdout: "", stderr: "", timedOut: true }) });
   let out;
   await rh.page((status, body) => (out = { status, body }));
   assert.equal(out.status, 502);
@@ -179,11 +179,11 @@ test("timeout shows a timed-out message", async () => {
 });
 
 test("helpers: unknown status, missing catalogue, counts, links", () => {
-  assert.match(statusIcon("nonsense"), /class="icon info"/);
+  assert.match(statusIcon("nonsense"), /<svg class="ob-icon" aria-hidden="true"><use href="\/vendor\/design-system\/icons\.svg#ob-icon-info"\/><\/svg>/);
   assert.equal(countsLine(), "0 passed, 0 warnings, 0 failed, 0 need you");
   assert.equal(externalLink("http://example.com", "x"), "");
   const ext = externalLink("https://github.com/example-org/example-repo/settings", "Open");
-  assert.match(ext, /class="ext-link"[^>]*target="_blank" rel="noopener noreferrer">Open<svg class="ext"[^>]*aria-hidden="true"/);
+  assert.match(ext, /class="ob-link"[^>]*target="_blank" rel="noopener noreferrer">Open<svg class="ob-icon ob-icon--sm" aria-hidden="true"><use href="[^"]*#ob-icon-external"/);
   assert.match(ext, /\(opens in a new tab\)/);
   const t0 = Date.parse("2026-01-01T12:00:00Z");
   const rel = (iso) => (/>([^<]*)<\/(?:time|span)>$/.exec(relativeTime(iso, t0)) || [])[1];
@@ -195,7 +195,7 @@ test("helpers: unknown status, missing catalogue, counts, links", () => {
   assert.equal(rel("2026-01-02T12:00:00Z"), "just now"); // future times do not go negative
   assert.equal(rel("junk"), "at an unknown time");
   assert.equal(Object.keys(STATUS_LABEL).length, 5);
-  assert.match(checkDetails({ title: "t", status: "fail", fix: null }), /class="check fail"/);
+  assert.match(checkDetails({ title: "t", status: "fail", fix: null }), /class="studio-check" data-status="fail"/);
   assert.match(checkDetails({ title: "t", status: "info" }, {}, { open: true }), /<details open>/);
   const html = checkList([chk("zzz-unknown", "fail"), chk("access", "info")], catalogue);
   assert.match(html, /Needs attention/);
@@ -210,7 +210,7 @@ test("forced re-check is allowed once per minute: cached result and a notice oth
   let t = 1000;
   let n = 0;
   const studio = async () => ({ code: 1, stdout: JSON.stringify({ at: "x", repos: [{ repo: "a/b", kind: "product", status: "pass", counts: {}, checks: [] }] }), stderr: "", timedOut: false, n: ++n });
-  const rh = createRepoHealth({ studio, csrf: () => "t", now: () => t });
+  const rh = createRepoHealth({ studio, now: () => t });
   assert.equal((await rh.get(true)).throttled, undefined);
   assert.equal(n, 1);
   t += 59_000;
@@ -221,14 +221,14 @@ test("forced re-check is allowed once per minute: cached result and a notice oth
   assert.equal((await rh.get(true)).throttled, undefined);
   assert.equal(n, 2);
   // a failed attempt counts too: no retry storm
-  const bad = createRepoHealth({ studio: async () => ({ code: 3, stdout: "nope", stderr: "", timedOut: false }), csrf: () => "t", now: () => t });
+  const bad = createRepoHealth({ studio: async () => ({ code: 3, stdout: "nope", stderr: "", timedOut: false }), now: () => t });
   assert.equal((await bad.get(true)).report, null);
   t += 5_000;
   const again = await bad.get(true);
   assert.equal(again.throttled, true);
   assert.equal(again.report, null);
   let out;
-  await rh.page((status, body) => (out = body), { throttled: true });
+  await rh.page((status, body) => (out = body), {}, { throttled: true });
   assert.match(out, /less than a minute old/);
 });
 
@@ -263,10 +263,10 @@ test("with default timings the server answers a quick second re-check with a not
 
 test("Settings shows STUDIO_REPOS read-only with copyable repo commands", () => {
   const row = { key: "STUDIO_REPOS", kind: "repos", value: "a/b,c/d", default: "", allowed: null, description: "Managed repos", cliOnly: true };
-  const html = settingsPage([row], "t");
+  const html = settingsPage([row], { csrf: "t" });
   assert.ok(!html.includes('name="value"'), "no input");
-  assert.match(html, /<div class="fix"><pre><code>studio repo add owner\/name<\/code><\/pre><\/div>/);
-  assert.match(html, /<div class="fix"><pre><code>studio repo remove owner\/name<\/code><\/pre><\/div>/);
+  assert.match(html, /data-copy="(cmd-\d+)"[^]*?<code id="\1">bin\/studio repo add owner\/name<\/code>/);
+  assert.match(html, /data-copy="(cmd-\d+)"[^]*?<code id="\1">bin\/studio repo remove owner\/name<\/code>/);
   assert.match(html, /<code>a\/b,c\/d<\/code>/);
 });
 
@@ -285,12 +285,11 @@ test("one plural helper: 1 warning everywhere, never 1 warnings", () => {
   assert.doesNotMatch(layout({ title: "x", current: "", body: "" }), /1 warnings/);
 });
 
-test("the top navigation wraps instead of overflowing at narrow widths", () => {
-  const css = readFileSync(new URL("../dashboard/styles.css", import.meta.url), "utf8");
-  const nav = /\.top nav \{([^}]*)\}/.exec(css)[1];
-  assert.match(nav, /flex-wrap:\s*wrap/);
-  const link = /\.top nav a \{([^}]*)\}/.exec(css)[1];
-  assert.match(link, /white-space:\s*nowrap/);
+test("the navigation is the design system's sidebar, which becomes a scrolling row on narrow screens", () => {
   const html = layout({ title: "x", current: "architecture", body: "" });
-  for (const label of ["Health", "Repositories", "Settings", "Architecture"]) assert.match(html, new RegExp(`>${label}</a>`));
+  assert.match(html, /<aside class="ob-sidebar">/);
+  assert.match(html, /<nav aria-label="Console">[^]*<ul class="ob-nav">/);
+  for (const label of ["Health", "Repositories", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}</a>`));
+  const css = readFileSync(new URL("../dashboard/vendor/design-system/design-system.css", import.meta.url), "utf8");
+  assert.match(css, /@container \(width < 760px\) \{[^@]*\.ob-sidebar \.ob-nav \{ display: flex;[^}]*overflow-x: auto/);
 });
