@@ -10,12 +10,186 @@ switch a gate off.
 | Reusable workflow | Jobs |
 | --- | --- |
 | `.github/workflows/reusable-quality.yml` | `test`, `coverage-check`, `coverage-report`, `coverage-comment` |
-| `.github/workflows/reusable-security.yml` | `secret-scan`, `dependency-review`, `codeql`, `workflow-lint` |
+| `.github/workflows/reusable-security.yml` | `secret-scan`, `dependency-review`, `codeql`, `workflow-lint`, `dependency-policy` |
 
 Rules in force (same as studio's own): total lines 90%, branches 80%, functions
 85%, per-file lines 75%, changed lines 90%; gitleaks over the PR commits;
 dependency review failing on high severity; CodeQL; actionlint plus the check
-that every `uses:` is pinned to a 40-character commit SHA.
+that every `uses:` is pinned to a 40-character commit SHA; the npm dependency
+policy below.
+
+## Dependency policy (`security / dependency-policy`)
+
+Decided by the Product Director on 2026-12-28, after the Nx "s1ngularity"
+supply-chain attack (a compromised release whose install script stole
+credentials): install scripts are off by default with a short allowlist, a new
+package version must be public for 14 days (security fixes can be let in
+earlier, case by case), and agents and CI install from the lockfile only.
+Product repos have hundreds of packages, so unlike the harness they do not list
+every package by name; the rules below hold for all of them.
+
+`lib/product-deps.js` checks the product checkout as data. The job runs no npm,
+installs nothing and runs no product code; Node is a fixed version, not the
+product's `.nvmrc`. On every run (`--policy`) it fails when:
+
+- a locked package (top-level, nested, optional, peer, dev, inside a workspace)
+  is not resolved from `https://registry.npmjs.org/` at exactly the canonical
+  tarball URL for its real name and version (git, http, file and other
+  registries all fail), has no single sha512 integrity hash, or has no exact
+  version (at most 256 characters). An alias (`string-width-cjs` installing
+  `string-width`, common deep in real trees) is checked under its real name and
+  noted. A bundled dependency is covered by its parent's hash and noted; an
+  entry marked as bundled must sit below an installed package whose
+  `bundleDependencies` (as npm records it) lists the name directly below it
+  (`true` covers only names in that package's own dependencies), otherwise it
+  fails;
+- a package has only a sha1 (or other non-sha512) integrity hash. This stays a
+  hard failure: sha1 is broken for collision resistance, so it cannot prove the
+  tarball is the one that was reviewed. Packages published before about 2017
+  sometimes have nothing else. The remedy is to upgrade or replace the
+  dependency (or the package that pulls it in) with a release that has a sha512
+  hash; there is no exception list for this;
+- a link (`link: true`) or a local folder is anything but a declared workspace,
+  or a symbolic link lies anywhere on a workspace's path (workspaces must be
+  real folders);
+- a package declares install scripts (`hasInstallScript`) and its exact name and
+  version are not in `.studio/dependencies.json` `allowInstallScripts`. An entry
+  that no locked package uses any more fails too, so the list stays short.
+  The root and workspace packages' own lifecycle scripts are product code and
+  are not listed; `ignore-scripts=true` keeps them from running on install too;
+- the root `.npmrc` is not in the strict form below, or does not set
+  `ignore-scripts=true` and `min-release-age=14` (a larger number is fine);
+- an `.npmrc` in any spelling (`.NPMRC`, `.Npmrc`) exists in a workspace or any
+  other folder below the root (npm can read it when it runs there), or a root
+  file other than exactly `.npmrc` is spelled that way (on a case-insensitive
+  disk it is the same file). The check walks the checkout without
+  following symbolic links, skipping `node_modules`, `.git` and the studio
+  scripts' own `.studio-ci` folder at the root (which the CI job refuses in a
+  product repository); more than 200,000 entries or 40 levels is an input error;
+- `npm-shrinkwrap.json` exists at the root or in a workspace (npm would install
+  from it instead of the lockfile);
+- files of another package manager or runtime exist at the root or in a
+  workspace: `yarn.lock`, `.yarnrc`, `.yarnrc.yml`, `.yarn/`, `.pnp.cjs`,
+  `.pnp.loader.mjs`, `yarn.config.cjs`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+  `.pnpmfile.cjs`, `bun.lock`, `bun.lockb`, `bunfig.toml`, `deno.json`,
+  `deno.jsonc`, `deno.lock`; a `package.json` (root or workspace) has a `pnpm`
+  or `resolutions` field; or a `packageManager` field is anything but
+  `npm@<exact version>`;
+- a `package.json` (root or workspace) has a `dependencies`,
+  `devDependencies` or `optionalDependencies` spec that is not an exact version
+  (`1.2.3`, `1.2.3-rc.1`) or `*` for a sibling workspace. A `*` must resolve
+  in the lockfile to the link to the declared workspace of that name; a
+  registry package of the same name fails. No ranges, tags, URLs,
+  git, `file:` or `npm:` aliases. `peerDependencies` may be semver ranges (they
+  are constraints for whoever installs the package) but never tags, URLs or
+  aliases. Root `overrides` may only hold exact versions or `$name` of a root
+  dependency;
+- a `package.json` and the lockfile disagree: the dependency maps of the root
+  and every workspace must equal what `package-lock.json` records for them, every
+  workspace on disk must be in the lockfile, and every exact dependency must
+  resolve to a lockfile entry of that version (not to an alias or another
+  version). That includes `optionalDependencies`: npm 11 writes an entry for
+  every platform variant (marked `optional: true` with its `os` and `cpu`) even
+  on machines where it is not installed, so a missing entry fails;
+- `.studio/dependencies.json` has an unknown key, a malformed entry, or an
+  entry that nothing uses: an `allowInstallScripts` entry for no locked package
+  with install scripts, or an `ageExceptions` entry whose name and version are
+  not in the lockfile;
+- `package-lock.json` is not `lockfileVersion` 3, or is missing while
+  `package.json` declares dependencies, workspaces or overrides. A repository
+  with neither a lockfile nor declared dependencies is reported as skipped.
+
+Workspace patterns may be folders with at most one `*` per segment
+(`packages/*`, `apps/web-*`), at most 100 patterns of at most 200 characters;
+`**`, a second `*` in a segment, negations and other glob syntax (`?`, `[]`,
+`{}`, `()`, `|`, `+`, backslashes) fail. Matching
+is a prefix and suffix comparison, linear in the length of the name.
+
+### `.npmrc` format
+
+The root `.npmrc` is not read the way npm's ini parser reads it: quotes,
+escapes, `${ENV}` expansion, `[sections]`, spaces and key spelling variants all
+let a file say something other than what a reviewer sees. Instead it must be in
+one strict form:
+
+- empty lines, and comment lines starting with `#` or `;` in the first column;
+- every other line matches `key=value` with a lower-case key (`a-z` and `-`) and
+  a value of letters, digits and `. _ : / @ -` only. No leading spaces, quotes,
+  `$`, backslashes or brackets. A malformed line is reported by its line number,
+  never its content (it could hold a credential);
+- each key appears once;
+- keys come from this allowlist: `ignore-scripts` (must be `true`),
+  `min-release-age` (whole days, at least 14), `save-exact`, `engine-strict`,
+  `fund`, `audit` (`true` or `false`), `package-lock` (must be `true`),
+  `lockfile-version` (must be `3`), and `registry` (only
+  `https://registry.npmjs.org/`).
+
+Every other key fails, among them explicitly: `before`,
+`min-release-age-exclude`, `allow-scripts`, `dangerously-allow-all-scripts`,
+`replace-registry-host`, `userconfig`, `globalconfig`, `node-options`, `ca`,
+`cafile`, `strict-ssl`, `script-shell`, scoped registries (`@scope:registry`)
+and every credential (`_auth`, `_authToken`, `_password`). The same rules drive
+the `deps-npmrc` row of Repositories health.
+
+On pull requests (`--age`) it also compares the lockfile with the one at the
+base commit and looks up each newly added name and version on the registry
+(`https://registry.npmjs.org/<name>`, `time[<version>]`). It fails when a version
+was published less than 14 days ago, unless that exact name and version is in
+`.studio/dependencies.json` `ageExceptions`. Every lookup failure fails closed:
+an HTTP error, a redirect (never followed), a timeout (30 s per request, 10
+minutes in total), a document over 64 MB or more than 1 GB in total, an answer
+for another package, a publish time that is not a full ISO-8601 UTC timestamp
+(`2026-12-29T12:00:00.000Z`) or lies more than a day in the future, an
+unpublished package. A base lockfile over 64 MB or one git cannot read is an
+input error (exit 2, which fails the job). More than 500 new
+versions in one pull request fail with a request to split the change. Only
+validated package names are put into the fixed registry URL.
+
+Output is one `file: message` line per problem, with text from the repository
+cleaned of control and direction characters. Exit 0 pass or skipped, 1 a rule
+failed, 2 the input could not be read (invalid JSON, a symbolic link, a file
+outside the repository).
+
+Run it locally before pushing, from a studio checkout:
+
+```sh
+node <studio>/lib/product-deps.js --policy .
+node <studio>/lib/product-deps.js --age . --base origin/main
+```
+
+The shared quality workflow installs with `npm ci --ignore-scripts --no-audit
+--no-fund` by default and sets `npm_config_ignore_scripts=true` for the install
+step whatever `install-command` says. A package that is approved for install
+scripts is rebuilt explicitly in `install-command`, for example
+`npm ci --ignore-scripts && npm rebuild --ignore-scripts=false <name>`.
+
+What this policy does not cover:
+
+- `install-command` and `test-command` are chosen by the product and run
+  product code by design (in the read-only `test` and `coverage-report` jobs).
+  The policy cannot stop a product from writing `npm install` there; that is
+  caught in review, and the `ignore_scripts` environment still applies to it.
+- The release-age lookup runs on pull requests only. A version that was
+  already on the default branch before this version of the check is not
+  re-checked; npm's own `min-release-age` covers new resolutions locally.
+- `hasInstallScript` is data in the lockfile, so a hand-edited lockfile can
+  leave it out. The allowlist decides which packages are deliberately rebuilt;
+  the real protection is that scripts are off everywhere (`.npmrc`, every CI
+  install).
+- The `security / dependency-policy` and `quality / test` jobs are in
+  different workflows, so the product's install can start before the policy
+  result is known; scripts being off covers that window.
+- `npm_config_*` variables in a product workflow's own `env:` (for example
+  `npm_config_ignore_scripts: "false"` on a job that runs `npm ci` itself) are
+  outside this gate: it reads files, not workflow environments. The shared
+  quality workflow sets its own value for its install step; anything else is
+  caught in review.
+- The resolve check proves the pinned studio commit is on studio `main`, not
+  that it is recent. An old commit, even one whose change was later reverted,
+  can still be pinned; Repositories health reports a pin that is behind.
+- Corepack is not enabled by the shared workflows, so a `packageManager` field
+  does not switch the npm version they use; the field is checked only so it
+  cannot name another package manager.
 
 The pin check parses YAML with a real parser (aliases, merge keys, tags, flow
 collections and every document in a file are resolved) and fails on anything
@@ -93,6 +267,7 @@ security / secret-scan
 security / dependency-review
 security / codeql
 security / workflow-lint
+security / dependency-policy
 ```
 
 `quality / resolve`, `security / resolve`, `quality / coverage-report` and `quality / coverage-comment` are optional and
@@ -107,7 +282,7 @@ The bot account is not an admin, so these are set in the product repo's
 Settings > Rules > Rulesets, for `main`:
 
 - Require a pull request; require conversation resolution.
-- Require the six status checks above, with "Require branches to be up to date".
+- Require the seven status checks above, with "Require branches to be up to date".
 - Block force pushes and deletions.
 - Require code owner review for `.github/` with a `CODEOWNERS` entry for the
   Director, so the callers (the only place a gate could be dropped) cannot
@@ -120,6 +295,10 @@ Settings > Rules > Rulesets, for `main`:
 
 Only things that make the gate stricter or describe the project:
 
+- `.studio/dependencies.json`: the approved exceptions (`allowInstallScripts`,
+  `ageExceptions`), each with exact `name` and `version`, a `reason`,
+  `approvedBy: "Product Director"` and the `approved` date. The check verifies
+  the shape, not who approved; the approval itself is given in the pull request.
 - `node-version-file`, `install-command`, `test-command`, `lcov-path`,
   `codeql-languages`: describe the project. `test-command` is the product's own
   code and runs in the read-only job; if it does not produce a non-empty lcov
@@ -147,6 +326,58 @@ workflows (and duplicated in studio's own `security.yml`); bump them in both
 places together.
 
 ## Upgrading to this harness version
+
+### Dependency policy (2026-12-29)
+
+This version adds the required check `security / dependency-policy`. The
+harness's Repositories page lists it as required for product repos, but while
+a repository's default branch does not produce it yet (the caller still pins an
+older studio commit) the required-checks row is a warning with this note, not a
+failure. Once it runs on the default branch it must be required. In the product
+repo, in one pull request:
+
+1. Add or update the root `.npmrc` (the template is
+   `templates/product-repo/npmrc`; it is stored without the dot because the
+   studio repository itself may only have a root `.npmrc`, so copy it as
+   `.npmrc`):
+
+   ```ini
+   ignore-scripts=true
+   min-release-age=14
+   ```
+
+   Every other line must follow the strict format in ".npmrc format" above:
+   remove scoped registries, `strict-ssl`, credentials (use a CI secret or a
+   user-level `~/.npmrc`, never the repository) and any key not on the
+   allowlist, and delete `.npmrc` files in workspaces and other folders. Remove
+   `yarn.lock`, pnpm or bun files and set `packageManager` to
+   `npm@<exact version>` or drop it.
+2. Add `.studio/dependencies.json` (template:
+   `templates/product-repo/.studio/dependencies.json`):
+
+   ```json
+   {
+     "allowInstallScripts": [],
+     "ageExceptions": []
+   }
+   ```
+
+   Run `node <studio>/lib/product-deps.js --policy .` with the new studio
+   commit. For each package it reports as having install scripts, decide with
+   the Director whether it really needs them (many native packages ship
+   prebuilt binaries and work without); list the ones that do, for example
+   `{ "name": "esbuild", "version": "0.25.0", "reason": "Installs its platform binary", "approvedBy": "Product Director", "approved": "2026-12-29" }`,
+   and rebuild them in `install-command`.
+3. Pin every dependency spec in every `package.json` to an exact version (`npm
+   pkg set` or edit by hand, then regenerate the lockfile once with npm 11 and
+   `--ignore-scripts`).
+4. Set `install-command` to `npm ci --ignore-scripts --no-audit --no-fund` (plus
+   any approved rebuilds), add the npm `cooldown: default-days: 14` to
+   `.github/dependabot.yml` (see the template), and bump the caller pins.
+5. After the pull request has run `security / dependency-policy` once, the
+   Director adds it to the ruleset's required checks.
+
+### Pinned-actions parser
 
 This version replaces the line-based pin check with a YAML parser. Moving the
 caller pin to it can make `security / workflow-lint` fail on files the old
@@ -198,10 +429,29 @@ It prints `file:line: reason` for every problem and exits 1 if there is any.
 
 ## Fail-closed rules
 
-Required jobs that depend on others (`coverage-check`, `workflow-lint`) run with
+The `resolve` job of both reusable workflows runs only on `pull_request`,
+`push`, `merge_group`, `workflow_dispatch` and `schedule` events; any other
+event fails before anything is read (`pull_request_target`, `workflow_run`,
+`issue_comment` and similar run with the base repository's privileges on code or
+input from someone else, and a new event type is refused until it is reviewed). It also
+checks that the studio commit the caller pinned is on studio's `main` history:
+GitHub's compare API for `<sha>...main` must answer `ahead` (the commit is an
+ancestor of main) or `identical`; any other answer, an error or a timeout (60
+seconds) fails the job, with the job's own read-only token. **Products must pin
+commits that are on studio `main`**, never a branch or pull request commit. The
+only exception is studio's own self-test: when the calling repository is
+`OneBitForward/studio` itself, the workflow may come from the run's own commit
+(`github.sha`: the push, dispatch or pull request merge commit) or the pull
+request head, because those are not on main yet. A product repository never
+matches that condition (`github.repository` is the caller), so it cannot use
+it.
+
+Required jobs that depend on others (`coverage-check`, `workflow-lint`, `dependency-policy`) run with
 `if: !cancelled()` and fail unless every needed job succeeded, so a failed
 `resolve` never produces a skipped or passing check. The studio repository is
-hard-coded (`OneBitForward/studio`) and the commit must be 40 hex characters;
+hard-coded (`OneBitForward/studio`) and the commit must be exactly 40
+lower-case hex characters, matched against the whole value (`[[ $sha =~ ... ]]`,
+not a line-by-line `grep`);
 the scripts are never taken from the caller. `.github/scripts/check-required-guards.mjs`
 enforces the guard on both reusable workflows.
 
@@ -211,5 +461,11 @@ enforces the guard on both reusable workflows.
 local references against `.github/fixtures/sample-product/` whenever the
 reusable files, scripts, fixtures or templates change. Its checks are named
 `selftest-quality / ...` and `selftest-security / ...` and are not required.
+`test/reusable-resolve.test.js` runs the `resolve` script of both workflows
+with a fake `gh` to prove the refused events, the main-history check and the
+self-test exception. `selftest-dependency-policy` runs the policy over `.github/fixtures/dependency-policy/`:
+`pass` must pass and every `fail-*` case must fail with exit 1 (the fixtures use
+a made-up `@studio-fixture` scope). The step runs with `set -euo pipefail` and
+fails when a fixture has no `npmrc` file to rename.
 Studio's own `tests.yml` and `security.yml` are intentionally not rewritten to
 call the reusable workflows: that would rename the required checks.

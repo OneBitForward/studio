@@ -21,7 +21,8 @@
         "security / secret-scan",
         "security / dependency-review",
         "security / codeql",
-        "security / workflow-lint"
+        "security / workflow-lint",
+        "security / dependency-policy"
       ],
       "sharedWorkflows": true,
       "lintCheck": "security / workflow-lint"
@@ -32,6 +33,9 @@
     "reviewThreadsMustBeResolved": true,
     "noForcePush": true,
     "noBranchDeletion": true
+  },
+  "rolloutChecks": {
+    "security / dependency-policy": "Added with the product dependency policy (2026-12-29). Bump the studio pin, add .npmrc and let the check run once, then require it. See docs/product-repos.md, Upgrading to this harness version."
   },
   "sharedWorkflowFiles": [
     "reusable-quality.yml",

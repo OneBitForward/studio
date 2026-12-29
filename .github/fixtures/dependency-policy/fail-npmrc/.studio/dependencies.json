@@ -1,0 +1,12 @@
+{
+  "allowInstallScripts": [
+    {
+      "name": "@studio-fixture/native",
+      "version": "1.0.0",
+      "reason": "Builds the native binary it needs",
+      "approvedBy": "Product Director",
+      "approved": "2026-12-01"
+    }
+  ],
+  "ageExceptions": []
+}

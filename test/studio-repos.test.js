@@ -51,7 +51,8 @@ test("missing and extra required checks are listed exactly", async () => {
   const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}/rules/branches/main`]: ok(ruleSet(have)) }));
   const c = byId(res, "rules-required-checks");
   assert.equal(c.status, "fail");
-  assert.deepEqual(c.fix.copy, ["quality / coverage-check", "security / secret-scan", "security / dependency-review", "security / workflow-lint"]);
+  assert.deepEqual(c.fix.copy, ["quality / coverage-check", "security / secret-scan", "security / dependency-review", "security / workflow-lint", "security / dependency-policy"]);
+  assert.match(c.detail, /Not running on the default branch yet \(new in a later harness version\): security \/ dependency-policy: Added with the product dependency policy/);
   assert.match(c.detail, /Also required but not in the harness list: some \/ extra/);
   assert.equal(c.fix.url, `https://github.com/${PRODUCT}/settings/rules`);
   assert.ok(c.fix.steps.length > 0);
@@ -64,7 +65,7 @@ test("missing and extra required checks are listed exactly", async () => {
 
 test("harness list includes both codeql spellings", () => {
   assert.deepEqual(rules.kinds.harness.requiredChecks, ["test", "coverage-check", "secret-scan", "dependency-review", "workflow-lint", "codeql", "CodeQL"]);
-  assert.equal(rules.kinds.product.requiredChecks.length, 6);
+  assert.equal(rules.kinds.product.requiredChecks.length, 7);
 });
 
 test("no rules at all fails every rule check", async () => {
@@ -474,7 +475,7 @@ test("open pull requests: every PR is inspected, partial looks never pass", asyn
   assert.match(c.detail, /#3 .*: 1 pending/);
   assert.match(c.detail, /#4 .*checks unreadable/);
   assert.match(c.detail, /#5 .*not fully inspected/);
-  assert.match(c.detail, /#6 .*: 6 pending/); // right names from the wrong app do not count
+  assert.match(c.detail, /#6 .*: 7 pending/); // right names from the wrong app do not count
   assert.doesNotMatch(c.detail, /#1 /);
   // the 11th PR failing is found
   // give every PR its own sha
