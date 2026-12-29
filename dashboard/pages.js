@@ -173,6 +173,7 @@ ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""
 <link rel="stylesheet" href="${VENDOR}/design-system.css">
 <link rel="stylesheet" href="/console.css">
 ${css.map((c) => `<link rel="stylesheet" href="${esc(c)}">`).join("\n")}
+<link rel="expect" href="#main" blocking="render">
 <script src="${VENDOR}/copy.js" defer></script>
 <script src="${VENDOR}/theme-switch.js" defer></script>
 <script src="/app.js" defer></script>

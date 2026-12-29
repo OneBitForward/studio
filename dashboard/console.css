@@ -222,6 +222,24 @@
 
   /* Loading skeleton (shown by app.js while a slow page is on its way) */
   .studio-loading { display: grid; gap: var(--ob-space-4); }
+
+  /* Moving between pages (cross-document view transitions, below). The menu and the page heading are
+     named, so they are not part of the page's cross-fade: each shows the new page's version at once, in
+     place, and only the rest of the page fades (150 ms). The groups do not animate, so nothing slides or
+     resizes; the menu keeps its fixed position and there is never a second scrollbar. */
+  .studio-shell .ob-sidebar { view-transition-name: studio-menu; }
+  .studio-titlebar { view-transition-name: studio-header; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 150ms; }
+  ::view-transition-group(studio-menu), ::view-transition-group(studio-header) { animation: none; }
+  ::view-transition-old(studio-menu), ::view-transition-old(studio-header) { display: none; }
+  ::view-transition-new(studio-menu), ::view-transition-new(studio-header) { animation: none; }
+}
+
+/* Cross-document view transitions: progressive enhancement. Browsers without them navigate as before. Not
+   in a layer (an at-rule of its own); off for people who ask for less motion. */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
 }
 
 /* hidden="until-found" (the Product lifecycle page's unselected stages) must stay findable: the browser
