@@ -1,0 +1,25 @@
+# Setup
+
+How to install the harness on a machine and what the setup steps do. The short version is in the [README](../README.md#install-and-first-run).
+
+```sh
+git clone <this repo> studio
+cd studio
+bin/studio bootstrap
+```
+
+`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS; on Linux `bootstrap` installs the `claude` and `codex` CLIs with `npm install -g`, since Homebrew has them as casks only), installs the harness's own npm packages with `npm ci --ignore-scripts` (lockfile only, install scripts off), links the Claude Code configuration, fetches and verifies the pinned Modern Web Guidance package, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
+
+Add `--dry-run` to any of `bootstrap` or `update` to see the actions without running them.
+
+**`studio` on PATH.** `bin/studio link` (also run by `bootstrap` and `update`) adds a symlink named `studio` to this checkout's `bin/studio`, so you can type `studio doctor` from any folder. It goes into Homebrew's `bin` when `brew` exists and that folder is on PATH, a real folder (not a link) that you own, and not world-writable (group-writable is fine: it is Homebrew's default), otherwise into `~/.local/bin` (created with mode 755; if that folder is not on PATH, `link` prints the one line to add to your shell profile and never edits a profile itself). When it installs into Homebrew's `bin`, an older `~/.local/bin/studio` link that points at this checkout is removed (nothing else there is touched). A link to another or a moved studio checkout is re-pointed, so after moving the checkout run `bin/studio link` from the new place once. A regular file, or a link to anything else, is never replaced. `bin/studio` follows the link to find its real checkout, so service files, the concierge hook and printed commands always name the checkout itself, never the link. Doctor's `studio-on-path` passes when `studio` on PATH runs this checkout and warns when it is missing, broken or runs another checkout. Commands that the CLI and the Console print for you start with `studio` only when the `studio` found on PATH runs this checkout and so does every `studio` in an install folder on PATH (Homebrew's bins, `~/.local/bin`); a folder that is not on PATH is never relied on. Otherwise they show the path to `bin/studio`, in single quotes when it has spaces or shell characters, so a copied command runs as shown. The Console works this out each time it renders (cached for 5 seconds) from the PATH it was started with, so it shows the short form right after `studio link` without a restart.
+
+## Turborepo telemetry
+
+If your products use Turborepo, turn its anonymous usage telemetry off once on this machine:
+
+```sh
+turbo telemetry disable
+```
+
+`bin/studio doctor` reports an `info` row ("Turborepo telemetry is enabled") with this command when `turbo` is on PATH and telemetry is on. It never warns or fails, and shows nothing when telemetry is already off. Setup does not run it for you: `turbo` is not a harness dependency.

@@ -16,6 +16,7 @@
 CHANNEL_PLUGIN="telegram@claude-plugins-official"
 CHANNEL_TOOL_PREFIX="mcp__plugin_telegram_telegram__"
 CHANNEL_SESSION="studio-concierge"
+CHANNEL_START_MARKER="== studio channel service started"
 CHANNEL_SOCKET="studio"
 CHANNEL_LABEL="com.onebitstudio.channel"
 CHANNEL_UNIT="studio-channel.service"
@@ -745,7 +746,7 @@ channel_session_alive() {
 
 # channel_capture TMUX: the concierge screen with its recent scrollback, wrapped lines joined.
 channel_capture() {
-  channel_tmux "$1" capture-pane -p -J -S -300 -t "=$CHANNEL_SESSION" 2>/dev/null
+  channel_tmux "$1" capture-pane -p -J -S -300 -t "=$CHANNEL_SESSION:" 2>/dev/null
 }
 
 # channel_screen_state TEXT: what the concierge screen shows that needs attention, else nothing.
@@ -774,7 +775,7 @@ channel_screen_state() {
 channel_plugin_listening() {
   local pid
   have ps || return 2
-  pid="$(channel_tmux "$1" display-message -p -t "=$CHANNEL_SESSION" '#{pane_pid}' 2>/dev/null)" || return 2
+  pid="$(channel_tmux "$1" display-message -p -t "=$CHANNEL_SESSION:" '#{pane_pid}' 2>/dev/null)" || return 2
   case "$pid" in "" | *[!0-9]*) return 2 ;; esac
   ps -A -o pid=,ppid=,command= 2>/dev/null | awk -v root="$pid" '
     { p[$1] = $2; c = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", c); cmd[$1] = c }
@@ -808,12 +809,28 @@ channel_logs() {
     say "no supervisor log yet"
   fi
   if [ -f "$CH_RUNDIR/service.log" ]; then
-    say "== service log ($CH_RUNDIR/service.log, last 20 lines)"
-    tail -n 20 "$CH_RUNDIR/service.log" | channel_printable
+    if grep -q "^$CHANNEL_START_MARKER" "$CH_RUNDIR/service.log"; then
+      say "== service log ($CH_RUNDIR/service.log, since the last service start)"
+      # A ring of the last 100 lines (memory stays bounded); at each marker the 20 lines before it are kept
+      # as "previous run", so a run that died shows how.
+      awk -v m="$CHANNEL_START_MARKER" '
+        index($0, m) == 1 { pn = 0; for (i = (n > 20 ? n - 19 : 1); i <= n; i++) prev[++pn] = r[i % 100]; n = 0 }
+        { r[++n % 100] = $0 }
+        END {
+          if (pn > 0) { print "-- previous run, last lines before this start:"; for (i = 1; i <= pn; i++) print prev[i]; print "-- current run:" }
+          for (i = (n > 100 ? n - 99 : 1); i <= n; i++) print r[i % 100]
+        }' "$CH_RUNDIR/service.log" | channel_printable
+    else
+      say "== service log ($CH_RUNDIR/service.log, last 20 lines; no service start marker yet)"
+      tail -n 20 "$CH_RUNDIR/service.log" | channel_printable
+    fi
   fi
   if channel_session_alive && tmux="$(real_bin tmux)"; then
     say "== concierge screen"
-    channel_tmux "$tmux" capture-pane -p -t "=$CHANNEL_SESSION" | channel_printable
+    # "=NAME:" names the session's current pane; a bare "=NAME" is not a pane target for capture-pane.
+    channel_tmux "$tmux" capture-pane -p -t "=$CHANNEL_SESSION:" 2>/dev/null | channel_printable
+  else
+    say "== concierge screen: there is no concierge pane (the session is not running; bin/studio channel start)"
   fi
 }
 
@@ -897,6 +914,8 @@ channel_run() {
   fi
   rm -f "$CH_RUNDIR/health"
   trap 'channel_log "supervisor stopping"; rm -f "$CH_RUNDIR/health"; channel_tmux "$tmux" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null; exit 0' TERM INT HUP
+  # The first line of this run in service.log (launchd and systemd append stdout there): `channel logs` shows from it.
+  printf '%s %s\n' "$CHANNEL_START_MARKER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   channel_log "supervisor started"
   while :; do
     # Every tick: if a guard stops holding (access.json changed, hook broken, checkout moved off
