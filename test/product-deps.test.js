@@ -177,7 +177,7 @@ test("lockfile structure: version 3, no v1 section, hostile keys, links and bund
   fails((f) => (lockOf(f)["apps/web/node_modules/x"] = reg("x", "1.0.0")), /lies inside "apps\/web", which is not a declared workspace/);
   fails((f) => (lockOf(f)["packages/ui"].resolved = "https://registry.npmjs.org/x.tgz"), /a workspace folder must not have resolved, link or integrity/);
   fails((f) => (lockOf(f)["packages/ui"] = 1), /entry must be an object/);
-  fails((f) => (lockOf(f)["node_modules/evil"] = { version: "1.0.0", inBundle: true }), /"node_modules\/evil": is marked as bundled but is not inside an installed package that declares bundleDependencies/, "a fake bundle at the top skips nothing");
+  fails((f) => (lockOf(f)["node_modules/evil"] = { version: "1.0.0", inBundle: true }), /"node_modules\/evil": is marked as bundled but is not inside an installed package that lists it in bundleDependencies/, "a fake bundle at the top skips nothing");
   fails((f) => (lockOf(f)["node_modules/ghost/node_modules/evil"] = { version: "1.0.0", inBundle: true }), /is marked as bundled/, "the parent must exist");
   fails((f) => (lockOf(f)["node_modules/bundler/node_modules/inside"].resolved = "https://npm.evil.example/x.tgz"), /inside": must be resolved from/, "a bundled entry with a source is checked");
   fails((f) => (f["package-lock.json"].packages["node_modules/x"] = { resolved: "https://registry.npmjs.org/x/-/x-1.0.0.tgz", integrity: H(), version: "1.0.0", link: 1 }), /links are only allowed/);
@@ -324,7 +324,16 @@ test("unreadable input: invalid JSON, symbolic links and folders outside the rep
     mkdirSync(join(out, "packages"), { recursive: true });
     writeRepo({ "package.json": files["packages/ui/package.json"] }, join(base, "outside"));
     symlinkSync(join(base, "outside"), join(out, "packages/ui"));
-    assert.throws(() => checkPolicy(out), /lies outside the repository/);
+    const outR = checkPolicy(out);
+    assert.equal(outR.ok, false);
+    assert.match(text(outR), /packages\/ui: is a symbolic link on a workspace path/);
+    // a symbolic link anywhere on the path fails, even to a folder inside the repository
+    const inner = writeRepo({ ...files, "packages/ui/package.json": null, "real/ui/package.json": files["packages/ui/package.json"] }, join(base, "f"));
+    rmSync(join(inner, "packages"), { recursive: true, force: true });
+    symlinkSync("real", join(inner, "packages"));
+    const innerR = checkPolicy(inner);
+    assert.equal(innerR.ok, false);
+    assert.match(text(innerR), /^packages: is a symbolic link on a workspace path/m);
     const dirLock = writeRepo({ "package.json": files["package.json"] }, join(base, "e"));
     mkdirSync(join(dirLock, "package-lock.json"));
     assert.throws(() => checkPolicy(dirLock), /package-lock\.json: is not a regular file/);
@@ -435,13 +444,30 @@ test("only the root .npmrc: one in a workspace or any other folder fails; the wa
 });
 
 test("bundled entries need an ancestor that declares bundleDependencies", () => {
-  fails((f) => delete lockOf(f)["node_modules/bundler"].bundleDependencies, /"node_modules\/bundler\/node_modules\/inside": is marked as bundled but is not inside an installed package that declares bundleDependencies/);
+  fails((f) => delete lockOf(f)["node_modules/bundler"].bundleDependencies, /"node_modules\/bundler\/node_modules\/inside": is marked as bundled but is not inside an installed package that lists it in bundleDependencies/);
+  // the name directly below the ancestor must be on its list
+  fails((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = ["other"]), /bundler\/node_modules\/inside": is marked as bundled/, "a list without that name");
+  fails((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = ["inside2", "@x/inside"]), /is marked as bundled/, "near misses do not count");
+  fails((f) => {
+    lockOf(f)["node_modules/bundler"].bundleDependencies = ["inside"];
+    lockOf(f)["node_modules/bundler/node_modules/sneak"] = { version: "1.0.0", inBundle: true };
+  }, /bundler\/node_modules\/sneak": is marked as bundled/, "one listed name does not cover a sibling");
+  // `true` covers names in that package's own dependencies only
+  fails((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = true), /inside": is marked as bundled/, "true without a dependency of that name");
+  assert.equal(policy((f) => {
+    lockOf(f)["node_modules/bundler"].bundleDependencies = true;
+    lockOf(f)["node_modules/bundler"].dependencies = { inside: "3.0.0" };
+  }).ok, true);
+  assert.equal(policy((f) => {
+    lockOf(f)["node_modules/bundler"].bundleDependencies = ["@s/inside"];
+    lockOf(f)["node_modules/bundler/node_modules/@s/inside"] = { version: "1.0.0", inBundle: true };
+    delete lockOf(f)["node_modules/bundler/node_modules/inside"];
+  }).ok, true, "a scoped bundled name");
   fails((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = []), /is marked as bundled/);
   fails((f) => (lockOf(f)["node_modules/left-pad/node_modules/z"] = { version: "1.0.0", inBundle: true }), /left-pad\/node_modules\/z": is marked as bundled/, "a parent that bundles nothing");
   fails((f) => (lockOf(f)["node_modules/@acme/ui/node_modules/z"] = { version: "1.0.0", inBundle: true }), /is marked as bundled/, "a link is no bundle root");
-  // a bundled package of a bundled package inherits the root; `true` is accepted too
+  // a bundled package of a bundled package inherits the root
   assert.equal(policy((f) => (lockOf(f)["node_modules/bundler/node_modules/inside/node_modules/deeper"] = { version: "1.0.0", inBundle: true })).ok, true);
-  assert.equal(policy((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = true)).ok, true);
 });
 
 test("stale ageExceptions fail in --policy; config keys are own properties only", () => {
@@ -477,4 +503,59 @@ test("versions longer than 256 characters are not exact versions", () => {
   const v = `1.0.0-${Array(16).fill("a".repeat(64)).join(".")}`;
   assert.ok(!EXACT_VERSION.test(v));
   fails((f) => (lockOf(f)["node_modules/x"] = reg("x", v)), /needs an exact version/);
+});
+
+test("a * reference must resolve to the link to the sibling workspace, never a registry package", () => {
+  // the workspace name is also published; "*" must not pick up the registry copy
+  fails((f) => (lockOf(f)["node_modules/@acme/ui"] = reg("@acme/ui", "9.9.9")), /devDependencies: @acme\/ui "\*" must resolve to the link to the workspace of that name, but "node_modules\/@acme\/ui" in package-lock\.json is a registry package/);
+  fails((f) => {
+    lockOf(f)["node_modules/@acme/ui"] = { resolved: "packages/other", link: true };
+  }, /@acme\/ui/, "a link to another folder");
+  // inside a workspace, a nested registry copy is found first and fails
+  fails((f) => {
+    f["packages/ui/package.json"].devDependencies = { "@acme/ui": "*" };
+    lockOf(f)["packages/ui"].devDependencies = { "@acme/ui": "*" };
+    lockOf(f)["packages/ui/node_modules/@acme/ui"] = reg("@acme/ui", "9.9.9");
+  }, /packages\/ui\/package\.json: devDependencies: @acme\/ui "\*" must resolve to the link/);
+});
+
+test("workspace patterns refuse extglob characters", () => {
+  for (const bad of ["packages/@(a|b)", "packages/+(x)", "packages/a|b", "packages/(x)", "packages/a+b"]) {
+    assert.equal(parseWorkspaces([bad]).problems.length, 1, bad);
+  }
+  assert.equal(parseWorkspaces(["packages/a-b_c.d"]).problems.length, 0);
+});
+
+test(".npmrc in any spelling: below the root, or a case variant at the root", () => {
+  fails((f) => (f["packages/ui/.NPMRC"] = "registry=https://npm.evil.example/\n"), /packages\/ui\/\.NPMRC: only the root \.npmrc is allowed/);
+  fails((f) => (f["tools/.Npmrc"] = ""), /tools\/\.Npmrc: only the root \.npmrc is allowed/);
+  // a second root file only differs in case on a case-sensitive disk; a case-insensitive one cannot hold both
+  let caseSensitive = true;
+  const probe = mkdtempSync(join(tmpdir(), "product-deps-case-"));
+  try {
+    writeFileSync(join(probe, "a"), "");
+    writeFileSync(join(probe, "A"), "");
+    caseSensitive = readdirSync(probe).length === 2;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+  if (caseSensitive) fails((f) => (f[".NPMRC"] = "x=1\n"), /^\.NPMRC: only a root file named exactly \.npmrc is allowed/m);
+  // a root file named only .NPMRC fails on any disk, even where npm would read it as .npmrc
+  fails((f) => {
+    f[".npmrc"] = null;
+    f[".NPMRC"] = NPMRC;
+  }, /^\.NPMRC: only a root file named exactly \.npmrc is allowed/m);
+});
+
+test("other package managers' files and package.json fields are refused", () => {
+  for (const f of [".pnp.cjs", ".pnp.loader.mjs", "yarn.config.cjs", "bunfig.toml", "deno.json", "deno.jsonc", "deno.lock"]) {
+    const re = escapeRe(f);
+    fails((files) => (files[f] = "{}"), new RegExp(`^${re}: belongs to another package manager`, "m"), f);
+    fails((files) => (files[`packages/ui/${f}`] = "{}"), new RegExp(`packages/ui/${re}: belongs to another package manager`), `workspace ${f}`);
+  }
+  fails((f) => (f["packages/ui/npm-shrinkwrap.json"] = "{}"), /packages\/ui\/npm-shrinkwrap\.json: npm would install from this file instead of package-lock\.json/);
+  for (const field of ["pnpm", "resolutions"]) {
+    fails((f) => (f["package.json"][field] = { "left-pad": "1.3.0" }), new RegExp(`^package\\.json: the ${field} field belongs to another package manager`, "m"), field);
+    fails((f) => (f["packages/ui/package.json"][field] = {}), new RegExp(`packages/ui/package\\.json: the ${field} field belongs`), `workspace ${field}`);
+  }
 });

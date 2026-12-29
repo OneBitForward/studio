@@ -63,13 +63,15 @@ jobs:
           package-manager-cache: false
       - name: Run the policy over each fixture
         run: |
-          set -u
+          set -euo pipefail
           failed=0
           # The fixtures and the template store their .npmrc as `npmrc` (this repository may only have a
-          # root .npmrc); each is checked in a copy where it is renamed.
+          # root .npmrc); each is checked in a copy where it is renamed. Every one of them has one, so a
+          # missing file is a broken fixture, not a pass or fail of the policy.
           for d in .github/fixtures/dependency-policy/*/ templates/product-repo/; do
             name=$(basename "$d")
             copy="$RUNNER_TEMP/dp-$name"
+            if [ ! -f "$d/npmrc" ] || [ -L "$d/npmrc" ]; then echo "::error::$name: no npmrc file to rename to .npmrc"; exit 1; fi
             cp -R "$d" "$copy"
             mv "$copy/npmrc" "$copy/.npmrc"
             want=1

@@ -52,12 +52,16 @@ esac
 }
 
 for (const file of ["reusable-quality.yml", "reusable-security.yml"]) {
-  test(`${file} resolve: privileged events are refused before anything is read`, { skip: !hasTools }, () => {
-    for (const event of ["pull_request_target", "workflow_run", "issue_comment"]) {
+  test(`${file} resolve: only listed events run; any other is refused before anything is read`, { skip: !hasTools }, () => {
+    for (const event of ["pull_request_target", "workflow_run", "issue_comment", "release", "repository_dispatch", "", "push ", "Pull_Request"]) {
       const r = resolve(file, { event });
       assert.equal(r.status, 1, event);
-      assert.match(r.text, new RegExp(`do not run on ${event} events`));
+      assert.ok(r.text.includes(`do not run on '${event}' events`), event);
       assert.equal(r.calls, "", "no API call");
+    }
+    for (const event of ["pull_request", "push", "merge_group", "workflow_dispatch", "schedule"]) {
+      const r = resolve(file, { event });
+      assert.equal(r.status, 0, `${event}: ${r.text}`);
     }
     assert.deepEqual(Object.keys(script(file).env).sort(), ["EVENT_NAME", "GH_TOKEN", "PR_HEAD_SHA", "RUN_ID", "RUN_REPO", "RUN_SHA"]);
   });
@@ -104,5 +108,12 @@ for (const file of ["reusable-quality.yml", "reusable-security.yml"]) {
     assert.equal(fork.status, 1);
     const short = resolve(file, { refs: [{ path: `OneBitForward/studio/.github/workflows/${file}@x`, sha: "abc" }] });
     assert.equal(short.status, 1);
+    // the whole value must be the SHA: a line-based match would accept a valid first line
+    for (const sha of [`${SHA}\nzz`, `zz\n${SHA}`, `${SHA} `, SHA.toUpperCase()]) {
+      const r = resolve(file, { refs: [{ path: `OneBitForward/studio/.github/workflows/${file}@x`, sha }] });
+      assert.equal(r.status, 1, JSON.stringify(sha));
+      assert.match(r.text, /not a 40-character commit SHA/);
+      assert.equal(r.output, "");
+    }
   });
 }

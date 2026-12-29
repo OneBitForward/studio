@@ -39,15 +39,19 @@ product's `.nvmrc`. On every run (`--policy`) it fails when:
   version (at most 256 characters). An alias (`string-width-cjs` installing
   `string-width`, common deep in real trees) is checked under its real name and
   noted. A bundled dependency is covered by its parent's hash and noted; an
-  entry marked as bundled must sit below an installed package whose entry
-  declares `bundleDependencies` (as npm records it), otherwise it fails;
+  entry marked as bundled must sit below an installed package whose
+  `bundleDependencies` (as npm records it) lists the name directly below it
+  (`true` covers only names in that package's own dependencies), otherwise it
+  fails;
 - a package has only a sha1 (or other non-sha512) integrity hash. This stays a
   hard failure: sha1 is broken for collision resistance, so it cannot prove the
   tarball is the one that was reviewed. Packages published before about 2017
   sometimes have nothing else. The remedy is to upgrade or replace the
   dependency (or the package that pulls it in) with a release that has a sha512
   hash; there is no exception list for this;
-- a link (`link: true`) or a local folder is anything but a declared workspace;
+- a link (`link: true`) or a local folder is anything but a declared workspace,
+  or a symbolic link lies anywhere on a workspace's path (workspaces must be
+  real folders);
 - a package declares install scripts (`hasInstallScript`) and its exact name and
   version are not in `.studio/dependencies.json` `allowInstallScripts`. An entry
   that no locked package uses any more fails too, so the list stays short.
@@ -55,21 +59,27 @@ product's `.nvmrc`. On every run (`--policy`) it fails when:
   are not listed; `ignore-scripts=true` keeps them from running on install too;
 - the root `.npmrc` is not in the strict form below, or does not set
   `ignore-scripts=true` and `min-release-age=14` (a larger number is fine);
-- an `.npmrc` exists in a workspace or any other folder below the root (npm
-  can read it when it runs there). The check walks the checkout without
+- an `.npmrc` in any spelling (`.NPMRC`, `.Npmrc`) exists in a workspace or any
+  other folder below the root (npm can read it when it runs there), or a root
+  file other than exactly `.npmrc` is spelled that way (on a case-insensitive
+  disk it is the same file). The check walks the checkout without
   following symbolic links, skipping `node_modules`, `.git` and the studio
   scripts' own `.studio-ci` folder at the root (which the CI job refuses in a
   product repository); more than 200,000 entries or 40 levels is an input error;
-- `npm-shrinkwrap.json` exists (npm would install from it instead of the
-  lockfile);
-- files of another package manager exist at the root or in a workspace:
-  `yarn.lock`, `.yarnrc`, `.yarnrc.yml`, `.yarn/`, `pnpm-lock.yaml`,
-  `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `bun.lock`, `bun.lockb`; or a
-  `packageManager` field (root or workspace) is anything but
+- `npm-shrinkwrap.json` exists at the root or in a workspace (npm would install
+  from it instead of the lockfile);
+- files of another package manager or runtime exist at the root or in a
+  workspace: `yarn.lock`, `.yarnrc`, `.yarnrc.yml`, `.yarn/`, `.pnp.cjs`,
+  `.pnp.loader.mjs`, `yarn.config.cjs`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+  `.pnpmfile.cjs`, `bun.lock`, `bun.lockb`, `bunfig.toml`, `deno.json`,
+  `deno.jsonc`, `deno.lock`; a `package.json` (root or workspace) has a `pnpm`
+  or `resolutions` field; or a `packageManager` field is anything but
   `npm@<exact version>`;
 - a `package.json` (root or workspace) has a `dependencies`,
   `devDependencies` or `optionalDependencies` spec that is not an exact version
-  (`1.2.3`, `1.2.3-rc.1`) or `*` for a sibling workspace. No ranges, tags, URLs,
+  (`1.2.3`, `1.2.3-rc.1`) or `*` for a sibling workspace. A `*` must resolve
+  in the lockfile to the link to the declared workspace of that name; a
+  registry package of the same name fails. No ranges, tags, URLs,
   git, `file:` or `npm:` aliases. `peerDependencies` may be semver ranges (they
   are constraints for whoever installs the package) but never tags, URLs or
   aliases. Root `overrides` may only hold exact versions or `$name` of a root
@@ -91,7 +101,8 @@ product's `.nvmrc`. On every run (`--policy`) it fails when:
 
 Workspace patterns may be folders with at most one `*` per segment
 (`packages/*`, `apps/web-*`), at most 100 patterns of at most 200 characters;
-`**`, a second `*` in a segment, negations and other glob syntax fail. Matching
+`**`, a second `*` in a segment, negations and other glob syntax (`?`, `[]`,
+`{}`, `()`, `|`, `+`, backslashes) fail. Matching
 is a prefix and suffix comparison, linear in the length of the name.
 
 ### `.npmrc` format
@@ -168,6 +179,17 @@ What this policy does not cover:
 - The `security / dependency-policy` and `quality / test` jobs are in
   different workflows, so the product's install can start before the policy
   result is known; scripts being off covers that window.
+- `npm_config_*` variables in a product workflow's own `env:` (for example
+  `npm_config_ignore_scripts: "false"` on a job that runs `npm ci` itself) are
+  outside this gate: it reads files, not workflow environments. The shared
+  quality workflow sets its own value for its install step; anything else is
+  caught in review.
+- The resolve check proves the pinned studio commit is on studio `main`, not
+  that it is recent. An old commit, even one whose change was later reverted,
+  can still be pinned; Repositories health reports a pin that is behind.
+- Corepack is not enabled by the shared workflows, so a `packageManager` field
+  does not switch the npm version they use; the field is checked only so it
+  cannot name another package manager.
 
 The pin check parses YAML with a real parser (aliases, merge keys, tags, flow
 collections and every document in a file are resolved) and fails on anything
@@ -407,9 +429,11 @@ It prints `file:line: reason` for every problem and exits 1 if there is any.
 
 ## Fail-closed rules
 
-The `resolve` job of both reusable workflows refuses to run on
-`pull_request_target`, `workflow_run` and `issue_comment` events (they run with
-the base repository's privileges on code or input from someone else). It also
+The `resolve` job of both reusable workflows runs only on `pull_request`,
+`push`, `merge_group`, `workflow_dispatch` and `schedule` events; any other
+event fails before anything is read (`pull_request_target`, `workflow_run`,
+`issue_comment` and similar run with the base repository's privileges on code or
+input from someone else, and a new event type is refused until it is reviewed). It also
 checks that the studio commit the caller pinned is on studio's `main` history:
 GitHub's compare API for `<sha>...main` must answer `ahead` (the commit is an
 ancestor of main) or `identical`; any other answer, an error or a timeout (60
@@ -425,7 +449,9 @@ it.
 Required jobs that depend on others (`coverage-check`, `workflow-lint`, `dependency-policy`) run with
 `if: !cancelled()` and fail unless every needed job succeeded, so a failed
 `resolve` never produces a skipped or passing check. The studio repository is
-hard-coded (`OneBitForward/studio`) and the commit must be 40 hex characters;
+hard-coded (`OneBitForward/studio`) and the commit must be exactly 40
+lower-case hex characters, matched against the whole value (`[[ $sha =~ ... ]]`,
+not a line-by-line `grep`);
 the scripts are never taken from the caller. `.github/scripts/check-required-guards.mjs`
 enforces the guard on both reusable workflows.
 
@@ -439,6 +465,7 @@ reusable files, scripts, fixtures or templates change. Its checks are named
 with a fake `gh` to prove the refused events, the main-history check and the
 self-test exception. `selftest-dependency-policy` runs the policy over `.github/fixtures/dependency-policy/`:
 `pass` must pass and every `fail-*` case must fail with exit 1 (the fixtures use
-a made-up `@studio-fixture` scope).
+a made-up `@studio-fixture` scope). The step runs with `set -euo pipefail` and
+fails when a fixture has no `npmrc` file to rename.
 Studio's own `tests.yml` and `security.yml` are intentionally not rewritten to
 call the reusable workflows: that would rename the required checks.

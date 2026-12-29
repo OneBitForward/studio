@@ -46,10 +46,11 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # These events run with the base repository's privileges on code or input from someone else.
+          # Only these events. Others (pull_request_target, workflow_run, issue_comment, ...) can run with
+          # the base repository's privileges on code or input from someone else.
           case "$EVENT_NAME" in
-            pull_request_target|workflow_run|issue_comment)
-              echo "::error::the studio gates do not run on $EVENT_NAME events"; exit 1 ;;
+            pull_request|push|merge_group|workflow_dispatch|schedule) ;;
+            *) echo "::error::the studio gates do not run on '$EVENT_NAME' events"; exit 1 ;;
           esac
           gh api "repos/$RUN_REPO/actions/runs/$RUN_ID" --jq '.referenced_workflows // []' > "$RUNNER_TEMP/ref.json"
           jq -r '.[] | "\(.path) \(.sha)"' "$RUNNER_TEMP/ref.json"
@@ -59,7 +60,7 @@ jobs:
           sha=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-security.yml@")) | .sha' "$RUNNER_TEMP/ref.json")
           repo=$(printf '%s' "$path" | cut -d/ -f1,2)
           [ "$repo" = "OneBitForward/studio" ]
-          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then echo "::error::the studio ref is not a 40-character commit SHA"; exit 1; fi
           # The studio commit must be on studio's main history (an ancestor of main, or main itself), so a
           # caller cannot pin a commit that never passed review. Only studio's own runs (the self-test) may
           # use the commit of the run itself: its push, dispatch or merge commit, or the pull request head.
@@ -176,7 +177,7 @@ jobs:
           STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
-          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+          if ! [[ $STUDIO_SHA =~ ^[0-9a-f]{40}$ ]]; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -286,7 +287,7 @@ jobs:
           STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
-          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+          if ! [[ $STUDIO_SHA =~ ^[0-9a-f]{40}$ ]]; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
       # Same layout as workflow-lint: the product at the workspace root, the studio scripts in .studio-ci.
       # On a pull request the checkout is the merge commit; with depth 2 its first parent (the base tip) is there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

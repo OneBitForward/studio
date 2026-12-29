@@ -49,7 +49,12 @@ test("deps-npmrc: an .npmrc in any folder below the root fails; an incomplete li
   const routes = withFiles({ "package.json": "{}", ".npmrc": NPMRC_OK, "packages/ui/.npmrc": "x=1\n", "node_modules/x/.npmrc": "y" });
   const nested = byId(await run(routes), "deps-npmrc");
   assert.equal(nested.status, "fail");
-  assert.match(nested.detail, /Only the root \.npmrc is allowed, but ccccccc also has: packages\/ui\/\.npmrc\. Remove them\./);
+  assert.match(nested.detail, /Only the root file named exactly \.npmrc is allowed, but ccccccc also has: packages\/ui\/\.npmrc\. Remove them\./);
+  // any spelling, below the root or a case variant at the root
+  const cased = byId(await run(withFiles({ "package.json": "{}", ".npmrc": NPMRC_OK, "packages/ui/.NPMRC": "x=1\n", ".Npmrc": "x=1\n" })), "deps-npmrc");
+  assert.equal(cased.status, "fail");
+  assert.match(cased.detail, /also has: .*\.Npmrc/);
+  assert.match(cased.detail, /packages\/ui\/\.NPMRC/);
   const listing = `repos/${PRODUCT}/git/trees/${HEAD}?recursive=1`;
   const truncated = byId(await run({ ...routes, [listing]: ok({ truncated: true, tree: [] }) }), "deps-npmrc");
   assert.equal(truncated.status, "warn");
