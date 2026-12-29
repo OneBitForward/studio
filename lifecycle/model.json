@@ -21,7 +21,7 @@
         "planner session"
       ],
       "whatYouDo": [
-        "Start the product with studio product new, then describe it in brief.md, or dictate it when the planner asks.",
+        "Start the product with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.",
         "Answer the planner's one batch of questions, and correct any assumption it wrote down."
       ],
       "inputs": [
@@ -43,7 +43,7 @@
       ],
       "gate": {
         "kind": "planner",
-        "text": "The brief is finished when your answers are written into brief.md and the planner sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage."
+        "text": "If brief.md is still empty, the planner stops and tells you in the session which file to fill in, and offers to take the brief by dictation there; it sends one short question, not a request to dictate everything. The brief is finished when your answers are written into brief.md and the planner sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage."
       },
       "commands": [
         "studio product new NAME",
@@ -493,7 +493,7 @@
       "purpose": "The planner never guesses about something only you can decide: it asks, waits for your answer and writes the decision down.",
       "steps": [
         {
-          "text": "The planner asks with studio ask and gets a numbered reference such as Q-12.",
+          "text": "The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters.",
           "who": [
             "planner session"
           ]
@@ -505,20 +505,20 @@
           ]
         },
         {
-          "text": "You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones.",
+          "text": "You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself.",
           "who": [
             "Product Director"
           ]
         },
         {
-          "text": "When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in Telegram or at the terminal). It then asks for approval again with a new question.",
+          "text": "When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question.",
           "who": [
             "planner session",
             "Product Director"
           ]
         },
         {
-          "text": "The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it does not ask again and asks you in its session how to go on.",
+          "text": "The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it never re-asks that question: it tells you in its session and asks how to go on with a new question.",
           "who": [
             "planner session"
           ]
@@ -557,7 +557,7 @@
         "id": "telegram",
         "name": "Telegram",
         "use": "Routine questions and notices",
-        "text": "Short questions with a reference such as Q-12, and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve."
+        "text": "Short questions with a reference such as Q-12 (routine questions, and the spec and architecture approvals), and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve."
       },
       {
         "id": "console",

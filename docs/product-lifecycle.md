@@ -56,7 +56,7 @@ Who: you, planner session.
 
 What you do:
 
-- Start the product with studio product new, then describe it in brief.md, or dictate it when the planner asks.
+- Start the product with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.
 - Answer the planner's one batch of questions, and correct any assumption it wrote down.
 
 Goes in:
@@ -68,7 +68,7 @@ Comes out:
 - The brief, with your answers and the planner's assumptions: `docs/products/<name>/brief.md`
 - The stage tracker that every later stage updates: `docs/products/<name>/STATUS.md`
 
-What ends it: The brief is finished when your answers are written into brief.md and the planner sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage.
+What ends it: If brief.md is still empty, the planner stops and tells you in the session which file to fill in, and offers to take the brief by dictation there; it sends one short question, not a request to dictate everything. The brief is finished when your answers are written into brief.md and the planner sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage.
 
 Commands:
 
@@ -317,18 +317,18 @@ Inside Build and Maintain, for every pull request. No change is merged before th
 
 Between the planner and you, in every stage. The planner never guesses about something only you can decide: it asks, waits for your answer and writes the decision down. **Live.**
 
-1. The planner asks with studio ask and gets a numbered reference such as Q-12. _(planner session)_
+1. The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(planner session)_
 2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
-3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. _(you)_
-4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in Telegram or at the terminal). It then asks for approval again with a new question. _(planner session, you)_
-5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it does not ask again and asks you in its session how to go on. _(planner session)_
+3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
+4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
+5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
 6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
 ## Where you answer
 
 | Channel | Used for | How it works |
 | --- | --- | --- |
-| Telegram | Routine questions and notices | Short questions with a reference such as Q-12, and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve. |
+| Telegram | Routine questions and notices | Short questions with a reference such as Q-12 (routine questions, and the spec and architecture approvals), and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve. |
 | Studio Console | Reading questions, health and this page | Lists every open question, with the command to answer it. Answering in the Console itself comes later. |
 | The Studio machine's terminal | High-stakes approvals | Deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules are approved here, and you confirm by typing the question's reference. |
 
