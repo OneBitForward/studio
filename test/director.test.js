@@ -555,6 +555,12 @@ test("cli: questions lists text and JSON, --open filters", async () => {
   assert.deepEqual(list.map((q) => q.ref), ["Q-2"]);
   assert.ok(list[0].ageSeconds >= 119);
   assert.ok(!("rejected" in list[0]));
+  assert.deepEqual([list[0].project, list[0].action, list[0].tier], ["p", "question", "chat"], "the planner's resume check reads these");
+  c.reset();
+  await c.run("ask", "--project", "p", "--action", "question", "--option", "approve", "--option", "changes", "Third");
+  c.reset();
+  await c.run("questions", "--open", "--json");
+  assert.deepEqual(JSON.parse(c.out()).find((q) => q.ref === "Q-3").options, ["approve", "changes"]);
   assert.equal(await c.run("questions", "extra"), 2);
 });
 
