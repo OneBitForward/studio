@@ -1,29 +1,121 @@
-// Progressive enhancement. Every page works without this file.
+// Studio Console progressive enhancement. Every page works without this file:
+// copy buttons, the colour-mode control, confirmation dialogs, toasts and loading skeletons only add to it.
 
-// Copy buttons for commands and fix hints (not for hints that themselves use the clipboard).
-function addCopyButtons(root) {
-  if (!navigator.clipboard) return;
-  for (const box of root.querySelectorAll(".fix:not(.noclip)")) {
-    if (box.querySelector("button.copy")) continue;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "copy";
-    btn.textContent = "Copy";
-    box.append(btn);
-  }
+// ---------- Copy buttons (Director rule: every command is copyable) ----------
+// The clipboard write happens inside the click handler (user activation). Without clipboard access the
+// command text is selected instead, so the keyboard shortcut copies it. Either way the button says so.
+function selectText(el) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
 }
-document.addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button.copy");
+function feedback(btn, text) {
+  const label = btn.querySelector("[data-copy-label]") ?? btn;
+  label.setAttribute("aria-live", "polite");
+  label.textContent = text;
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => (label.textContent = "Copy"), 2500);
+}
+document.addEventListener("click", (ev) => {
+  const btn = ev.target instanceof Element && ev.target.closest("button[data-copy]");
   if (!btn) return;
-  await navigator.clipboard.writeText(btn.parentElement.querySelector("code").textContent);
-  btn.textContent = "Copied";
+  const code = document.getElementById(btn.dataset.copy);
+  if (!code) return;
+  const text = code.textContent;
+  const fallback = () => {
+    selectText(code);
+    feedback(btn, "Selected: press Ctrl+C or Cmd+C");
+  };
+  if (!navigator.clipboard || !window.isSecureContext) return fallback();
+  navigator.clipboard.writeText(text).then(() => feedback(btn, "Copied"), fallback);
 });
-addCopyButtons(document);
+
+// ---------- Light, dark or system (character and accent are fixed by the product) ----------
+const themeControls = [...document.querySelectorAll("[data-theme-control]")];
+if (themeControls.length) {
+  import("/vendor/design-system/theme.mjs").then(({ getThemePreference, setThemePreference }) => {
+    const sync = (value) => {
+      for (const set of themeControls) for (const input of set.querySelectorAll("input[type=radio]")) input.checked = input.value === value;
+    };
+    sync(getThemePreference());
+    for (const set of themeControls) {
+      set.hidden = false;
+      set.addEventListener("change", (ev) => {
+        if (!(ev.target instanceof HTMLInputElement)) return;
+        sync(setThemePreference(ev.target.value));
+      });
+    }
+  });
+}
+
+// ---------- Confirmation dialog for settings that deserve one ----------
+const dialog = document.getElementById("confirm-dialog");
+if (dialog && typeof dialog.showModal === "function") {
+  let pending = null;
+  document.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm || form.dataset.confirmed === "1") return;
+    ev.preventDefault();
+    pending = form;
+    document.getElementById("confirm-body").textContent = form.dataset.confirm;
+    dialog.returnValue = "";
+    dialog.showModal();
+  });
+  dialog.addEventListener("close", () => {
+    const form = pending;
+    pending = null;
+    if (form && dialog.returnValue === "confirm") {
+      form.dataset.confirmed = "1";
+      form.requestSubmit();
+    }
+  });
+}
+
+// ---------- Busy state for slow actions (Re-check) ----------
+document.addEventListener("submit", (ev) => {
+  const form = ev.target;
+  if (!(form instanceof HTMLFormElement) || !form.dataset.busy || ev.defaultPrevented) return;
+  const btn = form.querySelector("button[type=submit]");
+  if (!btn) return;
+  if (btn.getAttribute("aria-disabled") === "true") return ev.preventDefault();
+  btn.setAttribute("aria-disabled", "true");
+  const spinner = document.createElement("span");
+  spinner.className = "ob-spinner";
+  spinner.setAttribute("role", "status");
+  spinner.setAttribute("aria-label", form.dataset.busy);
+  btn.replaceChildren(spinner, document.createTextNode(form.dataset.busy));
+});
+
+// ---------- Skeleton while a slow page loads (Health and Repositories run checks) ----------
+const loading = document.getElementById("studio-loading");
+document.addEventListener("click", (ev) => {
+  const link = ev.target instanceof Element && ev.target.closest("a[data-slow]");
+  if (!link || !loading || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  const main = document.getElementById("main");
+  const status = document.createElement("p");
+  status.className = "ob-visually-hidden";
+  status.setAttribute("role", "status");
+  status.textContent = "Loading";
+  main.replaceChildren(status, loading.content.cloneNode(true));
+});
+// Coming back with the browser's Back button: show the real page again, not the skeleton.
+addEventListener("pageshow", (ev) => {
+  if (ev.persisted && document.querySelector("#main .studio-loading")) location.reload();
+});
+
+// ---------- Toasts ----------
+for (const t of document.querySelectorAll("[data-toast]")) {
+  const remove = () => t.remove();
+  t.querySelector("[data-dismiss]")?.addEventListener("click", remove);
+  setTimeout(remove, 6000);
+}
 
 // Architecture page: the logic lives in architecture-client.js (pure, tested); this only touches the DOM.
-const archData = document.getElementById("arch-data");
-if (archData) {
-  import("/architecture-client.js").then((m) => startArchitecture(m, JSON.parse(archData.textContent)));
+const archPage = document.querySelector("[data-arch][data-arch-data]");
+if (archPage) {
+  import("/architecture-client.js").then((m) => startArchitecture(m, JSON.parse(archPage.dataset.archData)));
 }
 
 function startArchitecture(m, data) {
@@ -66,10 +158,17 @@ function startArchitecture(m, data) {
         const copy = card.cloneNode(true);
         copy.removeAttribute("id");
         copy.removeAttribute("tabindex");
-        for (const el of copy.querySelectorAll("[id]")) el.removeAttribute("id");
-        for (const btn of copy.querySelectorAll("button.copy")) btn.remove();
+        // Code blocks keep working in the copy: give each a fresh id and point its Copy button at it.
+        for (const code of copy.querySelectorAll("code[id]")) {
+          const btn = copy.querySelector(`[data-copy="${code.id}"]`);
+          code.id = `${code.id}-panel`;
+          if (btn) {
+            btn.dataset.copy = code.id;
+            btn.setAttribute("aria-describedby", code.id);
+          }
+        }
+        for (const el of copy.querySelectorAll("[id]:not(code)")) el.removeAttribute("id");
         body.append(copy);
-        addCopyButtons(body);
       }
     }
     const active = panel.querySelector(`[data-pane="${v.pane}"]`);
@@ -85,7 +184,6 @@ function startArchitecture(m, data) {
     player.hidden = !v.flow;
     player.querySelector(".step-count").textContent = v.stepLabel;
     const play = player.querySelector('[data-player="play"]');
-    play.classList.toggle("playing", v.playing);
     play.querySelector(".play-label").textContent = v.playing ? "Pause" : "Play";
     panel.classList.toggle("docked", v.pane !== "intro");
     clearTimeout(timer);

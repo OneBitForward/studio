@@ -1,41 +1,21 @@
-// Reusable rendering helpers for health screens (repositories now, machine health later).
-// Server-rendered, no JS needed; every dynamic value goes through esc().
-import { esc, plural } from "./pages.js";
-export { plural };
+// Reusable rendering helpers for health screens (the Repositories page). Server-rendered on the
+// design system; no JS needed. Every dynamic value goes through esc().
+import { esc, plural, icon, badge, codeBlock, externalLink, statusOf, STATUS } from "./ui.js";
+export { plural, externalLink };
 
-const ICON_PATHS = {
-  pass: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
-  warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
-  fail: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/>',
-  manual: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.6-3.8 3.4-6 7-6s6.4 2.2 7 6"/>',
-};
-export const STATUS_LABEL = { pass: "Pass", warn: "Warning", fail: "Fail", manual: "Needs you", info: "Info" };
-const norm = (s) => (Object.hasOwn(STATUS_LABEL, s) ? s : "info");
+export const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label]));
 
 export function statusIcon(status) {
-  const s = norm(status);
-  return `<svg class="icon ${s}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICON_PATHS[s]}</svg>`;
+  return icon(STATUS[statusOf(status)].icon);
 }
 
 export function statusBadge(status) {
-  const s = norm(status);
-  return `<span class="badge ${s}">${statusIcon(s)} ${STATUS_LABEL[s]}</span>`;
+  return badge(status);
 }
 
-// Command or exact name as code with a copy button (added by /app.js when the browser allows it).
-export function copyCode(text) {
-  return `<div class="fix"><pre><code>${esc(text)}</code></pre></div>`;
-}
-
-const safeUrl = (u) => (typeof u === "string" && /^https:\/\/github\.com\/[A-Za-z0-9_./#?=&%-]+$/.test(u) ? u : "");
-
-const EXTERNAL_ICON = '<svg class="ext" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
-
-// A link to GitHub that opens in a new tab, marked with an external-link icon and a hidden text hint.
-export function externalLink(url, label) {
-  const u = safeUrl(url);
-  return u ? `<a class="ext-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}${EXTERNAL_ICON}<span class="sr"> (opens in a new tab)</span></a>` : "";
+// Command or exact name with a Copy button.
+export function copyCode(text, label = "Copy this") {
+  return codeBlock(text, { label });
 }
 
 // "2 minutes ago" for an ISO time, as a <time> element that carries the exact time.
@@ -55,23 +35,24 @@ export function relativeTime(iso, now = Date.now()) {
 
 // One check as an expandable block: what it verifies, why it matters, numbered steps to fix it.
 export function checkDetails(check, entry = {}, { open = false } = {}) {
-  const s = norm(check.status);
+  const s = statusOf(check.status);
   const fix = check.fix && typeof check.fix === "object" ? check.fix : {};
   const steps = Array.isArray(fix.steps) && fix.steps.length ? fix.steps : [];
   const attention = s === "fail" || s === "warn" || s === "manual";
   const link = externalLink(fix.url, "Open the GitHub settings page");
   const parts = [];
-  if (entry.what) parts.push(`<h4>What this checks</h4><p>${esc(entry.what)}</p>`);
-  if (entry.why) parts.push(`<h4>Why it matters</h4><p>${esc(entry.why)}</p>`);
+  if (entry.what) parts.push(`<div><h4 class="studio-check__h">What this checks</h4><p>${esc(entry.what)}</p></div>`);
+  if (entry.why) parts.push(`<div><h4 class="studio-check__h">Why it matters</h4><p>${esc(entry.why)}</p></div>`);
   if (attention && steps.length) {
-    const copy = Array.isArray(fix.copy) && fix.copy.length ? `<p>Exact names to add:</p>${fix.copy.map((n) => copyCode(n)).join("")}` : "";
-    const cmd = fix.command ? `<p>Command:</p>${copyCode(fix.command)}` : "";
-    parts.push(`<h4>How to fix it</h4><ol>${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}`);
+    const copy = Array.isArray(fix.copy) && fix.copy.length ? `<p>Exact names to add:</p>${fix.copy.map((n) => copyCode(n, "Name")).join("")}` : "";
+    const cmd = fix.command ? copyCode(fix.command, "Command") : "";
+    parts.push(`<div class="ob-stack"><h4 class="studio-check__h">How to fix it</h4><ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}</div>`);
   }
   const links = (Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label)).filter(Boolean);
-  if (link || links.length) parts.push(`<p class="links">${[link, ...links].filter(Boolean).join(" &middot; ")}</p>`);
-  return `<li class="check ${s}"><details${open ? " open" : ""}><summary><span class="head">${statusBadge(s)}<span class="ctitle">${esc(check.title)}</span></span>${check.detail ? `<span class="cdetail">${esc(check.detail)}</span>` : ""}</summary>
-<div class="cbody">${parts.join("\n")}</div></details></li>`;
+  if (link || links.length) parts.push(`<p class="ob-cluster">${[link, ...links].filter(Boolean).join("")}</p>`);
+  if (!parts.length) parts.push(`<p class="ob-text-secondary">No further details for this check.</p>`);
+  return `<li class="studio-check" data-status="${s}"><details${open ? " open" : ""}><summary class="studio-check__summary">${statusBadge(s)}<span class="studio-check__title">${esc(check.title)}</span>${icon("chevron", "sm")}${check.detail ? `<span class="studio-check__detail">${esc(check.detail)}</span>` : ""}</summary>
+<div class="studio-check__body">${parts.join("\n")}</div></details></li>`;
 }
 
 // Needs attention first (fail, warn, manual), then the passing checks folded away.
@@ -84,10 +65,10 @@ export function checkList(checks, catalogue) {
   const entry = (c) => (catalogue && Object.hasOwn(catalogue, c.id) ? catalogue[c.id] : {});
   const item = (c) => checkDetails(c, entry(c), { open: false });
   let html = "";
-  if (attention.length) html += `<h3>Needs attention</h3><ul class="checks">${attention.map(item).join("\n")}</ul>`;
-  else html += `<p class="ok-line">${statusIcon("pass")} Nothing needs attention.</p>`;
-  if (passed.length) html += `<details class="passed"><summary>${statusIcon("pass")} ${plural(passed.length, "check")} passed</summary><ul class="checks">${passed.map(item).join("\n")}</ul></details>`;
-  if (infos.length) html += `<details class="passed"><summary>${statusIcon("info")} ${plural(infos.length, "information item")}</summary><ul class="checks">${infos.map(item).join("\n")}</ul></details>`;
+  if (attention.length) html += `<h3 class="studio-subhead">Needs attention</h3><ul class="studio-checks">${attention.map(item).join("\n")}</ul>`;
+  else html += `<p class="studio-ok-line">${statusIcon("pass")} Nothing needs attention.</p>`;
+  if (passed.length) html += `<details class="studio-fold"><summary>${statusIcon("pass")} ${plural(passed.length, "check")} passed</summary><ul class="studio-checks">${passed.map(item).join("\n")}</ul></details>`;
+  if (infos.length) html += `<details class="studio-fold"><summary>${statusIcon("info")} ${plural(infos.length, "information item")}</summary><ul class="studio-checks">${infos.map(item).join("\n")}</ul></details>`;
   return html;
 }
 

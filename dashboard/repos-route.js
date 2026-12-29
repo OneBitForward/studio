@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reposPage } from "./repos-page.js";
-import { errorPage } from "./pages.js";
+import { errorPage, cliCommand } from "./pages.js";
 
 const CHECK_TIMEOUT_MS = 120_000;
 const CACHE_MS = 60_000;
 const CATALOGUE = join(dirname(fileURLToPath(import.meta.url)), "..", "config", "repo-checks.json");
 
-export function createRepoHealth({ studio, csrf, now = Date.now, cacheMs = CACHE_MS, recheckMs = CACHE_MS }) {
+export function createRepoHealth({ studio, now = Date.now, cacheMs = CACHE_MS, recheckMs = CACHE_MS }) {
   let cache = null; // { at, report }
   let flight = null;
   let lastAttempt = null; // time of the last check started, whether or not it succeeded
@@ -39,11 +39,12 @@ export function createRepoHealth({ studio, csrf, now = Date.now, cacheMs = CACHE
     return flight;
   }
 
-  async function page(html, { throttled = false } = {}) {
+  // page: ctx is the page context from the server (CSRF token, harness status, command prefix, toast).
+  async function page(html, ctx = {}, { throttled = false } = {}) {
     const { report, timedOut } = await get(false);
     if (!report) {
       const why = timedOut ? "The repository check timed out." : "The repository check did not return a valid result.";
-      return html(502, errorPage("Repository check failed", `${why} Run "studio repo check" in a terminal to see why.`));
+      return html(502, errorPage("Repository check failed", why, ctx, { command: cliCommand(ctx, "repo check"), retry: "/repos", current: "repos" }));
     }
     let catalogue = {};
     try {
@@ -51,7 +52,7 @@ export function createRepoHealth({ studio, csrf, now = Date.now, cacheMs = CACHE
     } catch {
       // the page still renders without the explanations
     }
-    return html(200, reposPage(report, catalogue, csrf(), { throttled }));
+    return html(200, reposPage(report, catalogue, ctx, { throttled }));
   }
 
   return { get, page };
