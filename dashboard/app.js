@@ -1,7 +1,7 @@
-// Studio Console progressive enhancement. Every page works without this file:
-// copy buttons, the colour-mode control, filters, the in-place re-check, confirmation dialogs, toasts
-// and loading skeletons only add to it. The logic that can be tested without a browser is in console-client.js.
-const SPRITE = "/vendor/design-system/icons.svg";
+// Studio Console progressive enhancement. Every page works without this file: filters, the in-place
+// re-check, the gallery frame, confirmation dialogs, toasts and loading skeletons only add to it.
+// Copy buttons and the colour-mode switch are the design system's own scripts (copy.js and
+// theme-switch.js). The logic that can be tested without a browser is in console-client.js.
 const client = import("/console-client.js");
 
 // announce: a polite, visually hidden live region (one per page, from layout()).
@@ -16,52 +16,21 @@ function svgIcon(name) {
   svg.setAttribute("class", "ob-icon");
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", `${SPRITE}#ob-icon-${name}`);
+  use.setAttribute("href", `#ob-icon-${name}`); // the sprite is in the page
   svg.append(use);
   return svg;
 }
 
-// ---------- Copy buttons (Director rule: every command is copyable) ----------
-// The clipboard write happens inside the click handler (user activation). Without clipboard access the
-// command text is selected instead, so the keyboard shortcut copies it. The button never changes size:
-// only its icon and its tooltip change (see applyCopyState in console-client.js).
-function selectText(el) {
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  const sel = getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
-}
-document.addEventListener("click", (ev) => {
-  const btn = ev.target instanceof Element && ev.target.closest("button[data-copy]");
-  if (!btn) return;
-  const code = document.getElementById(btn.dataset.copy);
-  if (!code) return;
-  const tip = btn.parentElement && btn.parentElement.querySelector("[data-copy-tip]");
-  const text = code.textContent;
-  const show = (state) =>
-    client.then((m) => {
-      announce(m.applyCopyState(btn, tip, state, SPRITE).announce);
-      clearTimeout(btn._copyTimer);
-      btn._copyTimer = setTimeout(() => m.applyCopyState(btn, tip, "idle", SPRITE), m.COPY_RESET_MS);
-    });
-  const fallback = () => {
-    selectText(code);
-    show("failed");
-  };
-  if (!navigator.clipboard || !window.isSecureContext) return fallback();
-  navigator.clipboard.writeText(text).then(() => show("copied"), fallback);
-});
-// Escape hides a tooltip without moving focus (WCAG 1.4.13); it comes back on the next hover or focus.
+// ---------- Copy feedback: Escape hides the "Copied" tooltip without moving focus (WCAG 1.4.13) ----------
+// copy.js shows it for two seconds; it comes back with the next copy.
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  for (const t of document.querySelectorAll(".ob-tooltip:hover, .ob-tooltip:focus-within, .studio-tip-show")) t.classList.add("ob-tooltip--dismissed");
+  for (const t of document.querySelectorAll(".ob-copy:has(> [data-state])")) t.classList.add("ob-tooltip--dismissed");
 });
-for (const type of ["mouseleave", "focusout"]) {
-  document.addEventListener(type, (ev) => {
-    if (ev.target instanceof Element && ev.target.classList.contains("ob-tooltip")) ev.target.classList.remove("ob-tooltip--dismissed");
-  }, true);
-}
+document.addEventListener("click", (ev) => {
+  const wrap = ev.target instanceof Element && ev.target.closest(".ob-copy");
+  if (wrap) wrap.classList.remove("ob-tooltip--dismissed");
+}, true);
 
 // ---------- Health filters: the four summary cards filter the list in place ----------
 // Without script the cards submit ?status= and the server filters; with it the same buttons switch the
@@ -176,8 +145,7 @@ async function recheckInPlace(form) {
     const open = new Set([...document.querySelectorAll("[data-health-list] li[data-key] > details[open]")].map((d) => d.parentElement.dataset.key));
     swap("[data-health-summary]", data.summary);
     swap("[data-health-list]", data.list);
-    const nav = document.querySelector("[data-studio-nav]");
-    if (nav) nav.innerHTML = data.nav;
+    swap('.ob-sidebar > nav[aria-label="Console"]', data.nav);
     for (const li of document.querySelectorAll("[data-health-list] li[data-key]")) if (open.has(li.dataset.key)) li.querySelector("details").open = true;
     if (notice) notice.replaceChildren(...(data.notice ? [calloutEl("warning", "Not checked again yet", data.notice)] : []));
     showToast(data.message);
@@ -238,34 +206,22 @@ if (gallery) {
   fix();
 }
 
-// ---------- Light, dark or system (character and accent are fixed by the product) ----------
-const themeControls = [...document.querySelectorAll("[data-theme-control]")];
-if (themeControls.length) {
-  import("/vendor/design-system/theme.mjs").then(({ getThemePreference, setThemePreference }) => {
-    const sync = (value) => {
-      for (const set of themeControls) for (const input of set.querySelectorAll("input[type=radio]")) input.checked = input.value === value;
-    };
-    sync(getThemePreference());
-    for (const set of themeControls) {
-      set.hidden = false;
-      set.addEventListener("change", (ev) => {
-        if (!(ev.target instanceof HTMLInputElement)) return;
-        sync(setThemePreference(ev.target.value));
-        // The gallery reads the same saved choice when it loads, unless its address carries its own
-        // ?mode= (set by the gallery's own control): galleryUrl drops that so it follows the Console again.
-        if (gallery && gallery.contentWindow) {
-          let href = "";
-          try {
-            href = gallery.contentWindow.location.href;
-          } catch {
-            // not readable: start again from the gallery page
-          }
-          client.then((m) => gallery.contentWindow.location.replace(m.galleryUrl(href)));
-        }
-      });
-    }
-  });
-}
+// ---------- Light, dark or system: the gallery frame follows ----------
+// theme-switch.js (loaded before this file, so its listener runs first) saves the choice and applies it
+// here. The gallery reads the same saved choice when it loads, unless its address carries its own
+// ?mode= (set by the gallery's own control): galleryUrl drops that so it follows the Console again.
+document.addEventListener("change", (ev) => {
+  const input = ev.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== "radio" || !input.closest(".ob-theme-switch")) return;
+  if (!gallery || !gallery.contentWindow) return;
+  let href = "";
+  try {
+    href = gallery.contentWindow.location.href;
+  } catch {
+    // not readable: start again from the gallery page
+  }
+  client.then((m) => gallery.contentWindow.location.replace(m.galleryUrl(href)));
+});
 
 // ---------- Confirmation dialog for settings that deserve one ----------
 const dialog = document.getElementById("confirm-dialog");
@@ -308,7 +264,8 @@ document.addEventListener("submit", (ev) => {
 // ---------- Skeleton while a slow page loads (This machine and repository pages may run checks) ----------
 const loading = document.getElementById("studio-loading");
 document.addEventListener("click", (ev) => {
-  const link = ev.target instanceof Element && ev.target.closest("a[data-slow]");
+  // The menu's Health areas may run a check before they answer.
+  const link = ev.target instanceof Element && ev.target.closest(".ob-sidebar .ob-nav__sub a.ob-nav__link");
   if (!link || !loading || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
   const main = document.getElementById("main");
   const status = document.createElement("p");
@@ -375,16 +332,15 @@ function startArchitecture(m, data) {
         const copy = card.cloneNode(true);
         copy.removeAttribute("id");
         copy.removeAttribute("tabindex");
-        // Code blocks keep working in the copy: give each a fresh id and point its Copy button at it.
-        for (const code of copy.querySelectorAll("code[id]")) {
-          const btn = copy.querySelector(`[data-copy="${code.id}"]`);
-          code.id = `${code.id}-panel`;
-          if (btn) {
-            btn.dataset.copy = code.id;
-            btn.setAttribute("aria-describedby", code.id);
+        // Ids stay unique: every id in the copy gets a suffix, and the attributes that point at an id in
+        // the copy (Copy buttons, their tooltips, labels) follow, so command blocks keep working.
+        const renamed = new Set([...copy.querySelectorAll("[id]")].map((el) => el.id));
+        for (const el of copy.querySelectorAll("[id]")) el.id = `${el.id}-panel`;
+        for (const attr of ["data-ob-copy-target", "aria-describedby", "aria-labelledby"]) {
+          for (const el of copy.querySelectorAll(`[${attr}]`)) {
+            el.setAttribute(attr, el.getAttribute(attr).split(" ").map((id) => (renamed.has(id) ? `${id}-panel` : id)).join(" "));
           }
         }
-        for (const el of copy.querySelectorAll("[id]:not(code)")) el.removeAttribute("id");
         body.append(copy);
       }
     }

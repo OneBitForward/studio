@@ -27,30 +27,21 @@
   }
   .studio-skip:focus { transform: none; }
 
-  /* Sidebar: the colour-mode control sits above the version footer. It is the only place to change it,
-     so on narrow screens it stays, as icons (the words remain for screen readers). */
-  .ob-sidebar > .studio-theme { display: flex; align-self: stretch; }
-  /* upstream candidate: a compact ob-segmented size for narrow containers such as the sidebar */
-  .ob-sidebar > .studio-theme .ob-segmented__option > span { padding-inline: var(--ob-space-1); }
-  @container (width < 760px) {
-    .ob-sidebar > .studio-theme { align-self: flex-start; }
-    .ob-sidebar > .studio-theme .ob-segmented__option > span { padding-inline: var(--ob-space-3); }
-    .studio-theme__label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  }
-
-  /* Menu: Health's areas under it, each with a status indicator (icon shape plus hidden words, never colour alone). */
-  .studio-subnav { margin-block-start: 2px; padding-inline-start: var(--ob-space-6); }
+  /* The menu stays put while the page scrolls (Director): on wide screens the sidebar is as tall as the
+     window and sticks to its top; when the menu is taller than the window it scrolls on its own. Narrow
+     screens keep the design system's top row, which scrolls away with the page. The theme switch,
+     navigation status and sub-items are the design system's own (ob-theme-switch, ob-nav__status,
+     ob-nav__item / ob-nav__sub). */
   @container (width >= 760px) {
-    .studio-subnav__link { min-block-size: 30px; }
-  }
-  .studio-ind { display: inline-flex; flex: none; margin-inline-start: auto; color: var(--ob-color-text-tertiary); }
-  .studio-ind[data-status="pass"] { color: var(--ob-color-success); }
-  .studio-ind[data-status="warn"] { color: var(--ob-color-warning); }
-  .studio-ind[data-status="fail"] { color: var(--ob-color-danger); }
-  /* Narrow screens: the menu is one scrolling row; Health's areas join that row so they stay reachable. */
-  @container (width < 760px) {
-    .studio-nav-health, .ob-sidebar .studio-subnav { display: contents; }
-    .studio-ind { margin-inline-start: var(--ob-space-1); }
+    .studio-shell .ob-sidebar {
+      position: sticky;
+      inset-block-start: 0;
+      align-self: start;
+      block-size: 100vh;
+      block-size: 100dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
   }
   .studio-bare { border-block-end: var(--ob-size-border) solid var(--ob-color-border); }
 
@@ -65,52 +56,30 @@
   .studio-main p { margin: 0; }
   .studio-meta { font-size: var(--ob-font-size-xs); }
 
-  /* Callouts and code blocks */
+  /* Callouts and code blocks (commands are the design system's ob-command with ob-copy) */
   .studio-callout__body { display: grid; gap: var(--ob-space-2); min-inline-size: 0; }
-  .studio-code { min-inline-size: 0; text-align: start; }
-  /* upstream candidate: an ob-code--wrap modifier, so long commands wrap instead of scrolling */
-  .studio-code .ob-code__pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .studio-code__note { padding: 0 var(--ob-space-inset) var(--ob-space-3); color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
-  /* Copy feedback without layout shift: the label stays, the icon turns into a green check, and the
-     tooltip opens beside the button (the code block clips anything above it). */
-  .studio-copy > .ob-tooltip__bubble { inset-block: 50% auto; inset-inline: auto calc(100% + 6px); translate: 0 -50%; }
-  .studio-copy:is(:hover, :focus-within) > .ob-tooltip__bubble,
-  .studio-copy.studio-tip-show > .ob-tooltip__bubble { opacity: 1; visibility: visible; translate: 0 -50%; transition-delay: 0s; }
-  .studio-copied > .ob-icon { color: var(--ob-color-success); }
+  .studio-callout__body > .ob-command, .studio-command { min-inline-size: 0; text-align: start; }
+  .studio-command { display: grid; gap: var(--ob-space-1); }
+  .studio-code__note { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
+  .studio-names { display: grid; gap: var(--ob-space-1); margin: 0; padding: 0; list-style: none; }
+  .studio-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2); min-inline-size: 0; }
+  .studio-name > code { overflow-wrap: anywhere; }
 
-  /* Health summary: the sentence and the four filter cards share one row on wide screens. */
+  /* Health summary: the sentence and the four filter tiles (ob-stat-grid) share one row on wide screens. */
   .studio-summary { display: grid; gap: var(--ob-space-gap); }
   @container (width >= 1100px) {
     .studio-summary { grid-template-columns: minmax(18rem, 1.5fr) minmax(0, 3fr); }
   }
-  .studio-stats { display: grid; gap: var(--ob-space-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); margin: 0; }
+  .studio-stats { margin: 0; min-inline-size: 0; }
   .studio-overall { display: grid; gap: var(--ob-space-2); align-content: start; justify-items: start; }
   .studio-overall__sentence { font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-semibold); }
   .studio-overall__when { font-size: var(--ob-font-size-xs); }
-  /* The cards are buttons (aria-pressed): card padding, the badge on top and the count below it, as tall as
-     the summary card next to them needs. The pressed one gets an accent border and a light accent tint. */
-  .studio-stat {
-    display: grid;
-    gap: var(--ob-space-1);
-    align-content: center;
-    justify-items: start;
-    inline-size: 100%;
-    margin: 0;
-    color: var(--ob-color-text);
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-    transition: box-shadow var(--ob-duration-fast) var(--ob-easing-standard), border-color var(--ob-duration-fast) var(--ob-easing-standard);
-  }
-  .studio-stat:hover { box-shadow: var(--ob-shadow-2); }
-  .studio-stat:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
-  .studio-stat[aria-pressed="true"] { border-color: var(--ob-color-accent); background: color-mix(in oklch, var(--ob-color-accent) 5%, var(--ob-color-surface)); box-shadow: inset 0 0 0 1px var(--ob-color-accent); }
-  @media (prefers-reduced-motion: reduce) { .studio-stat { transition: none; } }
-  .studio-stat__number { font-size: var(--ob-font-size-2xl); font-weight: var(--ob-font-weight-semibold); line-height: var(--ob-line-height-tight); font-variant-numeric: tabular-nums; }
   .studio-filter-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
   .studio-checklist { display: grid; gap: var(--ob-space-6); }
+  /* A check's own result line, under its title (the design system's check row has no slot for it). */
+  .studio-check__detail { grid-column: title-start / -1; min-inline-size: 0; color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-sm); overflow-wrap: anywhere; }
+  .studio-steps { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-6); }
 
-  /* Studio version: compact, on the title row of This machine; wraps below the title on narrow screens. */
   /* Studio version: one compact line on the title row of This machine ("Version <sha>, <date>" and a badge);
      the update command opens full width below the title row, so the card never grows. */
   .studio-version { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); padding: var(--ob-space-2) var(--ob-space-3); }
@@ -133,42 +102,6 @@
   .studio-counts dt { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
   .studio-counts dd { margin: 0; font-size: var(--ob-font-size-xl); font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
 
-  /* Groups of checks */
-  .studio-group { display: grid; gap: var(--ob-space-3); }
-  .studio-group__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
-  .studio-checks { display: grid; gap: var(--ob-space-2); margin: 0; padding: 0; list-style: none; }
-  .studio-check {
-    border: var(--ob-size-border) solid var(--ob-color-border);
-    border-radius: var(--ob-radius-card);
-    background: var(--ob-color-surface);
-  }
-  .studio-check__summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--ob-space-2) var(--ob-space-3);
-    min-block-size: var(--ob-control-height);
-    padding: var(--ob-space-3) var(--ob-space-inset);
-    cursor: pointer;
-    list-style: none;
-  }
-  .studio-check__summary::-webkit-details-marker { display: none; }
-  .studio-check__summary:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); border-radius: var(--ob-radius-card); }
-  .studio-check__title { flex: 1 1 12rem; min-inline-size: 0; font-weight: var(--ob-font-weight-medium); overflow-wrap: anywhere; }
-  .studio-check__detail { flex-basis: 100%; color: var(--ob-color-text-secondary); overflow-wrap: anywhere; }
-  .studio-check__summary > .ob-icon:last-of-type { color: var(--ob-color-text-tertiary); transition: rotate var(--ob-duration-fast) var(--ob-easing-standard); }
-  .studio-check details[open] > .studio-check__summary > .ob-icon:last-of-type { rotate: 180deg; }
-  @media (prefers-reduced-motion: reduce) { .studio-check__summary > .ob-icon:last-of-type { transition: none; } }
-  .studio-check__body {
-    display: grid;
-    gap: var(--ob-space-4);
-    padding: var(--ob-space-4) var(--ob-space-inset) var(--ob-space-inset);
-    border-block-start: var(--ob-size-border) solid var(--ob-color-border);
-  }
-  .studio-check__body > div { display: grid; gap: var(--ob-space-1); min-inline-size: 0; }
-  .studio-check__h { margin: 0; color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
-  .studio-steps { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-6); }
-
   /* Design system: the gallery in a frame that fills the content area */
   .studio-gallery {
     display: block;
@@ -183,8 +116,9 @@
   .studio-section { display: grid; gap: var(--ob-space-3); }
   .studio-settings { display: grid; gap: var(--ob-space-gap); margin: 0; padding: 0; list-style: none; }
   .studio-setting__form { display: grid; gap: var(--ob-space-3); }
-  .studio-setting__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-3); }
-  .studio-setting__row > .ob-select, .studio-setting__row > .ob-input { flex: 0 1 28rem; min-inline-size: 0; }
+  /* ob-field__row: the control and its Save button on one line; the two time fields may wrap. */
+  .studio-setting__row > .ob-select, .studio-setting__row > .ob-input { flex: 0 1 28rem; }
+  .studio-setting__row:has(> .studio-timerange) { flex-wrap: wrap; }
   .studio-setting__row > .studio-timerange { flex: 0 1 auto; }
   .studio-locked-list { display: grid; gap: var(--ob-space-gap); margin: 0; padding: 0; list-style: none; }
   .studio-locked .ob-card__header { flex-wrap: wrap; justify-content: flex-start; gap: var(--ob-space-2) var(--ob-space-3); }
@@ -200,6 +134,7 @@
   .studio-questions { display: grid; gap: var(--ob-space-gap); margin: 0; padding: 0; list-style: none; }
   .studio-question__head { flex-wrap: wrap; justify-content: flex-start; gap: var(--ob-space-2) var(--ob-space-3); }
   .studio-question .ob-card__title { overflow-wrap: anywhere; }
+  .studio-subhead { margin: 0; color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
   .studio-options { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-6); }
 
   /* Loading skeleton (shown by app.js while a slow page is on its way) */

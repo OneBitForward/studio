@@ -106,7 +106,7 @@ test("health page shows groups, statuses, summary and Needs you labels", async (
   assert.equal(r.body.match(/<\/svg>Needs you<\/span>/g).length, 2);
   assert.match(r.body, /abc1234/);
   assert.match(r.body, /<\/svg>Fail<\/span>/);
-  assert.match(r.body, /<code id="cmd-\d+">gh auth login<\/code>/);
+  assert.match(r.body, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>gh auth login<\/code>/);
   assert.match(r.body, /Re-check/);
   assert.ok(calls().some((c) => c[0] === "doctor" && c[1] === "--json"));
 });
@@ -326,8 +326,8 @@ test("fix hints that use the clipboard keep Copy and warn that copying replaces 
   setScenario({ doctor: { ...DOCTOR, checks: [{ id: "t", group: "secrets", status: "fail", title: "t", detail: "", fix: 'printf x "$(pbpaste)" | security -i', manual: true }, DOCTOR.checks[3]] }, config: CONFIG });
   await recheck(await csrfToken());
   const r = await request("/health/machine");
-  assert.match(r.body, /<code id="cmd-\d+">printf x &quot;\$\(pbpaste\)&quot; \| security -i<\/code><\/pre>\n<p class="studio-code__note">This command reads your clipboard/);
-  assert.match(r.body, /data-copy="cmd-\d+"[^]*?<code id="cmd-\d+">gh auth login/);
+  assert.match(r.body, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>printf x &quot;\$\(pbpaste\)&quot; \| security -i<\/code><\/pre>\n<\/div>\n<p class="studio-code__note">This command reads your clipboard/);
+  assert.match(r.body, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>gh auth login/);
   setScenario({ doctor: DOCTOR, config: CONFIG });
   await recheck(await csrfToken());
 });

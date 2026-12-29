@@ -1,5 +1,5 @@
-// Studio Console client logic that app.js uses: filters, the copy button's feedback and the shape of
-// a re-check answer. No DOM access of its own (elements are passed in), so it is unit-tested in Node.
+// Studio Console client logic that app.js uses: filters, the gallery frame's address and the shape of
+// a re-check answer (copy buttons are the design system's copy.js). No DOM access of its own (elements are passed in), so it is unit-tested in Node.
 
 export const FILTERS = ["pass", "warn", "fail", "manual"];
 export const parseFilter = (value) => (typeof value === "string" && FILTERS.includes(value) ? value : "");
@@ -50,29 +50,6 @@ export function galleryUrl(href) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-// ---------- the copy button ----------
-// Feedback never changes the button's text or size: only the icon (<use href>), a class that colours it
-// green, and the tooltip bubble's text (positioned outside the layout) change. A visually hidden live
-// region announces the result.
-export const COPY_RESET_MS = 2000;
-export const COPY_STATES = {
-  idle: { icon: "copy", tip: "Copy to clipboard", announce: "" },
-  copied: { icon: "check", tip: "Copied to clipboard", announce: "Copied to clipboard" },
-  failed: { icon: "copy", tip: "Select and copy manually", announce: "Could not copy. The command is selected: copy it manually." },
-};
-
-export function applyCopyState(button, tip, name, sprite) {
-  const state = Object.hasOwn(COPY_STATES, name) ? COPY_STATES[name] : COPY_STATES.idle;
-  const use = button.querySelector("use");
-  if (use) use.setAttribute("href", `${sprite}#ob-icon-${state.icon}`);
-  button.classList.toggle("studio-copied", state === COPY_STATES.copied);
-  if (tip) {
-    tip.textContent = state.tip;
-    if (tip.parentElement) tip.parentElement.classList.toggle("studio-tip-show", state !== COPY_STATES.idle);
-  }
-  return state;
-}
-
 // ---------- the in-place re-check ----------
 
 // readRecheck: the server's JSON answer, checked for its fixed shape; anything else is null.
@@ -86,7 +63,7 @@ export function readRecheck(data) {
 
 // recheckError: what to say when the answer was not the JSON we expect.
 export function recheckError(status) {
-  if (status === 401) return "Your session has ended. Open the Console link from the terminal again.";
+  if (status === 401) return "Your session has ended. Run studio console open in a terminal to sign in again.";
   if (status === 403) return "The Console refused the request. Reload the page and try again.";
   return "The Console did not answer as expected. Reload the page and try again.";
 }

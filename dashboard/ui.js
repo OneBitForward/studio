@@ -1,9 +1,18 @@
 // Design system building blocks for Studio Console pages. Server-rendered HTML with the
-// OneBit Forward design system's ob- classes (dashboard/vendor/design-system). Every dynamic
-// value goes through esc(); icon names, statuses and variants come from fixed lists.
+// OneBit Forward design system (dashboard/vendor/design-system). Where the design system has a
+// renderer (html.mjs: copy button, command block, stat tiles, check rows, navigation, theme switch),
+// the Console calls it instead of writing the markup itself. Every dynamic value goes through esc() or
+// the renderer's own escaping; icon names, statuses and variants come from fixed lists.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as ds from "./vendor/design-system/html.mjs";
 
+export { ds };
 export const VENDOR = "/vendor/design-system";
-export const SPRITE = `${VENDOR}/icons.svg`;
+
+// The icon sprite, pasted once into every page (the design system's renderers point at #ob-icon-<name>
+// in the same document). It is the vendored, hash-pinned icons.svg: markup only, no script or style.
+export const SPRITE_HTML = readFileSync(fileURLToPath(new URL("./vendor/design-system/icons.svg", import.meta.url)), "utf8").trim();
 
 export function esc(value) {
   return String(value ?? "")
@@ -17,21 +26,19 @@ export function esc(value) {
 // One place for "1 warning" / "2 warnings".
 export const plural = (n, one, many = `${one}s`) => `${Number(n) || 0} ${Number(n) === 1 ? one : many}`;
 
-const ICONS = new Set(["mark", "pass", "warn", "fail", "info", "chevron", "check", "close", "copy", "search", "plus", "external", "menu", "sun", "moon", "monitor"]);
-
-// icon NAME: a decorative icon from the served sprite (an external <use>, allowed by default-src 'self').
+// icon NAME: a decorative icon from the sprite (the design system's renderer; unknown names show "info").
 export function icon(name, size = "") {
-  const n = ICONS.has(name) ? name : "info";
-  const cls = size === "sm" ? "ob-icon ob-icon--sm" : size === "lg" ? "ob-icon ob-icon--lg" : "ob-icon";
-  return `<svg class="${cls}" aria-hidden="true"><use href="${SPRITE}#ob-icon-${n}"/></svg>`;
+  const n = ds.ICONS.includes(name) ? name : "info";
+  return ds.icon(n, size === "sm" || size === "lg" ? { size } : undefined);
 }
 
-// Statuses the Console shows. needs-you is a check only a person can complete.
+// Statuses the Console shows. needs-you ("manual") is a check only a person can complete; like the
+// design system's check rows it shows the user icon.
 export const STATUS = {
   pass: { label: "Pass", icon: "pass", badge: "ob-badge ob-badge--success" },
   warn: { label: "Warning", icon: "warn", badge: "ob-badge ob-badge--warning" },
   fail: { label: "Fail", icon: "fail", badge: "ob-badge ob-badge--danger" },
-  manual: { label: "Needs you", icon: "info", badge: "ob-badge ob-badge--info" },
+  manual: { label: "Needs you", icon: "user", badge: "ob-badge ob-badge--info" },
   info: { label: "Info", icon: "info", badge: "ob-badge" },
 };
 export const statusOf = (s) => (s === "needs-you" ? "manual" : Object.hasOwn(STATUS, s) ? s : "info");
@@ -42,18 +49,44 @@ export function badge(status, label) {
   return `<span class="${s.badge}">${icon(s.icon)}${esc(label ?? s.label)}</span>`;
 }
 
-let codeSeq = 0;
-// codeBlock COMMAND: a shell command with a Copy button (Director rule: every command is copyable).
-// app.js writes the text to the clipboard inside the click handler, falls back to selecting it, and
-// shows the result without moving anything: the icon becomes a green check and the tooltip (positioned
-// outside the layout) says "Copied to clipboard". The "Copy" label never changes. `note` is plain text
-// shown under the command (for example why the command is there).
+// Ids for copy buttons and command blocks: unique within a page (a counter that wraps far beyond any page).
+let seq = 0;
+export const nextId = (prefix) => `${prefix}-${(seq = (seq + 1) % 1e9)}`;
+
+// codeBlock COMMAND: a shell command with a Copy button (Director rule: every command is copyable),
+// rendered by the design system's command() and wired by its copy.js: the icon turns into a green check
+// and a "Copied to clipboard" tooltip appears, without changing the button's size. `note` is plain text
+// shown under the block (for example why the command is there).
+// command() refuses text with hidden or control characters, or more than one line, because the
+// clipboard would not get what the user sees (or a terminal would run each line on paste). Such a
+// command, which can only come from a check's own output, is shown as plain code without Copy, with a
+// warning to read it before typing it.
 export function codeBlock(command, { label = "Command", note = "" } = {}) {
-  const id = `cmd-${(codeSeq = (codeSeq + 1) % 1e9)}`;
-  return `<div class="ob-code ob-code--command studio-code">
-<div class="ob-code__header"><span>${esc(label)}</span><span class="ob-tooltip studio-copy"><button type="button" class="ob-button ob-button--ghost ob-button--sm" data-copy="${id}" aria-describedby="${id}">${icon("copy")}<span>Copy</span></button><span class="ob-tooltip__bubble" role="tooltip" id="tip-${id}" data-copy-tip>Copy to clipboard</span></span></div>
-<pre class="ob-code__pre"><code id="${id}">${esc(command)}</code></pre>${note ? `\n<p class="studio-code__note">${esc(note)}</p>` : ""}
-</div>`;
+  const id = nextId("cmd");
+  let block;
+  try {
+    block = ds.command(String(command ?? ""), { id, label, wrap: true });
+  } catch {
+    block = `<div class="ob-code ob-code--wrap studio-uncopyable">
+<div class="ob-code__header"><span>${esc(label)}</span></div>
+<pre class="ob-code__pre"><code>${esc(command)}</code></pre>
+</div>
+<p class="studio-code__note">This command has hidden characters or more than one line, so it has no Copy button. Read it carefully before you type it.</p>`;
+  }
+  return note ? `<div class="studio-command">${block}\n<p class="studio-code__note">${esc(note)}</p></div>` : block;
+}
+
+// copyName NAME: an exact name (a secret, a check) with an icon-only Copy button that copies just that
+// text. Refused text (hidden or control characters) is shown without the button.
+export function copyName(name) {
+  const text = String(name ?? "");
+  let button = "";
+  try {
+    button = ds.copyButton({ id: nextId("name"), text, iconOnly: true, name: `Copy ${text}`, size: "sm", tip: "start" });
+  } catch {
+    button = "";
+  }
+  return `<li class="studio-name"><code>${esc(text)}</code>${button}</li>`;
 }
 
 const CALLOUT = { info: "info", success: "pass", warning: "warn", danger: "fail" };
