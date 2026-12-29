@@ -100,7 +100,7 @@ Who: planner session, you.
 What you do:
 
 - Click through the prototype in the preview, or read the screenshots.
-- Answer the approval question with approve, or with changes.
+- Answer the approval question with approve, or with changes; then say in your own words what should change when the planner asks.
 
 Goes in:
 
@@ -113,7 +113,7 @@ Comes out:
 - The map that links each requirement to its screens: `products/<name>/prototype/map.json`
 - Screenshots in light and dark, desktop and phone width: `~/studio-previews/<name>/index.md` (on the Studio machine)
 
-What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product.
+What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action question or --action proposal-low-risk.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
@@ -148,7 +148,7 @@ Who: planner session, security gate, architecture gate, you.
 What you do:
 
 - Read the planner's short summary, and architecture.md on the product's branch if you want the detail.
-- Approve it, or ask for changes. You review the design, not code.
+- Approve it, or answer changes and then say in your own words what should change. You review the design, not code.
 
 Goes in:
 
@@ -159,7 +159,7 @@ Comes out:
 
 - The architecture: parts, data, security and the plan of small pull requests: `docs/products/<name>/architecture.md`
 
-What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes.
+What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action question or --action proposal-low-risk.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
@@ -236,7 +236,7 @@ Comes out:
 
 - The stage tracker, with the reference of your deploy approval: `docs/products/<name>/STATUS.md`
 
-What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts.
+What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action deploy.
 - High-stakes question (dashboard tier): only an answer confirmed at the terminal counts. A Telegram answer never counts.
@@ -320,8 +320,9 @@ Between the planner and you, in every stage. The planner never guesses about som
 1. The planner asks with studio ask and gets a numbered reference such as Q-12. _(planner session)_
 2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
 3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. _(you)_
-4. The planner picks up your answer with studio answer get and continues. _(planner session)_
-5. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
+4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters in Telegram, longer at the terminal). It then asks for approval again with a new question. _(planner session, you)_
+5. The planner picks up your answer with studio answer get and continues. _(planner session)_
+6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
 ## Where you answer
 

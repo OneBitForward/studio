@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { readFileSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lifecyclePage, readProducts, waitingFor, stageIndex } from "../dashboard/lifecycle-page.js";
@@ -244,7 +244,7 @@ before(async () => {
 const fs = require("node:fs");
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(a) + "\\n");
-if (a[0] === "product" && a[1] === "list" && a[2] === "--json") { const t = fs.readFileSync(${JSON.stringify(join(dir, "products.json"))}, "utf8"); process.stdout.write(t); process.exit(t.includes('"ok":false') ? 1 : 0); }
+if (a[0] === "product" && a[1] === "list" && a[2] === "--json") { if (fs.existsSync(${JSON.stringify(join(dir, "slow"))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); const t = fs.readFileSync(${JSON.stringify(join(dir, "products.json"))}, "utf8"); process.stdout.write(t); process.exit(t.includes('"ok":false') ? 1 : 0); }
 process.exit(9);
 `);
   chmodSync(stub, 0o755);
@@ -292,6 +292,30 @@ test("route: a hostile product list and a failing one still render the page", as
   } finally {
     setProducts({ ok: true, repo: "acme/platform", products: [PRODUCT] });
   }
+});
+
+test("route: concurrent page loads share one product list run (single flight, no cache)", async () => {
+  writeFileSync(join(dir, "slow"), "1");
+  const count = () => readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter((l) => l.includes('"product","list"')).length;
+  try {
+    const before = count();
+    const pages = await Promise.all([request("/lifecycle"), request("/lifecycle"), request("/lifecycle")]);
+    for (const r of pages) assert.match(r.body, /<code>pantry<\/code>/);
+    assert.equal(count() - before, 1, "one run for three concurrent loads");
+    await request("/lifecycle");
+    assert.equal(count() - before, 2, "the next load runs it again");
+  } finally {
+    rmSync(join(dir, "slow"), { force: true });
+  }
+});
+
+test("hidden=until-found stays findable: the Console's CSS exempts it from the reset's display: none", () => {
+  const css = readFileSync(new URL("../dashboard/console.css", import.meta.url), "utf8");
+  const reset = readFileSync(new URL("../dashboard/vendor/design-system/design-system.css", import.meta.url), "utf8");
+  assert.match(reset, /@layer reset \{[^]*\[hidden\] \{ display: none !important; \}/, "the rule this exception answers");
+  // Same layer, same specificity, later in the cascade: the exception wins only inside the reset layer.
+  assert.match(css, /@layer reset \{\n {2}\[hidden="until-found"\] \{ display: revert !important; \}\n\}/);
+  assert.match(readFileSync(new URL("../dashboard/app.js", import.meta.url), "utf8"), /setAttribute\("hidden", "until-found"\)/);
 });
 
 test("route: only GET, only same-origin page loads", async () => {

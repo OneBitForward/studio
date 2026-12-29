@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
+import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, homeAsTilde, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
 import { ask, record } from "../lib/director.js";
 import { monorepo, g, use, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
@@ -728,4 +728,13 @@ test("list --json: one JSON document with each product's stage table and no path
   assert.equal(r.code, 1);
   assert.deepEqual(JSON.parse(r.out), { ok: false, message: "no managed repositories. Add the product monorepo first: studio repo add owner/name" });
   assert.equal((await run(m, ["list", "--json", "extra"])).code, 2);
+  // A refusal that names a folder shows the home folder as ~.
+  const gone = join(m.root, "gone");
+  r = await run({ ...m, env: { ...m.env, HOME: m.root } }, ["list", "--json", "--checkout", gone]);
+  assert.equal(r.code, 1);
+  assert.match(JSON.parse(r.out).message, /^the checkout ~\/gone does not exist/);
+  assert.ok(!r.out.includes(m.root));
+  assert.equal(homeAsTilde("at /h/me/x and /h/me", "/h/me"), "at ~/x and ~");
+  assert.equal(homeAsTilde("at /h/meadow/x", "/h/me"), "at /h/meadow/x", "only the whole folder name");
+  for (const home of [undefined, "", "relative", "/"]) assert.equal(homeAsTilde("/h/x", home), "/h/x");
 });

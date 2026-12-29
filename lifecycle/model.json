@@ -80,7 +80,7 @@
       ],
       "whatYouDo": [
         "Click through the prototype in the preview, or read the screenshots.",
-        "Answer the approval question with approve, or with changes."
+        "Answer the approval question with approve, or with changes; then say in your own words what should change when the planner asks."
       ],
       "inputs": [
         {
@@ -113,7 +113,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product.",
+        "text": "The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "question",
           "proposal-low-risk"
@@ -168,7 +168,7 @@
       ],
       "whatYouDo": [
         "Read the planner's short summary, and architecture.md on the product's branch if you want the detail.",
-        "Approve it, or ask for changes. You review the design, not code."
+        "Approve it, or answer changes and then say in your own words what should change. You review the design, not code."
       ],
       "inputs": [
         {
@@ -191,7 +191,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes.",
+        "text": "The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "question",
           "proposal-low-risk"
@@ -320,7 +320,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts.",
+        "text": "Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "deploy"
         ],
@@ -507,6 +507,13 @@
         {
           "text": "You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones.",
           "who": [
+            "Product Director"
+          ]
+        },
+        {
+          "text": "When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters in Telegram, longer at the terminal). It then asks for approval again with a new question.",
+          "who": [
+            "planner session",
             "Product Director"
           ]
         },

@@ -181,3 +181,12 @@
   /* Loading skeleton (shown by app.js while a slow page is on its way) */
   .studio-loading { display: grid; gap: var(--ob-space-4); }
 }
+
+/* hidden="until-found" (the Product lifecycle page's unselected stages) must stay findable: the browser
+   hides it with content-visibility, and Find in page or a link reveals it. The design system's reset
+   forces every [hidden] to display: none !important, and an important declaration in the reset layer
+   beats one in any later layer, so the exception has to sit in that same layer: same specificity, later
+   in the source, so it wins there. revert hands display back to the browser's own until-found styles. */
+@layer reset {
+  [hidden="until-found"] { display: revert !important; }
+}

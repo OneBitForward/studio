@@ -473,6 +473,13 @@ export function createServer({
     return html(200, architecturePage(model, { tour: url.searchParams.get("tour") === "1" }, ctx));
   }
 
+  // productList: single-flight `studio product list --json`; concurrent page loads share one run, nothing is cached.
+  let productsFlight = null;
+  const productList = () =>
+    (productsFlight ??= studio(["product", "list", "--json"], PRODUCTS_TIMEOUT_MS).finally(() => {
+      productsFlight = null;
+    }));
+
   // lifecycle: the read-only Product lifecycle page, rendered from the model file on every request, with the
   // products from `studio product list --json` (read-only; git runs inside it, never a shell). If the list
   // cannot be read, the page still renders with a short notice.
@@ -490,7 +497,7 @@ export function createServer({
       return unavailable();
     }
     if (validateLifecycle(model).length > 0) return unavailable();
-    const products = readProducts(await studio(["product", "list", "--json"], PRODUCTS_TIMEOUT_MS));
+    const products = readProducts(await productList());
     return html(200, lifecyclePage(model, products, ctx));
   }
 

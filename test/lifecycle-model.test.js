@@ -89,6 +89,16 @@ test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier l
   assert.equal(tierOf(CHAT_ACTIONS), "chat");
 });
 
+test("changes: every approval gate and the planner skill ask a free-text follow-up, then a new approval question", () => {
+  const m = model();
+  for (const s of m.stages.filter((x) => x.gate.kind === "approval")) assert.match(s.gate.text, /follow-up question with no options[^]*new question\. A free-text answer never counts as an approval\./, s.id);
+  assert.match(m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" "), /answer changes to an approval, the planner asks one follow-up question without options/);
+  const skill = readFileSync(join(ROOT, "claude/skills/product-planner/SKILL.md"), "utf8");
+  assert.match(skill, /studio ask --project <name> --action question "What should change in the spec and prototype for <name>\? Answer in your own words\."\n```/, "no --option on the follow-up");
+  assert.match(skill, /a free-text answer never counts as approval/);
+  assert.match(readFileSync(join(ROOT, "docs/product-kickoff.md"), "utf8"), /When the answer is changes/);
+});
+
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
   assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["check", "doctor-line", "list", "new", "preview", "status"]);
