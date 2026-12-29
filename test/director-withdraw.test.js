@@ -3,13 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DirectorError, LIMITS, WITHDRAWN, appendLine, ask, cleanReason, ensureDir, findQuestion, paths, readLines, record, state, withdraw } from "../lib/director.js";
-import { composeQuestion, queueWithdrawNotice } from "../lib/notify.js";
+import { DirectorError, LIMITS, WITHDRAWN, appendLine, ask, cleanReason, ensureDir, findQuestion, paths, readLines, record, recordNoticeSkipped, state, withdraw } from "../lib/director.js";
+import { TEST_TOKEN, composeQuestion, flush, queueWithdrawNotice } from "../lib/notify.js";
 import { main } from "../lib/director-cli.js";
 import { approvalProblems, verifiedStages } from "../lib/product.js";
 import { withoutAgentMarkers } from "./tty-env.js";
@@ -112,7 +112,9 @@ test("the Director withdraws: one audit line with provenance; the status follows
   assert.equal(await c.run("questions", "withdraw", "Q-1", "--reason", "throwaway product"), 0);
   assert.equal(c.out(), "Q-1 withdrawn\n");
   const lines = readLines(paths(dir).withdrawals);
-  assert.equal(lines.length, 1);
+  assert.equal(lines.length, 2);
+  // The withdrawal first, then the notice step's record (the channel is off here).
+  assert.deepEqual(lines[1], { ref: "Q-1", ts: T0.toISOString(), notice: "off" });
   assert.deepEqual(Object.keys(lines[0]), ["ref", "ts", "by", "reason", "confirm"]);
   assert.equal(lines[0].ref, "Q-1");
   assert.equal(lines[0].ts, T0.toISOString());
@@ -129,7 +131,7 @@ test("the Director withdraws: one audit line with provenance; the status follows
   const q = findQuestion(dir, "Q-1");
   assert.equal(q.status, "withdrawn");
   assert.equal(q.answer, null);
-  assert.deepEqual(q.withdrawn, { ts: T0.toISOString(), by: "cli:director", reason: "throwaway product" });
+  assert.deepEqual(q.withdrawn, { ts: T0.toISOString(), by: "cli:director", reason: "throwaway product", noticeDone: true });
   c.reset();
   await c.run("questions", "--open", "--json");
   assert.deepEqual(JSON.parse(c.out()).map((x) => x.ref), ["Q-2"]);
@@ -181,9 +183,9 @@ test("withdrawing twice is a no-op with a clear message; unknown refs and usage 
   c.reset();
   assert.equal(await c.run("questions", "withdraw", "Q-1", "--reason", "again"), 0);
   assert.equal(c.out(), "Q-1 was already withdrawn; nothing changed\n");
-  assert.equal(readLines(paths(dir).withdrawals).length, 1);
+  assert.equal(readLines(paths(dir).withdrawals).length, 2);
   assert.equal(withdraw(dir, { ref: "Q-1", confirm: TTY }, T0).already, true, "the store re-checks under the lock");
-  assert.equal(readLines(paths(dir).withdrawals).length, 1);
+  assert.equal(readLines(paths(dir).withdrawals).length, 2);
   assert.equal(await c.run("questions", "withdraw", "Q-7"), 4);
   assert.equal(await c.run("questions", "withdraw"), 2);
   assert.equal(await c.run("questions", "withdraw", "Q-1", "Q-2"), 2);
@@ -297,8 +299,9 @@ test("Telegram notice: one short notice when the ping went out; an unsent ping i
   assert.equal(outbox.length, 1);
   assert.deepEqual([outbox[0].kind, outbox[0].project, outbox[0].text], ["info", "reminders", "[reminders] Q-1 withdrawn"]);
   assert.equal(await c.run("questions", "withdraw", "Q-1"), 0);
-  assert.equal(queueWithdrawNotice(dir, findQuestion(dir, "Q-1"), T0), "duplicate");
+  assert.equal(queueWithdrawNotice(dir, findQuestion(dir, "Q-1"), T0), "done");
   assert.equal(readLines(paths(dir).outbox).length, 1);
+  assert.deepEqual(readLines(paths(dir).withdrawals).filter((w) => w.notice).map((w) => w.notice), ["queued"]);
   // The ping is still queued (quiet hours, no token): it is removed and nothing else is queued.
   const d2 = setup();
   const q = findQuestion(d2, "Q-1");
@@ -311,13 +314,99 @@ test("Telegram notice: one short notice when the ping went out; an unsent ping i
   const d3 = setup();
   assert.equal(await director(d3).run("questions", "withdraw", "Q-1"), 0);
   assert.equal(existsSync(paths(d3).outbox), false);
-  // A notice that cannot be queued never undoes the withdrawal.
-  const d4 = setup();
-  mkdirSync(paths(d4).outbox);
-  const c4 = director(d4, { env: { STUDIO_CHANNEL: "telegram" } });
-  assert.equal(await c4.run("questions", "withdraw", "Q-1"), 0);
-  assert.match(c4.err(), /the Telegram notice could not be queued/);
-  assert.equal(findQuestion(d4, "Q-1").status, "withdrawn");
+  // A ping that was tried before (it may have reached Telegram) is kept and gets the notice.
+  const d5 = setup();
+  const q5 = findQuestion(d5, "Q-1");
+  appendLine(paths(d5).outbox, { ts: T0.toISOString(), kind: "question", project: "reminders", h: sha(composeQuestion(q5)), text: composeQuestion(q5), attempts: 1, nextAt: T0.toISOString() });
+  assert.equal(queueWithdrawNotice(d5, q5, T0), "queued");
+  assert.equal(readLines(paths(d5).outbox).length, 2);
+  // The notice was queued but its record was lost (a crash in between): it is not queued twice.
+  writeFileSync(paths(d5).withdrawals, "");
+  assert.equal(queueWithdrawNotice(d5, q5, T0), "duplicate");
+  assert.equal(readLines(paths(d5).outbox).length, 2);
+});
+
+test("notice step failed: the withdrawal stands; a confirmed repeat finishes only the notice; agents are still refused", async () => {
+  const dir = setup();
+  mkdirSync(paths(dir).outbox); // the outbox cannot be read or written
+  const c = director(dir, { env: { STUDIO_CHANNEL: "telegram" } });
+  assert.equal(await c.run("questions", "withdraw", "Q-1"), 0);
+  assert.match(c.err(), /its Telegram notice step failed .*Run studio questions withdraw Q-1 again to finish it/);
+  let q = findQuestion(dir, "Q-1");
+  assert.equal(q.status, "withdrawn");
+  assert.equal(q.withdrawn.noticeDone, false);
+  // Still failing: the repeat says so and exits 1.
+  const again = director(dir, { env: { STUDIO_CHANNEL: "telegram" } });
+  assert.equal(await again.run("questions", "withdraw", "Q-1"), 1);
+  rmSync(paths(dir).outbox, { recursive: true });
+  // An agent cannot finish it, and a wrong code changes nothing.
+  const agent = cli(dir, { env: { STUDIO_CHANNEL: "telegram", CLAUDECODE: "1" }, terminal: fakeTerminal(CODE) });
+  assert.equal(await agent.run("questions", "withdraw", "Q-1"), 2);
+  const t = fakeTerminal("nope");
+  assert.equal(await cli(dir, { env: { STUDIO_CHANNEL: "telegram" }, terminal: t }).run("questions", "withdraw", "Q-1"), 2);
+  assert.match(t.written.join(""), /Q-1 is already withdrawn, but its Telegram notice step did not finish/);
+  assert.equal(existsSync(paths(dir).outbox), false);
+  // The Director's confirmed repeat: only the notice step, no second withdrawal line.
+  const fix = director(dir, { env: { STUDIO_CHANNEL: "telegram" } });
+  assert.equal(await fix.run("questions", "withdraw", "Q-1"), 0);
+  assert.equal(fix.out(), "Q-1 was already withdrawn; its Telegram notice step is now done\n");
+  assert.deepEqual(readLines(paths(dir).outbox).map((e) => e.text), ["[reminders] Q-1 withdrawn"]);
+  const lines = readLines(paths(dir).withdrawals);
+  assert.equal(lines.filter((w) => w.confirm).length, 1);
+  assert.deepEqual(lines.filter((w) => w.notice).map((w) => w.notice), ["queued"]);
+  q = findQuestion(dir, "Q-1");
+  assert.equal(q.withdrawn.noticeDone, true);
+  // Nothing left: no code is asked, nothing changes.
+  const t2 = fakeTerminal(CODE);
+  const done = cli(dir, { env: { STUDIO_CHANNEL: "telegram" }, terminal: t2 });
+  assert.equal(await done.run("questions", "withdraw", "Q-1"), 0);
+  assert.equal(done.out(), "Q-1 was already withdrawn; nothing changed\n");
+  assert.equal(t2.opened(), 0);
+  // With the channel off, the repeat records the step as skipped.
+  const d2 = setup();
+  mkdirSync(paths(d2).director, { recursive: true });
+  withdraw(d2, { ref: "Q-1", confirm: TTY }, T0);
+  const off = director(d2);
+  assert.equal(await off.run("questions", "withdraw", "Q-1"), 0);
+  assert.equal(findQuestion(d2, "Q-1").withdrawn.noticeDone, true);
+  assert.equal(recordNoticeSkipped(d2, "Q-1", T0), "done");
+});
+
+test("withdraw vs a ping being sent: in flight counts as sent; a ping taken off the queue is never sent", async () => {
+  const env = { STUDIO_CHANNEL: "telegram", STUDIO_DIRECTOR_TELEGRAM_ID: "12345", TELEGRAM_BOT_TOKEN: TEST_TOKEN };
+  const okResponse = () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+  // 1. The flush has reserved the ping and is sending it right now: the withdrawal keeps it and queues the notice.
+  const dir = setup();
+  const q = findQuestion(dir, "Q-1");
+  const ping = sha(composeQuestion(q));
+  appendLine(paths(dir).outbox, { ts: T0.toISOString(), kind: "question", project: "reminders", h: ping, text: composeQuestion(q), attempts: 0 });
+  const seen = [];
+  let during = null;
+  await flush({ stateDir: dir, env, now: T0, fetchImpl: async (_url, init) => {
+    const text = JSON.parse(init.body).text;
+    seen.push(text);
+    if (text === composeQuestion(q)) during = queueWithdrawNotice(dir, q, T0);
+    return okResponse();
+  } });
+  assert.equal(during, "queued", "in flight counts as sent");
+  assert.deepEqual(readLines(paths(dir).outbox).map((e) => e.text), ["[reminders] Q-1 withdrawn"]);
+  // 2. The ping is taken off the queue after this flush listed it but before it reserved it: never sent.
+  const d2 = setup([{ action: "question", summary: "Pick a time" }]);
+  const q2 = findQuestion(d2, "Q-1");
+  const earlier = new Date(T0.getTime() - 60_000).toISOString();
+  appendLine(paths(d2).outbox, { ts: earlier, kind: "info", project: "reminders", h: "first", text: "first", attempts: 0 });
+  appendLine(paths(d2).outbox, { ts: T0.toISOString(), kind: "question", project: "reminders", h: sha(composeQuestion(q2)), text: composeQuestion(q2), attempts: 0 });
+  const sent2 = [];
+  let removed = null;
+  await flush({ stateDir: d2, env, now: T0, fetchImpl: async (_url, init) => {
+    const text = JSON.parse(init.body).text;
+    sent2.push(text);
+    if (text === "first") removed = queueWithdrawNotice(d2, q2, T0);
+    return okResponse();
+  } });
+  assert.equal(removed, "unsent");
+  assert.deepEqual(sent2, ["first"], "the withdrawn question's ping never went out");
+  assert.deepEqual(readLines(paths(d2).outbox), []);
 });
 
 const sha = (t) => createHash("sha256").update(t).digest("hex");
@@ -370,7 +459,45 @@ test("a withdrawal recorded while the code is being typed: the second one is a n
   const racing = { open: () => ({ write: () => {}, readLine: () => { withdraw(dir, { ref: "Q-1", confirm: TTY }, T0); return CODE; }, close: () => {} }) };
   const c = cli(dir, { terminal: racing, env: { STUDIO_CHANNEL: "telegram" } });
   assert.equal(await c.run("questions", "withdraw", "Q-1"), 0);
-  assert.equal(c.out(), "Q-1 was already withdrawn; nothing changed\n");
-  assert.equal(readLines(paths(dir).withdrawals).length, 1);
-  assert.equal(existsSync(paths(dir).outbox), false, "no notice for a no-op");
+  assert.equal(c.out(), "Q-1 was already withdrawn; its Telegram notice step is now done\n");
+  assert.equal(readLines(paths(dir).withdrawals).filter((w) => w.confirm).length, 1, "one withdrawal");
+  assert.deepEqual(readLines(paths(dir).outbox).map((e) => e.text), ["[reminders] Q-1 withdrawn"], "the notice step the racing withdrawal left is finished once");
+});
+
+test("questions --history N: every open question and the newest N settled, by when they were settled; bounded input", async () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.director);
+  const Q = 600;
+  const qs = [];
+  const as = [];
+  const ws = [];
+  for (let i = 1; i <= Q; i++) {
+    qs.push(JSON.stringify({ ref: `Q-${i}`, ts: T0.toISOString(), project: "p", kind: "question", action: "question", tier: "chat", summary: `S${i}`, status: "open" }));
+    // Q-1..Q-3 stay open; the rest settle, answered or withdrawn, in an order unrelated to their refs.
+    if (i <= 3) continue;
+    const at = new Date(T0.getTime() + ((i * 7919) % Q) * 1000).toISOString();
+    if (i % 2) as.push(JSON.stringify({ ref: `Q-${i}`, ts: at, source: "cli", answer: "ok", by: "cli" }));
+    else ws.push(JSON.stringify({ ref: `Q-${i}`, ts: at, by: "cli", confirm: TTY }));
+  }
+  writeFileSync(p.questions, `${qs.join("\n")}\n`);
+  writeFileSync(p.answers, `${as.join("\n")}\n`);
+  writeFileSync(p.withdrawals, `${ws.join("\n")}\n`);
+  const c = cli(dir);
+  assert.equal(await c.run("questions", "--json", "--history", "50"), 0);
+  const list = JSON.parse(c.out());
+  assert.equal(list.length, 53);
+  assert.deepEqual(list.slice(0, 3).map((q) => q.ref), ["Q-1", "Q-2", "Q-3"]);
+  const at = (q) => Date.parse(q.answer?.ts ?? q.withdrawn?.ts);
+  const settled = list.slice(3);
+  for (let i = 1; i < settled.length; i++) assert.ok(at(settled[i - 1]) >= at(settled[i]), "newest settled first");
+  const all = state(dir).filter((q) => q.status !== "open").map(at).sort((a, b) => b - a);
+  assert.equal(at(settled[0]), all[0]);
+  assert.equal(at(settled[49]), all[49]);
+  assert.ok(settled.some((q) => q.status === "withdrawn") && settled.some((q) => q.status === "answered"));
+  for (const bad of ["0", "201", "x", "-1", "1.5"]) assert.equal(await c.run("questions", "--json", "--history", bad), 2, bad);
+  assert.equal(await c.run("questions", "--open", "--history", "5"), 2);
+  c.reset();
+  assert.equal(await c.run("questions", "--history", "200"), 0);
+  assert.equal(c.out().trim().split("\n").length, 203);
 });

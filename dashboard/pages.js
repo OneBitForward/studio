@@ -348,8 +348,10 @@ ${codeBlock(cliCommand(ctx, `questions withdraw ${ref}`), { label: "Withdraw" })
 </li>`;
 }
 
-// History: answered and withdrawn questions, newest first. Status as a word and icon, never colour alone.
-const HISTORY_MAX = 50;
+// History: answered and withdrawn questions, newest settled first (when answered or withdrawn). Status as
+// a word and icon, never colour alone. The route asks the CLI for at most HISTORY_MAX of them.
+export const HISTORY_MAX = 50;
+const settledAt = (q) => Date.parse((q.answer && q.answer.ts) || (q.withdrawn && q.withdrawn.ts) || "") || 0;
 const HISTORY_STATUS = { answered: ["pass", "Answered"], withdrawn: ["info", "Withdrawn"] };
 
 function historyItem(q) {
@@ -360,7 +362,7 @@ function historyItem(q) {
 
 export function questionsPage(list, ctx = {}) {
   const open = list.filter((q) => q && q.status === "open");
-  const past = list.filter((q) => q && Object.hasOwn(HISTORY_STATUS, q.status)).reverse().slice(0, HISTORY_MAX);
+  const past = list.filter((q) => q && Object.hasOwn(HISTORY_STATUS, q.status)).sort((a, b) => settledAt(b) - settledAt(a)).slice(0, HISTORY_MAX);
   const content = open.length === 0
     ? emptyState("No open questions", "When an agent needs a decision from you, it appears here and in Telegram.", "", "pass")
     : `<p class="ob-text-secondary" role="status">${open.length} open.</p><ul class="studio-questions">${open.map((q) => questionItem(q, ctx)).join("\n")}</ul>`;
