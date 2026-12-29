@@ -14,17 +14,17 @@ const clone = (v) => structuredClone(v);
 
 test("page: headings, landmarks, map, panel, flows, trust and every part", () => {
   const html = architecturePage(MODEL);
-  assert.match(html, /<title>Architecture - OneBit Studio<\/title>/);
-  assert.match(html, /<a href="\/architecture" aria-current="page">Architecture<\/a>/);
-  assert.match(html, /<link rel="stylesheet" href="\/architecture.css">/);
+  assert.match(html, /<title>Architecture - Studio Console<\/title>/);
+  assert.match(html, /<a class="ob-nav__link" href="\/architecture" aria-current="page">[^]*?Architecture<\/a>/);
+  assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<script src="\/app.js" defer><\/script>\n<\/head>/, "stylesheet in the head");
   assert.match(html, /<h1>How the studio is built<\/h1>/);
-  assert.match(html, /<a class="button primary big" id="tour-start" href="\/architecture\?tour=1#tour">/);
+  assert.match(html, /<a class="ob-button ob-button--primary ob-button--lg" id="tour-start" href="\/architecture\?tour=1#tour">/);
   assert.match(html, /<details class="tour" id="tour"><summary>Start here: the studio in 7 steps<\/summary>/);
   assert.match(html, /<section class="map" aria-labelledby="map-h">/);
-  assert.match(html, /<p id="map-desc" class="sr">The map is drawn in layers/);
+  assert.match(html, /<p id="map-desc" class="ob-visually-hidden">The map is drawn in layers/);
   assert.match(html, /<aside class="arch-panel" id="arch-panel" aria-label="Details" hidden>/);
-  for (const c of MODEL.components) assert.ok(html.includes(`<article class="card s-${c.status}" id="c-${c.id}"`), c.id);
-  for (const f of MODEL.flows) assert.ok(html.includes(`<article class="flow" id="f-${f.id}"`), f.id);
+  for (const c of MODEL.components) assert.ok(html.includes(`<article class="ob-card ob-card__body card s-${c.status}" id="c-${c.id}"`), c.id);
+  for (const f of MODEL.flows) assert.ok(html.includes(`<article class="ob-card ob-card__body flow" id="f-${f.id}"`), f.id);
   assert.match(html, /Stays on the machine/);
   assert.match(html, /Leaves the machine/);
   assert.match(html, /<caption>Decisions and where they are made<\/caption>/);
@@ -35,12 +35,13 @@ test("page: headings, landmarks, map, panel, flows, trust and every part", () =>
   assert.match(html, /Groundwork already in the repository/);
 });
 
-test("page: commands are code with a copy target, the select has room for its arrow", () => {
-  const html = architecturePage(MODEL);
-  assert.match(html, /<div class="fix cmd"><pre><code>bin\/studio doctor<\/code><\/pre><\/div>/);
-  assert.match(html, /<span class="select"><select id="flow-pick">/);
+test("page: commands are code with a Copy button, the select sits in the system's wrapper", () => {
+  const html = architecturePage(MODEL, {}, { cli: "~/studio/bin/studio" });
+  assert.match(html, /data-copy="(cmd-\d+)"[^]*?<code id="\1">~\/studio\/bin\/studio doctor<\/code>/);
+  assert.match(html, /<span class="ob-select"><select id="flow-pick">/);
   const css = readFileSync(new URL("../dashboard/architecture.css", import.meta.url), "utf8");
-  assert.match(css, /\.select select \{ appearance: none;[^}]*padding: \.5rem 2\.75rem/);
+  assert.doesNotMatch(css, /appearance/, "no hand-made select styling");
+  assert.doesNotMatch(css, /select[^{}]*::?after/, "no hand-made arrow");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
@@ -48,16 +49,16 @@ test("page: no inline script, style or event handler (the CSP forbids them)", ()
   const html = architecturePage(MODEL, { tour: true });
   assert.ok(!/ style=| on[a-z]+=["']/i.test(html));
   const scripts = html.match(/<script\b[^>]*>/gi);
-  assert.deepEqual(scripts, ['<script src="/app.js" defer>', '<script type="application/json" id="arch-data">']);
+  assert.deepEqual(scripts, ['<script src="/vendor/design-system/theme-init.js">', '<script src="/app.js" defer>']);
 });
 
 test("page: ?tour=1 opens the tour and asks the script to start it", () => {
   const html = architecturePage(MODEL, { tour: true });
-  assert.match(html, /<div class="arch" data-arch data-tour-start="1">/);
+  assert.match(html, /<div class="arch" data-arch data-tour-start="1" data-arch-data="/);
   assert.match(html, /<details class="tour" id="tour" open>/);
 });
 
-test("page: hostile model text is escaped everywhere, including the JSON data block", () => {
+test("page: hostile model text is escaped everywhere, including the JSON data attribute", () => {
   const m = clone(MODEL);
   m.title = HOSTILE;
   m.components[0].name = HOSTILE;
@@ -71,7 +72,8 @@ test("page: hostile model text is escaped everywhere, including the JSON data bl
   const html = architecturePage(m);
   assert.ok(!html.includes("<script>alert"));
   assert.ok(!html.includes("</script><script>"));
-  const data = /<script type="application\/json" id="arch-data">([^<]*)<\/script>/.exec(html)[1];
+  const raw = /data-arch-data="([^"]*)"/.exec(html)[1];
+  const data = raw.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
   assert.equal(JSON.parse(data).flows[0].id, "x</script><script>alert(1)</script>");
   assert.ok(!clientData(m).includes("<"));
 });
@@ -87,13 +89,13 @@ test("page: says plainly how each rule is enforced, and what is only in review",
   // With PR #44 in review, the rule and the question flow carry the in-review status.
   const pending = architecturePage(asInReview(MODEL));
   assert.match(pending, /<span class="enforced e-code">Enforced in code \u2014 in review \(PR #44\)<\/span>/);
-  const flow = /<article class="flow" id="f-question"[\s\S]*?<\/article>/.exec(pending)[0];
-  assert.match(flow, /<div class="card-head"><h3 id="f-question-h">[^<]+<\/h3><span class="status s-in-review">/);
-  assert.match(pending, /data-pane="flow:question" hidden>\n<h2 class="pane-title">[^<]+<\/h2><span class="status s-in-review">/);
+  const flow = /<article class="ob-card ob-card__body flow" id="f-question"[\s\S]*?<\/article>/.exec(pending)[0];
+  assert.match(flow, /<div class="card-head"><h3 id="f-question-h">[^<]+<\/h3><span class="ob-badge ob-badge--warning arch-status" data-status="in-review">/);
+  assert.match(pending, /data-pane="flow:question" hidden>\n<h2 class="pane-title">[^<]+<\/h2><span class="ob-badge ob-badge--warning arch-status" data-status="in-review">/);
   // A non-live step without enforcement shows its status instead.
   const m = clone(MODEL);
   m.flows[0].steps[0].status = "planned";
-  assert.match(architecturePage(m), /You give direction[^<]*<span class="status s-planned">/);
+  assert.match(architecturePage(m), /You give direction[^<]*<span class="ob-badge arch-status" data-status="planned">/);
 });
 
 test("page: works with a minimal model", () => {
@@ -123,7 +125,7 @@ function request(path, { method = "GET", headers = {} } = {}) {
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-arch-route-"));
   writeFileSync(join(dir, "model.json"), JSON.stringify(MODEL));
-  server = createServer({ studioBin: join(dir, "no-studio"), architectureFile: join(dir, "model.json") });
+  server = createServer({ studioBin: join(dir, "no-studio"), architectureFile: join(dir, "model.json"), harnessStatus: async () => null });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -148,7 +150,8 @@ test("route: renders the page from the model file with the security headers", as
   assert.match(r.body, /data-tour-start="1"/);
   // Every page links to it.
   const settingsNav = (await request("/architecture")).body;
-  assert.match(settingsNav, /<nav aria-label="Main"><a href="\/">Health<\/a><a href="\/repos">Repositories<\/a><a href="\/questions">Questions<\/a><a href="\/settings">Settings<\/a><a href="\/architecture" aria-current="page">Architecture<\/a><\/nav>/);
+  const links = [...settingsNav.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(links, ["/", "/repos", "/questions", "/settings", "/architecture", "/design-system/"]);
 });
 
 test("route: only GET, only same-origin page loads", async () => {

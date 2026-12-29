@@ -1,7 +1,7 @@
 // System map for the Architecture page: layout, orthogonal edge routing and rendering.
 // Pure functions of the model. The wide map is inline SVG; narrow screens get the same
-// parts as a stacked HTML list (see renderStackMap). No external assets, no inline styles.
-import { esc } from "./pages.js";
+// parts as a stacked HTML list (see renderStackMap). Icons come from the design system's sprite; no inline styles.
+import { esc, icon, SPRITE } from "./ui.js";
 
 export const GEOMETRY = {
   width: 1120,
@@ -399,21 +399,19 @@ export function segments(layout) {
 
 // ---------- icons and rendering ----------
 
-const ICON_PATHS = {
-  live: '<circle cx="8" cy="8" r="6.5"/><path d="M5 8.3l2 2 4-4.3"/>',
-  "in-review": '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.6V8l2.4 1.5"/>',
-  planned: '<circle cx="8" cy="8" r="6.5" stroke-dasharray="2.2 2"/><path d="M8 5.5v5M5.5 8h5"/>',
-};
+// Sprite icon and badge style per status (live is done, in review is pending, planned is neutral).
+const STATUS_ICON = { live: "pass", "in-review": "warn", planned: "info" };
+const STATUS_BADGE = { live: "ob-badge ob-badge--success", "in-review": "ob-badge ob-badge--warning", planned: "ob-badge" };
 
-// statusIcon: an inline SVG icon (decorative: the text label always sits next to it).
-export function statusIcon(status, cls = "ic") {
-  return `<svg class="${cls}" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[statusOf(status)]}</svg>`;
+// statusIcon: a decorative sprite icon (the text label always sits next to it).
+export function statusIcon(status) {
+  return icon(STATUS_ICON[statusOf(status)]);
 }
 
 export function statusBadge(status, pr) {
   const s = statusOf(status);
   const extra = s === "in-review" && Number.isInteger(pr) ? ` (PR #${pr})` : "";
-  return `<span class="status s-${s}">${statusIcon(s)}<span>${STATUS_TEXT[s]}${extra}</span></span>`;
+  return `<span class="${STATUS_BADGE[s]} arch-status" data-status="${s}">${statusIcon(s)}${STATUS_TEXT[s]}${extra}</span>`;
 }
 
 function nodeSvg(n, g) {
@@ -431,7 +429,7 @@ function nodeSvg(n, g) {
   return `<a class="node s-${s}" href="#c-${esc(p.id)}" data-id="${esc(p.id)}" aria-label="${esc(p.name)}, ${label}">
 <rect class="box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10"/>
 <text class="name" x="${cx}" y="${nameY}" text-anchor="middle">${tspans}</text>
-<g class="st" transform="translate(${Math.round(iconX)} ${statusY - 11})"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[s]}</svg><text x="18" y="10.5">${label}</text></g>
+<g class="st" transform="translate(${Math.round(iconX)} ${statusY - 11})"><svg class="map-icon" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="${SPRITE}#ob-icon-${STATUS_ICON[s]}"/></svg><text x="18" y="10.5">${label}</text></g>
 <g class="badge" aria-hidden="true"><circle cx="${n.x + n.w - 4}" cy="${n.y + 4}" r="11"/><text x="${n.x + n.w - 4}" y="${n.y + 8}" text-anchor="middle"></text></g>
 </a>`;
 }

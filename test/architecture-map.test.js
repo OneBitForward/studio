@@ -161,10 +161,10 @@ test("stack map for narrow screens and the text description", () => {
 });
 
 test("unknown statuses render as planned, never as live", () => {
-  assert.match(statusIcon("weird"), /stroke-dasharray/);
-  assert.match(statusBadge("weird"), /class="status s-planned".*Planned/);
+  assert.match(statusIcon("weird"), /#ob-icon-info"/);
+  assert.match(statusBadge("weird"), /class="ob-badge arch-status" data-status="planned".*Planned/);
   assert.match(statusBadge("in-review", 44), /In review \(PR #44\)/);
-  assert.match(statusBadge("live"), /<svg class="ic"[^>]*aria-hidden="true"/);
+  assert.match(statusBadge("live"), /<span class="ob-badge ob-badge--success arch-status" data-status="live"><svg class="ob-icon" aria-hidden="true"><use href="\/vendor\/design-system\/icons\.svg#ob-icon-pass"\/>/);
   const m = clone(MODEL);
   m.components.find((c) => c.id === "dashboard").status = "weird";
   const layout = layoutMap(m);
