@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DirectorError, LIMITS, WITHDRAWN, appendLine, ask, cleanReason, ensureDir, findQuestion, paths, readLines, record, recordNoticeSkipped, state, withdraw } from "../lib/director.js";
+import { DirectorError, LIMITS, WITHDRAWN, appendLine, ask, cleanReason, ensureDir, findQuestion, paths, readLines, record, state, withdraw } from "../lib/director.js";
 import { TEST_TOKEN, composeQuestion, flush, notify, queueWithdrawNotice } from "../lib/notify.js";
 import { main } from "../lib/director-cli.js";
 import { approvalProblems, verifiedStages } from "../lib/product.js";
@@ -425,7 +425,7 @@ test("notice step failed: the withdrawal stands; a confirmed repeat finishes onl
   const off = director(d2);
   assert.equal(await off.run("questions", "withdraw", "Q-1"), 0);
   assert.equal(findQuestion(d2, "Q-1").withdrawn.noticeDone, true);
-  assert.equal(recordNoticeSkipped(d2, "Q-1", T0), "done");
+  assert.equal(queueWithdrawNotice(d2, findQuestion(d2, "Q-1"), T0, { channel: false }), "done");
 });
 
 test("withdraw vs a ping being sent: in flight counts as sent; a ping taken off the queue is never sent", async () => {
@@ -556,4 +556,80 @@ test("questions --history N: every open question and the newest N settled, by wh
   c.reset();
   assert.equal(await c.run("questions", "--history", "200"), 0);
   assert.equal(c.out().trim().split("\n").length, 203);
+});
+
+const CHANNEL = { STUDIO_CHANNEL: "telegram", STUDIO_DIRECTOR_TELEGRAM_ID: "12345" };
+const WITH_TOKEN = { ...CHANNEL, TELEGRAM_BOT_TOKEN: TEST_TOKEN };
+const reply = (status = 200) => new Response(JSON.stringify({ ok: status === 200 }), { status });
+// queuePing: what `studio ask` does without the token: the ping is queued, tagged with its ref.
+async function queuePing(dir, ref, now = T0) {
+  const q = findQuestion(dir, ref);
+  const r = await notify({ stateDir: dir, kind: q.kind, project: q.project, text: composeQuestion(q), ref, env: CHANNEL, now });
+  assert.equal(r.code, 10, r.message);
+  return q;
+}
+
+test("withdraw with the channel off: the question's queued ping is still taken off the queue, and no notice is queued", async () => {
+  const dir = setup();
+  await queuePing(dir, "Q-1");
+  // Even one an earlier attempt tried: with the channel off nothing is sent at all.
+  const tried = readLines(paths(dir).outbox).map((e) => ({ ...e, tried: true }));
+  writeFileSync(paths(dir).outbox, tried.map((e) => `${JSON.stringify(e)}\n`).join(""));
+  assert.equal(await director(dir).run("questions", "withdraw", "Q-1"), 0);
+  assert.deepEqual(readLines(paths(dir).outbox), []);
+  assert.deepEqual(readLines(paths(dir).withdrawals).filter((w) => w.notice).map((w) => w.notice), ["off"]);
+});
+
+test("flush drops the ping of a question withdrawn or answered meanwhile, and never sends it", async () => {
+  // Queued while the channel was on; withdrawn without a notice step (the channel was off); flushed later.
+  const dir = setup([{ action: "question", summary: "First" }, { action: "question", summary: "Second" }, { action: "question", summary: "Third" }]);
+  for (const ref of ["Q-1", "Q-2", "Q-3"]) await queuePing(dir, ref);
+  assert.ok(readLines(paths(dir).outbox).every((e) => e.ref), "queued pings carry their ref");
+  withdraw(dir, { ref: "Q-1", confirm: TTY }, T0);
+  record(dir, { ref: "Q-2", answer: "ok", source: "cli" }, T0);
+  const sent = [];
+  await flush({ stateDir: dir, env: WITH_TOKEN, now: T0, fetchImpl: async (_u, init) => { sent.push(JSON.parse(init.body).text); return reply(); } });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Q-3/);
+  assert.deepEqual(readLines(paths(dir).outbox), [], "stale pings are dropped, not left queued");
+  assert.deepEqual(readLines(paths(dir).pings).map((x) => x.ref), ["Q-3"], "a delivered ping is remembered");
+});
+
+test("an in-flight ping that fails after the withdrawal is not retried after the notice", async () => {
+  const dir = setup();
+  const q = await queuePing(dir, "Q-1");
+  const sent = [];
+  let during = null;
+  await flush({ stateDir: dir, env: WITH_TOKEN, now: T0, fetchImpl: async (_u, init) => {
+    sent.push(JSON.parse(init.body).text);
+    withdraw(dir, { ref: "Q-1", confirm: TTY }, T0);
+    during = queueWithdrawNotice(dir, q, T0);
+    return reply(500);
+  } });
+  assert.equal(during, "queued", "in flight: the ping is left to finish and the notice is queued");
+  assert.equal(readLines(paths(dir).outbox).find((e) => e.ref === "Q-1").attempts, 1, "the failed send waits for a retry");
+  const later = new Date(T0.getTime() + 60 * 60_000);
+  const after = [];
+  await flush({ stateDir: dir, env: WITH_TOKEN, now: later, fetchImpl: async (_u, init) => { after.push(JSON.parse(init.body).text); return reply(); } });
+  assert.deepEqual(after, ["[reminders] Q-1 withdrawn"], "only the notice goes out; the stale ping is dropped");
+  assert.deepEqual(readLines(paths(dir).outbox), []);
+});
+
+test("a question pinged long ago and queued again gets the notice: pings are remembered beyond the dedup window", async () => {
+  const dir = setup();
+  const q = await queuePing(dir, "Q-1");
+  await flush({ stateDir: dir, env: WITH_TOKEN, now: T0, fetchImpl: async () => reply() });
+  assert.deepEqual(readLines(paths(dir).pings).map((x) => [x.ref, x.pinged]), [["Q-1", true]]);
+  // An hour later the dedup window has forgotten it, and a re-ping is queued (never tried).
+  const later = new Date(T0.getTime() + 60 * 60_000);
+  await queuePing(dir, "Q-1", later);
+  assert.equal(readLines(paths(dir).outbox)[0].tried, undefined);
+  assert.equal(queueWithdrawNotice(dir, q, later), "queued");
+  assert.deepEqual(readLines(paths(dir).outbox).map((e) => e.text), ["[reminders] Q-1 withdrawn"], "the re-ping is dropped, the notice queued");
+  // The direct send path (token at hand) records the ping too.
+  const d2 = setup();
+  const q2 = findQuestion(d2, "Q-1");
+  const r = await notify({ stateDir: d2, kind: q2.kind, project: q2.project, text: composeQuestion(q2), ref: "Q-1", env: WITH_TOKEN, now: T0, fetchImpl: async () => reply() });
+  assert.equal(r.code, 0);
+  assert.equal(readLines(paths(d2).pings).length, 1);
 });
