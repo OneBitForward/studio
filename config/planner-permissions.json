@@ -264,6 +264,14 @@
     {
       "rule": "Bash(npm * --no-ignore-scripts*)",
       "reason": "Switches install scripts back on; npm ci is allowed only in its exact form, so this is a second line."
+    },
+    {
+      "rule": "Bash(git commit * -S*)",
+      "reason": "Signs the commit with the Director's key."
+    },
+    {
+      "rule": "Bash(git commit *--gpg*)",
+      "reason": "--gpg-sign signs with the Director's key; --gpg is its shortest unambiguous prefix."
     }
   ]
 }

@@ -283,8 +283,8 @@ test("enforcement: boundaries, decisions and flow steps say how they are enforce
   assert.deepEqual(d["decide-merge"].enforcedBy, ["github", "agreement"], "required checks: GitHub; agent reviews: agreement");
   assert.deepEqual([d["decide-high-stakes"].status, d["decide-high-stakes"].enforcedBy], ["live", ["agreement"]], "needing the Director is an agreement today");
   assert.deepEqual([d["refuse-telegram-approval"].status, d["refuse-telegram-approval"].enforcedBy], ["live", ["code"]]);
-  assert.match(d["refuse-telegram-approval"].description, /same-user process could still forge/, "honest about the terminal confirmation");
-  assert.deepEqual([d["passkey-signed-approval"].status, d["passkey-signed-approval"].enforcedBy], ["planned", ["code"]]);
+  assert.match(d["refuse-telegram-approval"].description, /same-user process could still forge .*out of scope/, "honest about what the refusals do");
+  assert.equal(d["passkey-signed-approval"], undefined, "no passkeys on this machine (docs/threat-model.md)");
   assert.deepEqual(m.boundaries.find((b) => b.id === "director-boundary").enforcedBy, ["code", "agreement"]);
   const q = m.flows.find((f) => f.id === "question");
   assert.deepEqual([q.status, q.pr], [undefined, undefined], "the question flow is live");
@@ -294,11 +294,11 @@ test("enforcement: boundaries, decisions and flow steps say how they are enforce
   assert.match(lm.description, /health check confirms/);
   assert.match(m.boundaries[0].stays[0], /while the health check confirms/);
   const docs = renderDocs(m);
-  assert.match(docs, /\| Telegram answers never count for high-stakes questions \| You \| The machine's terminal \| Enforced in code \| Live \|/);
+  assert.match(docs, /\| Telegram answers never count for high-stakes questions \| You \| Studio Console or the machine's terminal \| Enforced in code \| Live \|/);
   assert.match(docs, /The automatic checks run: .* \*\*Enforced by GitHub\.\*\*/);
   // The same model with PR #44 still in review says so.
   const pending = renderDocs(asInReview(m));
-  assert.match(pending, /\| Telegram answers never count for high-stakes questions \| You \| The machine's terminal \| Enforced in code \| In review \(PR #44\) \|/);
+  assert.match(pending, /\| Telegram answers never count for high-stakes questions \| You \| Studio Console or the machine's terminal \| Enforced in code \| In review \(PR #44\) \|/);
   assert.match(pending, /\*\*Enforced in code \u2014 in review \(PR #44\)\.\*\*/);
   assert.match(pending, /Agents ask only through the studio.* \*\*In review \(PR #44\)\.\*\*/);
 });

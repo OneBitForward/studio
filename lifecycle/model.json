@@ -142,7 +142,7 @@
         "where": [
           "In Telegram: reply with the reference and approve, for example Q-12 approve.",
           "At the terminal: studio answer set Q-N approve --source cli",
-          "The Console lists the question on Questions, with that command to copy."
+          "In the Console: the approve button on the Questions page."
         ]
       },
       "commands": [
@@ -220,7 +220,7 @@
         "where": [
           "In Telegram: reply with the reference and approve, for example Q-12 approve.",
           "At the terminal: studio answer set Q-N approve --source cli",
-          "The Console lists the question on Questions, with that command to copy."
+          "In the Console: the approve button on the Questions page."
         ]
       },
       "commands": [
@@ -280,7 +280,7 @@
       ],
       "gate": {
         "kind": "planner",
-        "text": "Build is finished when every pull request in the architecture's plan is merged. There is no approval question for the stage itself; anything high-stakes on the way, such as a database migration or spending, gets its own question that only counts at the terminal."
+        "text": "Build is finished when every pull request in the architecture's plan is merged. There is no approval question for the stage itself; anything high-stakes on the way, such as a database migration or spending, gets its own question that only counts from the Console or the terminal, never from Telegram."
       },
       "commands": [
         "studio product status NAME",
@@ -314,14 +314,14 @@
       "id": "launch",
       "title": "Launch",
       "short": "Launch",
-      "summary": "The product goes live only after you approve the production deploy at the Studio machine's terminal.",
+      "summary": "The product goes live only after you approve the production deploy in the Console or at the Studio machine's terminal.",
       "who": [
         "planner session",
         "Product Director"
       ],
       "whatYouDo": [
         "Read the deploy question on the Questions page of the Console.",
-        "Approve it at the Studio machine's terminal, where you confirm by typing the question's reference. A Telegram answer never counts here."
+        "Approve it there, then confirm on the page that shows the question in full (one extra click), or answer it at the Studio machine's terminal. A Telegram answer never counts here."
       ],
       "inputs": [
         {
@@ -339,15 +339,15 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "deploy"
         ],
         "tier": "dashboard",
         "telegram": false,
         "where": [
-          "At the terminal only: studio answer set Q-N approve --source cli, then type the question's reference to confirm.",
-          "The Console lists the question on Questions, with that command to copy."
+          "In the Console: approve on the Questions page, then Confirm approve on the next page.",
+          "At the terminal: studio answer set Q-N approve --source cli"
         ]
       },
       "commands": [
@@ -370,8 +370,7 @@
         }
       ],
       "wouldBe": [
-        "The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.",
-        "Approving in the Console instead of the terminal comes later, with passkey-signed approvals."
+        "The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture."
       ]
     },
     {
@@ -524,20 +523,20 @@
           ]
         },
         {
-          "text": "You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself.",
+          "text": "You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself.",
           "who": [
             "Product Director"
           ]
         },
         {
-          "text": "When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question.",
+          "text": "When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question.",
           "who": [
             "planner session",
             "Product Director"
           ]
         },
         {
-          "text": "The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it never re-asks that question: it tells you in its session and asks how to go on with a new question.",
+          "text": "The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question.",
           "who": [
             "planner session"
           ]
@@ -582,13 +581,13 @@
         "id": "console",
         "name": "Studio Console",
         "use": "Reading questions, health and this page",
-        "text": "Lists every open question, with the command to answer it. Answering in the Console itself comes later."
+        "text": "Lists every open question with a button per option, or a text box, for every tier; anything Telegram cannot answer asks twice (your answer, then Confirm). You can withdraw a question there too."
       },
       {
         "id": "terminal",
         "name": "The Studio machine's terminal",
         "use": "High-stakes approvals",
-        "text": "Deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules are approved here, and you confirm by typing the question's reference."
+        "text": "Every question can be answered here too, with studio answer set; deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules only here or in the Console. No codes to type."
       }
     ],
     "whyNotChat": "Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending or publishing. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief."

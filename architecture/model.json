@@ -99,7 +99,7 @@
       "name": "You, at the Studio machine",
       "short": "You, at the machine",
       "purpose": "You check health, change settings and approve high-stakes decisions.",
-      "description": "At the machine you open Studio Console in a browser and use the terminal. High-stakes approvals such as production deploys or spending are confirmed at the machine's terminal until passkey approvals exist. Your role is to review architecture and outcomes, not code.",
+      "description": "At the machine you open Studio Console in a browser and use the terminal. You answer questions, including high-stakes approvals such as production deploys or spending, on the Console's Questions page or with the terminal command; no codes. Your role is to review architecture and outcomes, not code.",
       "status": "live",
       "evidence": [
         {
@@ -222,7 +222,7 @@
       "name": "Studio Console",
       "short": "Studio Console",
       "purpose": "A private web app on the machine for health, questions, settings, this map and the product lifecycle.",
-      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same); in a terminal it opens your browser signed in, and the sign-in link is also printed there. studio console open signs a browser in to the Console that is already running: the Console leaves a private session file for your user, and the command first checks that the Console really answers on its port before it opens a one-time link. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The Console checks this machine every 30 minutes and the managed repositories every 3 hours in the background (both can be changed in Settings), keeps only the last results in memory, and every Health page opens at once from them, saying when it was checked; before the first result a page says it is checking and shows the result by itself when it is ready. A check that fails keeps the last result, marked out of date with the reason. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the same results, so showing it never starts a check. Settings GitHub shows to admins only that you confirmed with studio confirm repo are shown as Confirmed by the Director with their dates, and no longer count as needing you; within 14 days of the expiry they show expires soon with the command to renew. The Console only reads confirmations, through the same checked reader as studio confirm --list, and never makes, extends or clears one. It also lists open questions, the settings, this Architecture page and the Product lifecycle page: the six stages a product goes through, drawn in the same style as this map, with what you do in each stage, where your answer counts, and where each of your products stands right now (read with studio product list --json). Its New product form takes the brief for a new product (one field per heading, the constraints as small fields, the character and one of the free accents) and runs studio product new with it; starting the planner stays a command you copy into a terminal. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its copy buttons, command blocks, summary tiles, check rows, menu and colour-mode switch are the design system's own components; the menu stays in place while a page scrolls. Its text is set in Inter, a free typeface (SIL Open Font License) that the Console serves itself, so no page loads anything from another site. Its gallery is shown inside the Design system page, with every character's real typefaces; that gallery is the only page that may be framed, and only by the Console itself.",
+      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same); in a terminal it opens your browser signed in, and the sign-in link is also printed there. studio console open signs a browser in to the Console that is already running: the Console leaves a private session file for your user, and the command first checks that the Console really answers on its port before it opens a one-time link. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The Console checks this machine every 30 minutes and the managed repositories every 3 hours in the background (both can be changed in Settings), keeps only the last results in memory, and every Health page opens at once from them, saying when it was checked; before the first result a page says it is checking and shows the result by itself when it is ready. A check that fails keeps the last result, marked out of date with the reason. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the same results, so showing it never starts a check. Settings GitHub shows to admins only that you confirmed (Mark as checked on the repository page, or studio confirm repo) are shown as Confirmed by the Director with their dates, and no longer count as needing you; within 14 days of the expiry they show expires soon with Renew. The Console reads confirmations through the same checked reader as studio confirm --list, records one only through the same function as studio confirm repo, and never clears one. It also lists open questions, which you answer or withdraw there (signed-in, same-origin forms with a CSRF token, so no other website can submit them), the settings, this Architecture page and the Product lifecycle page: the six stages a product goes through, drawn in the same style as this map, with what you do in each stage, where your answer counts, and where each of your products stands right now (read with studio product list --json). Its New product form takes the brief for a new product (one field per heading, the constraints as small fields, the character and one of the free accents) and runs studio product new with it; starting the planner stays a command you copy into a terminal. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its copy buttons, command blocks, summary tiles, check rows, menu and colour-mode switch are the design system's own components; the menu stays in place while a page scrolls. Its text is set in Inter, a free typeface (SIL Open Font License) that the Console serves itself, so no page loads anything from another site. Its gallery is shown inside the Design system page, with every character's real typefaces; that gallery is the only page that may be framed, and only by the Console itself.",
       "status": "live",
       "evidence": [
         {
@@ -458,7 +458,7 @@
       "name": "Questions for you",
       "short": "Questions for you",
       "purpose": "The record of every question an agent asks you and every answer you give.",
-      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The open questions are also on the Console's Questions page. Only you can withdraw a question that is no longer needed, at the terminal with studio questions withdraw: it stays in the record as withdrawn, can no longer be answered and never counts as an approval. studio link adds deny rules so Claude Code refuses it to agents, as it does for studio confirm.",
+      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, in Studio Console or at the terminal). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The Console's Questions page lists the open questions with a button per option (or a text box), and a high-stakes answer takes one more click on a page that shows the question in full. Only you can withdraw a question that is no longer needed, in the Console or with studio questions withdraw: it stays in the record as withdrawn, can no longer be answered and never counts as an approval. The commands refuse in agent and CI sessions, and studio link adds deny rules so Claude Code refuses them to agents, as it does for studio confirm. docs/threat-model.md says what this protects against.",
       "status": "live",
       "evidence": [
         {
@@ -486,6 +486,18 @@
           "value": "/questions"
         },
         {
+          "type": "route",
+          "value": "/questions/answer"
+        },
+        {
+          "type": "route",
+          "value": "/questions/withdraw"
+        },
+        {
+          "type": "file",
+          "value": "docs/threat-model.md"
+        },
+        {
           "type": "file",
           "value": "lib/director.js"
         },
@@ -499,7 +511,7 @@
         },
         {
           "type": "file",
-          "value": "lib/tty-confirm.js"
+          "value": "lib/agent-markers.js"
         },
         {
           "type": "file",
@@ -1043,22 +1055,12 @@
       ]
     },
     {
-      "id": "passkey-approvals",
-      "layer": "planned",
-      "name": "Passkey approvals",
-      "short": "Passkey approvals",
-      "purpose": "Approve high-stakes decisions in Studio Console with your passkey.",
-      "description": "A passkey is a sign-in tied to your device and fingerprint or face. Approvals for deploys, migrations, spending, publishing, security exceptions and harness rules will be signed this way, so no agent can give them for you. Today they are given at the machine's terminal.",
-      "status": "planned",
-      "evidence": []
-    },
-    {
       "id": "repo-health",
       "layer": "repos",
       "name": "Repository health",
       "short": "Repository health",
       "purpose": "A report, in the terminal and on a Console page per repository, of whether each managed repository follows the harness rules.",
-      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add). Where GitHub shows a setting to admins only, you can check it by hand on GitHub and record that with studio confirm repo, for up to 180 days: the item then counts as confirmed by you instead of needing you. The confirmation is bound to the repository's id, its default branch and the check's text, so a change makes it need you again.",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add). Where GitHub shows a setting to admins only, you can check it by hand on GitHub and record that with Mark as checked on its Console page (90 days) or studio confirm repo (up to 180 days): the item then counts as confirmed by you instead of needing you. The confirmation is bound to the repository's id, its default branch and the check's text, so a change makes it need you again.",
       "status": "live",
       "evidence": [
         {
@@ -1177,7 +1179,7 @@
     {
       "from": "director-desk",
       "to": "studio-cli",
-      "label": "you approve high-stakes questions at the terminal"
+      "label": "you answer high-stakes questions in the Console or at the terminal"
     },
     {
       "from": "dashboard",
@@ -1329,12 +1331,16 @@
       "id": "director-boundary",
       "name": "Decisions that need you",
       "purpose": "Some decisions are never made by an agent.",
-      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned.",
+      "description": "Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer you recorded in Studio Console or at the terminal, never a Telegram one, and the commands refuse in agent and CI sessions. Those refusals stop accidents; a program running as your user that sets out to forge your actions is out of scope by your decision of 2026-12-29 (docs/threat-model.md), so the agreement that agents never answer is what holds.",
       "status": "live",
       "evidence": [
         {
           "type": "file",
           "value": "lib/director.js"
+        },
+        {
+          "type": "file",
+          "value": "docs/threat-model.md"
         }
       ],
       "stays": [],
@@ -1406,11 +1412,11 @@
     {
       "id": "decide-routine",
       "name": "Routine choices and feedback",
-      "purpose": "You answer in Telegram or at the terminal.",
+      "purpose": "You answer in Telegram, in Studio Console or at the terminal.",
       "description": "Picking an option, giving feedback, proceed or hold, a low-risk proposal. These are chat-tier questions; the harness records the first accepted answer.",
       "status": "live",
       "who": "You",
-      "where": "Telegram, or the terminal",
+      "where": "Telegram, Studio Console, or the terminal",
       "enforcedBy": [
         "code"
       ],
@@ -1443,10 +1449,10 @@
       "id": "refuse-telegram-approval",
       "name": "Telegram answers never count for high-stakes questions",
       "purpose": "The harness refuses them, whatever the chat says.",
-      "description": "High-stakes questions are dashboard tier. studio answer get ignores a Telegram answer to them, and only an answer confirmed at the machine's terminal counts: you type the question's reference, and the answer records where it was confirmed. On a machine where agents run as the same user this stops accidents, not a misbehaving agent: a same-user process could still forge the confirmation or the files. Passkey-signed approval in the dashboard is planned as the real boundary.",
+      "description": "High-stakes questions are dashboard tier. studio answer get ignores a Telegram answer to them; only an answer you give on the Console's Questions page (anything Telegram cannot answer asks twice: your answer, then Confirm) or with studio answer set at the terminal counts, and it records where it came from. A same-user process could still forge that record or the files: by your decision of 2026-12-29 that is out of scope (docs/threat-model.md); the refusals guard against accidents and a compromised Telegram account.",
       "status": "live",
       "who": "You",
-      "where": "The machine's terminal",
+      "where": "Studio Console or the machine's terminal",
       "enforcedBy": [
         "code"
       ],
@@ -1456,19 +1462,6 @@
           "value": "answer"
         }
       ]
-    },
-    {
-      "id": "passkey-signed-approval",
-      "name": "Passkey-signed approvals",
-      "purpose": "Approvals signed with your passkey, so no agent can give them for you.",
-      "description": "High-stakes approvals will be given in Studio Console and signed with your passkey. This is the real boundary against a misbehaving agent.",
-      "status": "planned",
-      "who": "You",
-      "where": "Studio Console, with your passkey",
-      "enforcedBy": [
-        "code"
-      ],
-      "evidence": []
     },
     {
       "id": "decide-branch-rules",
@@ -1492,10 +1485,10 @@
       "id": "confirm-hidden-settings",
       "name": "Confirming a repository setting GitHub hides from the automation account",
       "purpose": "Only you record that you checked it, and it expires.",
-      "description": "studio confirm repo re-checks the repository live, shows what you attest to, and asks you to type a random code that appears only on your terminal. It refuses in agent and CI sessions, and agents are denied the command by the harness deny rules and must never run it. On a machine where agents run as your user this stops accidents, not a determined process; passkey signatures will close that gap.",
+      "description": "You mark a check as checked on its repository page in Studio Console, or run studio confirm repo: both re-check the repository live, then record it (no code; the terminal also shows what you attest to). The command refuses in agent and CI sessions, and agents are denied it by the harness deny rules and must never run it; the Console's button needs your session, a same-origin request and the CSRF token. These refusals stop accidents; a same-user process forging your confirmation is out of scope by your decision (docs/threat-model.md).",
       "status": "live",
       "who": "You",
-      "where": "The Studio machine's terminal",
+      "where": "Studio Console's repository pages, or the Studio machine's terminal",
       "enforcedBy": [
         "code",
         "agreement"
@@ -1506,8 +1499,12 @@
           "value": "confirm"
         },
         {
+          "type": "route",
+          "value": "/repos/confirm"
+        },
+        {
           "type": "file",
-          "value": "lib/tty-confirm.js"
+          "value": "lib/agent-markers.js"
         },
         {
           "type": "file",
@@ -1696,9 +1693,10 @@
           ]
         },
         {
-          "text": "High-stakes question: the harness does not accept a Telegram answer. You confirm at the machine's terminal by typing the question's reference.",
+          "text": "High-stakes question: the harness does not accept a Telegram answer. You answer on the Console's Questions page (anything Telegram cannot answer asks twice: your answer, then Confirm) or at the machine's terminal.",
           "nodes": [
             "director-desk",
+            "dashboard",
             "studio-cli",
             "director-inbox"
           ],
@@ -1942,11 +1940,10 @@
     },
     {
       "title": "What comes next",
-      "text": "Pieces with a dotted outline are planned: remote access, passkey approvals, a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
+      "text": "Pieces with a dotted outline are planned: remote access, a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
       "nodes": [
         "setup-wizard",
         "remote-access",
-        "passkey-approvals",
         "costs",
         "learning-loop"
       ]

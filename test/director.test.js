@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, lutimesSync, openSync as openSyncReal, writeSync as writeSyncReal, renameSync as renameSyncReal } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, existsSync, readdirSync, utimesSync, lutimesSync, writeSync as writeSyncReal, renameSync as renameSyncReal } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -10,9 +10,8 @@ import {
   ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS,
 } from "../lib/director.js";
 import { flush, outboxStatus, queueReceipt } from "../lib/notify.js";
-import { main, openTerminal } from "../lib/director-cli.js";
+import { main } from "../lib/director-cli.js";
 import { FAKE } from "./fake-secrets.js";
-import { withoutAgentMarkers } from "./tty-env.js";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "studio-director-"));
 const mode = (p) => statSync(p).mode & 0o777;
@@ -24,13 +23,10 @@ function writeReply(path, body) {
   utimesSync(path, SETTLED, SETTLED);
 }
 const ask = (dir, input, now) => rawAsk(dir, { action: "question", ...input }, now);
+// A record written before 2026-12-29 by the typed-code confirmation: it keeps counting.
 const TTY = { method: "tty", pid: 4242, ppid: 1, uid: 501, tty: "ttys001", at: T0.toISOString() };
-
-// A fake terminal: answers readLine with LINE and records what was written.
-function fakeTerminal(line) {
-  const written = [];
-  return { written, open: () => ({ write: (t) => written.push(t), readLine: () => line, close: () => {} }) };
-}
+const CLI = { method: "cli", at: T0.toISOString(), pid: 4242, uid: 501 };
+const CONSOLE = { method: "console", at: T0.toISOString() };
 
 function cli(dir, extraEnv = {}, opts = {}) {
   const out = [];
@@ -40,8 +36,6 @@ function cli(dir, extraEnv = {}, opts = {}) {
       env: { STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none", ...extraEnv },
       stdout: (s) => out.push(s),
       stderr: (s) => err.push(s),
-      openTerminal: () => null,
-      ttyName: () => "ttys009",
       sleep: () => {},
       pollSeconds: 0.01,
       ...opts,
@@ -185,23 +179,39 @@ test("text rules: invisible, direction and mixed-script characters are refused",
   assert.equal(cleanText("ｆｕｌｌ", { field: "x", max: 10 }), "full", "NFKC applied");
 });
 
-test("tier gate: Telegram never answers a dashboard question; only the terminal confirmation does", () => {
+test("tier gate: Telegram never answers a dashboard question; only the Director's provenance record does", () => {
   const dir = tmp();
   ask(dir, { project: "reminders", kind: "approval", summary: "Ship release 1.2" }, T0);
   assert.equal(findQuestion(dir, "Q-1").tier, "dashboard");
   assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "telegram" }, T0).reason, /cannot be answered from Telegram/);
   // A stored source alone is not trusted for dashboard tier.
-  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli" }, T0).reason, /interactive confirmation/);
-  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "dashboard" }, T0).reason, /interactive confirmation/);
-  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: { method: "tty" } }, T0).reason, /interactive confirmation/);
+  const need = /answered by the Director in the Console or with studio answer set/;
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli" }, T0).reason, need);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "dashboard" }, T0).reason, need);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "dashboard", confirm: CONSOLE }, T0).reason, need);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: { method: "tty" } }, T0).reason, need, "an old record needs its full shape");
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: { method: "cli" } }, T0).reason, need, "no time, no provenance");
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: CONSOLE }, T0).reason, need, "a terminal answer never claims the Console");
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "console", confirm: CLI }, T0).reason, need, "nor the other way round");
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "console" }, T0).reason, need);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "telegram", confirm: CONSOLE }, T0).reason, /cannot be answered from Telegram/);
+  assert.match(record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: { method: "passkey", at: T0.toISOString() } }, T0).reason, need);
   const q = findQuestion(dir, "Q-1");
   assert.equal(q.status, "open");
-  assert.equal(q.rejected, 4);
+  assert.equal(q.rejected, 11);
   const ok = record(dir, { ref: "Q-1", answer: "approve", source: "cli", confirm: TTY }, T0);
   assert.equal(ok.reason, null);
   assert.deepEqual(readLines(paths(dir).answers).at(-1).confirm, TTY, "provenance is stored for audit");
   assert.equal(findQuestion(dir, "Q-1").answer.source, "cli");
+  // New records from the terminal and the Console count too, for any dashboard-tier question.
+  for (const [source, confirm] of [["cli", CLI], ["console", CONSOLE]]) {
+    const d = tmp();
+    ask(d, { project: "reminders", action: "deploy", summary: "Ship release 1.2", options: ["approve", "changes"] }, T0);
+    assert.equal(record(d, { ref: "Q-1", answer: "approve", source, confirm }, T0).reason, null, source);
+    assert.equal(findQuestion(d, "Q-1").answer.source, source);
+  }
   assert.equal(rejectReason({ tier: "chat" }, { source: "telegram", answer: "ok" }), null);
+  assert.equal(rejectReason({ tier: "chat" }, { source: "console", answer: "ok" }), null, "the Console answers chat-tier questions without anything else");
   assert.match(rejectReason({ tier: "chat" }, { source: "sms", answer: "ok" }), /unknown source/);
   assert.match(rejectReason({ tier: "chat", options: ["a"] }, { source: "cli", answer: "b" }), /not one of the options/);
   assert.match(rejectReason({ tier: "chat" }, { source: "cli", answer: "" }), /invalid/);
@@ -402,12 +412,12 @@ test("cli: answer get ignores a telegram answer to a dashboard-tier question", a
   assert.equal(c.out(), "");
 });
 
-test("cli: answer set; dashboard tier needs the ref typed on the terminal and stores provenance", async () => {
+test("cli: answer set; dashboard tier is the Director's (agent sessions refused) and stores provenance, no code", async () => {
   const dir = tmp();
   const c = cli(dir);
   await c.run("ask", "--project", "p", "--action", "question", "Proceed?");
   await c.run("ask", "--project", "p", "--action", "deploy", "Ship v2");
-  for (const src of ["telegram", "dashboard"]) assert.equal(await c.run("answer", "set", "Q-1", "yes", "--source", src), 2);
+  for (const src of ["telegram", "dashboard", "console"]) assert.equal(await c.run("answer", "set", "Q-1", "yes", "--source", src), 2);
   assert.equal(await c.run("answer", "set", "Q-1", "yes"), 2);
   assert.equal(await c.run("answer", "set", "Q-3", "yes", "--source", "cli"), 4);
   c.reset();
@@ -416,39 +426,27 @@ test("cli: answer set; dashboard tier needs the ref typed on the terminal and st
   c.reset();
   assert.equal(await c.run("answer", "set", "Q-1", "again", "--source", "cli"), 1);
   assert.match(c.err(), /already answered/);
-  // No terminal: refused, and the message says what it guards against.
-  c.reset();
-  assert.equal(await c.run("answer", "set", "Q-2", "approve", "--source", "cli"), 2);
-  assert.match(c.err(), /guards against accidents/);
-  assert.ok(!/cannot/.test(c.err()));
-  // The ref is no longer the code: typing it is refused. The code is random and shown on the terminal only.
-  const wrong = fakeTerminal("Q-2");
-  assert.equal(await cli(dir, {}, { openTerminal: wrong.open, pick: () => 0 }).run("answer", "set", "Q-2", "approve", "--source", "cli"), 2);
-  assert.match(wrong.written.join(""), /Q-2 is a dashboard-tier question: Ship v2\nAnswer to record: approve\nType AAAAAA to confirm/);
-  assert.match(wrong.written.join(""), /Not confirmed/);
-  assert.equal(findQuestion(dir, "Q-2").status, "open");
-  // An agent or CI session is refused before the terminal is opened, whatever it would type.
-  for (const marker of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "STUDIO_AGENT", "CI", "GITHUB_ACTIONS"]) {
-    let opened = false;
-    const agent = cli(dir, { [marker]: "" }, { openTerminal: () => { opened = true; return fakeTerminal("AAAAAA").open(); }, pick: () => 0 });
+  // An agent or CI session is refused, and nothing is written.
+  for (const marker of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "AI_AGENT", "STUDIO_AGENT", "CI", "GITHUB_ACTIONS"]) {
+    const agent = cli(dir, { [marker]: "" });
     assert.equal(await agent.run("answer", "set", "Q-2", "approve", "--source", "cli"), 2, marker);
     assert.match(agent.err(), new RegExp(`agent or CI session \\(${marker} set\\)`));
-    assert.equal(opened, false, `${marker}: the terminal is never opened`);
+    assert.match(agent.err(), /agents must never do it/);
   }
   assert.equal(findQuestion(dir, "Q-2").status, "open");
-  // The right code typed (any case, spaces ignored): accepted, provenance recorded.
-  const right = fakeTerminal(" aaaaaa ");
-  const ok = cli(dir, {}, { openTerminal: right.open, pick: () => 0 });
-  assert.equal(await ok.run("answer", "set", "Q-2", "approve", "--source", "cli"), 0);
+  assert.equal(readLines(paths(dir).answers).filter((a) => a.ref === "Q-2").length, 0, "a refused answer leaves no line");
+  // The Director in a terminal: recorded at once, with the terminal's provenance; nothing is read from a terminal.
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-2", "approve", "--source", "cli"), 0);
   const a = readLines(paths(dir).answers).at(-1);
-  assert.equal(a.confirm.method, "tty");
+  assert.deepEqual(Object.keys(a.confirm), ["method", "at", "pid", "uid"]);
+  assert.equal(a.confirm.method, "cli");
   assert.equal(a.confirm.pid, process.pid);
-  assert.equal(a.confirm.tty, "ttys009");
   assert.equal(typeof a.confirm.uid, "number");
   assert.equal(findQuestion(dir, "Q-2").answer.answer, "approve");
 });
 
-test("answer set: chat-tier answers are unchanged (no terminal, agent markers do not matter)", async () => {
+test("answer set: chat-tier answers are unchanged (agent markers do not matter)", async () => {
   const dir = tmp();
   const c = cli(dir, { CLAUDECODE: "1", CI: "true" });
   await c.run("ask", "--project", "p", "--action", "question", "Proceed?");
@@ -456,86 +454,20 @@ test("answer set: chat-tier answers are unchanged (no terminal, agent markers do
   assert.equal(findQuestion(dir, "Q-1").answer.answer, "yes");
 });
 
-test("answer set: a summary or answer with control characters cannot rewrite the terminal prompt", async () => {
+test("answer set, production path: a dashboard-tier answer without a terminal just records; stdin is never read", async () => {
   const dir = tmp();
-  const c = cli(dir);
-  await c.run("ask", "--project", "p", "--action", "deploy", "Ship v2");
-  const t = fakeTerminal("nope");
-  await cli(dir, {}, { openTerminal: t.open, pick: () => 0 }).run("answer", "set", "Q-1", "ok\u001b[2Kfake", "--source", "cli");
-  assert.doesNotMatch(t.written.join(""), /\u001b/);
-});
-
-test("openTerminal reads one line and returns null without a terminal", () => {
-  assert.equal(openTerminal(() => { throw Object.assign(new Error("no tty"), { code: "ENXIO" }); }), null);
-  // Real file standing in for /dev/tty: proves the read loop stops at the newline.
-  const f = join(tmp(), "tty");
-  writeFileSync(f, "Q-7\nrest");
-  const t = openTerminal((_p, flags) => openSyncReal(f, flags));
-  t.write("");
-  assert.equal(t.readLine(), "Q-7");
-  t.close();
-});
-const python = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
-
-test("answer set on a real pseudo-terminal: waits for input, accepts the code shown on the terminal", { skip: !python }, () => {
-  const dir = tmp();
-  const c = cli(dir);
-  // Set up without a terminal, then confirm through a pty driven by python's pty module.
-  return c.run("ask", "--project", "p", "--action", "deploy", "Ship v2").then(() => {
-    const cliPath = resolve("lib/director-cli.js");
-    const driver = `
-import os, pty, re, sys, time, select
-pid, fd = pty.fork()
-if pid == 0:
-    os.execve(sys.argv[1], [sys.argv[1], sys.argv[2], "answer", "set", "Q-1", "approve", "--source", "cli"], dict(os.environ))
-out = b""
-deadline = time.time() + 20
-sent = False
-while time.time() < deadline:
-    r, _, _ = select.select([fd], [], [], 0.2)
-    if r:
-        try:
-            chunk = os.read(fd, 1024)
-        except OSError:
-            break
-        if not chunk:
-            break
-        out += chunk
-        m = re.search(rb"Type ([A-Z0-9]{6}) to confirm", out)
-        if not sent and m and b"cancels): " in out:
-            time.sleep(0.3)  # the process is now blocked waiting for input
-            os.write(fd, m.group(1) + b"\\r")
-            sent = True
-_, status = os.waitpid(pid, 0)
-sys.stdout.write(out.decode("utf8", "replace"))
-sys.exit(os.waitstatus_to_exitcode(status))
-`;
-    const r = spawnSync(python, ["-c", driver, process.execPath, cliPath], { env: { ...withoutAgentMarkers(process.env), STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none" }, encoding: "utf8", timeout: 30_000 });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /Type [A-Z2-9]{6} to confirm/);
-    const a = readLines(paths(dir).answers).at(-1);
-    assert.equal(a.confirm.method, "tty");
-    assert.equal(findQuestion(dir, "Q-1").answer.answer, "approve");
-  });
-});
-
-test("answer set, production path: without a controlling terminal a dashboard-tier answer is refused (stdin is never read)", async () => {
-  const dir = tmp();
-  await cli(dir).run("ask", "--project", "p", "--action", "deploy", "Ship v2");
-  // detached: a new session with no controlling terminal, so /dev/tty cannot be opened. The code is piped
-  // on stdin anyway, to show that stdin is never read.
-  const child = spawn(process.execPath, [resolve("lib/director-cli.js"), "answer", "set", "Q-1", "approve", "--source", "cli"], {
-    env: { ...withoutAgentMarkers(process.env), STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none" }, detached: true, stdio: ["pipe", "pipe", "pipe"],
-  });
+  await cli(dir).run("ask", "--project", "p", "--action", "deploy", "Ship v2", "--option", "approve", "--option", "changes");
+  const env = { ...process.env, STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none" };
+  for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|CODEX_|AI_AGENT|STUDIO_AGENT|CI|GITHUB_ACTIONS)/.test(k)) delete env[k];
+  const child = spawn(process.execPath, [resolve("lib/director-cli.js"), "answer", "set", "Q-1", "approve", "--source", "cli"], { env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
-  child.stdin.end("AAAAAA\nQ-1\n");
+  child.stdin.end("changes\n");
   const code = await new Promise((r) => child.on("close", r));
-  assert.equal(code, 2, out);
-  assert.match(out, /no terminal to confirm on/);
-  assert.doesNotMatch(out, /Type [A-Z2-9]{6}/, "the code is never written to stdout or stderr");
-  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  assert.equal(code, 0, out);
+  assert.equal(findQuestion(dir, "Q-1").answer.answer, "approve");
+  assert.equal(readLines(paths(dir).answers).at(-1).confirm.method, "cli");
 });
 
 test("cli: questions lists text and JSON, --open filters", async () => {

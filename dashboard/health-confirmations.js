@@ -8,7 +8,8 @@
 //     repository id and check with exactly those dates.
 // So a record that fails verification (forged, wrong mode, a symbolic link, a broken fingerprint), one
 // cleared since the last check, and one that expired since then all leave the item as "Needs you".
-// The Console never creates, extends or clears a confirmation.
+// The Console records one only through POST /repos/confirm (server.js: the same function as `studio
+// confirm repo`); it never clears one.
 import { CONFIRMABLE_REASONS, EXPIRY_NOTICE_DAYS, daysLeft, loadValid } from "../lib/confirmations.js";
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
@@ -34,12 +35,17 @@ export function createConfirmationReader({ stateDir = null, now = Date.now, ttlM
     }
     return cache.records;
   };
-  return function verify(repoId, checkId, expiresAt, confirmedAt) {
+  const verify = function verify(repoId, checkId, expiresAt, confirmedAt) {
     if (!Number.isSafeInteger(repoId) || repoId <= 0 || typeof checkId !== "string" || typeof expiresAt !== "string") return false;
     return records().some(
       (r) => r && r.scope === "repo" && r.repoId === repoId && r.checkId === checkId && r.expiresAt === expiresAt && (confirmedAt === undefined || r.confirmedAt === confirmedAt),
     );
   };
+  // reset: read the records again on the next question (the Console just wrote one).
+  verify.reset = () => {
+    cache = null;
+  };
+  return verify;
 }
 
 // confirmationOf CHECK {repoId, verify, now}: {confirmedAt, expiresAt, daysLeft, soon} or null.

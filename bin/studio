@@ -632,9 +632,9 @@ Commands:
               ACTION: question | feedback | proposal-low-risk (chat allowed), or
                       deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
   answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet, 8 when withdrawn)
-              answer set REF VALUE --source cli (dashboard-tier: type the code shown on the terminal to confirm)
+              answer set REF VALUE --source cli (the Director only; also from the Console's Questions page)
   questions   List questions for the Director: questions [--open | --history N] [--json]  (--history: open ones and the newest N settled, 1-200)
-              The Director only, on a terminal: questions withdraw REF [--reason "text"] (type the code it shows)
+              The Director only (terminal or Console): questions withdraw REF [--reason "text"]
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
@@ -643,7 +643,7 @@ Commands:
                 product looks [--json] | list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
                 product start <name> [--detach] | attach <name> | stop <name> | sessions [--json]
                   (the planner session in its own tmux server, with the harness permission allowlist)
-  confirm     The Director only, on a terminal: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
+  confirm     The Director only: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help
 

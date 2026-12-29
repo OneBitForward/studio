@@ -1,4 +1,4 @@
-// studio questions withdraw: only the Director at a terminal retires a question; append-only; a withdrawn
+// studio questions withdraw: only the Director (terminal or Console) retires a question; no code; append-only; a withdrawn
 // question is never answered and never an approval. Temp state directories only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,22 +12,17 @@ import { DirectorError, LIMITS, WITHDRAWN, appendLine, ask, cleanReason, ensureD
 import { TEST_TOKEN, composeQuestion, flush, notify, queueWithdrawNotice } from "../lib/notify.js";
 import { main } from "../lib/director-cli.js";
 import { approvalProblems, verifiedStages } from "../lib/product.js";
-import { withoutAgentMarkers } from "./tty-env.js";
+import { withoutAgentMarkers } from "./agent-env.js";
 
 const statMode = (p) => statSync(p).mode & 0o777;
 const tmp = () => mkdtempSync(join(tmpdir(), "studio-withdraw-"));
 const T0 = new Date("2026-03-01T10:00:00Z");
+// A withdrawal written before 2026-12-29 by the typed-code confirmation: it keeps counting.
 const TTY = { method: "tty", pid: 4242, ppid: 1, uid: 501, tty: "ttys001", at: T0.toISOString() };
-const CODE = "AAAAAA"; // what the challenge is with pick: () => 0
-
-function fakeTerminal(line) {
-  const written = [];
-  let opened = 0;
-  return { written, opened: () => opened, open: () => { opened += 1; return { write: (t) => written.push(t), readLine: () => line, close: () => {} }; } };
-}
+const CONSOLE = { method: "console", at: T0.toISOString() };
 
 // cli: the director CLI in-process, with no agent markers (tests run inside agent sessions).
-function cli(dir, { env = {}, terminal = null, ...opts } = {}) {
+function cli(dir, { env = {}, ...opts } = {}) {
   const out = [];
   const err = [];
   const run = (...argv) =>
@@ -35,9 +30,6 @@ function cli(dir, { env = {}, terminal = null, ...opts } = {}) {
       env: { ...withoutAgentMarkers({}), STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none", USER: "director", ...env },
       stdout: (s) => out.push(s),
       stderr: (s) => err.push(s),
-      openTerminal: terminal ? terminal.open : () => null,
-      pick: () => 0,
-      ttyName: () => "ttys009",
       sleep: () => {},
       pollSeconds: 0.01,
       ...opts,
@@ -45,7 +37,7 @@ function cli(dir, { env = {}, terminal = null, ...opts } = {}) {
   return { run, out: () => out.join(""), err: () => err.join(""), reset: () => { out.length = 0; err.length = 0; } };
 }
 
-const director = (dir, extra = {}) => cli(dir, { terminal: fakeTerminal(CODE), ...extra });
+const director = (dir, extra = {}) => cli(dir, extra);
 
 function setup(questions = [{ action: "question", summary: "Pick a time", options: ["08:00", "09:00"] }]) {
   const dir = tmp();
@@ -53,14 +45,12 @@ function setup(questions = [{ action: "question", summary: "Pick a time", option
   return dir;
 }
 
-test("agent or CI markers: refused before anything is read or opened, nothing written", async () => {
+test("agent or CI markers: refused before anything is read, nothing written", async () => {
   const dir = setup();
   for (const marker of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "AI_AGENT", "STUDIO_AGENT", "CI", "GITHUB_ACTIONS"]) {
-    const t = fakeTerminal(CODE);
-    const c = cli(dir, { env: { [marker]: "" }, terminal: t });
+    const c = cli(dir, { env: { [marker]: "" } });
     assert.equal(await c.run("questions", "withdraw", "Q-1"), 2, marker);
     assert.match(c.err(), new RegExp(`agent or CI session \\(${marker} set\\)`));
-    assert.equal(t.opened(), 0, `${marker}: the terminal is never opened`);
     // Refused even for a ref that does not exist, so an agent learns nothing from it.
     assert.equal(await c.run("questions", "withdraw", "Q-99"), 2);
   }
@@ -68,28 +58,20 @@ test("agent or CI markers: refused before anything is read or opened, nothing wr
   assert.equal(findQuestion(dir, "Q-1").status, "open");
 });
 
-test("no terminal and a wrong code are refused, for chat-tier questions too; nothing is written", async () => {
-  const dir = setup();
-  const none = cli(dir);
-  assert.equal(await none.run("questions", "withdraw", "Q-1"), 2);
-  assert.match(none.err(), /no terminal to confirm on/);
-  assert.match(none.err(), /Only the Director withdraws questions/);
-  const t = fakeTerminal("Q-1");
-  const wrong = cli(dir, { terminal: t });
-  assert.equal(await wrong.run("questions", "withdraw", "Q-1"), 2);
-  assert.match(wrong.err(), /not confirmed/);
-  assert.match(t.written.join(""), /^Withdraw Q-1 \(chat-tier question, project reminders\): Pick a time\n/);
-  assert.match(t.written.join(""), /Type AAAAAA to confirm/);
-  assert.match(t.written.join(""), /Not confirmed/);
-  assert.equal(existsSync(paths(dir).withdrawals), false);
-  assert.equal(findQuestion(dir, "Q-1").status, "open");
-  // The store itself refuses a withdrawal without the terminal record.
-  for (const confirm of [undefined, {}, { ...TTY, method: "telegram" }, { ...TTY, pid: "1" }]) {
-    assert.throws(() => withdraw(dir, { ref: "Q-1", confirm }, T0), /interactive confirmation/);
+test("the store refuses a withdrawal without the Director's provenance; old tty, cli and console records count", () => {
+  const dir = setup([{ action: "question", summary: "A" }, { action: "question", summary: "B" }, { action: "deploy", summary: "C" }, { action: "question", summary: "D" }]);
+  for (const confirm of [undefined, {}, { ...TTY, method: "telegram" }, { ...TTY, pid: "1" }, { method: "cli" }, { method: "console", at: 5 }, { method: "passkey", at: T0.toISOString() }]) {
+    assert.throws(() => withdraw(dir, { ref: "Q-1", confirm }, T0), /only the Director withdraws a question/);
   }
+  assert.equal(existsSync(paths(dir).withdrawals), false);
+  withdraw(dir, { ref: "Q-1", confirm: TTY }, T0);
+  withdraw(dir, { ref: "Q-2", confirm: { method: "cli", at: T0.toISOString(), pid: 1, uid: 501 } }, T0);
+  withdraw(dir, { ref: "Q-3", confirm: CONSOLE, by: "console" }, T0);
+  assert.deepEqual(state(dir, T0).map((q) => q.status), ["withdrawn", "withdrawn", "withdrawn", "open"]);
+  assert.equal(findQuestion(dir, "Q-3").withdrawn.by, "console");
 });
 
-test("production path: without a controlling terminal it is refused and stdin is never read", async () => {
+test("production path: without a terminal the Director's withdraw just records; stdin is never read", async () => {
   const dir = setup();
   const child = spawn(process.execPath, [resolve("lib/director-cli.js"), "questions", "withdraw", "Q-1"], {
     env: { ...withoutAgentMarkers(process.env), STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none" }, detached: true, stdio: ["pipe", "pipe", "pipe"],
@@ -97,12 +79,11 @@ test("production path: without a controlling terminal it is refused and stdin is
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
-  child.stdin.end("AAAAAA\n");
+  child.stdin.end("no\n");
   const code = await new Promise((r) => child.on("close", r));
-  assert.equal(code, 2, out);
-  assert.match(out, /no terminal to confirm on/);
-  assert.doesNotMatch(out, /Type [A-Z2-9]{6}/);
-  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  assert.equal(code, 0, out);
+  assert.equal(out, "Q-1 withdrawn\n");
+  assert.equal(findQuestion(dir, "Q-1").status, "withdrawn");
 });
 
 test("the Director withdraws: one audit line with provenance; the status follows from it; lists and snapshot", async () => {
@@ -120,9 +101,7 @@ test("the Director withdraws: one audit line with provenance; the status follows
   assert.equal(lines[0].ts, T0.toISOString());
   assert.equal(lines[0].by, "cli:director");
   assert.equal(lines[0].reason, "throwaway product");
-  assert.equal(lines[0].confirm.method, "tty");
-  assert.equal(lines[0].confirm.pid, process.pid);
-  assert.equal(lines[0].confirm.tty, "ttys009");
+  assert.deepEqual(lines[0].confirm, { method: "cli", at: T0.toISOString(), pid: process.pid, uid: process.getuid() });
   // Nothing else changed: the question line is still there, untouched; no answer was written.
   assert.equal(readLines(paths(dir).questions).length, 2);
   assert.equal(readLines(paths(dir).questions)[0].status, "open");
@@ -161,11 +140,9 @@ test("audit line first: when the line cannot be written, the question stays open
 test("an answered question cannot be withdrawn; an answer always wins over a later withdrawal line", async () => {
   const dir = setup();
   record(dir, { ref: "Q-1", answer: "08:00", source: "cli" }, T0);
-  const t = fakeTerminal(CODE);
-  const c = cli(dir, { terminal: t });
+  const c = cli(dir);
   assert.equal(await c.run("questions", "withdraw", "Q-1"), 2);
   assert.match(c.err(), /Q-1 is already answered, so it is settled and cannot be withdrawn/);
-  assert.equal(t.opened(), 0, "no code is asked for a refusal");
   assert.throws(() => withdraw(dir, { ref: "Q-1", confirm: TTY }, T0), /already answered/);
   assert.equal(existsSync(paths(dir).withdrawals), false);
   // Even a confirmed-looking line forged after the answer cannot erase it.
@@ -218,16 +195,14 @@ test("answer get: a withdrawal while waiting stops the wait at once with exit 8 
   assert.equal(c2.err(), "Q-1 was withdrawn by the Director\n");
 });
 
-test("answer set and record() refuse a withdrawn question, before any code is asked", async () => {
+test("answer set and record() refuse a withdrawn question", async () => {
   const dir = setup([{ action: "question", summary: "Pick a time", options: ["08:00", "09:00"] }, { action: "deploy", summary: "Ship v2", options: ["approve", "changes"] }]);
   withdraw(dir, { ref: "Q-1", confirm: TTY }, T0);
   withdraw(dir, { ref: "Q-2", confirm: TTY }, T0);
   for (const ref of ["Q-1", "Q-2"]) {
-    const t = fakeTerminal(CODE);
-    const c = cli(dir, { terminal: t });
+    const c = cli(dir);
     assert.equal(await c.run("answer", "set", ref, ref === "Q-1" ? "08:00" : "approve", "--source", "cli"), 8);
     assert.match(c.err(), new RegExp(`${ref} was withdrawn by the Director and can no longer be answered`));
-    assert.equal(t.opened(), 0);
   }
   assert.throws(() => record(dir, { ref: "Q-1", answer: "08:00", source: "cli" }, T0), (e) => e instanceof DirectorError && e.code === 8);
   assert.throws(() => record(dir, { ref: "Q-2", answer: "approve", source: "cli", confirm: TTY }, T0), /withdrawn/);
@@ -271,14 +246,10 @@ test("hostile reason text: control, line-break, direction and invisible characte
   assert.throws(() => cleanReason("x".repeat(LIMITS.reason + 1)), /reason is too long/);
   assert.throws(() => cleanReason(`token ghp_${"a1B2".repeat(8)}`), /looks like it contains a secret/);
   const dir = setup();
-  const t = fakeTerminal(CODE);
-  const c = cli(dir, { terminal: t });
+  const c = cli(dir);
   assert.equal(await c.run("questions", "withdraw", "Q-1", "--reason", "x".repeat(LIMITS.reason + 1)), 2);
-  assert.equal(t.opened(), 0, "an invalid reason is refused before the code is asked");
+  assert.equal(existsSync(paths(dir).withdrawals), false, "an invalid reason is refused before anything is written");
   assert.equal(await c.run("questions", "withdraw", "Q-1", "--reason", "ok\u001b]0;pwned\u0007\nSecond line\u202e"), 0);
-  const typed = t.written.join("");
-  assert.doesNotMatch(typed, /[\u0000-\u0008\u000b-\u001f\u007f\u202e]/u);
-  assert.match(typed, /\nReason: ok ]0;pwned Second line\n/);
   const stored = readLines(paths(dir).withdrawals)[0].reason;
   assert.equal(stored, "ok ]0;pwned Second line");
   // A reason tampered into the log is cleaned again when it is read and printed.
@@ -382,7 +353,7 @@ test("notify-question: a question withdrawn or answered before its ping is queue
   assert.match(sent[0], /Q-3/);
 });
 
-test("notice step failed: the withdrawal stands; a confirmed repeat finishes only the notice; agents are still refused", async () => {
+test("notice step failed: the withdrawal stands; a repeat finishes only the notice; agents are still refused", async () => {
   const dir = setup();
   mkdirSync(paths(dir).outbox); // the outbox cannot be read or written
   const c = director(dir, { env: { STUDIO_CHANNEL: "telegram" } });
@@ -395,14 +366,11 @@ test("notice step failed: the withdrawal stands; a confirmed repeat finishes onl
   const again = director(dir, { env: { STUDIO_CHANNEL: "telegram" } });
   assert.equal(await again.run("questions", "withdraw", "Q-1"), 1);
   rmSync(paths(dir).outbox, { recursive: true });
-  // An agent cannot finish it, and a wrong code changes nothing.
-  const agent = cli(dir, { env: { STUDIO_CHANNEL: "telegram", CLAUDECODE: "1" }, terminal: fakeTerminal(CODE) });
+  // An agent cannot finish it.
+  const agent = cli(dir, { env: { STUDIO_CHANNEL: "telegram", CLAUDECODE: "1" } });
   assert.equal(await agent.run("questions", "withdraw", "Q-1"), 2);
-  const t = fakeTerminal("nope");
-  assert.equal(await cli(dir, { env: { STUDIO_CHANNEL: "telegram" }, terminal: t }).run("questions", "withdraw", "Q-1"), 2);
-  assert.match(t.written.join(""), /Q-1 is already withdrawn, but its Telegram notice step did not finish/);
   assert.equal(existsSync(paths(dir).outbox), false);
-  // The Director's confirmed repeat: only the notice step, no second withdrawal line.
+  // The Director's repeat: only the notice step, no second withdrawal line.
   const fix = director(dir, { env: { STUDIO_CHANNEL: "telegram" } });
   assert.equal(await fix.run("questions", "withdraw", "Q-1"), 0);
   assert.equal(fix.out(), "Q-1 was already withdrawn; its Telegram notice step is now done\n");
@@ -412,12 +380,10 @@ test("notice step failed: the withdrawal stands; a confirmed repeat finishes onl
   assert.deepEqual(lines.filter((w) => w.notice).map((w) => w.notice), ["queued"]);
   q = findQuestion(dir, "Q-1");
   assert.equal(q.withdrawn.noticeDone, true);
-  // Nothing left: no code is asked, nothing changes.
-  const t2 = fakeTerminal(CODE);
-  const done = cli(dir, { env: { STUDIO_CHANNEL: "telegram" }, terminal: t2 });
+  // Nothing left: nothing changes.
+  const done = cli(dir, { env: { STUDIO_CHANNEL: "telegram" } });
   assert.equal(await done.run("questions", "withdraw", "Q-1"), 0);
   assert.equal(done.out(), "Q-1 was already withdrawn; nothing changed\n");
-  assert.equal(t2.opened(), 0);
   // With the channel off, the repeat records the step as skipped.
   const d2 = setup();
   mkdirSync(paths(d2).director, { recursive: true });
@@ -510,10 +476,18 @@ process.stdout.write(JSON.stringify(results));`;
   assert.equal(readLines(paths(dir).withdrawals).length + readLines(paths(dir).answers).length, N);
 });
 
-test("a withdrawal recorded while the code is being typed: the second one is a no-op, no second line", async () => {
+test("a withdrawal recorded meanwhile (the Console): the second one is a no-op, no second line", async () => {
   const dir = setup();
-  const racing = { open: () => ({ write: () => {}, readLine: () => { withdraw(dir, { ref: "Q-1", confirm: TTY }, T0); return CODE; }, close: () => {} }) };
-  const c = cli(dir, { terminal: racing, env: { STUDIO_CHANNEL: "telegram" } });
+  // The clock is first read just before the CLI's withdrawal: the Console's lands in between.
+  let raced = false;
+  const now = () => {
+    if (!raced) {
+      raced = true;
+      withdraw(dir, { ref: "Q-1", confirm: CONSOLE, by: "console" }, T0);
+    }
+    return T0;
+  };
+  const c = cli(dir, { env: { STUDIO_CHANNEL: "telegram" }, now });
   assert.equal(await c.run("questions", "withdraw", "Q-1"), 0);
   assert.equal(c.out(), "Q-1 was already withdrawn; its Telegram notice step is now done\n");
   assert.equal(readLines(paths(dir).withdrawals).filter((w) => w.confirm).length, 1, "one withdrawal");

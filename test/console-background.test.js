@@ -314,7 +314,7 @@ test("counts: confirmed leaves needs you, expiring soon is also a warning; the b
   assert.deepEqual(held({ checkId: "secret-scanning", expiresAt: good.expiresAt }, { repoId: REPO_ID, verify: null, now }), { counted: false, soon: false });
 });
 
-test("rendering: Confirmed by the Director with dates; expires soon with the renew command; unconfirmed with the confirm command; hostile text escaped", () => {
+test("rendering: Confirmed by the Director with dates; expires soon with Renew; unconfirmed with Mark as checked; hostile text escaped", () => {
   const now = Date.now();
   const dir = stateDir();
   const good = record("secret-scanning", now - DAY);
@@ -340,11 +340,15 @@ test("rendering: Confirmed by the Director with dates; expires soon with the ren
   assert.match(s, /^<li data-status="warn" data-confirmed data-key="push-protection">/);
   assert.match(s, /<\/svg>Expires soon<\/span>/);
   assert.match(s, /That is in 10 days: check it again on GitHub and renew it\./);
-  assert.match(s, /<span class="ob-command__label">Renew on this machine&#39;s terminal<\/span>[^]*?data-ob-copy-target[^]*?<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>studio confirm repo example-org\/example-repo push-protection<\/code>/);
+  const form = (id, label) => new RegExp(`<p>Check it on GitHub first, then mark it here\\. It counts for 90 days\\.</p>\\n<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${"c".repeat(64)}"><input type="hidden" name="repo" value="example-org/example-repo"><input type="hidden" name="check" value="${id}"><button type="submit" class="ob-button ob-button--primary">${label}</button><a class="ob-link" href="https://github\\.com/[^"]+"[^>]*>Open the GitHub settings page`);
+  assert.match(s, form("push-protection", "Renew"));
+  assert.equal(s.split("Open the GitHub settings page").length, 2, "the link once, next to the button");
   // no valid record: needs you, with the command to confirm it
   const f = row("dependabot-alerts");
   assert.match(f, /^<li data-status="manual" data-needs-you data-key="dependabot-alerts">/);
-  assert.match(f, /<h3 class="ob-check__heading">Checked it yourself\?<\/h3>[^]*<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>studio confirm repo example-org\/example-repo dependabot-alerts<\/code>/);
+  assert.match(f, /<h3 class="ob-check__heading">Checked it yourself\?<\/h3>/);
+  assert.match(f, form("dependabot-alerts", "Mark as checked"));
+  assert.equal(f.split("Open the GitHub settings page").length, 2);
   assert.doesNotMatch(f, /Confirmed by the Director/);
   assert.ok(!html.includes("<img src=x") && html.includes("&lt;img src=x onerror=&quot;1&quot;&gt;"));
   // the tiles: five, with Confirmed; the sentence
@@ -356,11 +360,14 @@ test("rendering: Confirmed by the Director with dates; expires soon with the ren
   assert.match(filtered, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" hidden>/);
   assert.match(filtered, /<li data-status="pass" data-confirmed data-key="secret-scanning">/);
   assert.match(filtered, /Showing checks you confirmed only\./);
-  // without the cli, the command is bin/studio (the cliCommand rule); without a state folder nothing is confirmed
-  assert.match(repoPage(REPO, entry, { csrf: "c" }, catalogue, { now }), /data-ob-copy-source>bin\/studio confirm repo example-org\/example-repo secret-scanning<\/code>/);
+  // without a CSRF token there is no form (only the settings link); without a state folder nothing is confirmed
+  const bare = repoPage(REPO, entry, {}, catalogue, { now });
+  assert.doesNotMatch(bare, /action="\/repos\/confirm"/);
+  assert.match(bare, /Open the GitHub settings page/);
   assert.doesNotMatch(repoPage(REPO, entry, ctx, catalogue, { now }), /data-confirmed/, "no verify: nothing confirmed");
-  // the Console never offers a way to make, extend or clear one
-  assert.doesNotMatch(html, /<form[^>]*action="[^"]*confirm/);
+  // the Console offers Mark as checked and Renew, never Clear
+  assert.equal(html.match(/<form method="post" action="\/repos\/confirm"/g).length, 2);
+  assert.doesNotMatch(html, /Clear/);
 });
 
 test("overview, pointer rows and the menu count confirmed checks apart from needs you", () => {
@@ -539,7 +546,7 @@ test("confirmations end to end: repository page, menu and overview; forged and m
   await server.health.repos.refresh();
   const b = (await request(`/health/repos/${REPO}`)).body;
   assert.match(b, /<li data-status="pass" data-confirmed data-key="secret-scanning">[^]*?Confirmed by the Director<\/span>/);
-  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection">[^]*?Expires soon[^]*?studio confirm repo example-org\/example-repo push-protection<\/code>/);
+  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
   assert.match(b, /<li data-status="manual" data-needs-you data-key="dependabot-alerts">/, "a forged record is ignored");
   assert.match(b, /1 warning\. 1 needs you\. 1 passed, 2 confirmed by you\./);
   // the menu: amber (one needs you, one expiring); the overview card counts it apart
