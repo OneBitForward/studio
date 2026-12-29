@@ -560,6 +560,24 @@ test("preview: checks first, serves /ds/ from origin's commit (not the worktree)
   assert.match(r.out, /kept {4}the previous screenshots in .*: 1 of 16 could not be rendered, so nothing was replaced/);
 });
 
+test("preview: serving mode ends with how to stop it; screenshot mode does not print it", async () => {
+  const m = monorepo();
+  await run(m, ["new", "pantry", "--accent", "violet"]);
+  write(wtOf(m, "pantry"), productFiles("pantry"));
+  use(m);
+  const lines = [];
+  let served;
+  const pending = main(["preview", "pantry"], { env: m.env, cwd: m.root, out: (s) => lines.push(s), err: () => {}, onServe: (p) => (served = p) });
+  for (let i = 0; i < 200 && !served; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(served, "the preview started");
+  await served.close();
+  void pending;
+  assert.match(lines[0], /^Prototype of pantry: http:\/\/127\.0\.0\.1:\d+\//);
+  assert.equal(lines.at(-1), "Press Ctrl-C to stop the preview.");
+  const shots = await run(m, ["preview", "pantry", "--screenshots", join(m.root, "s2")], { env: { ...m.env, STUDIO_CHROME: join(m.root, "no-chrome") } });
+  assert.doesNotMatch(shots.out, /Press Ctrl-C to stop the preview/);
+});
+
 test("preview: in an agent session screenshots go only below docs/products/<name>/ of the product, never through a link", async () => {
   const m = monorepo();
   await run(m, ["new", "pantry", "--accent", "violet"]);
