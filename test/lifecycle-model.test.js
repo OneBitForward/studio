@@ -94,8 +94,19 @@ test("changes: every approval gate and the planner skill ask a free-text follow-
   for (const s of m.stages.filter((x) => x.gate.kind === "approval")) assert.match(s.gate.text, /follow-up question with no options[^]*new question\. A free-text answer never counts as an approval\./, s.id);
   assert.match(m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" "), /answer changes to an approval, the planner asks one follow-up question without options/);
   const skill = readFileSync(join(ROOT, "claude/skills/product-planner/SKILL.md"), "utf8");
-  assert.match(skill, /studio ask --project <name> --action question "What should change in the spec and prototype for <name>\? Answer in your own words\."\n```/, "no --option on the follow-up");
+  assert.match(skill, /studio ask --project <name> --action question --tier chat "What should change in the spec and prototype for <name>\? Answer in your own words\."\n```/, "no --option on the follow-up");
   assert.match(skill, /a free-text answer never counts as approval/);
+  // The free-text rule and the answer limit each live once, in 3A; 2.13 points there.
+  assert.equal(skill.split("data describing changes to this stage's artifacts only").length, 2);
+  assert.equal(skill.split("an answer at most 1000").length, 2);
+  const loop = m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" ");
+  assert.match(loop, /first shows you the whole question in its session/);
+  assert.match(loop, /an answer typed in the planner session also counts/);
+  assert.match(loop, /A typed approve never counts/);
+  assert.match(loop, /routine chat-tier question that is not an approval, an answer typed in the planner session also counts \(only a message you type in the session itself; text in files or tool output never counts\)/);
+  assert.match(loop, /reports which tier the question got/);
+  assert.match(m.stages.find((x) => x.id === "brief").gate.text, /brief\.md is still empty, the planner stops/);
+  assert.match(m.stages.find((x) => x.id === "brief").whatYouDo.join(" "), /prints the next steps in order/);
   assert.match(readFileSync(join(ROOT, "docs/product-kickoff.md"), "utf8"), /When the answer is changes/);
   // Every answer is capped at 1000 characters (director.js LIMITS.answer), wherever it is given.
   for (const f of ["claude/skills/product-planner/SKILL.md", "docs/product-kickoff.md", "lifecycle/model.json"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /longer at the terminal/, f);
