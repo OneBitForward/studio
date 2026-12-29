@@ -47,7 +47,7 @@ test("inventory finds every kind of harness piece", () => {
   assert.ok(inv.workflows.includes(".github/workflows/tests.yml"));
   assert.ok(inv.workflows.includes("templates/product-repo/.github/workflows/studio-quality.yml"));
   assert.ok(inv.config.includes("STUDIO_REVIEWER"));
-  for (const r of ["/", "/architecture", "/recheck", "/settings"]) assert.ok(inv.routes.includes(r), r);
+  for (const r of ["/health", "/health/machine", "/architecture", "/health/machine/recheck", "/settings"]) assert.ok(inv.routes.includes(r), r);
   assert.ok(inv.agents.includes("claude/agents/security-gate.md"));
 });
 
@@ -74,7 +74,7 @@ test("an unlisted module, workflow, config key, route or agent fails the check",
     writeFileSync(join(dir, ".github", "workflows", "extra.yml"), "name: extra\n");
     appendFileSync(join(dir, "config", "schema.txt"), "STUDIO_EXTRA;text;;;Extra;\n");
     const server = join(dir, "dashboard", "server.js");
-    writeFileSync(server, readFileSync(server, "utf8").replace('"/recheck": "POST"', '"/recheck": "POST", "/extra": "GET"'));
+    writeFileSync(server, readFileSync(server, "utf8").replace('"/health/machine/recheck": "POST"', '"/health/machine/recheck": "POST", "/extra": "GET"'));
     writeFileSync(join(dir, "claude", "agents", "extra-agent.md"), "---\nname: extra\n---\n");
     mkdirSync(join(dir, "templates", "other", ".github", "workflows"), { recursive: true });
     writeFileSync(join(dir, "templates", "other", ".github", "workflows", "w.yaml"), "name: w\n");
