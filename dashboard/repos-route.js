@@ -1,11 +1,11 @@
-// Cached, single-flight access to `studio repo check --json` for the Console (same pattern as doctor).
-// One check covers every managed repository; each repository page reads its part of the last report.
+// `studio repo check --json` for the Console. One check covers every managed repository; each repository
+// page reads its part of the last report, which the Console keeps in memory (health-refresh.js).
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CHECK_TIMEOUT_MS = 120_000;
-const CACHE_MS = 60_000;
+export const RECHECK_GAP_MS = 60_000;
 const CATALOGUE = join(dirname(fileURLToPath(import.meta.url)), "..", "config", "repo-checks.json");
 
 // loadRepoCatalogue: explanations per check id; the pages still render without them.
@@ -18,37 +18,20 @@ export function loadRepoCatalogue(file = CATALOGUE) {
   }
 }
 
-// onResult(report|null) runs after every finished check, so the menu's status summary stays current.
-export function createRepoHealth({ studio, now = Date.now, cacheMs = CACHE_MS, recheckMs = CACHE_MS, onResult = () => {} }) {
-  let cache = null; // { at, report }
-  let flight = null;
-  let lastAttempt = null; // time of the last check started, whether or not it succeeded
+export const REPO_FAILURE = { timedOut: "The repository check timed out.", invalid: "The repository check did not return a valid result." };
 
-  async function get(fresh) {
-    if (!fresh && cache && now() - cache.at < cacheMs) return { report: cache.report, at: cache.at };
-    // At most one attempt per minute, forced or not, success or failure: GitHub's rate limit is shared with every other tool.
-    if (!flight && lastAttempt !== null && now() - lastAttempt < recheckMs) return { report: cache ? cache.report : null, at: cache ? cache.at : null, throttled: true };
-    if (!flight) {
-      lastAttempt = now();
-      flight = studio(["repo", "check", "--json"], CHECK_TIMEOUT_MS)
-        .then((r) => {
-          let report = null;
-          try {
-            const parsed = JSON.parse(r.stdout);
-            if (parsed && Array.isArray(parsed.repos)) report = parsed;
-          } catch {
-            // report stays null
-          }
-          cache = report ? { at: now(), report } : null;
-          onResult(report);
-          return { report, at: cache ? cache.at : null, timedOut: r.timedOut };
-        })
-        .finally(() => {
-          flight = null;
-        });
+// repoCheckRun STUDIO: one `studio repo check --json` for the refresher (health-refresh.js), which keeps the
+// last result and runs it in the background; manual re-checks are limited to one a minute there.
+export function repoCheckRun(studio, timeoutMs = CHECK_TIMEOUT_MS) {
+  return async () => {
+    const r = await studio(["repo", "check", "--json"], timeoutMs);
+    let value = null;
+    try {
+      const parsed = JSON.parse(r.stdout);
+      if (parsed && Array.isArray(parsed.repos)) value = parsed;
+    } catch {
+      // value stays null
     }
-    return flight;
-  }
-
-  return { get };
+    return { value, error: value ? "" : r.timedOut ? REPO_FAILURE.timedOut : REPO_FAILURE.invalid, timedOut: Boolean(r.timedOut) };
+  };
 }
