@@ -45,6 +45,37 @@ jobs:
     with:
       codeql-languages: javascript-typescript,actions
 
+  # The dependency policy against fixed fixtures: `pass` must pass, every `fail-*` must fail with exit 1
+  # (not 2, which would mean the fixture could not be read). The reusable job itself is proven by
+  # selftest-security above, which runs it against this repository.
+  selftest-dependency-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Run the policy over each fixture
+        run: |
+          set -u
+          failed=0
+          for d in .github/fixtures/dependency-policy/*/; do
+            name=$(basename "$d")
+            want=1
+            if [ "$name" = pass ]; then want=0; fi
+            got=0
+            node lib/product-deps.js --policy "$d" || got=$?
+            if [ "$got" != "$want" ]; then echo "::error::$name: exit $got, expected $want"; failed=1; fi
+          done
+          node lib/product-deps.js --policy templates/product-repo || { echo "::error::the product template must pass (skip)"; failed=1; }
+          exit "$failed"
+
   # Template hygiene: the caller templates must pass the same pin check once the
   # placeholder is replaced by a real-looking SHA, and must keep the form.
   selftest-templates:

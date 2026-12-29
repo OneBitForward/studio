@@ -224,6 +224,7 @@ Stays on the machine:
 | Passkey-signed approvals | You | The dashboard, with your passkey | Enforced in code | Planned |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
 | Adding a harness dependency | You, on an agent's proposal | The pull request that adds the package | By working agreement and enforced in code | Live |
+| Install scripts and new releases in product repos | You, on an agent's proposal | The pull request that changes the product's lockfile or .studio/dependencies.json | Enforced in code and by working agreement | Live |
 
 ## Flows
 

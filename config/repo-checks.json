@@ -242,5 +242,16 @@
       "Turn on Automatically delete head branches."
     ],
     "settings": "/settings"
+  },
+  "deps-npmrc": {
+    "title": "npm install settings",
+    "what": "The .npmrc at the root of the default branch head sets ignore-scripts=true and min-release-age=14 (or more), does not point at another registry, does not switch off TLS checks and holds no credentials. Repositories without a package.json at the root are not affected.",
+    "why": "Install scripts run code from every package on every install; a compromised release (the Nx s1ngularity attack) used one to steal credentials. Holding back releases for 14 days gives the community time to find and pull a malicious version before it reaches us.",
+    "steps": [
+      "Open the root .npmrc of the repository (create it if it is missing).",
+      "Make sure it contains the two lines shown below, each on its own line and outside any [section].",
+      "Remove any registry, strict-ssl or credential line. Then open a pull request; the security / dependency-policy check verifies the same rules."
+    ],
+    "settings": ""
   }
 }

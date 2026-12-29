@@ -655,7 +655,7 @@
       "name": "Shared gates and templates",
       "short": "Shared gates",
       "purpose": "The studio's checks, packaged so every product repo uses the same standard.",
-      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A self-test proves the shared workflows against a tiny sample project.",
+      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A self-test proves the shared workflows against a tiny sample project. The security gate also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
       "status": "live",
       "evidence": [
         {
@@ -677,6 +677,22 @@
         {
           "type": "file",
           "value": "templates/product-repo/.github/workflows/studio-security.yml"
+        },
+        {
+          "type": "file",
+          "value": "lib/product-deps.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/npm-registry.js"
+        },
+        {
+          "type": "file",
+          "value": "templates/product-repo/.npmrc"
+        },
+        {
+          "type": "file",
+          "value": "templates/product-repo/.studio/dependencies.json"
         }
       ],
       "col": 1
@@ -832,7 +848,7 @@
       "name": "Repository health",
       "short": "Repository health",
       "purpose": "A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules.",
-      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
       "status": "live",
       "evidence": [
         {
@@ -842,6 +858,10 @@
         {
           "type": "file",
           "value": "lib/repos.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/text.js"
         },
         {
           "type": "file",
@@ -1268,6 +1288,33 @@
         {
           "type": "file",
           "value": "config/dependencies.json"
+        }
+      ]
+    },
+    {
+      "id": "decide-product-dependency",
+      "name": "Install scripts and new releases in product repos",
+      "purpose": "Packages in product repos cannot run code when they are installed, and brand-new releases wait two weeks, unless you approve an exception.",
+      "description": "Product repos will have hundreds of npm packages, so they do not list every package as the harness does. Instead, install scripts are off (.npmrc and every CI install), and the few packages that need one are listed by exact name and version in the repo's .studio/dependencies.json with a reason and your approval. A package version must have been public for at least 14 days: npm refuses younger releases when the lockfile changes, and on each pull request the security gate checks the publish date of every newly added version on the registry. A security fix can be let in earlier when you approve an ageExceptions entry. Installs read the lockfile only. Who approved an entry is recorded as text; that it was your approval is a working agreement checked in review.",
+      "status": "live",
+      "who": "You, on an agent's proposal",
+      "where": "The pull request that changes the product's lockfile or .studio/dependencies.json",
+      "enforcedBy": [
+        "code",
+        "agreement"
+      ],
+      "evidence": [
+        {
+          "type": "file",
+          "value": "docs/product-repos.md"
+        },
+        {
+          "type": "file",
+          "value": "lib/product-deps.js"
+        },
+        {
+          "type": "file",
+          "value": ".github/workflows/reusable-security.yml"
         }
       ]
     }

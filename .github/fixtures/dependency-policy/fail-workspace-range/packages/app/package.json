@@ -1,0 +1,7 @@
+{
+  "name": "@studio-fixture/app",
+  "version": "0.1.0",
+  "dependencies": {
+    "@studio-fixture/alpha": "^1.0.0"
+  }
+}

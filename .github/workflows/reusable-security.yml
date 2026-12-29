@@ -1,7 +1,8 @@
 # Reusable security gates for product repos managed by the studio harness.
 #
 # Jobs (check names for a caller job `security`): `security / resolve`, `security / secret-scan`,
-# `security / dependency-review`, `security / codeql`, `security / workflow-lint`.
+# `security / dependency-review`, `security / codeql`, `security / workflow-lint`,
+# `security / dependency-policy`.
 #
 # The caller job must grant the ceiling these jobs need (`resolve` needs actions: read):
 #   permissions: { contents: read, security-events: write, actions: read }
@@ -232,3 +233,62 @@ jobs:
           tar -xzf actionlint.tgz -C "$RUNNER_TEMP/al" actionlint
           rm actionlint.tgz
       - run: '"$RUNNER_TEMP/al/actionlint" -color'
+
+  # The product dependency policy (lib/product-deps.js): registry, tarball URL and sha512 of every locked
+  # package, install scripts only when approved, exact versions, .npmrc settings; on pull requests also the
+  # 14-day release age of every newly added version. It reads the product checkout as data: no npm, no
+  # install and no product code runs, and Node comes from a fixed version, not the product's files.
+  dependency-policy:
+    needs: resolve
+    # Run even if `resolve` fails, so this required check fails instead of being skipped.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Require needed jobs to have succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS_JSON" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null || {
+            echo "::error::a needed job did not succeed; failing this required check"
+            printf '%s' "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+            exit 1
+          }
+      - name: Validate the resolved studio ref
+        env:
+          STUDIO_REPO: ${{ needs.resolve.outputs.repository }}
+          STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
+          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+      # Same layout as workflow-lint: the product at the workspace root, the studio scripts in .studio-ci.
+      # On a pull request the checkout is the merge commit; with depth 2 its first parent (the base tip) is there.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Refuse a product checkout that already has .studio-ci
+        run: |
+          if [ -e .studio-ci ] || [ -L .studio-ci ]; then
+            echo "::error::the repository contains .studio-ci, which is reserved for the studio scripts"; exit 1
+          fi
+      - name: Check out the studio scripts (same ref as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OneBitForward/studio
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: .studio-ci
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Dependency policy (registry, sha512, install scripts, exact versions, .npmrc)
+        run: node .studio-ci/lib/product-deps.js --policy .
+      - name: Release age of newly added package versions (pull requests, against the base)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: node .studio-ci/lib/product-deps.js --age . --base 'HEAD^1'

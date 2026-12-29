@@ -23,9 +23,12 @@ on:
         type: string
         default: .nvmrc
       install-command:
-        description: Command that installs dependencies.
+        description: >
+          Command that installs dependencies, from the lockfile only. It runs with
+          npm_config_ignore_scripts=true; packages approved in .studio/dependencies.json
+          allowInstallScripts are rebuilt explicitly (npm rebuild --ignore-scripts=false <name>).
         type: string
-        default: npm ci
+        default: npm ci --ignore-scripts --no-audit --no-fund
       test-command:
         description: Command that runs the tests and writes an lcov file to lcov-path.
         type: string
@@ -99,7 +102,10 @@ jobs:
           case "$LCOV_PATH" in
             ""|/*|*..*) echo "::error::lcov-path must be a relative path without '..'"; exit 1 ;;
           esac
+      # Install scripts stay off unless the command switches them on for a named, approved package.
       - name: Install dependencies
+        env:
+          npm_config_ignore_scripts: "true"
         run: bash -c "$INSTALL_COMMAND"
       - name: Run tests with coverage collection
         run: bash -c "$TEST_COMMAND"
@@ -242,7 +248,7 @@ jobs:
         continue-on-error: true
         run: |
           case "$LCOV_PATH" in ""|/*|*..*) exit 1 ;; esac
-          bash -c "$INSTALL_COMMAND"
+          npm_config_ignore_scripts=true bash -c "$INSTALL_COMMAND"
           bash -c "$TEST_COMMAND"
           if [ -s "$LCOV_PATH" ] && [ ! -L "$LCOV_PATH" ]; then cp -- "$LCOV_PATH" "$GITHUB_WORKSPACE/base-lcov.info"; fi
       - name: Clear the studio checkout directory
