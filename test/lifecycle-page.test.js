@@ -132,6 +132,12 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The planner is working on Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "not started"]) })).text, /Spec and prototype is next/);
   assert.match(waitingFor(p({ current: "launched" })).text, /Launched\. It is in Maintain now/);
+  for (const t of ["Build"]) {
+    const w = waitingFor(p({ current: t, stages: stagesOf(["done", "approved", "approved", "waiting for Director"]) }));
+    assert.deepEqual(w, { you: true, text: "you. Answer the open question about Build on the Questions page." }, "Build has no stage approval");
+  }
+  assert.match(waitingFor(p({ current: "Architecture", stages: stagesOf(["done", "approved", "waiting for Director"]) })).text, /Answer the Architecture approval question/);
+  assert.match(waitingFor(p({ current: "Launch", stages: stagesOf(["done", "approved", "approved", "done", "waiting for Director"]) })).text, /Answer the Launch approval question/);
   assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." });
   assert.ok(!/approval/.test(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })).text), "Brief has no approval gate");
   const unv = readProducts(ok([p({ location: "main", branch: "try-out", unverified: 1 }), p({ name: "odd", unverified: "9" }), p({ name: "many", unverified: 99 })])).products;
@@ -169,6 +175,14 @@ test("products: an empty list shows how to start one; a failure is a short notic
     [{ code: 1, stdout: JSON.stringify({ ok: false, message: HOSTILE }) }, /&lt;script&gt;/],
     [null, /did not answer in time/],
   ];
+  // Several product repositories: a clear notice with the command to copy, not an error or an empty list.
+  const several = readProducts({ code: 1, stdout: JSON.stringify({ ok: false, code: "several-repos", message: "several product monorepo checkouts: a/b, c/d. Pick one with --repo owner/name" }) });
+  assert.deepEqual(several, { state: "several-repos" });
+  const sp = lifecyclePage(MODEL, several, { cli: "studio" });
+  assert.match(sp, /More than one product repository is managed/);
+  assert.match(sp, /This page lists products of one repository at a time/);
+  assert.match(sp, /More than one[^]*ob-copy__button[^]*>studio product list --repo OWNER\/NAME</);
+  assert.ok(!/could not be read|No products yet/.test(sp));
   for (const [result, expected] of cases) {
     const r = readProducts(result);
     assert.equal(r.state, "error");

@@ -154,6 +154,10 @@ test("new: refusals say exactly how to fix them", async (t) => {
     write(join(m.checkouts, "platform2"), { "packages/design-system/components.manifest.json": "{}" });
     await refuse(m, ["new", "pantry"], /several product monorepo checkouts: acme\/platform, acme\/platform2. Pick one with --repo/, env2);
     await refuse(m, ["new", "pantry", "--repo", "acme/platform2"], /not the top of a git checkout/, env2);
+    const several = await run(m, ["list", "--json"], { env: env2 });
+    assert.equal(several.code, 1);
+    assert.equal(JSON.parse(several.out).code, "several-repos", "a reader can tell this refusal apart");
+    assert.equal(JSON.parse((await run(m, ["list", "--json", "--repo", "acme/platform2"], { env: env2 })).out).code, undefined, "other refusals carry no code");
     // the origin must be the managed repository
     g(m.dir, "config", "remote.origin.url", "https://github.com/acme/elsewhere.git");
     await refuse(m, ["new", "pantry"], /is a checkout of acme\/elsewhere, not acme\/platform/);

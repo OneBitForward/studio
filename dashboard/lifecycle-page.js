@@ -7,6 +7,10 @@ import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
 import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
+import { APPROVAL_ACTIONS } from "../lib/product.js";
+
+// Only these stages end with a Director approval question; any other wait is a separate open question.
+const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const REPO_URL = "https://github.com/OneBitForward/studio";
@@ -110,6 +114,7 @@ export function readProducts(result) {
     data = null;
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return { state: "error", message: "The studio command did not return a product list." };
+  if (data.ok !== true && data.code === "several-repos") return { state: "several-repos" };
   if (data.ok !== true) return { state: "error", message: typeof data.message === "string" ? data.message.slice(0, 500) : "The product list could not be read." };
   if (result.code !== 0 || !Array.isArray(data.products)) return { state: "error", message: "The studio command did not return a product list." };
   const products = [];
@@ -145,7 +150,8 @@ export function waitingFor(p) {
   const state = p.stages.find((x) => x.stage === p.current)?.state;
   const t = p.current;
   if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
-  if (state === "waiting for Director") return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
+  if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
+  if (state === "waiting for Director") return { you: true, text: `you. Answer the open question about ${t} on the Questions page.` };
   if (state === "changes requested") return { you: false, text: `The planner is making the changes you asked for in ${t}.` };
   if (state === "in progress") return { you: false, text: `The planner is working on ${t}.` };
   return { you: false, text: `${t} is next. It starts when a planner session picks the product up.` };
@@ -173,7 +179,12 @@ ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
 
 function productsSection(model, products, ctx) {
   let body;
-  if (!products || products.state !== "ok") {
+  if (products?.state === "several-repos") {
+    body = callout("info", "More than one product repository is managed", "This page lists products of one repository at a time. To see the products of one of them, run:", {
+      role: "status",
+      extra: cmd("studio product list --repo OWNER/NAME", ctx, "List one repository's products"),
+    });
+  } else if (!products || products.state !== "ok") {
     body = callout("warning", "Your products could not be read", products?.message ?? "The product list is not available right now.", {
       role: "status",
       extra: `<p>The rest of this page does not depend on it. To see why, run:</p>${cmd("studio product list", ctx, "List products")}`,
