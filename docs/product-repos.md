@@ -240,6 +240,13 @@ through `env`, never interpolated into `run:`.
 
 ## Onboarding
 
+Once per machine, if you use Turborepo: run `turbo telemetry disable`. Turborepo
+sends anonymous usage data unless it is turned off. `bin/studio doctor` shows an
+`info` row ("Turborepo telemetry is enabled") with that command when `turbo` is
+on PATH and telemetry is on; it never warns or fails, and shows nothing when
+telemetry is already off. Setup does not run it for you: `turbo` is not a
+harness dependency and installs per product.
+
 1. Copy `templates/product-repo/` into the product repo (a future
    `studio repo init` does this). Replace `__STUDIO_SHA__` with the 40-character
    commit SHA of the studio release and `__STUDIO_VERSION__` with its tag.

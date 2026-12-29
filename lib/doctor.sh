@@ -746,6 +746,16 @@ doctor_fonttools() {
   fi
 }
 
+# doctor_turbo_telemetry: Turborepo sends anonymous usage telemetry unless it is switched off. Only a machine
+# that has turbo on PATH is asked; the answer is information (never a warning or failure), and nothing is
+# shown when it is already off.
+doctor_turbo_telemetry() {
+  have turbo || return 0
+  if turbo telemetry status </dev/null 2>&1 | grep -Eiq 'status:[[:space:]]*enabled'; then
+    info turbo-telemetry machine "Turborepo telemetry is enabled" "Turborepo sends anonymous usage data unless it is turned off. The studio's setup turns it off." "turbo telemetry disable" true
+  fi
+}
+
 doctor_machine_autologin() {
   os_is_macos && have defaults || return 0
   if defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
@@ -847,6 +857,7 @@ doctor_collect() {
   doctor_harness_deps
   doctor_test_overrides
   doctor_timezone
+  doctor_turbo_telemetry
   doctor_machine_autologin
   doctor_machine_sleep
   doctor_machine_power
