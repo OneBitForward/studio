@@ -129,7 +129,7 @@ How you and the agents reach the harness.
 | Part | What it does | Status |
 | --- | --- | --- |
 | Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | Live |
-| Studio Console | A private web app on the machine for health, questions, settings, this map and the product lifecycle. | Live |
+| Studio Console | A private web app on the machine that opens on what needs you, with health, questions, settings, this map and the product lifecycle. | Live |
 | The studio command | One command line tool that does every harness job. | Live |
 | Product kickoff and planner | The entry point for a new product: a fresh planning session works through brief, spec with a clickable prototype, architecture, build and launch. | Live |
 

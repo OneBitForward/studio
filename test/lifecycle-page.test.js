@@ -299,7 +299,7 @@ test("route: renders the model and the products with the security headers; the m
   assert.match(r.body, /<code>pantry<\/code>/);
   assert.match(readFileSync(join(dir, "calls.log"), "utf8"), /\["product","list","--json"\]/);
   const links = [...r.body.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/health", "/health/machine", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system"]);
+  assert.deepEqual(links, ["/", "/health", "/health/machine", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system"]);
 });
 
 test("route: a hostile product list and a failing one still render the page", async () => {

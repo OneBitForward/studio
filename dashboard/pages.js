@@ -10,7 +10,9 @@ export { esc, plural, fixParts, renderFix, catalogueEntry };
 
 export const APP = "Studio Console";
 
-// The menu after Health and its areas. Health's sub-entries come from the status board (data, not code).
+// The Console's entry page ("Needs you", home-page.js) is the first menu item; then Health and its areas;
+// then these. Health's sub-entries come from the status board (data, not code).
+export const HOME = "/";
 const NAV = [
   ["/questions", "questions", "Questions", "info"],
   ["/settings", "settings", "Settings", "menu"],
@@ -89,9 +91,29 @@ function menuHref(href) {
   }
 }
 
+// needsCount: what the "Needs you" badge counts: open questions and planner sessions waiting for input,
+// each a count the server already holds (null: not known, counted as nothing). Repository needs are not
+// counted: Health's status icons show them.
+export function needsCount(needs) {
+  const n = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  return needs && typeof needs === "object" ? n(needs.questions) + n(needs.planners) : 0;
+}
+
+// withCount: the design system's count (ob-count, which its stylesheet places at the end of a menu link)
+// put into the first menu link, which is "Needs you". The renderer has no slot for it, so the link is
+// checked to be the expected one first: an upstream change to that markup fails here, not silently.
+function withCount(html, count) {
+  if (!count) return html;
+  const start = html.indexOf(`<a class="ob-nav__link" href="${HOME}"`);
+  const end = html.indexOf("</a>");
+  if (start < 0 || end < start || html.indexOf("<a ") !== start) throw new Error("design system navigation markup changed");
+  const badge = `<span class="ob-count" data-needs-count>${count}<span class="ob-visually-hidden"> waiting</span></span>`;
+  return `${html.slice(0, end)}${badge}${html.slice(end)}`;
+}
+
 // navMenu: the whole <nav>, from the design system's nav() renderer. app.js replaces it after a re-check,
-// so the indicators update in place.
-export function navMenu(current = "", view = DEFAULT_VIEW) {
+// so the indicators update in place. `needs` is the badge of "Needs you" (needsCount).
+export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
   const v = view && Array.isArray(view.areas) ? view : DEFAULT_VIEW;
   const now = v.now || Date.now();
   const known = v.areas.filter((a) => a.state !== "missing" && a.state !== "error" && a.state !== "checking");
@@ -109,8 +131,9 @@ export function navMenu(current = "", view = DEFAULT_VIEW) {
     statusLabel: known.length ? `Whole system: ${IND[indStatus(v.overall)][1]}` : "Not checked yet",
     ...(children.length ? { children } : {}),
   };
+  const home = { href: HOME, label: "Needs you", icon: "user", current: current === "home" };
   const rest = NAV.map(([href, key, label, ic]) => ({ href, label, icon: ic, current: current === key }));
-  return ds.nav({ label: "Console", heading: "Studio", items: [health, ...rest] });
+  return withCount(ds.nav({ label: "Console", heading: "Studio", items: [home, health, ...rest] }), needsCount(needs));
 }
 
 const LOADING = `<template id="studio-loading"><div class="studio-loading" aria-hidden="true">
@@ -130,8 +153,8 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "", fill = false }) {
   const sidebar = nav
     ? `<aside class="ob-sidebar">
-<a class="ob-brand" href="/health"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
-${navMenu(current, ctx.status)}
+<a class="ob-brand" href="${HOME}"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
+${navMenu(current, ctx.status, ctx.needs)}
 ${themeControl()}
 <p class="ob-sidebar__footer">${esc(versionText(ctx.harness))}</p>
 </aside>`
@@ -233,7 +256,7 @@ ${codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" })}`;
 
 // signedInPage: the hop after signing in (see server.js): moves on to `to` (a fixed path) at once.
 export function signedInPage(to) {
-  if (!["/health", "/settings", "/questions"].includes(to)) to = "/health";
+  if (![HOME, "/health", "/settings", "/questions"].includes(to)) to = HOME;
   const body = `${titlebar("Signed in")}
 <p>Opening Studio Console. <a class="ob-link" href="${to}">Continue</a></p>`;
   return layout({ title: "Signed in", current: "", body, nav: false, refresh: to });
@@ -338,12 +361,19 @@ const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 
+// Where an answer or a withdrawal returns to: the page the form was on, from a fixed list (the form's
+// `from` field is a name from this list, never an address). Anything else is the Questions page.
+export const RETURN_TO = Object.freeze({ home: HOME, questions: "/questions" });
+export const returnFrom = (value) => (typeof value === "string" && Object.hasOwn(RETURN_TO, value) ? value : "questions");
+// fromField: the hidden `from` field, only for a page other than Questions (which is the default).
+const fromField = (from) => (returnFrom(from) === "questions" ? "" : hidden("from", returnFrom(from)));
+
 // answerForm: one button per option, labelled with a capital first letter (the value stays exact), or a text
 // box and Send. A chat-tier question has its first option primary; a dashboard-tier question has every option
 // secondary, because the confirm step carries its primary button. A plain form POST (works without script);
 // the server checks the answer against the question again.
-function answerForm(q, ref, ctx, headId) {
-  const base = `<form method="post" action="/questions/answer" class="studio-answer" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}`;
+function answerForm(q, ref, ctx, headId, from) {
+  const base = `<form method="post" action="/questions/answer" class="studio-answer" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
   if (Array.isArray(q.options) && q.options.length) {
     const twice = needsConfirmStep(q);
     const buttons = q.options
@@ -358,10 +388,10 @@ function answerForm(q, ref, ctx, headId) {
 <div><button type="submit" class="ob-button ob-button--primary">Send</button></div></form>`;
 }
 
-function withdrawForm(ref, ctx) {
+function withdrawForm(ref, ctx, from) {
   const id = `reason-${esc(ref)}`;
   return `<details class="studio-withdraw"><summary>Withdraw</summary>
-<form method="post" action="/questions/withdraw" class="studio-withdraw__form">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}
+<form method="post" action="/questions/withdraw" class="studio-withdraw__form">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}
 <p class="ob-text-secondary">It stays in the history as withdrawn: it can no longer be answered and never counts as an approval.</p>
 <div class="ob-field"><label class="ob-field__label" for="${id}">Reason (optional)</label>
 <input class="ob-input" type="text" id="${id}" name="reason" maxlength="${REASON_MAX}"></div>
@@ -370,7 +400,7 @@ function withdrawForm(ref, ctx) {
 </details>`;
 }
 
-function questionItem(q, ctx) {
+function questionItem(q, ctx, from) {
   const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
   const dashboardTier = needsConfirmStep(q);
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
@@ -383,37 +413,39 @@ function questionItem(q, ctx) {
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
-${ref ? answerForm(q, ref, ctx, headId) : ""}
+${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
-${ref ? withdrawForm(ref, ctx) : ""}
+${ref ? withdrawForm(ref, ctx, from) : ""}
 </div>
 </li>`;
 }
 
 // confirmAnswerPage: the one extra step for a dashboard-tier answer (needsConfirmStep): the question in full and
-// the chosen answer, then "Confirm <answer>" (a second POST with step=confirm) or back to Questions.
-export function confirmAnswerPage(q, answer, ctx = {}) {
+// the chosen answer, then "Confirm <answer>" (a second POST with step=confirm) or back to the page it came from.
+export function confirmAnswerPage(q, answer, ctx = {}, from = "questions") {
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
+  const back = RETURN_TO[returnFrom(from)];
   const body = `${titlebar(`Confirm your answer to ${ref}`)}
 <section class="ob-card studio-confirm" aria-labelledby="confirm-h">
 <header class="ob-card__header studio-question__head">${badge("warn", "High-stakes")}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
-<form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}
+<form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
 <button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
-<a class="ob-button ob-button--ghost" href="/questions">Cancel</a>
+<a class="ob-button ob-button--ghost" href="${back}">Cancel</a>
 </form>
 </div>
 </section>`;
-  return layout({ title: `Confirm ${ref}`, current: "questions", body, ctx });
+  return layout({ title: `Confirm ${ref}`, current: returnFrom(from) === "home" ? "home" : "questions", body, ctx });
 }
 
 // questionNoticePage: an answer or withdrawal that was not recorded, with the reason and a way back.
-export function questionNoticePage(title, message, ctx = {}) {
+export function questionNoticePage(title, message, ctx = {}, from = "questions") {
+  const home = returnFrom(from) === "home";
   const body = `${titlebar(title)}
 ${callout("danger", title, message, { role: "alert" })}
-<p><a class="ob-link" href="/questions">Back to Questions</a></p>`;
-  return layout({ title, current: "questions", body, ctx });
+<p><a class="ob-link" href="${RETURN_TO[returnFrom(from)]}">Back to ${home ? "Needs you" : "Questions"}</a></p>`;
+  return layout({ title, current: home ? "home" : "questions", body, ctx });
 }
 
 // History: answered and withdrawn questions, newest settled first (when answered or withdrawn). Status as
@@ -428,14 +460,24 @@ function historyItem(q) {
   return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${esc(q.summary)}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span></li>`;
 }
 
+// openQuestions LIST: the open ones, in the order given.
+export const openQuestions = (list) => (Array.isArray(list) ? list.filter((q) => q && q.status === "open") : []);
+
+// questionCards: the open questions as the Questions page shows them (answer, confirm step, Withdraw), for
+// that page and for the home page (`from` names the page, so a POST returns there).
+export const questionCards = (open, ctx = {}, from = "questions") =>
+  `<p class="ob-text-secondary" role="status">${open.length} open.</p><ul class="studio-questions">${open.map((q) => questionItem(q, ctx, from)).join("\n")}</ul>`;
+
+export const HISTORY_ID = "history";
+
 export function questionsPage(list, ctx = {}) {
-  const open = list.filter((q) => q && q.status === "open");
+  const open = openQuestions(list);
   const past = list.filter((q) => q && Object.hasOwn(HISTORY_STATUS, q.status)).sort((a, b) => settledAt(b) - settledAt(a)).slice(0, HISTORY_MAX);
   const content = open.length === 0
     ? emptyState("No open questions", "When an agent needs a decision from you, it appears here and in Telegram.", "", "pass")
-    : `<p class="ob-text-secondary" role="status">${open.length} open.</p><ul class="studio-questions">${open.map((q) => questionItem(q, ctx)).join("\n")}</ul>`;
+    : questionCards(open, ctx);
   const history = past.length
-    ? `<section class="studio-section" aria-labelledby="history-h"><h2 id="history-h">History</h2><ul class="studio-history">${past.map(historyItem).join("\n")}</ul></section>`
+    ? `<section class="studio-section" id="${HISTORY_ID}" aria-labelledby="history-h"><h2 id="history-h">History</h2><ul class="studio-history">${past.map(historyItem).join("\n")}</ul></section>`
     : "";
   const body = `${titlebar("Questions", "", "Open questions from agents for the Product Director. Answer them here. Routine ones can also be answered in Telegram; high-stakes ones only here or in a terminal.")}
 ${content}

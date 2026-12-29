@@ -57,17 +57,20 @@ test("headless Chrome: the launch file signs in once, and no ticket stays in the
     };
     // As the opener does: the browser opens the file.
     await S("Page.navigate", { url: `file://${launch.file}` });
-    await settle(`location.pathname === "/health" && document.readyState === "complete"`);
-    assert.equal(await value("location.href"), `http://127.0.0.1:${port}/health`);
+    // The launch link lands on the home page, Needs you (/).
+    await settle(`location.pathname === "/" && !location.search && document.readyState === "complete"`);
+    assert.equal(await value("location.href"), `http://127.0.0.1:${port}/`);
+    assert.match(await value("document.title"), /^Needs you/);
     assert.equal(await value(`Boolean(document.querySelector('nav[aria-label="Console"]'))`), true, "signed in");
     const history = (await S("Page.getNavigationHistory")).entries.map((e) => e.url);
     assert.ok(!history.some((u) => /[?&][tk]=/.test(u)), history.join(" "));
     assert.ok(!existsSync(launch.file), "the launch file is deleted once its ticket is used");
     // What the navigation from the file: page carried, and that the hop is what brings the cookie.
-    const signIn = seen.find((r) => r.path === "/");
+    const [signIn, ...after] = seen.filter((r) => r.path === "/");
     assert.deepEqual(signIn, { path: "/", site: "cross-site", mode: "navigate", dest: "document", cookie: false });
-    assert.equal(seen.find((r) => r.path === "/health").site, "same-origin");
-    assert.equal(seen.find((r) => r.path === "/health").cookie, true);
+    assert.ok(after.length >= 1, "the hop moved on to the home page");
+    assert.equal(after[0].site, "same-origin");
+    assert.equal(after[0].cookie, true);
     // The same ticket again, in a fresh browser context: refused.
     const { browserContextId } = await send("Target.createBrowserContext");
     const t2 = await send("Target.createTarget", { url: "about:blank", browserContextId });

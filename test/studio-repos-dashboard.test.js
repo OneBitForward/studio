@@ -242,7 +242,7 @@ test("with default timings the server answers a quick second re-check with a not
   });
   try {
     const login = await req2(`/?k=${s2.launchKey}`);
-    assert.equal(login.headers.location, "/console/signed-in?to=health");
+    assert.equal(login.headers.location, "/console/signed-in?to=home");
     const ck = login.headers["set-cookie"][0].split(";")[0];
     const before = checkCalls().length;
     const page = await req2(PAGE, { cookie: ck });
@@ -288,8 +288,9 @@ test("one plural helper: 1 warning everywhere, never 1 warnings", () => {
 test("the navigation is the design system's sidebar (nav, nav item with sub-items, status), a scrolling row on narrow screens, fixed while the page scrolls on wide ones", () => {
   const html = layout({ title: "x", current: "architecture", body: "" });
   assert.match(html, /<aside class="ob-sidebar">/);
-  assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li class="ob-nav__item">[^]*<ul class="ob-nav__sub">/);
-  for (const label of ["Health", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}(<span class="ob-nav__status|</a>)`));
+  // Needs you (the home page) first, then Health with its areas.
+  assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li><a class="ob-nav__link" href="\/"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<\/a><\/li><li class="ob-nav__item">[^]*<ul class="ob-nav__sub">/);
+  for (const label of ["Needs you", "Health", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}(<span class="ob-nav__status|</a>)`));
   assert.ok(!html.includes(">Repositories<"), "Repositories is now part of Health");
   const css = readFileSync(new URL("../dashboard/vendor/design-system/design-system.css", import.meta.url), "utf8");
   assert.match(css, /@container \(width < 760px\) \{[^@]*\.ob-sidebar \.ob-nav \{ display: flex;[^}]*overflow-x: auto/);

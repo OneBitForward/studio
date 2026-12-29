@@ -119,10 +119,10 @@ export function createStatusBoard({ now = Date.now, freshMs = FRESH_MS, verify =
           if (entry && entry.failure) return { ...base, state: "error", status: "unknown", counts: null, at: entry.failure.at, error: entry.failure.error };
           return { ...base, state: "missing", status: "unknown", counts: null, at: null };
         }
-        const counts = effectiveCounts(entry, { verify, now: t });
+        const { counts, soon: expiring } = applyConfirmations(entry, { verify, now: t });
         const failure = entry.failure && entry.failure.at >= entry.at ? entry.failure : null;
         const current = !failure && t - entry.at <= fresh[kind];
-        return { ...base, state: current ? "fresh" : "stale", status: current ? statusOfCounts(counts) : "unknown", counts, at: entry.at, result: statusOfCounts(counts), ...(failure ? { error: failure.error, failedAt: failure.at } : {}) };
+        return { ...base, state: current ? "fresh" : "stale", status: current ? statusOfCounts(counts) : "unknown", counts, at: entry.at, result: statusOfCounts(counts), ...(expiring ? { expiring } : {}), ...(failure ? { error: failure.error, failedAt: failure.at } : {}) };
       };
       const list = board.managed();
       const names = shortNames(list);
@@ -135,17 +135,27 @@ export function createStatusBoard({ now = Date.now, freshMs = FRESH_MS, verify =
 
 // effectiveCounts: the stored counts with each Director confirmation that still holds moved out of "needs
 // you" into "confirmed" (and counted as a warning too while it expires within 14 days).
-export function effectiveCounts(entry, { verify, now = Date.now() } = {}) {
+export const effectiveCounts = (entry, opts) => applyConfirmations(entry, opts).counts;
+
+// expiringCount: how many of those confirmations expire within 14 days (the ones also counted as
+// warnings); the home page lists them so the Director renews them in time.
+export const expiringCount = (entry, opts) => applyConfirmations(entry, opts).soon;
+
+function applyConfirmations(entry, { verify, now = Date.now() } = {}) {
   const c = { ...cleanCounts(entry && entry.counts), confirmed: 0 };
+  let soon = 0;
   for (const x of Array.isArray(entry && entry.confirmations) ? entry.confirmations : []) {
     if (c.manual <= 0) break;
     const h = held(x, { repoId: entry.repoId, verify, now });
     if (!h.counted) continue;
     c.manual--;
     c.confirmed++;
-    if (h.soon) c.warn++;
+    if (h.soon) {
+      c.warn++;
+      soon++;
+    }
   }
-  return c;
+  return { counts: c, soon };
 }
 
 // overallStatus: the worst known status; unknown when nothing is known or when the rest is all green.

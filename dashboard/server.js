@@ -32,13 +32,14 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, readProducts, readSessions, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, readProducts, readSessions, readSessionList, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -49,7 +50,7 @@ import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
 import { createStudioCommand } from "./studio-command.js";
-import { DirectorError, LIMITS, WITHDRAWN, cleanReason, findQuestion, record, withdraw } from "../lib/director.js";
+import { DirectorError, LIMITS, WITHDRAWN, cleanReason, findQuestion, record, state as questionState, withdraw } from "../lib/director.js";
 import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError } from "../lib/confirmations.js";
 import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
@@ -78,8 +79,9 @@ const FIRST_REPOS_MS = 5_000;
 export const STATUS_PATH = "/health/status";
 const COOKIE = "studio_session";
 const MAX_SESSION_COOKIES = 8;
-// Where a sign-in may land (the `to` of /console/signed-in): fixed pages only.
-const SIGNED_IN = { health: "/health", settings: "/settings", questions: "/questions" };
+// Where a sign-in may land (the `to` of /console/signed-in): fixed pages only. The launch link (/?k=, /?t=)
+// lands on the home page, "Needs you".
+const SIGNED_IN = { home: HOME, health: "/health", settings: "/settings", questions: "/questions" };
 const HEALTH_CATALOGUE = join(REPO, "config", "health-checks.json");
 const MAX_SESSIONS = 50;
 
@@ -175,7 +177,7 @@ const PLANNER_TIMEOUT_MS = 60_000;
 const QREF = /^Q-[1-9][0-9]{0,8}$/;
 
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
-const MOVED = { "/": "/health", "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
+const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
 const REPO_PAGE = "/health/repos/";
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
@@ -361,11 +363,30 @@ export function createServer({
       }));
   const loadManaged = () => (managedLoad ??= refreshManaged());
 
-  // ctx: what every signed-in page needs. Only fixed toast codes are honoured.
+  // ctx: what every signed-in page needs. Only fixed toast codes are honoured. `needs` is the menu's
+  // "Needs you" count: open questions (read in-process from the question store, never a process) and the
+  // planner sessions waiting for input as of the last session read (the home and Product lifecycle pages).
   async function context(url) {
     const code = url ? url.searchParams.get("done") : null;
-    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
+    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
   }
+
+  // readQuestions: every question with its status (lib/director.js state, what `studio questions --json`
+  // prints), or null without a state folder or when the store cannot be read.
+  const readQuestions = () => {
+    if (!stateDir) return null;
+    try {
+      const list = questionState(stateDir, stamp());
+      return Array.isArray(list) ? list : null;
+    } catch {
+      return null;
+    }
+  };
+  let plannersWaiting = null; // from the last `studio product sessions --json` that could be read
+  const needs = () => {
+    const list = readQuestions();
+    return { questions: list ? openQuestions(list).length : null, planners: plannersWaiting };
+  };
 
   // cookieValues: every studio_session value in the Cookie header (at most MAX_SESSION_COOKIES). A page on
   // another loopback port can set a second, shadow studio_session cookie (cookies ignore the port) that the
@@ -436,7 +457,7 @@ export function createServer({
         const sid = randomBytes(32).toString("hex");
         sessions.push(sid);
         if (sessions.length > MAX_SESSIONS) sessions.shift();
-        const to = Object.hasOwn(SIGNED_IN, url.pathname.slice(1)) ? url.pathname.slice(1) : "health";
+        const to = Object.hasOwn(SIGNED_IN, url.pathname.slice(1)) ? url.pathname.slice(1) : "home";
         return send(303, "text/plain; charset=utf-8", "", {
           Location: `/console/signed-in?to=${to}`,
           "Set-Cookie": `${COOKIE}=${sid}; HttpOnly; SameSite=Strict; Path=/`,
@@ -446,7 +467,7 @@ export function createServer({
       if (url.pathname === "/console/signed-in") {
         if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
         const to = url.searchParams.get("to");
-        return html(200, signedInPage(SIGNED_IN[Object.hasOwn(SIGNED_IN, to ?? "") ? to : "health"]));
+        return html(200, signedInPage(SIGNED_IN[Object.hasOwn(SIGNED_IN, to ?? "") ? to : "home"]));
       }
       if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
@@ -460,6 +481,7 @@ export function createServer({
       if (managedLoad) await managedLoad;
 
       const known = {
+        "/": "GET", // HOME
         "/health": "GET",
         "/health/machine": "GET",
         "/health/status": "GET", // STATUS_PATH
@@ -489,6 +511,7 @@ export function createServer({
         if (url.pathname === "/health/machine") return machine(html, url, filter);
         if (url.pathname === STATUS_PATH) return sendJson(send, 200, statusJson());
         const ctx = await context(url);
+        if (url.pathname === HOME) return home(html, ctx);
         if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled", waiting: waitingKinds() }));
         if (url.pathname === "/questions") return questions(html, ctx);
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
@@ -672,12 +695,29 @@ export function createServer({
     return html(200, lifecyclePage(model, readProducts(list), ctx, readSessions(sessionList)));
   }
 
-  // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket).
+  // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
+  // shared by the Product lifecycle and home pages. Each readable answer updates the menu's count.
   let sessionsFlight = null;
   const plannerSessions = () =>
-    (sessionsFlight ??= studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS).finally(() => {
-      sessionsFlight = null;
-    }));
+    (sessionsFlight ??= studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS)
+      .then((r) => {
+        const list = readSessionList(r);
+        if (list) plannersWaiting = waitingPlanners(list).length;
+        return r;
+      })
+      .finally(() => {
+        sessionsFlight = null;
+      }));
+
+  // home: "Needs you" (home-page.js). The questions come from the store in-process and the sessions from
+  // the shared read; the health parts are the status board's view. It starts no check (not even a first
+  // one: the background runs do that) and calls no GitHub.
+  async function home(html, ctx) {
+    const sessions = readSessionList(await plannerSessions());
+    const list = readQuestions();
+    const page = { ...ctx, needs: { questions: list ? openQuestions(list).length : null, planners: plannersWaiting } };
+    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: ctx.status, waiting: waitingKinds() }, page));
+  }
 
   // plannerAction: Start planning and Stop on the Product lifecycle page. POST only, same origin, CSRF token,
   // a product name of the strict form. It runs `studio product start <name> --detach --json` or
@@ -796,7 +836,7 @@ export function createServer({
     if (snap.failure || !snap.result) return sendJson(send, 502, { ok: false, message: snap.failure ? snap.failure.error : doctorFailure(false) });
     const ctx = await context();
     const parts = machineParts(snap.result, ctx, loadCatalogue(), { filter, at: snap.at, areas: ctx.status.areas });
-    return sendJson(send, 200, { ok: true, message: TOASTS.checked, notice: "", summary: parts.summary, list: parts.list, nav: navMenu("health:machine", ctx.status) });
+    return sendJson(send, 200, { ok: true, message: TOASTS.checked, notice: "", summary: parts.summary, list: parts.list, nav: navMenu("health:machine", ctx.status, ctx.needs) });
   }
 
   async function reposJson(send, snap, repo, filter) {
@@ -813,7 +853,7 @@ export function createServer({
       notice: throttled ? "The last check is less than a minute old, so it was not repeated. Try again in a minute." : "",
       summary: parts.summary,
       list: parts.list,
-      nav: navMenu(`health:repo:${repo}`, ctx.status),
+      nav: navMenu(`health:repo:${repo}`, ctx.status, ctx.needs),
     });
   }
 
@@ -872,7 +912,8 @@ export function createServer({
   // direct POST without it never records a dashboard-tier answer. Recorded with source "console" and the Console's provenance.
   async function answerQuestion(html, send, form) {
     const ctx = await context();
-    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx));
+    const from = returnFrom(form.get("from"));
+    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx, from));
     const { q, ref, refused } = openQuestion(form);
     if (refused) return refuse(...refused);
     if (q.status !== "open") return refuse(409, "Not recorded", `${ref} is already ${q.status === "withdrawn" ? "withdrawn" : "answered"}, so it cannot be answered again.`);
@@ -885,7 +926,7 @@ export function createServer({
     } else if (answer.length > LIMITS.answer) {
       return refuse(400, "Not recorded", `The answer is longer than ${LIMITS.answer} characters.`);
     }
-    if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, ctx));
+    if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, ctx, from));
     let r;
     try {
       r = record(stateDir, { ref, answer, source: "console", by: "console", confirm: consoleProvenance() }, stamp());
@@ -894,7 +935,7 @@ export function createServer({
       throw e;
     }
     if (r.reason) return refuse(409, "Not accepted", `${ref}: ${r.reason}.`);
-    return redirect(send, "/questions?done=answered");
+    return redirect(send, `${RETURN_TO[from]}?done=answered`);
   }
 
   // channelOn: the Telegram notice of a withdrawal is queued only when STUDIO_CHANNEL is telegram (the default).
@@ -909,7 +950,8 @@ export function createServer({
   // finish only gets that step.
   async function withdrawQuestion(html, send, form) {
     const ctx = await context();
-    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx));
+    const from = returnFrom(form.get("from"));
+    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx, from));
     const { q, ref, refused } = openQuestion(form);
     if (refused) return refuse(...refused);
     if (q.status === "answered") return refuse(409, "Not withdrawn", `${ref} is already answered, so it is settled and cannot be withdrawn.`);
@@ -927,9 +969,9 @@ export function createServer({
     try {
       queueWithdrawNotice(stateDir, question, stamp(), { channel: await channelOn() });
     } catch {
-      return redirect(send, "/questions?done=withdrawn-unsent");
+      return redirect(send, `${RETURN_TO[from]}?done=withdrawn-unsent`);
     }
-    return redirect(send, "/questions?done=withdrawn");
+    return redirect(send, `${RETURN_TO[from]}?done=withdrawn`);
   }
 
   // confirmCheck: the Director confirms a repository check by hand (POST repo, check, days 1-180, default

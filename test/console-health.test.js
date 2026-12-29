@@ -119,9 +119,13 @@ after(() => server.close());
 
 // ---------- routes, redirects, parameters ----------
 
-test("the launch link lands on the Health overview; old addresses answer 308 to the new pages", async () => {
+test("the launch link lands on Needs you (/); old addresses answer 308 to the new pages", async () => {
   assert.equal(cookie.split(";")[0].startsWith("studio_session="), true);
-  for (const [from, to] of [["/", "/health"], ["/repos", "/health"], ["/design-system/", "/design-system"]]) {
+  // / is the home page now, not a redirect to Health.
+  const home = await request("/");
+  assert.equal(home.status, 200);
+  assert.match(home.body, /<h1 class="studio-title">Needs you<\/h1>/);
+  for (const [from, to] of [["/repos", "/health"], ["/design-system/", "/design-system"]]) {
     const r = await request(from);
     assert.equal(r.status, 308, from);
     assert.equal(r.headers.location, to, from);
@@ -132,7 +136,8 @@ test("the launch link lands on the Health overview; old addresses answer 308 to 
     assert.equal(r.headers.location, to);
   }
   // A typed address or bookmark (Sec-Fetch-Site: none) and a link in the Console still follow.
-  for (const site of ["none", "same-origin"]) assert.equal((await request("/", { headers: { "Sec-Fetch-Site": site } })).status, 308, site);
+  for (const site of ["none", "same-origin"]) assert.equal((await request("/repos", { headers: { "Sec-Fetch-Site": site } })).status, 308, site);
+  assert.equal((await request("/repos", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403, "never followed from another site");
   // Without a session the old addresses are refused like every other page.
   for (const p of ["/", "/repos", "/recheck", "/health", "/health/machine", `/health/repos/${REPO}`, "/design-system", "/design-system/gallery"]) {
     assert.equal((await request(p, { headers: { Cookie: undefined } })).status, 401, p);
@@ -291,7 +296,7 @@ test("menu indicators: the design system's nav status (icon and words with the a
     ],
   };
   const html = navMenu("health:repo:a/b", view);
-  assert.match(html, /^<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li class="ob-nav__item"><a class="ob-nav__link" href="\/health"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-check"\/><\/svg>Health<span class="ob-nav__status ob-nav__status--warn" role="img" aria-label="Whole system: needs attention"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-warn"\/><\/svg><\/span><\/a><ul class="ob-nav__sub">/);
+  assert.match(html, /^<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li><a class="ob-nav__link" href="\/"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<\/a><\/li><li class="ob-nav__item"><a class="ob-nav__link" href="\/health"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-check"\/><\/svg>Health<span class="ob-nav__status ob-nav__status--warn" role="img" aria-label="Whole system: needs attention"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-warn"\/><\/svg><\/span><\/a><ul class="ob-nav__sub">/);
   assert.match(html, NAV("/health/machine", "This machine", "fail", "Failing, checked 2 minutes ago"));
   assert.match(html, NAV("/health/repos/a/b", "b", "unknown", "Out of date: last checked 2 hours ago", true));
   assert.match(html, NAV("/health/repos/a/c", "c", "unknown", "Not checked yet"));

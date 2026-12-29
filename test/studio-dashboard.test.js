@@ -260,7 +260,7 @@ test("launch key: wrong key is refused, valid key sets a hardened cookie and red
   assert.doesNotMatch(hop.body, /<nav aria-label="Console"/);
   for (const to of ["https://evil.example", "//evil.example", "/health/../x", "", "constructor", "__proto__"]) {
     const r = await request(`/console/signed-in?to=${encodeURIComponent(to)}`, { headers: anon });
-    assert.match(r.body, /content="0;url=\/health">/, to);
+    assert.match(r.body, /content="0;url=\/">/, to);
   }
   assert.equal((await request("/console/signed-in", { method: "POST", headers: anon })).status, 405);
   // Who may use the key: typed, pasted or opened from the terminal; never another site or another port.

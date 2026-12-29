@@ -99,5 +99,15 @@ export function readStatus(data) {
   return out;
 }
 
+// pendingPart: what app.js replaces when the result is in. A page with forms (the home page) names one
+// element of its own (data-pending-part="<id>"): only that element is replaced, never <main>, so nothing
+// typed into a form is lost. Without the attribute (the Health pages, which have no text fields) it is
+// all of <main>. An id of any other shape is refused: then nothing is replaced and the page says to reload.
+export const PART_RE = /^[a-z][a-z0-9-]{0,39}$/;
+export function pendingPart(attr) {
+  if (attr === undefined || attr === null) return { main: true, id: "" };
+  return PART_RE.test(String(attr)) ? { main: false, id: String(attr) } : null;
+}
+
 // pendingDone: every kind the page waits for has finished a run (with a result or not).
 export const pendingDone = (status, kinds) => Boolean(status) && kinds.length > 0 && kinds.every((k) => status[k] && !status[k].running && status[k].state !== "waiting");
