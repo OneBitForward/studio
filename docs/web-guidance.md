@@ -1,0 +1,87 @@
+# Modern Web Guidance (pinned)
+
+[Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance) from Google Chrome (Apache-2.0) is a set of short, current guides for HTML, CSS and browser JavaScript, with a small offline search over them. Agents look up the relevant guide before they change web UI. AGENTS.md requires it.
+
+Upstream's own install methods (`npx modern-web-guidance@latest install`, the Claude plugin marketplace) run and update to the newest release on their own. That breaks the studio's rules: exact pins, releases at least 14 days old, install scripts off, nothing unreviewed running. So the studio runs one reviewed version, through its own wrapper.
+
+## How agents use it
+
+```sh
+studio web-guidance search "light dismiss dialog"
+studio web-guidance retrieve light-dismiss-a-dialog,dialog
+studio web-guidance list --categories
+studio web-guidance list -c forms
+```
+
+The skill `claude/skills/modern-web-guidance/SKILL.md` (the studio's own text) tells agents when and how. `studio link` links the folder into `~/.claude/skills/`. If something already sits at that place, `studio link` leaves it alone, and `studio doctor` reports it. The harness links nothing for Codex, so Codex does not get the skill. Codex reads AGENTS.md, which names the same commands.
+
+`legacy-scan` and upstream's `install`, `update`, `uninstall`, `set-baseline` and opt-in commands are not offered: they write files, start processes, or change project settings.
+
+## What the wrapper does
+
+- **One place to pin.** `config/agent-tools.json` holds the version, its sha512 `integrity`, the `tree` hash of the unpacked files, the publish date, the review date, the source, the licence and a one-line review note.
+- **Fetch.** This happens on the first use, and in `studio bootstrap` and `studio update`. The wrapper runs `npm pack modern-web-guidance@<version>` in a new temporary folder with:
+  - install scripts off and the public registry fixed
+  - empty user and global npm settings and an empty working folder
+  - an environment with only `PATH`, a throwaway `HOME`/`TMPDIR` and proxy settings (no `npm_config_*`, `NODE_OPTIONS` or tokens)
+- **Verify, then unpack.** The tarball is read into memory once, and its sha512 must equal the manifest before it is even decompressed. The same bytes are then unpacked by a strict reader. It accepts only regular files and folders under `package/`. It refuses links, devices, absolute paths, `..`, backslashes, control characters, duplicates and oversized archives. The parsed files must also match the committed `tree` hash before anything is written.
+- **Cache.** The package lives in `STUDIO_STATE_DIR/cache/modern-web-guidance/<version>-<12 hex of the hash>/`. It is moved into place with one rename. Every run hashes the whole tree again (about 20 ms) and compares it with the committed `tree` value, so a changed, added or linked file, or a folder another process planted there, triggers a clean re-fetch. Each cache folder must be a real folder owned by this user and not writable by others. Other versions are removed after a bump.
+- **Run.** The wrapper runs the package's CLI directly with `node` (never `npx`) under Node's permission model:
+  - it can read only its own folder
+  - it cannot write files, start processes or workers, load addons or build code from strings
+  - on Node 25 and later, it cannot use the network either
+  - the environment is empty apart from `HOME`/`TMPDIR` (its own folder), `PATH`, `LANG`, `NO_COLOR` and `DISABLE_TELEMETRY=1`
+- **Arguments.** Only `search`, `retrieve` and `list` are accepted. The query is plain text of at most 200 characters and cannot start with `-`. Ids and categories must match `^[a-z0-9-]+(,[a-z0-9-]+)*$`, with at most 10 ids. User values go after `--`, or into a single `--category=`. Arguments are passed as argv, never through a shell.
+- **Output.** Terminal escape sequences, other control characters and bidirectional overrides are removed. Output over 32 KB is cut. The full text goes to a private file under the cache folder, and a note names that file. Stack-trace lines from upstream errors are dropped. A run times out after 30 s; a fetch after 3 minutes.
+
+## Health check
+
+`studio doctor` check `web-guidance` (group agents):
+
+- **PASS:** the skill is linked and the cached package matches the pinned sha512.
+- **WARN:** not fetched yet. Fix: `bin/studio web-guidance fetch`.
+- **FAIL:**
+  - the skill is not linked. Fix: `bin/studio link`.
+  - the cache does not match. Fix: `bin/studio web-guidance fetch`.
+  - an upstream, self-updating install is present. Doctor only reports it and removes nothing. It looks for a `modern-web-guidance` skill folder that is not the studio's link (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`), the plugin enabled or installed in Claude Code, the `GoogleChrome/modern-web-guidance` marketplace, or an `npx modern-web-guidance@latest` permission rule.
+
+Doctor makes no network calls, so it cannot tell whether a newer release exists. Watching for new releases is a follow-up for the daily update job.
+
+## Review record: 1.0.5 (reviewed 2026-12-29)
+
+- **Release.** Published 2026-12-14T15:01Z, 15 days before review. It was published by GitHub Actions with npm provenance (SLSA v1). The tarball sha512 matched the registry integrity.
+- **Install scripts and dependencies.** There are none: no `scripts`, `dependencies`, `optionalDependencies` or `bundleDependencies`. All 288 tarball entries are regular files.
+- **Search.** It is local. It uses a bundled int8 word-embedding table (`gen/query-words.*`) plus BM25 over bundled, gzipped guide chunks (`gen/guide-chunks.*`). There is no model download and no remote service.
+- **Retrieve.** It reads the bundled `guides/<category>/<id>.md`. It also reads `.mwgrc` (project settings for the Baseline target and experimental opt-ins), looking upward from the working folder to the nearest `.git`, and in `HOME`. The wrapper puts its own `.mwgrc` (`{"telemetry":false}`) in the run folder, which is also `HOME`, so project `.mwgrc` files are not read.
+- **Network.** The only network code is telemetry. It sends the query text, guide ids, OS, version and the detected agent name to `https://play.googleapis.com/log` (Google Clearcut). It does this through a detached watchdog child process (`watchdog/main.js`), and it is on by default. The wrapper switches it off three ways: `DISABLE_TELEMETRY=1`, `--telemetry=false` and the `.mwgrc`. The sandbox also refuses to start the watchdog process, and on Node 25+ refuses network access as well. Tested: with every opt-out removed, the sandboxed run fails at the child-process spawn, so nothing is sent.
+- **Version check.** `--skill-version` exists only to print an "update your SKILL.md" message by comparing dates. It makes no network call. The wrapper never passes it.
+- **File writes.**
+  - `retrieve` saves output over 9.5 KB to the temp folder when stdout is not a file. The sandbox denies this, and the tool then prints to stdout.
+  - With `ENABLE_FILE_LOGGING=true`, the tool appends a log in the working folder. The wrapper never sets it.
+  - The `set-*` commands write `.mwgrc`. The wrapper never offers them.
+- **Child processes.** `install`, `update` and `uninstall` run `npx skills …`, and telemetry starts the watchdog. The wrapper offers none of these, and the sandbox denies them all.
+- **Dynamic code.** There is no `eval` or `new Function`. The only dynamic `import()` calls load the package's own `search.mjs` and `legacy-scan.mjs`.
+- **`legacy-scan`.** A 5 MB bundle that writes files, starts processes and uses worker threads. It is not offered.
+- **Offline test.** The test ran under `node --permission --allow-fs-read=<package folder>` with no other permissions, after Node's sandbox was confirmed to deny fetch, `net`, `dns`, child processes and writes. Results:
+
+  | Command | Exit code | Output |
+  | --- | --- | --- |
+  | `search "light dismiss dialog"` | 0 | 10 results, 2 KB of JSON lines |
+  | `retrieve light-dismiss-a-dialog` | 0 | 4.3 KB of Markdown |
+  | `retrieve` of three guides | 0 | 39 KB |
+  | `list --categories` | 0 | JSON lines |
+  | unknown id | 1 | message on stderr |
+
+## Moving to a newer release
+
+1. Pick the newest release that is at least 14 days old: `npm view modern-web-guidance time --json`.
+2. In a scratch folder outside the repository, run `npm pack modern-web-guidance@<version> --ignore-scripts`. Compare `sha512-$(openssl dgst -sha512 -binary <file> | base64)` with `npm view modern-web-guidance@<version> dist.integrity`. `node lib/web-guidance.js review-hash <file>` prints the `integrity` and `tree` values for the manifest. It runs only the studio's own tar reader and does not unpack anything.
+3. Review it the way the record above does. Do not run anything yet. Check:
+   - `package.json`: no install scripts or dependencies
+   - every entry is a regular file
+   - every network, file-write, child-process and dynamic-code call in `skills/modern-web-guidance/*.mjs` and `watchdog/`
+   - whether `entry` or the CLI's commands and flags changed
+4. Run `search` and `retrieve` once under `node --permission --allow-fs-read=<folder>` with no other permissions, and confirm they still work offline.
+5. In a pull request, update `version`, `integrity`, `tree`, `publishedAt`, `reviewedAt` and `review` in `config/agent-tools.json`, and add a review record above. On every machine, the next run (or `studio update`) fetches the new version and removes the old one.
+
+If a new release needs the network or a child process at run time, or adds install scripts or dependencies, do not bump. Ask the Product Director first.

@@ -1,0 +1,14 @@
+{
+  "modern-web-guidance": {
+    "package": "modern-web-guidance",
+    "version": "1.0.5",
+    "integrity": "sha512-/v3qjzCq5qJJT2WfILhMpBGwmkcYTYPW7RiXvdasHzjaAOZyhzdy7aVUb3/PxL43AcT8VJEIDnG1WE6YSyxqfQ==",
+    "publishedAt": "2026-12-14T15:01:00.523Z",
+    "reviewedAt": "2026-12-29",
+    "source": "https://github.com/GoogleChrome/modern-web-guidance",
+    "license": "Apache-2.0",
+    "entry": "skills/modern-web-guidance/modern-web.mjs",
+    "tree": "924928e5d289aa8107d9132e0c5ee25b35a1c8a6c8720a92ee45bf8cc36b6fd3",
+    "review": "No install scripts or dependencies; search and retrieve run fully offline from bundled files; the only network code is opt-out telemetry, switched off three ways and blocked by the Node permission sandbox (see docs/web-guidance.md)."
+  }
+}
