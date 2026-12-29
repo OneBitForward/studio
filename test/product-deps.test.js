@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkNpmrc, checkPolicy, loadConfig, main, matchesWorkspace, parseKey, parseWorkspaces, InputError } from "../lib/product-deps.js";
+import { checkNpmrc, npmrcWarnings, checkPolicy, loadConfig, main, matchesWorkspace, parseKey, parseWorkspaces, InputError } from "../lib/product-deps.js";
 import { isPackageName, packumentUrl, tarballUrl, EXACT_VERSION } from "../lib/npm-registry.js";
 import { APPROVAL, H, NPMRC, clone, goodRepo, reg, url, writeRepo } from "./product-deps-fixtures.js";
 
@@ -409,10 +409,25 @@ test("goodRepo is not shared between runs", () => {
   assert.deepEqual(clone({ a: 1 }), { a: 1 });
 });
 
+test(".npmrc: update-notifier=false is recommended, so its absence is a warning and never a failure", () => {
+  assert.deepEqual(npmrcWarnings("ignore-scripts=true\nmin-release-age=14\nupdate-notifier=false\n"), []);
+  assert.deepEqual(npmrcWarnings("ignore-scripts=true\r\nupdate-notifier=false\r\n"), []);
+  for (const rc of ["ignore-scripts=true\nmin-release-age=14\n", "update-notifier=true\n", "# update-notifier=false\n"]) assert.match(npmrcWarnings(rc)[0], /update-notifier=false is missing.*add the line update-notifier=false/, rc);
+  // the key is allowed (any boolean) so an existing repository that sets it never fails
+  assert.deepEqual(checkNpmrc("ignore-scripts=true\nmin-release-age=14\nupdate-notifier=true\n"), []);
+  const r = policy((f) => (f[".npmrc"] = "ignore-scripts=true\nmin-release-age=14\n"));
+  assert.equal(r.ok, true, JSON.stringify(r.problems));
+  assert.match(r.notes.map((n) => n.message).join("\n"), /^warning: update-notifier=false is missing/m);
+  const set = policy((f) => (f[".npmrc"] = "ignore-scripts=true\nmin-release-age=14\nupdate-notifier=false\n"));
+  assert.equal(set.ok, true);
+  assert.doesNotMatch(set.notes.map((n) => n.message).join("\n"), /update-notifier/);
+});
+
 test("the product repo templates satisfy the policy", () => {
   const dir = resolve("templates/product-repo");
   assert.deepEqual(loadConfig(dir, NOW).problems, []);
   assert.deepEqual(checkNpmrc(readFileSync(join(dir, "npmrc"), "utf8")), []);
+  assert.deepEqual(npmrcWarnings(readFileSync(join(dir, "npmrc"), "utf8")), [], "the template sets update-notifier=false");
 });
 
 test("other package managers and packageManager are refused, at the root and in workspaces", () => {

@@ -27,6 +27,11 @@ test("deps-npmrc: pass, missing, wrong settings, symbolic link, too large, not a
   assert.deepEqual(missing.fix.copy, ["ignore-scripts=true", "min-release-age=14"]);
   assert.ok(missing.fix.steps.length > 0);
 
+  const noNotifier = byId(await run(withFiles({ "package.json": "{}", ".npmrc": "ignore-scripts=true\nmin-release-age=14\n" })), "deps-npmrc");
+  assert.equal(noNotifier.status, "warn", "a missing update-notifier=false is a warning, never a failure");
+  assert.match(noNotifier.detail, /but not update-notifier=false/);
+  assert.deepEqual(noNotifier.fix.copy, ["update-notifier=false"]);
+
   const wrong = byId(await run(withFiles({ "package.json": "{}", ".npmrc": `ignore-scripts=false\n${TOKEN_LINE}\n` })), "deps-npmrc");
   assert.equal(wrong.status, "fail");
   assert.match(wrong.detail, /line 1: ignore-scripts must be true \(value not shown\); line 2: not a plain key=value line[\s\S]*content not shown; min-release-age=14 is missing/);

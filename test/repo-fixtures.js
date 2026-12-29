@@ -101,7 +101,7 @@ export function fakeGh(routes, calls = []) {
 }
 
 export const HARNESS = "example-org/studio-example";
-export const NPMRC_OK = "ignore-scripts=true\nmin-release-age=14\n";
+export const NPMRC_OK = "ignore-scripts=true\nmin-release-age=14\nupdate-notifier=false\n";
 export const PRODUCT = "example-org/example-repo";
 
 // Routes for a healthy repository of the given kind; override pieces by spreading.

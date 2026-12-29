@@ -119,10 +119,17 @@ one strict form:
   never its content (it could hold a credential);
 - each key appears once;
 - keys come from this allowlist: `ignore-scripts` (must be `true`),
-  `min-release-age` (whole days, at least 14), `save-exact`, `engine-strict`,
+  `min-release-age` (whole days, at least 14), `update-notifier` (`true` or
+  `false`; see below), `save-exact`, `engine-strict`,
   `fund`, `audit` (`true` or `false`), `package-lock` (must be `true`),
   `lockfile-version` (must be `3`), and `registry` (only
   `https://registry.npmjs.org/`).
+
+`update-notifier=false` is recommended: without it npm checks for a new npm
+version after every command. A root `.npmrc` that does not have that line is a
+warning, never a failure: the check prints `warning: update-notifier=false is
+missing ...` and Repositories health shows `deps-npmrc` as a warning with the
+line to copy, so existing repositories keep passing.
 
 Every other key fails, among them explicitly: `before`,
 `min-release-age-exclude`, `allow-scripts`, `dangerously-allow-all-scripts`,
@@ -344,6 +351,7 @@ repo, in one pull request:
    ```ini
    ignore-scripts=true
    min-release-age=14
+   update-notifier=false
    ```
 
    Every other line must follow the strict format in ".npmrc format" above:
