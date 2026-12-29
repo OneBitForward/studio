@@ -28,6 +28,6 @@ Product repositories follow the dependency policy in [docs/product-repos.md](doc
 
 ## Browser development
 
-Use [Chrome for Developers Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance) when changing HTML, CSS or browser behavior. Search for the relevant use case and retrieve the guide before choosing the implementation.
+Use [Chrome for Developers Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance) when changing HTML, CSS or browser behavior. Search for the relevant use case and retrieve the guide before choosing the implementation: `studio web-guidance search "<2-5 word query>"`, then `studio web-guidance retrieve <id>[,<id>]` (the `modern-web-guidance` skill, linked by `studio link`, says how). The wrapper runs the version pinned in `config/agent-tools.json`, offline and sandboxed. Never run `npx modern-web-guidance@latest`, its `install` command or the upstream Claude plugin: they run the newest release without review. To move to a newer release, review it the way [docs/web-guidance.md](docs/web-guidance.md) describes (at least 14 days old, no install scripts or dependencies, still offline) and change the pin in a pull request.
 
 This project's browser target is Baseline 2024. Use progressive enhancement for newer capabilities and verify that the underlying controls still work. Check keyboard navigation, narrow layouts and both color modes in Chrome for affected screens.

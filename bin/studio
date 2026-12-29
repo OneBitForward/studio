@@ -145,14 +145,32 @@ ensure_import() {
   printf '%s\n' "$IMPORT_LINE" >>"$file"
 }
 
+# link_skill SRC DEST: symlink the skill folder DEST to SRC. Unlike link_file, anything else at DEST is left
+# alone: a moved-aside copy in skills/ would still load as a skill. studio doctor reports it instead.
+link_skill() {
+  local src="$1" dest="$2"
+  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then
+    say "ok      $dest"
+  elif [ -e "$dest" ] || [ -L "$dest" ]; then
+    say "WARN    $dest exists and is not the studio's link; not modified. Remove it, then link again (see studio doctor)."
+  else
+    say "link    $dest -> $src"
+    run ln -s "$src" "$dest"
+  fi
+}
+
 cmd_link() {
   local sub f
-  run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles"
+  run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME/skills"
   for sub in agents output-styles; do
     for f in "$REPO/claude/$sub"/*.md; do
       [ -f "$f" ] || continue
       link_file "$f" "$CLAUDE_HOME/$sub/$(basename "$f")"
     done
+  done
+  for f in "$REPO/claude/skills"/*; do
+    [ -f "$f/SKILL.md" ] || continue
+    link_skill "$f" "$CLAUDE_HOME/skills/$(basename "$f")"
   done
   link_file "$REPO/claude/STUDIO.md" "$CLAUDE_HOME/STUDIO.md"
   ensure_import
@@ -299,6 +317,22 @@ step_harness_deps() {
   run npm ci --prefix "$REPO" --ignore-scripts --no-audit --no-fund
 }
 
+# cmd_web_guidance ARGS...: Modern Web Guidance at the pinned version (lib/web-guidance.js), cached in the state dir.
+cmd_web_guidance() {
+  have node || { say "node is required: brew install node"; return 1; }
+  state_dir_safe || return 1
+  STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/web-guidance.js" "$@"
+}
+
+# step_web_guidance: fetch and verify the pinned package now, so the first agent search works offline.
+step_web_guidance() {
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] studio web-guidance fetch"
+    return 0
+  fi
+  cmd_web_guidance fetch
+}
+
 # apply_all: run every step; return non-zero if any step failed.
 apply_all() {
   local rc=0
@@ -306,6 +340,7 @@ apply_all() {
   step_harness_deps || rc=1
   step_agent_clis || rc=1
   cmd_link || rc=1
+  step_web_guidance || rc=1
   if have brew; then step_ollama_service || rc=1; fi
   step_models || rc=1
   step_local_env || rc=1
@@ -377,7 +412,9 @@ Commands:
   bootstrap   Install dependencies, link Claude config, start Ollama, pull models, run doctor
   update      Pull the latest repo, re-apply the steps above, run doctor
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL; --json for machines
-  link        Link Claude config into STUDIO_CLAUDE_HOME (default ~/.claude)
+  link        Link Claude config (STUDIO.md, agents, output styles, skills) into STUDIO_CLAUDE_HOME (default ~/.claude)
+  web-guidance  Chrome's Modern Web Guidance at the pinned version, offline:
+                web-guidance search "<query>" | retrieve <id>[,<id>...] | list [--categories | -c <category>] | fetch
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
   console     Studio Console, the local web app (health, repositories, questions, settings): console [--port N]
   dashboard   Same as console (the original name)
@@ -445,6 +482,7 @@ case "$CMD" in
   notify) cmd_notify ${ARGS[@]+"${ARGS[@]}"} ;;
   channel) cmd_channel ${ARGS[@]+"${ARGS[@]}"} ;;
   bench) cmd_bench ${ARGS[@]+"${ARGS[@]}"} ;;
+  web-guidance) cmd_web_guidance ${ARGS[@]+"${ARGS[@]}"} ;;
   _director_token) director_token_step ${ARGS[@]+"${ARGS[@]}"} ;;
   review)
     # --dry-run means --no-post for review.

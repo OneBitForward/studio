@@ -679,6 +679,42 @@
       "col": 4
     },
     {
+      "id": "web-guidance",
+      "layer": "team",
+      "name": "Web guidance (pinned)",
+      "short": "Web guidance",
+      "purpose": "Current HTML, CSS and browser JavaScript practice that agents look up before they change web UI.",
+      "description": "Chrome's Modern Web Guidance, at one version the studio has reviewed. config/agent-tools.json pins it by version and sha512. On first use, and on bootstrap and update, studio web-guidance downloads exactly that package and checks its hash before unpacking it into the state folder. It then runs the package offline in Node's sandbox: it may read only its own folder, cannot write files or start programs, and its usage reporting to Google is switched off. A skill tells agents to search and read the guides this way and never to run the self-updating upstream version. The health check confirms the skill is linked, the files match the pin, and no self-updating copy is installed.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "web-guidance"
+        },
+        {
+          "type": "file",
+          "value": "lib/web-guidance.js"
+        },
+        {
+          "type": "file",
+          "value": "config/agent-tools.json"
+        },
+        {
+          "type": "file",
+          "value": "claude/skills/modern-web-guidance/SKILL.md"
+        },
+        {
+          "type": "file",
+          "value": "docs/web-guidance.md"
+        }
+      ],
+      "try": [
+        "bin/studio web-guidance search light dismiss dialog",
+        "bin/studio web-guidance list --categories"
+      ],
+      "col": 5
+    },
+    {
       "id": "shared-workflows",
       "layer": "repos",
       "name": "Shared gates and templates",
@@ -1050,6 +1086,11 @@
       "from": "implementers",
       "to": "local-models",
       "label": "routine drafts and summaries"
+    },
+    {
+      "from": "harness-checkout",
+      "to": "web-guidance",
+      "label": "bootstrap and update fetch the pinned package"
     },
     {
       "from": "implementers",

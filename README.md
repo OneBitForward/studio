@@ -16,7 +16,7 @@ cd studio
 bin/studio bootstrap
 ```
 
-`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS; on Linux `bootstrap` installs the `claude` and `codex` CLIs with `npm install -g`, since Homebrew has them as casks only), installs the harness's own npm packages with `npm ci --ignore-scripts` (lockfile only, install scripts off), links the Claude Code configuration, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
+`bootstrap` is idempotent. Homebrew is the dependency manager on macOS and Linux. It installs dependencies from the `Brewfile` (casks only on macOS; on Linux `bootstrap` installs the `claude` and `codex` CLIs with `npm install -g`, since Homebrew has them as casks only), installs the harness's own npm packages with `npm ci --ignore-scripts` (lockfile only, install scripts off), links the Claude Code configuration, fetches and verifies the pinned Modern Web Guidance package, starts Ollama, pulls the local models and runs `doctor`. If Homebrew is missing, it prints the official install command and stops.
 
 Add `--dry-run` to any of `bootstrap` or `update` to see the actions without running them.
 
@@ -38,6 +38,7 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio channel install \| login \| start \| stop \| status \| logs \| attach` | Telegram concierge service (`install --dry-run` shows every generated file) |
 | `bin/studio bench embed\|prose MODEL... \| concurrency A B \| list \| compare [files] [--json]` | Benchmark local models (see Choosing local models) |
 | `bin/studio console` | Studio Console, the local web app: health of this machine and every managed repository, questions, settings, architecture and the design system gallery. `bin/studio dashboard` is the same command under its original name |
+| `bin/studio web-guidance search "<query>" \| retrieve <id>[,<id>] \| list [--categories \| -c <category>] \| fetch` | Chrome's Modern Web Guidance at the pinned, reviewed version, offline and sandboxed (see [docs/web-guidance.md](docs/web-guidance.md)) |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
@@ -222,11 +223,13 @@ Results land in `benchmarks/results/` (gitignored). Scoring, dataset format and 
   - `STUDIO.md`: working agreements, imported from `~/.claude/CLAUDE.md`
   - `agents/`: implementer and review-gate subagents
   - `output-styles/ste.md`: Simplified Technical English for agent prose
+  - `skills/modern-web-guidance/`: the studio's skill for Modern Web Guidance (the whole folder is linked into `~/.claude/skills/`)
 - `models/`: Ollama model manifest and Modelfile
 - `benchmarks/models/`: benchmark datasets, README and the dated baseline results (`benchmarks/results/` is gitignored)
 - `architecture/model.json`: the architecture model behind the dashboard's Architecture page and `docs/architecture.md`. `lib/architecture.js` validates it against the repository (`npm run architecture:check`) and regenerates the doc (`npm run architecture:docs`)
 - `package.json`, `package-lock.json`, `.npmrc`: the harness's one npm dependency (`yaml`, exact pin, install scripts off). Install with `npm ci`; see [AGENTS.md](AGENTS.md#dependencies) for the rules
 - `lib/workflow-pins.js`: the pinned-actions scan (`scanText`, `scanRepo`); load it through `lib/workflow-pins-loader.js` (`loadWorkflowPins()`), which proves `yaml` is the harness's own copy and rejects with a `HarnessDependencyError` (`HARNESS_DEPS_MISSING`, `HARNESS_DEPS_FOREIGN` or `HARNESS_DEPS_MISMATCH` when the installed package is not the locked name and version) instead of crashing. Used by `.github/scripts/check-pinned-actions.mjs`
+- `lib/web-guidance.js` and `config/agent-tools.json`: `studio web-guidance`, which fetches the pinned Modern Web Guidance package by sha512, unpacks it strictly into the state directory and runs it in Node's permission sandbox; also the doctor check `web-guidance`
 - `lib/agent-web-tools.js`: the doctor check that the `duckduckgo` and `fetch` MCP servers are configured and pinned
 - `lib/harness-deps.js`: the doctor check that installed packages match the lockfile, the Node version check (`--node`) and the CI dependency policy (`--policy`, against the allowlist in `config/dependencies.json`)
 - `test/`: tests (`npm test`)
