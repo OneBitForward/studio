@@ -595,3 +595,26 @@ test("--all: refusals match the single form, and --all with a check id is refuse
   assert.equal(await bad.run("repo", PRODUCT, "--all"), 3, "the live check failed: the existing code");
   assert.equal(existsSync(join(dir, "director", "confirmations")), false);
 });
+
+test("--all walks in catalogue order, not in the order of the live checks", async () => {
+  const dir = state();
+  const reversed = Object.fromEntries(Object.entries(catalogue).reverse());
+  const t = walkTerm(["s", "s", "s"]);
+  const o = walkMain(dir, t, fakeGh(routes(THREE)), { catalogue: reversed });
+  assert.equal(await o.run("repo", PRODUCT, "--all"), 0, o.err);
+  const shown = t.text();
+  const pos = ORDER.map((id) => shown.indexOf(`(${id})`));
+  assert.ok(pos.every((i) => i >= 0));
+  assert.ok(pos[2] < pos[1] && pos[1] < pos[0], "the reversed catalogue gives the reversed walk");
+});
+
+test("single form: typed s or q is a mismatch (exit 2, no record), never a skip", async () => {
+  for (const line of ["s", "q", "S"]) {
+    const dir = state();
+    const c = cli(dir, { line });
+    assert.equal(await c.run("repo", PRODUCT, "secret-scanning"), 2, line);
+    assert.match(c.err, /code typed did not match/);
+    assert.deepEqual(C.loadValid(dir, T0), []);
+    assert.doesNotMatch(c.term.text(), /to skip this check/);
+  }
+});

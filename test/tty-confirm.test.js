@@ -82,3 +82,11 @@ test("openTerminal: the fixed /dev/tty path, null without one, reads one bounded
   assert.equal(long.readLine(5), "xxxxx", "bounded");
   long.close();
 });
+
+test("confirmOnTty: s and q mean skip and stop only with choices; otherwise they are a mismatch (answer set, single confirm)", () => {
+  const term = (line) => ({ open: () => ({ write: () => {}, readLine: () => line, close: () => {} }) });
+  for (const line of ["s", "q"]) {
+    assert.equal(confirmOnTty({ env: {}, openTerminal: term(line).open, text: "t" }).reason, "mismatch");
+    assert.equal(confirmOnTty({ env: {}, openTerminal: term(line).open, text: "t", choices: true }).reason, line === "s" ? "skip" : "quit");
+  }
+});
