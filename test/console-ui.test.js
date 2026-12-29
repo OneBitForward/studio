@@ -271,8 +271,9 @@ test("every page: one h1, landmarks, labelled controls, named buttons, tables wi
       assert.ok(labelled || wrapped, `${p}: unlabelled ${m[1]} ${attrs}`);
     }
     for (const m of html.matchAll(/<button\b([^>]*)>([^]*?)<\/button>/g)) {
-      const text = m[2].replace(/<[^>]+>/g, "").trim();
-      assert.ok(text || /aria-label="[^"]+"/.test(m[1]), `${p}: button without a name ${m[0].slice(0, 120)}`);
+      // Visible text: some character outside a tag (a text node), or an aria-label.
+      const hasText = /(?:^|>)[^<]*[^<\s]/.test(m[2]);
+      assert.ok(hasText || /aria-label="[^"]+"/.test(m[1]), `${p}: button without a name ${m[0].slice(0, 120)}`);
       assert.match(m[1], /\stype="(button|submit)"/, `${p}: button without type`);
     }
     for (const t of html.match(/<table\b[^]*?<\/table>/g) || []) assert.match(t, /<th scope="col">/, `${p}: table without headers`);
