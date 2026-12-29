@@ -65,15 +65,19 @@ jobs:
         run: |
           set -u
           failed=0
-          for d in .github/fixtures/dependency-policy/*/; do
+          # The fixtures and the template store their .npmrc as `npmrc` (this repository may only have a
+          # root .npmrc); each is checked in a copy where it is renamed.
+          for d in .github/fixtures/dependency-policy/*/ templates/product-repo/; do
             name=$(basename "$d")
+            copy="$RUNNER_TEMP/dp-$name"
+            cp -R "$d" "$copy"
+            mv "$copy/npmrc" "$copy/.npmrc"
             want=1
-            if [ "$name" = pass ]; then want=0; fi
+            case "$name" in pass|product-repo) want=0 ;; esac
             got=0
-            node lib/product-deps.js --policy "$d" || got=$?
+            node lib/product-deps.js --policy "$copy" || got=$?
             if [ "$got" != "$want" ]; then echo "::error::$name: exit $got, expected $want"; failed=1; fi
           done
-          node lib/product-deps.js --policy templates/product-repo || { echo "::error::the product template must pass (skip)"; failed=1; }
           exit "$failed"
 
   # Template hygiene: the caller templates must pass the same pin check once the

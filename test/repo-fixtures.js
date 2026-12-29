@@ -79,6 +79,7 @@ export function treeRoutes(repo, files, commit = HEAD) {
     return sha;
   };
   const rootSha = build(root, "");
+  routes[`repos/${repo}/git/trees/${commit}?recursive=1`] = ok({ sha: rootSha, truncated: false, tree: Object.keys(files).map((path) => ({ path, type: "blob", mode: "100644" })) });
   routes[`repos/${repo}/git/commits/${commit}`] = ok({ sha: commit, tree: { sha: rootSha } });
   return routes;
 }

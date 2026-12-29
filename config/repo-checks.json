@@ -245,12 +245,12 @@
   },
   "deps-npmrc": {
     "title": "npm install settings",
-    "what": "The .npmrc at the root of the default branch head sets ignore-scripts=true and min-release-age=14 (or more), does not point at another registry, does not switch off TLS checks and holds no credentials. Repositories without a package.json at the root are not affected.",
+    "what": "The .npmrc at the root of the default branch head sets ignore-scripts=true and min-release-age=14 (or more), uses only the allowed settings in the strict one-key-per-line form, and no other folder has its own .npmrc. Repositories without a package.json at the root are not affected.",
     "why": "Install scripts run code from every package on every install; a compromised release (the Nx s1ngularity attack) used one to steal credentials. Holding back releases for 14 days gives the community time to find and pull a malicious version before it reaches us.",
     "steps": [
       "Open the root .npmrc of the repository (create it if it is missing).",
-      "Make sure it contains the two lines shown below, each on its own line and outside any [section].",
-      "Remove any registry, strict-ssl or credential line. Then open a pull request; the security / dependency-policy check verifies the same rules."
+      "Make sure it contains the two lines shown below, each on its own line, with no spaces or quotes.",
+      "Remove every other line that is not on the allowed list (see docs/product-repos.md, .npmrc format) and delete .npmrc files in other folders. Then open a pull request; the security / dependency-policy check verifies the same rules."
     ],
     "settings": ""
   }

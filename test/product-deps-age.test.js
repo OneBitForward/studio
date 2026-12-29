@@ -115,10 +115,18 @@ test("registry failures fail closed: HTTP errors, network errors, redirects, ove
     [() => new Response("not json", { status: 200 }), /not JSON/],
     [() => new Response("[1]", { status: 200 }), /not a package document/],
     [() => new Response(JSON.stringify(doc("other-pkg", { "1.0.0": iso(30) })), { status: 200 }), /for another package/],
-    [doc("x-pkg", {}), /has no publish time for this version; failing closed/],
+    [doc("x-pkg", {}), /has no publish time for this version in full ISO-8601 UTC form; failing closed/],
     [{ name: "x-pkg" }, /has no publish time/],
     [doc("x-pkg", { "1.0.0": "not a date" }), /has no publish time/],
     [doc("x-pkg", { "1.0.0": iso(-5) }), /publish time in the future/],
+    [doc("x-pkg", { "1.0.0": "1" }), /full ISO-8601 UTC form/],
+    [doc("x-pkg", { "1.0.0": "2026-01-01" }), /full ISO-8601 UTC form/],
+    [doc("x-pkg", { "1.0.0": "2026-02-30T00:00:00Z" }), /full ISO-8601 UTC form/],
+    [doc("x-pkg", { "1.0.0": "2026-01-01T00:00:00+01:00" }), /full ISO-8601 UTC form/],
+    [doc("x-pkg", { "1.0.0": "2026-01-01T25:00:00Z" }), /full ISO-8601 UTC form/],
+    [doc("x-pkg", { "1.0.0": 0 }), /full ISO-8601 UTC form/],
+    [() => new Response('{"name":"x-pkg","time":{"__proto__":{"1.0.0":"2020-01-01T00:00:00Z"}}}', { status: 200 }), /full ISO-8601 UTC form/],
+    [doc("x-pkg", { "1.0.0": new Date(NOW + 2 * DAY).toISOString() }), /publish time in the future/],
     [doc("x-pkg", { "1.0.0": iso(30), unpublished: { time: iso(1) } }), /unpublished/],
   ];
   try {
@@ -204,7 +212,21 @@ test("base refs: invalid or unknown refs are usage errors; a base lockfile that 
     assert.throws(() => lockAtRef(dir, "HEAD", () => "zzz\n"), /did not resolve to a commit/);
     assert.throws(() => lockAtRef(dir, "HEAD", (d, a) => (a[0] === "rev-parse" ? `${"a".repeat(40)}\n` : `120000 blob ${"b".repeat(40)}\tpackage-lock.json\0`)), /not a regular file/);
     assert.equal(typeof lockAtRef(dir, "HEAD~0"), "string");
-    const fake = (d, a) => (a[0] === "rev-parse" ? `${"a".repeat(40)}\n` : a[0] === "ls-tree" ? `100644 blob ${"b".repeat(40)}\tpackage-lock.json\0` : "{ broken");
+    const fake = (d, a) => (a[0] === "rev-parse" ? `${"a".repeat(40)}\n` : a[0] === "ls-tree" ? `100644 blob ${"b".repeat(40)}\tpackage-lock.json\0` : a[1] === "-s" ? "8\n" : "{ broken");
+    // an oversized or unreadable base lockfile is a clean input error, never a stack trace
+    const sized = (n) => (d, a) => (a[1] === "-s" ? `${n}\n` : fake(d, a));
+    assert.throws(() => lockAtRef(dir, "HEAD", sized(64 * 1024 * 1024 + 1)), (e) => e instanceof InputError && /is larger than 67108864 bytes/.test(e.message));
+    assert.throws(() => lockAtRef(dir, "HEAD", sized("x")), /is larger than/);
+    const throwing = (which) => (d, a) => {
+      if (a[0] === which || a[1] === which) throw Object.assign(new Error("maxBuffer"), { code: "ENOBUFS" });
+      return fake(d, a);
+    };
+    assert.throws(() => lockAtRef(dir, "HEAD", throwing("ls-tree")), (e) => e instanceof InputError && /listing failed/.test(e.message));
+    assert.throws(() => lockAtRef(dir, "HEAD", throwing("-s")), (e) => e instanceof InputError && /size unknown/.test(e.message));
+    assert.throws(() => lockAtRef(dir, "HEAD", throwing("blob")), (e) => e instanceof InputError && /too large or unreadable/.test(e.message));
+    const lines = [];
+    assert.equal(await main(["--age", dir, "--base", "HEAD"], { out: (x) => lines.push(x), git: sized(1e9), fetch: registry({}), now: NOW }), 2);
+    assert.doesNotMatch(lines.join(""), /\bat \w+ \(|Error:/, "no stack trace");
     const r = await checkAge(dir, "HEAD", { fetch: registry(allOld()), now: NOW, git: fake });
     assert.equal(r.ok, true, text(r));
     assert.match(r.notes.map((n) => n.message).join("\n"), /not valid JSON; every locked version counts as new/);

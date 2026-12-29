@@ -688,7 +688,7 @@
         },
         {
           "type": "file",
-          "value": "templates/product-repo/.npmrc"
+          "value": "templates/product-repo/npmrc"
         },
         {
           "type": "file",

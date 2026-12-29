@@ -36,22 +36,37 @@ product's `.nvmrc`. On every run (`--policy`) it fails when:
   is not resolved from `https://registry.npmjs.org/` at exactly the canonical
   tarball URL for its real name and version (git, http, file and other
   registries all fail), has no single sha512 integrity hash, or has no exact
-  version. An alias (`string-width-cjs` installing `string-width`, common deep in
-  real trees) is checked under its real name and noted. A bundled dependency is
-  covered by its parent's hash and noted; marking a package as bundled when it
-  is not inside another installed package fails;
+  version (at most 256 characters). An alias (`string-width-cjs` installing
+  `string-width`, common deep in real trees) is checked under its real name and
+  noted. A bundled dependency is covered by its parent's hash and noted; an
+  entry marked as bundled must sit below an installed package whose entry
+  declares `bundleDependencies` (as npm records it), otherwise it fails;
+- a package has only a sha1 (or other non-sha512) integrity hash. This stays a
+  hard failure: sha1 is broken for collision resistance, so it cannot prove the
+  tarball is the one that was reviewed. Packages published before about 2017
+  sometimes have nothing else. The remedy is to upgrade or replace the
+  dependency (or the package that pulls it in) with a release that has a sha512
+  hash; there is no exception list for this;
 - a link (`link: true`) or a local folder is anything but a declared workspace;
 - a package declares install scripts (`hasInstallScript`) and its exact name and
   version are not in `.studio/dependencies.json` `allowInstallScripts`. An entry
   that no locked package uses any more fails too, so the list stays short.
   The root and workspace packages' own lifecycle scripts are product code and
   are not listed; `ignore-scripts=true` keeps them from running on install too;
-- the root `.npmrc` does not contain `ignore-scripts=true` and
-  `min-release-age=14` (a larger number is fine) outside any `[section]`, or sets
-  another registry (also scoped `@scope:registry`), `strict-ssl=false`, or any
-  `_auth`, `_authToken` or `_password` credential (reported without its value);
+- the root `.npmrc` is not in the strict form below, or does not set
+  `ignore-scripts=true` and `min-release-age=14` (a larger number is fine);
+- an `.npmrc` exists in a workspace or any other folder below the root (npm
+  can read it when it runs there). The check walks the checkout without
+  following symbolic links, skipping `node_modules`, `.git` and the studio
+  scripts' own `.studio-ci` folder at the root (which the CI job refuses in a
+  product repository); more than 200,000 entries or 40 levels is an input error;
 - `npm-shrinkwrap.json` exists (npm would install from it instead of the
   lockfile);
+- files of another package manager exist at the root or in a workspace:
+  `yarn.lock`, `.yarnrc`, `.yarnrc.yml`, `.yarn/`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `bun.lock`, `bun.lockb`; or a
+  `packageManager` field (root or workspace) is anything but
+  `npm@<exact version>`;
 - a `package.json` (root or workspace) has a `dependencies`,
   `devDependencies` or `optionalDependencies` spec that is not an exact version
   (`1.2.3`, `1.2.3-rc.1`) or `*` for a sibling workspace. No ranges, tags, URLs,
@@ -63,13 +78,47 @@ product's `.nvmrc`. On every run (`--policy`) it fails when:
   and every workspace must equal what `package-lock.json` records for them, every
   workspace on disk must be in the lockfile, and every exact dependency must
   resolve to a lockfile entry of that version (not to an alias or another
-  version);
+  version). That includes `optionalDependencies`: npm 11 writes an entry for
+  every platform variant (marked `optional: true` with its `os` and `cpu`) even
+  on machines where it is not installed, so a missing entry fails;
+- `.studio/dependencies.json` has an unknown key, a malformed entry, or an
+  entry that nothing uses: an `allowInstallScripts` entry for no locked package
+  with install scripts, or an `ageExceptions` entry whose name and version are
+  not in the lockfile;
 - `package-lock.json` is not `lockfileVersion` 3, or is missing while
   `package.json` declares dependencies, workspaces or overrides. A repository
   with neither a lockfile nor declared dependencies is reported as skipped.
 
-Workspace patterns may be folders with `*` inside a segment (`packages/*`,
-`apps/web-*`); `**`, negations and other glob syntax fail.
+Workspace patterns may be folders with at most one `*` per segment
+(`packages/*`, `apps/web-*`), at most 100 patterns of at most 200 characters;
+`**`, a second `*` in a segment, negations and other glob syntax fail. Matching
+is a prefix and suffix comparison, linear in the length of the name.
+
+### `.npmrc` format
+
+The root `.npmrc` is not read the way npm's ini parser reads it: quotes,
+escapes, `${ENV}` expansion, `[sections]`, spaces and key spelling variants all
+let a file say something other than what a reviewer sees. Instead it must be in
+one strict form:
+
+- empty lines, and comment lines starting with `#` or `;` in the first column;
+- every other line matches `key=value` with a lower-case key (`a-z` and `-`) and
+  a value of letters, digits and `. _ : / @ -` only. No leading spaces, quotes,
+  `$`, backslashes or brackets. A malformed line is reported by its line number,
+  never its content (it could hold a credential);
+- each key appears once;
+- keys come from this allowlist: `ignore-scripts` (must be `true`),
+  `min-release-age` (whole days, at least 14), `save-exact`, `engine-strict`,
+  `fund`, `audit` (`true` or `false`), `package-lock` (must be `true`),
+  `lockfile-version` (must be `3`), and `registry` (only
+  `https://registry.npmjs.org/`).
+
+Every other key fails, among them explicitly: `before`,
+`min-release-age-exclude`, `allow-scripts`, `dangerously-allow-all-scripts`,
+`replace-registry-host`, `userconfig`, `globalconfig`, `node-options`, `ca`,
+`cafile`, `strict-ssl`, `script-shell`, scoped registries (`@scope:registry`)
+and every credential (`_auth`, `_authToken`, `_password`). The same rules drive
+the `deps-npmrc` row of Repositories health.
 
 On pull requests (`--age`) it also compares the lockfile with the one at the
 base commit and looks up each newly added name and version on the registry
@@ -78,7 +127,10 @@ was published less than 14 days ago, unless that exact name and version is in
 `.studio/dependencies.json` `ageExceptions`. Every lookup failure fails closed:
 an HTTP error, a redirect (never followed), a timeout (30 s per request, 10
 minutes in total), a document over 64 MB or more than 1 GB in total, an answer
-for another package, a missing, future or unpublished time. More than 500 new
+for another package, a publish time that is not a full ISO-8601 UTC timestamp
+(`2026-12-29T12:00:00.000Z`) or lies more than a day in the future, an
+unpublished package. A base lockfile over 64 MB or one git cannot read is an
+input error (exit 2, which fails the job). More than 500 new
 versions in one pull request fail with a request to split the change. Only
 validated package names are put into the fixed registry URL.
 
@@ -99,6 +151,23 @@ The shared quality workflow installs with `npm ci --ignore-scripts --no-audit
 step whatever `install-command` says. A package that is approved for install
 scripts is rebuilt explicitly in `install-command`, for example
 `npm ci --ignore-scripts && npm rebuild --ignore-scripts=false <name>`.
+
+What this policy does not cover:
+
+- `install-command` and `test-command` are chosen by the product and run
+  product code by design (in the read-only `test` and `coverage-report` jobs).
+  The policy cannot stop a product from writing `npm install` there; that is
+  caught in review, and the `ignore_scripts` environment still applies to it.
+- The release-age lookup runs on pull requests only. A version that was
+  already on the default branch before this version of the check is not
+  re-checked; npm's own `min-release-age` covers new resolutions locally.
+- `hasInstallScript` is data in the lockfile, so a hand-edited lockfile can
+  leave it out. The allowlist decides which packages are deliberately rebuilt;
+  the real protection is that scripts are off everywhere (`.npmrc`, every CI
+  install).
+- The `security / dependency-policy` and `quality / test` jobs are in
+  different workflows, so the product's install can start before the policy
+  result is known; scripts being off covers that window.
 
 The pin check parses YAML with a real parser (aliases, merge keys, tags, flow
 collections and every document in a file are resolved) and fails on anything
@@ -246,15 +315,21 @@ failure. Once it runs on the default branch it must be required. In the product
 repo, in one pull request:
 
 1. Add or update the root `.npmrc` (the template is
-   `templates/product-repo/.npmrc`):
+   `templates/product-repo/npmrc`; it is stored without the dot because the
+   studio repository itself may only have a root `.npmrc`, so copy it as
+   `.npmrc`):
 
    ```ini
    ignore-scripts=true
    min-release-age=14
    ```
 
-   Remove any `registry=`, `strict-ssl=false` or credential lines (use a CI
-   secret or a user-level `~/.npmrc` for credentials, never the repository).
+   Every other line must follow the strict format in ".npmrc format" above:
+   remove scoped registries, `strict-ssl`, credentials (use a CI secret or a
+   user-level `~/.npmrc`, never the repository) and any key not on the
+   allowlist, and delete `.npmrc` files in workspaces and other folders. Remove
+   `yarn.lock`, pnpm or bun files and set `packageManager` to
+   `npm@<exact version>` or drop it.
 2. Add `.studio/dependencies.json` (template:
    `templates/product-repo/.studio/dependencies.json`):
 
@@ -332,6 +407,21 @@ It prints `file:line: reason` for every problem and exits 1 if there is any.
 
 ## Fail-closed rules
 
+The `resolve` job of both reusable workflows refuses to run on
+`pull_request_target`, `workflow_run` and `issue_comment` events (they run with
+the base repository's privileges on code or input from someone else). It also
+checks that the studio commit the caller pinned is on studio's `main` history:
+GitHub's compare API for `<sha>...main` must answer `ahead` (the commit is an
+ancestor of main) or `identical`; any other answer, an error or a timeout (60
+seconds) fails the job, with the job's own read-only token. **Products must pin
+commits that are on studio `main`**, never a branch or pull request commit. The
+only exception is studio's own self-test: when the calling repository is
+`OneBitForward/studio` itself, the workflow may come from the run's own commit
+(`github.sha`: the push, dispatch or pull request merge commit) or the pull
+request head, because those are not on main yet. A product repository never
+matches that condition (`github.repository` is the caller), so it cannot use
+it.
+
 Required jobs that depend on others (`coverage-check`, `workflow-lint`, `dependency-policy`) run with
 `if: !cancelled()` and fail unless every needed job succeeded, so a failed
 `resolve` never produces a skipped or passing check. The studio repository is
@@ -345,7 +435,9 @@ enforces the guard on both reusable workflows.
 local references against `.github/fixtures/sample-product/` whenever the
 reusable files, scripts, fixtures or templates change. Its checks are named
 `selftest-quality / ...` and `selftest-security / ...` and are not required.
-`selftest-dependency-policy` runs the policy over `.github/fixtures/dependency-policy/`:
+`test/reusable-resolve.test.js` runs the `resolve` script of both workflows
+with a fake `gh` to prove the refused events, the main-history check and the
+self-test exception. `selftest-dependency-policy` runs the policy over `.github/fixtures/dependency-policy/`:
 `pass` must pass and every `fail-*` case must fail with exit 1 (the fixtures use
 a made-up `@studio-fixture` scope).
 Studio's own `tests.yml` and `security.yml` are intentionally not rewritten to

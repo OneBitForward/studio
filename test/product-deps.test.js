@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkNpmrc, checkPolicy, loadConfig, main, matchesWorkspace, parseKey, parseWorkspaces, InputError } from "../lib/product-deps.js";
@@ -50,31 +50,51 @@ test("shared registry rules: names, versions, URLs", () => {
   for (const v of ["^1.2.3", "~1.2.3", "1.2", "v1.2.3", "=1.2.3", "01.2.3", "1.2.3+build", "latest", "1.2.3 || 2.0.0", "*", ""]) assert.ok(!EXACT_VERSION.test(v), v);
 });
 
-test(".npmrc: the two settings are required, other registries, TLS off and credentials fail", () => {
+test(".npmrc: one strict form, allowlisted keys once each, the two settings required", () => {
   assert.deepEqual(checkNpmrc(NPMRC), []);
-  assert.deepEqual(checkNpmrc('; comment\n# comment\n\nignore-scripts = "true"\nmin-release-age=30 ; stricter is fine\nregistry=https://registry.npmjs.org/\n@acme:registry=https://registry.npmjs.org\nsave-exact=true\nstrict-ssl=true\n'), []);
+  assert.deepEqual(checkNpmrc("; comment\r\n# comment\r\n\r\nignore-scripts=true\r\nmin-release-age=30\r\nregistry=https://registry.npmjs.org/\r\nsave-exact=true\r\nengine-strict=false\r\nfund=false\r\naudit=true\r\npackage-lock=true\r\nlockfile-version=3\r\n"), []);
+  const MALFORMED = /line (\d+): not a plain key=value line/;
+  const TOKEN = ["//registry.npmjs.org/:_auth", "Token=", "npm_", "SECRETVALUE", "123"].join("");
   const cases = [
     ["", /ignore-scripts=true is missing[\s\S]*min-release-age=14 is missing/],
-    ["ignore-scripts=false\nmin-release-age=14", /ignore-scripts must be exactly true/],
-    ["ignore-scripts=true\nmin-release-age=14\nignore_scripts=false", /line 3: ignore-scripts must be exactly true/],
-    ["ignore-scripts\nmin-release-age=14", /ignore-scripts must be exactly true/],
-    ["ignore-scripts=${CI}\nmin-release-age=14", /ignore-scripts must be exactly true/],
-    ["[section]\nignore-scripts=true\nmin-release-age=14", /ignore-scripts=true is missing \(a value inside a \[section\] does not count\)/],
-    ["ignore-scripts=true\nmin-release-age=7", /min-release-age must be a whole number of days, at least 14/],
+    ["ignore-scripts=false\nmin-release-age=14", /line 1: ignore-scripts must be true/],
+    ["ignore-scripts\nmin-release-age=14", MALFORMED],
+    ["ignore-scripts=true\nmin-release-age=7", /line 2: min-release-age must be a whole number of days, at least 14/],
     ["ignore-scripts=true\nmin-release-age=14d", /min-release-age must be/],
-    [`${NPMRC}registry=https://npm.evil.example/`, /line 3: registry points at another registry/],
-    [`${NPMRC}@acme:registry=https://npm.pkg.github.com`, /@acme:registry points at another registry/],
-    [`${NPMRC}registry=http://registry.npmjs.org/`, /points at another registry/],
-    [`${NPMRC}strict-ssl=false`, /strict-ssl must not be switched off/],
-    [`${NPMRC}//registry.npmjs.org/:${["_auth", "Token=", "npm_", "SECRETVALUE", "123"].join("")}`, /line 3: sets a registry credential \(_authtoken\)/],
-    [`${NPMRC}_auth=dXNlcjpwYXNz`, /sets a registry credential \(_auth\)/],
-    [`${NPMRC}//host/:_password=c2VjcmV0`, /sets a registry credential \(_password\)/],
-    [`${NPMRC}[x]\n_authToken=abc`, /sets a registry credential/],
+    ["ignore-scripts=true\nmin-release-age=14\nignore-scripts=true", /line 3: ignore-scripts is set again \(first on line 1\)/],
+    // the gate's npmrc probes
+    ["ignore-scripts=true\nmin-release-age=14\n[x\nignore-scripts=false\nmin-release-age=0\nregistry=https://evil.example/", /line 3: not a plain/, "badsection"],
+    ["ignore-scripts=true\nmin-release-age=14\nbefore=2099-01-01\nmin-release-age-exclude[]=*", /line 3: before is not an allowed setting[\s\S]*line 4: not a plain/, "before"],
+    ["\ufeffignore-scripts=true\nmin-release-age=14", /line 1: not a plain[\s\S]*ignore-scripts=true is missing/, "bom"],
+    ["ignore-scripts=true\nmin-release-age=14\nignore-scripts${NOPE_X?}=false\nmin-release-age${NOPE_X?}=0", /line 3: not a plain[\s\S]*line 4: not a plain/, "envq"],
+    ["ignore-scripts=true\nmin-release-age=14\nignore-scripts=fal\\\\se", /line 3: not a plain/, "escq"],
+    ['ignore-scripts=true\nmin-release-age=14\n"ignore-scripts"=false\n"min-release-age"=0', /line 3: not a plain[\s\S]*line 4: not a plain/, "quotedkey"],
+    ["ignore-scripts=true\nmin-release-age=14\nregistry${NOPE_X?}=https://evil.example/", /line 3: not a plain/, "regenv"],
+    ['ignore-scripts=true\nmin-release-age=14\n"registry"=https://evil.example/', /line 3: not a plain/, "regquoted"],
+    ["ignore-scripts=true\nmin-release-age=14\nreplace-registry-host=always", /line 3: replace-registry-host is not an allowed setting/, "replhost"],
+    ["ignore-scripts=true\nmin-release-age=14\n@acme:registry=https://evil.example/", /line 3: not a plain/, "scoped"],
+    [" ignore-scripts=true\nmin-release-age=14", /line 1: not a plain/, "spacekey"],
+    ["ignore-scripts=true\nmin-release-age=14\n [x]\nignore-scripts=false", /line 3: not a plain[\s\S]*line 4: ignore-scripts is set again/, "spacesection"],
+    ["ignore_scripts=true\nmin-release-age=14", /line 1: not a plain/, "under"],
+    ["IGNORE-SCRIPTS=true\nmin-release-age=14", /line 1: not a plain/, "upper"],
+    // other forms
+    [`${NPMRC}registry=https://npm.evil.example/`, /line 3: registry must be https:\/\/registry\.npmjs\.org\/ \(value not shown\)/],
+    [`${NPMRC}registry=https://registry.npmjs.org`, /registry must be/],
+    [`${NPMRC}${TOKEN}`, /line 3: not a plain[\s\S]*content not shown/],
+    [`${NPMRC}_auth=dXNlcjpwYXNz`, /line 3: not a plain/],
+    [`${NPMRC}ignore-scripts =true`, /line 3: not a plain/],
+    [`${NPMRC}fund=no`, /line 3: fund must be true or false/],
+    [`${NPMRC}package-lock=false`, /package-lock must be true/],
+    [`${NPMRC}   `, /line 3: not a plain/],
+    [`ignore-scripts=true\rmin-release-age=14`, /line 1: not a plain/],
   ];
-  for (const [rc, re] of cases) {
+  for (const refused of ["before", "min-release-age-exclude", "allow-scripts", "dangerously-allow-all-scripts", "replace-registry-host", "userconfig", "globalconfig", "node-options", "ca", "cafile", "strict-ssl", "script-shell", "git", "prefix"]) {
+    cases.push([`${NPMRC}${refused}=x`, new RegExp(`line 3: ${refused} is not an allowed setting`)]);
+  }
+  for (const [rc, re, label = rc] of cases) {
     const out = checkNpmrc(rc).join("\n");
-    assert.match(out, re, rc);
-    assert.doesNotMatch(out, /SECRETVALUE|dXNlcjpwYXNz|c2VjcmV0|evil\.example|pkg\.github/, "values are never printed");
+    assert.match(out, re, label);
+    assert.doesNotMatch(out, /SECRETVALUE|dXNlcjpwYXNz|evil\.example|2099|NOPE/, "values and malformed lines are never printed");
   }
   fails((f) => (f[".npmrc"] = null), /\.npmrc: missing; it must contain ignore-scripts=true and min-release-age=14/);
   fails((f) => (f[".npmrc"] = "ignore-scripts=true\n"), /\.npmrc: min-release-age=14 is missing/);
@@ -156,7 +176,7 @@ test("lockfile structure: version 3, no v1 section, hostile keys, links and bund
   fails((f) => (lockOf(f)["apps/web/node_modules/x"] = reg("x", "1.0.0")), /lies inside "apps\/web", which is not a declared workspace/);
   fails((f) => (lockOf(f)["packages/ui"].resolved = "https://registry.npmjs.org/x.tgz"), /a workspace folder must not have resolved, link or integrity/);
   fails((f) => (lockOf(f)["packages/ui"] = 1), /entry must be an object/);
-  fails((f) => (lockOf(f)["node_modules/evil"] = { version: "1.0.0", inBundle: true }), /"node_modules\/evil": is marked as bundled but is not inside another installed package/, "a fake bundle at the top skips nothing");
+  fails((f) => (lockOf(f)["node_modules/evil"] = { version: "1.0.0", inBundle: true }), /"node_modules\/evil": is marked as bundled but is not inside an installed package that declares bundleDependencies/, "a fake bundle at the top skips nothing");
   fails((f) => (lockOf(f)["node_modules/ghost/node_modules/evil"] = { version: "1.0.0", inBundle: true }), /is marked as bundled/, "the parent must exist");
   fails((f) => (lockOf(f)["node_modules/bundler/node_modules/inside"].resolved = "https://npm.evil.example/x.tgz"), /inside": must be resolved from/, "a bundled entry with a source is checked");
   fails((f) => (f["package-lock.json"].packages["node_modules/x"] = { resolved: "https://registry.npmjs.org/x/-/x-1.0.0.tgz", integrity: H(), version: "1.0.0", link: 1 }), /links are only allowed/);
@@ -236,8 +256,8 @@ test("package.json and the lockfile must agree (root, workspaces, resolution)", 
     f["package.json"].devDependencies["@acme/ui"] = "0.2.0";
     lockOf(f)[""].devDependencies["@acme/ui"] = "0.2.0";
   }, /@acme\/ui "0\.2\.0" resolves to the workspace "packages\/ui" at "0\.1\.0"/);
-  // an optional dependency may be absent from the lockfile
-  assert.equal(policy((f) => delete lockOf(f)["node_modules/fs-native"]).ok, true);
+  // npm records optional dependencies for every platform, so a missing entry fails too
+  fails((f) => delete lockOf(f)["node_modules/fs-native"], /optionalDependencies: fs-native has no entry in package-lock\.json/);
   // the workspace exact version is a valid reference too
   assert.equal(policy((f) => {
     f["package.json"].devDependencies["@acme/ui"] = "0.1.0";
@@ -358,9 +378,17 @@ test("self-test fixtures in .github/fixtures/dependency-policy give the expected
   const root = resolve(".github/fixtures/dependency-policy");
   const dirs = readdirSync(root);
   assert.ok(dirs.includes("pass") && dirs.length >= 4, dirs.join(","));
+  // stored as `npmrc` (the studio repository may only have a root .npmrc); materialised as .npmrc in a copy
   for (const d of dirs) {
-    const code = await main(["--policy", join(root, d)], { out: () => {}, now: NOW });
-    assert.equal(code, d === "pass" ? 0 : 1, d);
+    const copy = mkdtempSync(join(tmpdir(), "product-deps-fixture-"));
+    try {
+      cpSync(join(root, d), copy, { recursive: true });
+      renameSync(join(copy, "npmrc"), join(copy, ".npmrc"));
+      const code = await main(["--policy", copy], { out: () => {}, now: NOW });
+      assert.equal(code, d === "pass" ? 0 : 1, d);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   }
 });
 
@@ -374,5 +402,77 @@ test("goodRepo is not shared between runs", () => {
 test("the product repo templates satisfy the policy", () => {
   const dir = resolve("templates/product-repo");
   assert.deepEqual(loadConfig(dir, NOW).problems, []);
-  assert.deepEqual(checkNpmrc(readFileSync(join(dir, ".npmrc"), "utf8")), []);
+  assert.deepEqual(checkNpmrc(readFileSync(join(dir, "npmrc"), "utf8")), []);
+});
+
+test("other package managers and packageManager are refused, at the root and in workspaces", () => {
+  for (const f of ["yarn.lock", ".yarnrc", ".yarnrc.yml", ".yarn/releases/x.cjs", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.cjs", "bun.lock", "bun.lockb"]) {
+    fails((files) => (files[f] = "x"), new RegExp(`${f.split("/")[0].replace(/\./g, "\\.")}: belongs to another package manager`), f);
+    fails((files) => (files[`packages/ui/${f}`] = "x"), new RegExp(`packages/ui/${f.split("/")[0].replace(/\./g, "\\.")}: belongs to another package manager`), `workspace ${f}`);
+  }
+  for (const v of ["yarn@4.0.0", "pnpm@9.0.0", "npm@^10", "npm@10", "npm@10.0.0+sha512.abc", 10, "npm@"]) {
+    fails((f) => (f["package.json"].packageManager = v), /package\.json: packageManager must be npm@<exact version>/, String(v));
+    fails((f) => (f["packages/ui/package.json"].packageManager = v), /packages\/ui\/package\.json: packageManager must be npm@<exact version>/, `ws ${v}`);
+  }
+  assert.equal(policy((f) => (f["package.json"].packageManager = "npm@11.6.2")).ok, true);
+});
+
+test("only the root .npmrc: one in a workspace or any other folder fails; the walk is bounded", () => {
+  fails((f) => (f["packages/ui/.npmrc"] = NPMRC), /packages\/ui\/\.npmrc: only the root \.npmrc is allowed/);
+  fails((f) => (f["tools/deep/x/.npmrc"] = ""), /tools\/deep\/x\/\.npmrc: only the root \.npmrc is allowed/);
+  // node_modules, .git and the studio checkout at the root are not walked
+  assert.equal(policy((f) => {
+    f["node_modules/x/.npmrc"] = "a";
+    f[".git/.npmrc"] = "a";
+    f[".studio-ci/.npmrc"] = "a";
+  }).ok, true);
+  fails((f) => (f["sub/.studio-ci/.npmrc"] = "a"), /sub\/\.studio-ci\/\.npmrc/, ".studio-ci is skipped only at the root");
+  const deep = {};
+  deep[`${Array.from({ length: 42 }, (_, i) => `d${i}`).join("/")}/f`] = "x";
+  assert.throws(() => policy((f) => Object.assign(f, deep)), /nested deeper than 40 levels/);
+});
+
+test("bundled entries need an ancestor that declares bundleDependencies", () => {
+  fails((f) => delete lockOf(f)["node_modules/bundler"].bundleDependencies, /"node_modules\/bundler\/node_modules\/inside": is marked as bundled but is not inside an installed package that declares bundleDependencies/);
+  fails((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = []), /is marked as bundled/);
+  fails((f) => (lockOf(f)["node_modules/left-pad/node_modules/z"] = { version: "1.0.0", inBundle: true }), /left-pad\/node_modules\/z": is marked as bundled/, "a parent that bundles nothing");
+  fails((f) => (lockOf(f)["node_modules/@acme/ui/node_modules/z"] = { version: "1.0.0", inBundle: true }), /is marked as bundled/, "a link is no bundle root");
+  // a bundled package of a bundled package inherits the root; `true` is accepted too
+  assert.equal(policy((f) => (lockOf(f)["node_modules/bundler/node_modules/inside/node_modules/deeper"] = { version: "1.0.0", inBundle: true })).ok, true);
+  assert.equal(policy((f) => (lockOf(f)["node_modules/bundler"].bundleDependencies = true)).ok, true);
+});
+
+test("stale ageExceptions fail in --policy; config keys are own properties only", () => {
+  const ex = (name, version) => ({ name, version, ...APPROVAL, reason: "Security fix for an advisory" });
+  fails((f) => (f[".studio/dependencies.json"].ageExceptions = [ex("left-pad", "9.9.9")]), /ageExceptions lists left-pad@9\.9\.9, which is not in package-lock\.json; remove it/);
+  assert.equal(policy((f) => (f[".studio/dependencies.json"].ageExceptions = [ex("left-pad", "1.3.0"), ex("inside", "3.0.0")])).ok, true);
+  for (const key of ["constructor", "toString", "__defineGetter__", "hasOwnProperty"]) {
+    fails((f) => (f[".studio/dependencies.json"] = { [key]: [] }), new RegExp(`unknown key "${key}"`), key);
+  }
+  fails((f) => (f[".studio/dependencies.json"] = JSON.parse('{"__proto__": []}')), /unknown key "__proto__"/);
+  // inherited names in package.json and the lockfile are compared as own keys
+  fails((f) => (f["package.json"].dependencies.constructor = "1.0.0"), /constructor is not in package-lock\.json/);
+  fails((f) => (lockOf(f)[""].dependencies.constructor = "1.0.0"), /constructor is only in package-lock\.json/);
+});
+
+test("workspace patterns are matched in linear time, with limits", () => {
+  for (const k of [8, 20, 1000]) {
+    const pat = "*a".repeat(k) + "*b";
+    assert.equal(parseWorkspaces([pat]).problems.length, 1, "more than one * per segment is refused");
+    const t = Date.now();
+    matchesWorkspace("a".repeat(5000), [pat]);
+    assert.ok(Date.now() - t < 1000, `matching took ${Date.now() - t} ms`);
+  }
+  assert.match(parseWorkspaces(Array(101).fill("p/*")).problems[0], /more than 100 entries/);
+  assert.equal(parseWorkspaces([`p/${"x".repeat(199)}`]).problems.length, 1, "over 200 characters");
+  assert.equal(parseWorkspaces(["a*b/c*"]).problems.length, 0);
+  assert.ok(matchesWorkspace("ab/cd", ["a*b/c*"]));
+  assert.ok(!matchesWorkspace("a/cd", ["a*b/c*"]), "prefix and suffix may not overlap");
+  assert.ok(!matchesWorkspace(".x", ["*"]));
+});
+
+test("versions longer than 256 characters are not exact versions", () => {
+  const v = `1.0.0-${Array(16).fill("a".repeat(64)).join(".")}`;
+  assert.ok(!EXACT_VERSION.test(v));
+  fails((f) => (lockOf(f)["node_modules/x"] = reg("x", v)), /needs an exact version/);
 });

@@ -65,8 +65,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # These events run with the base repository's privileges on code or input from someone else.
+          case "$EVENT_NAME" in
+            pull_request_target|workflow_run|issue_comment)
+              echo "::error::the studio gates do not run on $EVENT_NAME events"; exit 1 ;;
+          esac
           gh api "repos/$RUN_REPO/actions/runs/$RUN_ID" --jq '.referenced_workflows // []' > "$RUNNER_TEMP/ref.json"
           jq -r '.[] | "\(.path) \(.sha)"' "$RUNNER_TEMP/ref.json"
           n=$(jq '[.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@"))] | length' "$RUNNER_TEMP/ref.json")
@@ -76,6 +84,20 @@ jobs:
           repo=$(printf '%s' "$path" | cut -d/ -f1,2)
           [ "$repo" = "OneBitForward/studio" ]
           printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          # The studio commit must be on studio's main history (an ancestor of main, or main itself), so a
+          # caller cannot pin a commit that never passed review. Only studio's own runs (the self-test) may
+          # use the commit of the run itself: its push, dispatch or merge commit, or the pull request head.
+          if [ "$RUN_REPO" = "OneBitForward/studio" ] && { [ "$sha" = "$RUN_SHA" ] || [ "$sha" = "$PR_HEAD_SHA" ]; }; then
+            echo "studio self-test: the workflow comes from this run's own commit"
+          else
+            if ! status=$(timeout 60 gh api "repos/OneBitForward/studio/compare/${sha}...main?per_page=1" --jq '.status'); then
+              echo "::error::could not confirm that studio commit $sha is on studio main"; exit 1
+            fi
+            case "$status" in
+              ahead|identical) echo "studio commit is on main ($status)" ;;
+              *) echo "::error::studio commit $sha is not on studio main (compare says '$status'); pin a commit from studio main"; exit 1 ;;
+            esac
+          fi
           echo "studio scripts: $repo@$sha"
           echo "repository=$repo" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
