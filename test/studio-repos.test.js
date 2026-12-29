@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/repos.js";
-import { SUITE_Q, SUITE_S, refOf, rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT, ACTIONS, SCANNING, runsPath, runsOf, crOf, jobsOf } from "./repo-fixtures.js";
+import { SUITE_Q, SUITE_S, refOf, rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT, ACTIONS, SCANNING, runsPath, runsOf, crOf, jobsOf, treeRoutes } from "./repo-fixtures.js";
 
 const run = (repo, routes, harness = HARNESS) => R.checkRepo(repo, { gh: fakeGh(routes), rules, catalogue, harness });
 const byId = (res, id) => res.checks.find((c) => c.id === id);
@@ -23,11 +23,12 @@ test("healthy harness repo passes every rule", async () => {
   assert.equal(res.kind, "harness");
   assert.equal(byId(res, "rules-required-checks").status, "pass");
   assert.equal(res.counts.fail, 0);
-  // pinning cannot be proven by text, so the only warning is workflows-other-unpinned
-  assert.deepEqual(res.checks.filter((c) => c.status === "warn").map((c) => c.id), ["workflows-other-unpinned"]);
+  // the parsed scan and the lint gate agree, so nothing warns
+  assert.deepEqual(res.checks.filter((c) => c.status === "warn").map((c) => c.id), []);
+  assert.equal(byId(res, "workflows-other-unpinned").status, "pass");
   // Settings the account cannot read are manual, never pass.
   for (const id of ["secret-scanning", "push-protection"]) assert.equal(byId(res, id).status, "manual");
-  assert.equal(res.status, "warn");
+  assert.equal(res.status, "manual");
   assert.equal(byId(res, "workflows-present"), undefined);
 });
 
@@ -38,9 +39,10 @@ test("healthy product repo passes, with current pin", async () => {
     assert.equal(byId(res, id).status, "pass", id);
   }
   assert.match(byId(res, "workflows-current").detail, /is the current main/);
-  // pinningVerifiable is false: the best result is a warning that names why
-  assert.equal(byId(res, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(res, "workflows-other-unpinned").detail, /gate passed on ccccccc and a quick scan found nothing, but pinning is not fully verified until the gate uses a YAML parser/);
+  // the lint gate and the YAML-parsed scan of the head agree
+  assert.equal(byId(res, "workflows-other-unpinned").status, "pass");
+  assert.match(byId(res, "workflows-other-unpinned").detail, /gate passed on ccccccc in the security workflow run\. A YAML-parsed scan of ccccccc read 2 files and found all 3 references pinned/);
+  assert.equal(byId(res, "workflows-token-permissions").status, "pass");
   assert.match(byId(res, "access").detail, /public/);
 });
 
@@ -87,11 +89,7 @@ test("unreadable rules: rate limit is a warning, forbidden needs you", async () 
 
 test("unpinned shared workflows, unpinned others, no callers", async () => {
   const wf = [file("studio-quality.yml", callerText("main", HARNESS)), file("old.yml", LOOSE_OTHER)];
-  const routes = healthyRoutes(PRODUCT, "product", { ...TEXT, ...TEXT,
-    [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok(wf.map((f) => ({ type: "file", path: f.path }))),
-    [`repos/${PRODUCT}/contents/.github/workflows/studio-quality.yml?ref=main`]: ok(wf[0]),
-    [`repos/${PRODUCT}/contents/.github/workflows/old.yml?ref=main`]: ok(wf[1]),
-  });
+  const routes = healthyRoutes(PRODUCT, "product", { ...TEXT, ...listAll(wf) });
   const res = await run(PRODUCT, routes);
   // without a run, the caller text alone is never proof
   assert.equal(byId(res, "workflows-present").status, "warn");
@@ -100,8 +98,9 @@ test("unpinned shared workflows, unpinned others, no callers", async () => {
   assert.equal(byId(res, "workflows-current").status, "warn");
   const other = byId(res, "workflows-other-unpinned");
   assert.equal(other.status, "fail");
-  assert.match(other.detail, /old\.yml \(3\)/);
-  assert.doesNotMatch(other.detail, /checkout@v4/); // file and count only, never content
+  assert.match(other.detail, /found 5 unpinned or unclear references/);
+  assert.match(other.detail, /\.github\/workflows\/old\.yml:5 \[unpinned\] pinned to a tag or branch/);
+  assert.match(other.detail, /studio-quality\.yml:3 \[unpinned\]/);
   const none = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: err("notfound", 404) }));
   assert.equal(byId(none, "workflows-present").status, "fail");
   assert.equal(byId(none, "workflows-pinned").status, "warn");
@@ -178,7 +177,7 @@ test("checkAll bounds concurrency and overall counts", async () => {
   assert.ok(peak <= 3, `peak ${peak}`);
   assert.equal(report.at, "1970-01-01T00:00:00.000Z");
   assert.equal(report.repos[1].status, "fail"); // unknown repo answers 404
-  assert.deepEqual(R.overall(report), { pass: 0, warn: 1, fail: 1, manual: 0, info: 0 });
+  assert.deepEqual(R.overall(report), { pass: 0, warn: 0, fail: 1, manual: 1, info: 0 }); // healthy, apart from settings only admins see
   // A rejected call becomes an error result, not a crash.
   const lim = R.limited(async () => { throw new Error("boom\n"); }, 1);
   assert.equal((await lim("x")).kind, "error");
@@ -230,6 +229,11 @@ esac`);
   const other = await gh("zzz");
   assert.equal(other.kind, "error");
   assert.equal((await R.makeGh({ bin: join(dir, "missing") })("x")).kind, "nogh");
+  // a per-call buffer cap: an answer larger than allowed is "toolarge", not a timeout, and ok answers report their size
+  assert.equal((await gh("ok")).bytes, 7);
+  const big = await gh("ok", { maxBuffer: 3 });
+  assert.equal(big.kind, "toolarge");
+  assert.equal(big.ok, false);
 });
 
 test("detectHarness reads env then git origin", async () => {
@@ -355,44 +359,38 @@ test("workflow scan: unscanned files and unclassifiable lines are warnings", asy
   const all = Object.assign({}, ...base.map(fetchOf));
   // wrong encoding
   let r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, ...listing([...base, { path: ".github/workflows/enc.yml" }]), ...all, [`repos/${PRODUCT}/contents/.github/workflows/enc.yml?ref=main`]: ok({ name: "enc.yml", encoding: "none", content: "" }) }));
-  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /workflows\/enc\.yml \(content not readable\)/);
   assert.equal(byId(r, "workflows-present").status, "warn");
   // fetch error
   r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, ...listing([...base, { path: ".github/workflows/bad.yml" }]), ...all, [`repos/${PRODUCT}/contents/.github/workflows/bad.yml?ref=main`]: err("error", 500) }));
-  assert.match(byId(r, "workflows-other-unpinned").detail, /bad\.yml \(could not be read\)/);
+  assert.equal(byId(r, "workflows-present").status, "warn");
   // too large
   r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, ...listing([...base, { path: ".github/workflows/big.yml", size: 5_000_000 }]), ...all }));
-  assert.match(byId(r, "workflows-other-unpinned").detail, /big\.yml \(too large\)/);
+  assert.equal(byId(r, "workflows-present").status, "warn");
   // more than 100 files: all beyond the cap are named, and a missing caller is only a warning
   const many = Array.from({ length: 105 }, (_, i) => ({ path: `.github/workflows/w${i}.yml` }));
   const manyRoutes = {};
   for (const f of many) manyRoutes[`repos/${PRODUCT}/contents/${f.path}?ref=main`] = ok(file(f.path.split("/").pop(), PINNED_OTHER));
   r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, ...listing(many), ...manyRoutes }));
-  assert.match(byId(r, "workflows-other-unpinned").detail, /over the 100 file limit/);
-  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
   assert.equal(byId(r, "workflows-present").status, "warn"); // callers missing, but not everything was read
   // lines the parser cannot classify
   const odd = file("odd.yml", `steps:\n  - {uses: actions/checkout@v4, with: {a: 1}}\n  - "uses": actions/x@v1\n  - uses:\n      actions/y@v1\n  # uses: ignored@main\n`);
   r = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, ...listing([...base, odd]), ...all, ...fetchOf(odd) }));
-  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /could not classify a uses line or local reference in: workflows\/odd\.yml \(3\)/);
+  assert.equal(byId(r, "workflows-present").status, "warn");
   assert.equal(R.scanWorkflow("steps:\n  - uses: 'actions/a@v1'  # tag\n", "f", [], "").unpinned, 1);
 });
 
 test("composite actions are scanned too", async () => {
-  const act = file("action.yml", `runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n`);
-  const routes = healthyRoutes(PRODUCT, "product", { ...TEXT, ...TEXT,
-    [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }, { type: "dir", path: ".github/actions/../x" }, null]),
-    [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: ok([{ type: "file", path: ".github/actions/setup/action.yml" }, { type: "file", path: ".github/actions/setup/readme.md" }]),
-    [`repos/${PRODUCT}/contents/.github/actions/setup/action.yml?ref=main`]: ok(act),
-  });
-  const c = byId(await run(PRODUCT, routes), "workflows-other-unpinned");
+  const act = `runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n`;
+  const files = { ".github/workflows/a.yml": PINNED_OTHER, ".github/actions/setup/action.yml": act, ".github/actions/setup/readme.md": "x" };
+  const c = byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", treeRoutes(PRODUCT, files))), "workflows-other-unpinned");
   assert.equal(c.status, "fail");
-  assert.match(c.detail, /actions\/setup\/action\.yml \(1\)/);
-  const failList = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...TEXT, [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }]), [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: err("error", 500) }));
-  assert.match(byId(failList, "workflows-other-unpinned").detail, /actions\/setup \(listing failed\)/);
+  assert.match(c.detail, /\.github\/actions\/setup\/action\.yml:4 \[unpinned\]/);
+  // a directory listing that fails mid-scan is "could not verify", never a pass
+  const tr = treeRoutes(PRODUCT, { ".github/workflows/a.yml": PINNED_OTHER, ".github/actions/setup/action.yml": act.replace("@v4", `@${SHA_A}`) });
+  const setupTree = Object.keys(tr).find((k) => k.includes("/git/trees/") && tr[k].data.tree.some((e) => e.path === "action.yml"));
+  const failList = await run(PRODUCT, healthyRoutes(PRODUCT, "product", { ...tr, [setupTree]: err("error", 500) }));
   assert.equal(byId(failList, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(failList, "workflows-other-unpinned").detail, /\.github\/actions\/setup directory cannot be read \(HTTP 500\)/);
 });
 
 test("workflow reading failures and odd entries", async () => {
@@ -402,8 +400,6 @@ test("workflow reading failures and odd entries", async () => {
     [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([{ type: "dir", path: ".github/workflows/x.yml" }, { type: "file", path: "../../etc/passwd.yml" }, null]),
   }));
   assert.equal(byId(weird, "workflows-present").status, "warn");
-  assert.match(byId(weird, "workflows-other-unpinned").detail, /passwd\.yml \(unusual file name\)/);
-  assert.match(byId(weird, "workflows-other-unpinned").detail, /workflows\/x\.yml \(dir entry\)/);
   const text = R.scanWorkflow('uses: "actions/x@' + SHA_A + '"\n  uses: docker://img@sha256:' + "0".repeat(64) + "\n", "f.yml", [], "");
   assert.equal(text.unpinned, 0);
 });
@@ -609,9 +605,11 @@ test("main refuses more than 20 repositories", async () => {
 
 const wfRoutes = (extra) => healthyRoutes(PRODUCT, "product", extra);
 const base2 = [file("studio-quality.yml", callerText(SHA_A, HARNESS)), file("studio-security.yml", callerText(SHA_A, HARNESS).replace("quality", "security"))];
+// The same files through the contents API (shared-workflow text) and the git data API (parsed pin scan).
 const listAll = (files) => ({
   [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok(files.map((f) => ({ type: "file", path: f.path }))),
   ...Object.fromEntries(files.map((f) => [`repos/${PRODUCT}/contents/${f.path}?ref=main`, ok(f)])),
+  ...treeRoutes(PRODUCT, Object.fromEntries(files.map((f) => [f.path, Buffer.from(f.content, "base64")]))),
 });
 
 test("scanner: line endings, case, escapes and explicit keys are never clean", () => {
@@ -653,48 +651,18 @@ test("a composite action that mentions the reusable workflows is not a caller", 
   assert.notEqual(byId(res, "workflows-present").status, "pass");
 });
 
-test("nothing is dropped silently: odd names, deep or many directories, stray local references", async () => {
-  // unusual names
-  let r = await run(PRODUCT, wfRoutes({ ...TEXT, ...listAll(base2), [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok([...base2.map((f) => ({ type: "file", path: f.path })), { type: "file", path: ".github/workflows/my flow.yml" }, { type: "file", path: ".github/workflows/\u00e9.yaml" }, { type: "file", path: ".github/workflows/README.md" }]) }));
-  const d = byId(r, "workflows-other-unpinned");
-  assert.equal(d.status, "warn");
-  assert.match(d.detail, /my flow\.yml \(unusual file name\)/);
-  assert.match(d.detail, /\u00e9\.yaml \(unusual file name\)/);
-  assert.doesNotMatch(d.detail, /README/);
-  // depth beyond the cap
+test("shared-workflow text hints: deep or odd action directories and local references never break the run proof", async () => {
   const chain = {};
   let path = ".github/actions/a";
-  chain[`repos/${PRODUCT}/contents/.github/actions?ref=main`] = ok([{ type: "dir", path }]);
+  chain[`repos/${PRODUCT}/contents/.github/actions?ref=main`] = ok([{ type: "dir", path }, { type: "file", path: ".github/actions/action.yml" }]);
   for (let i = 0; i < 6; i++) {
     const next = `${path}/d${i}`;
     chain[`repos/${PRODUCT}/contents/${path}?ref=main`] = ok([{ type: "dir", path: next }]);
     path = next;
   }
-  r = await run(PRODUCT, wfRoutes({ ...TEXT, ...listAll(base2), ...chain }));
-  assert.match(byId(r, "workflows-other-unpinned").detail, /directory too deep to scan/);
-  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  // more than 50 directories at one level, odd directory names, odd action files
-  const dirs = Array.from({ length: 52 }, (_, i) => ({ type: "dir", path: `.github/actions/d${i}` }));
-  const wide = { [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([...dirs, { type: "dir", path: ".github/actions/sp ace" }, { type: "symlink", path: ".github/actions/action.yml" }]) };
-  r = await run(PRODUCT, wfRoutes({ ...TEXT, ...listAll(base2), ...wide }));
-  const w = byId(r, "workflows-other-unpinned").detail;
-  assert.match(w, /over the 50 directory limit/);
-  assert.match(w, /sp ace \(unusual directory name\)/);
-  assert.match(w, /action\.yml \(symlink entry\)/);
-  // local references must point at scanned files
-  const stray = file("local.yml", `jobs:\n  a:\n    steps:\n      - uses: ./tools/anything\n      - uses: ./.github/actions/setup\n`);
-  const setup = file("action.yml", "runs:\n  using: composite\n  steps: []\n");
-  const withSetup = {
-    ...listAll([...base2, stray]),
-    [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok([{ type: "dir", path: ".github/actions/setup" }]),
-    [`repos/${PRODUCT}/contents/.github/actions/setup?ref=main`]: ok([{ type: "file", path: ".github/actions/setup/action.yml" }]),
-    [`repos/${PRODUCT}/contents/.github/actions/setup/action.yml?ref=main`]: ok(setup),
-  };
-  r = await run(PRODUCT, wfRoutes({ ...TEXT, ...withSetup }));
-  const l = byId(r, "workflows-other-unpinned");
-  assert.equal(l.status, "warn");
-  assert.match(l.detail, /local reference \.\/tools\/anything not in the scanned set/);
-  assert.doesNotMatch(l.detail, /\.\/\.github\/actions\/setup/);
+  const r = await run(PRODUCT, wfRoutes(chain));
+  assert.equal(byId(r, "workflows-present").status, "pass");
+  assert.deepEqual(R.scanWorkflow("steps:\n  - uses: ./tools/x\n", "workflows/a.yml", [], "").locals, ["./tools/x"]);
 });
 
 test("pull requests: only success counts as passing", async () => {
@@ -805,8 +773,7 @@ test("no completed run on the head: the latest completed push run is used and re
 test("the lint gate decides whether other actions are pinned", async () => {
   const lint = (extra) => ({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S }, ...extra })) });
   let r = await goP(lint({}));
-  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /pinning is not fully verified/);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "pass");
   r = await goP(lint({ conclusion: "failure" }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   r = await goP(lint({ conclusion: "cancelled" }));
@@ -816,17 +783,20 @@ test("the lint gate decides whether other actions are pinned", async () => {
   r = await goP(lint({ status: "in_progress", conclusion: null }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
   assert.match(byId(r, "workflows-other-unpinned").detail, /still running/);
-  // text findings stay a failure when the gate has not run
+  // scan findings stay a failure when the gate has not run
   const bad = file("old.yml", LOOSE_OTHER);
   r = await goP({ ...TEXT, ...listAll([...base2, bad]) });
   assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   // harness uses its own check name
   const h = await run(HARNESS, healthyRoutes(HARNESS, "harness"));
   assert.match(byId(h, "workflows-other-unpinned").detail, /workflow-lint gate/);
-  assert.equal(byId(h, "workflows-other-unpinned").status, "warn");
-  // the cap is one rule: lifting it restores the pass
-  const lifted = await R.checkRepo(HARNESS, { gh: fakeGh(healthyRoutes(HARNESS, "harness")), rules: { ...rules, pinningVerifiable: true }, catalogue, harness: HARNESS });
-  assert.equal(byId(lifted, "workflows-other-unpinned").status, "pass");
+  assert.equal(byId(h, "workflows-other-unpinned").status, "pass");
+  // the cap is one rule: with pinningVerifiable false the best result is a warning, and findings still fail
+  const capped = await R.checkRepo(HARNESS, { gh: fakeGh(healthyRoutes(HARNESS, "harness")), rules: { ...rules, pinningVerifiable: false }, catalogue, harness: HARNESS });
+  assert.equal(byId(capped, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(capped, "workflows-other-unpinned").detail, /capped at a warning by pinningVerifiable/);
+  const cappedBad = await R.checkRepo(PRODUCT, { gh: fakeGh(healthyRoutes(PRODUCT, "product", listAll([...base2, bad]))), rules: { ...rules, pinningVerifiable: false }, catalogue, harness: HARNESS });
+  assert.equal(byId(cappedBad, "workflows-other-unpinned").status, "fail");
 });
 
 test("runs are evaluated per workflow id, so a same-named failing run cannot be hidden", async () => {
@@ -938,13 +908,15 @@ test("a passing lint gate does not short-circuit the text scan", async () => {
   const files = (name, text) => ({ ...healthyRoutes(PRODUCT, "product"), ...listAll([file("studio-quality.yml", callerText(SHA_A, HARNESS)), file(name, text)]) });
   let r = await run(PRODUCT, files("x.yml", LOOSE_OTHER));
   assert.equal(OTHER(r, "workflows-other-unpinned").status, "fail");
-  assert.match(OTHER(r, "workflows-other-unpinned").detail, /not pinned to a commit SHA/);
+  assert.match(OTHER(r, "workflows-other-unpinned").detail, /found 3 unpinned or unclear references/);
+  // the parser resolves the alias key to `uses`, so the hidden tag is found
   r = await run(PRODUCT, files("x.yml", LOOSE_ALIAS));
-  assert.equal(OTHER(r, "workflows-other-unpinned").status, "warn");
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "fail");
+  assert.match(OTHER(r, "workflows-other-unpinned").detail, /x\.yml:5 \[unpinned\]/);
   // a composite action under .github/actions is scanned too
   const composite = { ...healthyRoutes(PRODUCT, "product"), ...listAll([file("studio-quality.yml", callerText(SHA_A, HARNESS)), file("o.yml", PINNED_OTHER), { ...file("action.yml", LOOSE_OTHER), name: "actions/x/action.yml", path: ".github/actions/x/action.yml" }]) };
   r = await run(PRODUCT, composite);
-  assert.notEqual(OTHER(r, "workflows-other-unpinned").status, "pass");
+  assert.equal(OTHER(r, "workflows-other-unpinned").status, "fail");
   assert.ok(withFile);
 });
 
@@ -1081,17 +1053,19 @@ test("files with NUL or a UTF-16 BOM, and non-array listings, are unscanned", as
     ...Object.fromEntries(fs.map((f) => [`repos/${PRODUCT}/contents/${f.path}?ref=main`, ok(f)])),
   });
   for (const buf of [Buffer.from("a: b\0\n"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("u\0s\0", "binary")])]) {
-    const r = await goP(mkFiles(file("studio-quality.yml", callerText(SHA_A, HARNESS)), bin("w.yml", buf)));
-    assert.match(byId(r, "workflows-other-unpinned").detail, /binary or UTF-16 content/);
+    const files = [file("studio-quality.yml", callerText(SHA_A, HARNESS)), bin("w.yml", buf)];
+    const r = await goP({ ...mkFiles(...files), ...listAll(files) });
+    assert.equal(byId(r, "workflows-present").status, "pass"); // runs prove it; the text is only a hint
+    assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
+    assert.match(byId(r, "workflows-other-unpinned").detail, /w\.yml \[(nul-byte|bad-encoding)\]/);
   }
-  let r = await goP({ [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok({ message: "not a list" }) });
-  assert.match(byId(r, "workflows-other-unpinned").detail, /unexpected listing/);
-  r = await goP({ [`repos/${PRODUCT}/contents/.github/actions?ref=main`]: ok({ message: "not a list" }) });
-  assert.match(byId(r, "workflows-other-unpinned").detail, /\.github\/actions \(unexpected listing\)/);
+  const r = await goP({ [`repos/${PRODUCT}/contents/.github/workflows?ref=main`]: ok({ message: "not a list" }) });
+  assert.equal(byId(r, "workflows-other-unpinned").status, "pass"); // the contents listing no longer feeds the pin check
 });
 
 test("harness uses the same cap", async () => {
-  assert.equal(byId(await goH({}), "workflows-other-unpinned").status, "warn");
+  assert.equal(byId(await goH({}), "workflows-other-unpinned").status, "pass");
+  assert.equal(byId(await R.checkRepo(HARNESS, { gh: fakeGh(healthyRoutes(HARNESS, "harness")), rules: { ...rules, pinningVerifiable: false }, catalogue, harness: HARNESS }), "workflows-other-unpinned").status, "warn");
 });
 
 // ---- round 6 ----

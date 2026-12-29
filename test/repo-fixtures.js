@@ -1,4 +1,5 @@
 // Sanitised, recorded-shape GitHub API answers for the repo health tests. No real people or tokens.
+import { createHash } from "node:crypto";
 import { loadJson } from "../lib/repos.js";
 
 export const rules = loadJson("repo-rules.json");
@@ -47,8 +48,41 @@ export const callerText = (sha, repo = "example-org/studio-example") => `jobs:
   security:
     uses: ${repo}/.github/workflows/reusable-security.yml@${sha} # v1
 `;
-export const PINNED_OTHER = `steps:\n  - uses: actions/checkout@${SHA_A}\n`;
-export const LOOSE_OTHER = `steps:\n  - uses: actions/checkout@v4\n  - uses: 'actions/setup-node@main'\n  - uses: docker://alpine:3\n`;
+export const PINNED_OTHER = `jobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@${SHA_A}\n`;
+export const LOOSE_OTHER = `jobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n      - uses: 'actions/setup-node@main'\n      - uses: docker://alpine:3\n`;
+
+// The git data API view of a repository at commit `commit`: { path: contents } becomes the commit, one tree
+// per directory and one blob per file, with real git blob hashes. A value may be a string or Buffer (a file),
+// { symlink: target } or { submodule: true }.
+export const blobSha = (buf) => createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+export function treeRoutes(repo, files, commit = HEAD) {
+  const routes = {};
+  const root = {};
+  for (const [path, value] of Object.entries(files)) {
+    const parts = path.split("/");
+    let dir = root;
+    for (const part of parts.slice(0, -1)) dir = dir[part] ??= {};
+    dir[parts.at(-1)] = { leaf: value };
+  }
+  const build = (dir, at) => {
+    const tree = Object.entries(dir).map(([name, v]) => {
+      if (!v.leaf) return { path: name, mode: "040000", type: "tree", sha: build(v, `${at}/${name}`) };
+      const leaf = v.leaf;
+      if (leaf && leaf.submodule) return { path: name, mode: "160000", type: "commit", sha: SHA_B };
+      const buf = Buffer.from(leaf && leaf.symlink ? leaf.symlink : leaf);
+      const sha = blobSha(buf);
+      routes[`repos/${repo}/git/blobs/${sha}`] = ok({ sha, size: buf.length, encoding: "base64", content: buf.toString("base64") });
+      return { path: name, mode: leaf && leaf.symlink ? "120000" : "100644", type: "blob", sha, size: buf.length };
+    });
+    const sha = createHash("sha1").update(`tree ${at} ${JSON.stringify(tree)}`).digest("hex");
+    routes[`repos/${repo}/git/trees/${sha}`] = ok({ sha, tree, truncated: false });
+    return sha;
+  };
+  const rootSha = build(root, "");
+  routes[`repos/${repo}/git/commits/${commit}`] = ok({ sha: commit, tree: { sha: rootSha } });
+  return routes;
+}
+export const rootTreeSha = (routes, repo, commit = HEAD) => routes[`repos/${repo}/git/commits/${commit}`].data.tree.sha;
 
 // A fake gh: routes by exact path, falls back to a 404.
 export function fakeGh(routes, calls = []) {
@@ -96,5 +130,7 @@ export function healthyRoutes(repo, kind, over = {}) {
     [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 0, behind_by: 0, status: "identical", merge_base_commit: { sha: SHA_A } }),
   };
   for (const f of workflows) r[`repos/${repo}/contents/${f.path}?ref=main`] = ok(f);
+  Object.assign(r, treeRoutes(repo, { "README.md": "# example\n", ...Object.fromEntries(workflows.map((f) => [f.path, Buffer.from(f.content, "base64")])) }));
+  r[`repos/${repo}/actions/permissions/workflow`] = ok({ default_workflow_permissions: "read", can_approve_pull_request_reviews: false });
   return { ...r, ...over };
 }

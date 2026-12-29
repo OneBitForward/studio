@@ -174,6 +174,15 @@ check passed:
 - `jobs`, a job, `steps`, a step, `services`, a service and `container` must be
   written as mappings or lists; an expression in their place (for example
   `services: ${{ fromJSON(vars.S) }}`) fails.
+- Two names in one directory that are the same when case and character width
+  are ignored (`tools/Foo` and `tools/foo`, `key` with the Kelvin sign
+  U+212A in place of `k`,
+  fullwidth letters, or the same name twice) fail with code `name-collision`.
+  A macOS or Windows runner checks the repository out case-insensitively and
+  keeps only one of them, so the scanned file may not be the one that runs.
+  Every directory the check lists counts: the repository root, `.github`,
+  `.github/workflows`, `.github/actions`, and every directory on the path to a
+  local action or reusable workflow. Rename or remove one of the two.
 
 Dry-run the check before bumping the pin. Check out the studio at the new
 commit, install its dependency and point the check at the product repository:

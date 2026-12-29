@@ -832,7 +832,7 @@
       "name": "Repository health",
       "short": "Repository health",
       "purpose": "A report, in the terminal and on a dashboard page, of whether each managed repository follows the harness rules.",
-      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, branch cleanup and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
       "status": "live",
       "evidence": [
         {
@@ -858,6 +858,14 @@
         {
           "type": "file",
           "value": "docs/repo-health.md"
+        },
+        {
+          "type": "file",
+          "value": "lib/workflow-pins.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/workflow-pins-loader.js"
         },
         {
           "type": "config",

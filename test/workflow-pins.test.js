@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as pins from "../lib/workflow-pins.js";
@@ -193,4 +193,131 @@ test("the self-test fails unless cases ran, and runs from a path reached through
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// An in-memory adapter: { path: contents | { symlink } | { type } }; every operation is asynchronous.
+function memoryAdapter(files, { failList = [], failRead = [] } = {}) {
+  const dirs = new Map([["", new Map()]]);
+  for (const [path, value] of Object.entries(files)) {
+    const parts = path.split("/");
+    let cur = "";
+    for (const part of parts.slice(0, -1)) {
+      const next = cur ? `${cur}/${part}` : part;
+      if (!dirs.has(next)) {
+        dirs.set(next, new Map());
+        dirs.get(cur).set(part, { name: part, type: "dir" });
+      }
+      cur = next;
+    }
+    const name = parts.at(-1);
+    const type = typeof value === "string" ? "file" : value.symlink ? "symlink" : value.type;
+    dirs.get(cur).set(name, { name, type, size: typeof value === "string" ? Buffer.byteLength(value) : 0 });
+  }
+  return {
+    async list(p) {
+      if (failList.includes(p)) throw Object.assign(new Error("x"), { code: "HTTP 502" });
+      return dirs.has(p) ? [...dirs.get(p).values()] : null;
+    },
+    async read(p) {
+      if (failRead.includes(p)) throw Object.assign(new Error("x"), { code: "HTTP 502" });
+      return Buffer.from(files[p]);
+    },
+  };
+}
+
+test("scanTree gives the same result as scanRepo over the local disk", async () => {
+  const sync = pins.scanRepo(resolve("."));
+  const viaTree = await pins.scanTree(pins.localAdapter(resolve(".")));
+  assert.deepEqual(viaTree, sync);
+  await assert.rejects(pins.scanTree({ list() {} }), /needs an adapter/);
+});
+
+test("scanTree resolves local actions and workflows through the adapter and fails closed", async () => {
+  const wf = (uses) => `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ${uses}\n`;
+  const act = (uses) => `runs:\n  using: composite\n  steps:\n    - uses: ${uses}\n`;
+  const codes = async (files, opts) => [...new Set((await pins.scanTree(memoryAdapter(files, opts))).problems.map((p) => p.code))].sort();
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`actions/checkout@${SHA}`) }), []);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act("actions/checkout@v4") }), ["unpinned"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": "on: push\njobs:\n  a:\n    uses: ./.github/workflows/b.yml\n", ".github/workflows/b.yml": wf(`a/b@${SHA}`) }), []);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act": { symlink: "x" } }), ["local-target"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": { symlink: "x" } }), ["local-target"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": { type: "submodule" } }), ["local-target"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`), ".github/workflows/c.yml": { type: "submodule" } }), ["not-a-file"]);
+  // a failed read anywhere is `unreadable`, never silently skipped
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`a/b@${SHA}`) }, { failList: ["tools/act"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`a/b@${SHA}`) }, { failList: ["tools"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf("./tools/act"), "tools/act/action.yml": act(`a/b@${SHA}`) }, { failRead: ["tools/act/action.yml"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`) }, { failList: [".github/workflows"] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`) }, { failList: [""] }), ["unreadable"]);
+  assert.deepEqual(await codes({ ".github/workflows/a.yml": wf(`a/b@${SHA}`) }, { failRead: [".github/workflows/a.yml"] }), ["unreadable"]);
+  // a listing that is not a list, or holds a name with a slash, is unreadable
+  const bad = (value) => ({ list: async (p) => (p === ".github/workflows" ? value : [{ name: p === "" ? ".github" : "workflows", type: "dir" }]), read: async () => "" });
+  assert.deepEqual((await pins.scanTree(bad({ x: 1 }))).problems.map((p) => p.code), ["unreadable"]);
+  assert.deepEqual((await pins.scanTree(bad([{ name: "../a.yml", type: "file" }]))).problems.map((p) => p.code), ["unreadable"]);
+  // a directory that vanishes between the stat and the listing
+  const gone = { list: async (p) => (p === "" ? [{ name: ".github", type: "dir" }] : p === ".github" ? [{ name: "workflows", type: "dir" }] : null), read: async () => "" };
+  assert.match((await pins.scanTree(gone)).problems[0].message, /cannot be read \(gone\)/);
+});
+
+test("tree scan limits and local read errors fail closed", async () => {
+  // more directory entries than LIMITS.maxEntries
+  const many = { ".github/workflows/a.yml": `on: push\njobs: {}\n` };
+  for (let i = 0; i <= pins.LIMITS.maxEntries; i++) many[`.github/workflows/n${i}.md`] = "x";
+  const r = await pins.scanTree(memoryAdapter(many));
+  assert.ok(r.problems.some((p) => p.code === "too-many-files" && /directory entries/.test(p.message)));
+  // a directory the local adapter cannot list is unreadable (skipped when running as root)
+  if (process.getuid && process.getuid() !== 0) {
+    const root = mkdtempSync(join(tmpdir(), "pins-perm-"));
+    try {
+      mkdirSync(join(root, ".github/workflows"), { recursive: true });
+      writeFileSync(join(root, ".github/workflows/a.yml"), "on: push\njobs: {}\n");
+      chmodSync(join(root, ".github/workflows"), 0o000);
+      const res = pins.scanRepo(root);
+      assert.ok(res.problems.some((p) => p.code === "unreadable" && /EACCES/.test(p.message)), JSON.stringify(res.problems));
+      chmodSync(join(root, ".github/workflows"), 0o700);
+      assert.throws(() => pins.localAdapter(root).read(".github"), /not a regular file/);
+    } finally {
+      chmodSync(join(root, ".github/workflows"), 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("name collisions fail through the adapter: case, Kelvin sign, fullwidth, exact duplicates, one level up", async () => {
+  const okAct = `runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@${SHA}\n`;
+  const badAct = okAct.replace(`@${SHA}`, "@v4");
+  const wf = (uses) => `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ${uses}\n`;
+  const scan = async (files) => pins.scanTree(memoryAdapter(files));
+  const cases = [
+    ["case", { ".github/workflows/a.yml": wf("./tools/Foo"), "tools/Foo/action.yml": okAct, "tools/foo/action.yml": badAct }, "tools", /"Foo" and "foo"/],
+    ["kelvin", { ".github/workflows/a.yml": wf("./tools/key"), "tools/key/action.yml": okAct, "tools/\u212Aey/action.yml": badAct }, "tools", /"key" and "\u212Aey"/],
+    ["fullwidth", { ".github/workflows/a.yml": wf("./tools/foo"), "tools/foo/action.yml": okAct, "tools/\uFF46oo/action.yml": badAct }, "tools", /"foo" and "\uFF46oo"/],
+    ["one level up", { ".github/workflows/a.yml": wf("./x/tools/act"), "x/tools/act/action.yml": okAct, "x/Tools/act/action.yml": badAct }, "x", /"tools" and "Tools"/],
+    ["root", { ".github/workflows/a.yml": wf("./Tools/act"), "Tools/act/action.yml": okAct, "tools/act/action.yml": badAct }, ".", /directory "\." holds/],
+    ["workflows dirs", { ".github/workflows/a.yml": wf(`a/b@${SHA}`), ".github/Workflows/a.yml": wf("a/b@v1") }, ".github", /"workflows" and "Workflows"/],
+    ["action.yml twins", { ".github/workflows/a.yml": wf("./act"), "act/action.yml": okAct, "act/Action.yml": badAct }, "act", /"action\.yml" and "Action\.yml"/],
+  ];
+  for (const [name, files, dir, want] of cases) {
+    const r = await scan(files);
+    const hits = r.problems.filter((p) => p.code === "name-collision");
+    assert.equal(hits.length, 1, `${name}: ${JSON.stringify(r.problems)}`);
+    assert.equal(hits[0].file, dir, name);
+    assert.match(hits[0].message, want, name);
+  }
+  // exact duplicate entries, including two `workflows` directories, and names shown with invisible characters escaped
+  const dup = (entries) => ({
+    list: async (p) => (p === "" ? [{ name: ".github", type: "dir" }] : p === ".github" ? entries : p.endsWith("workflows") ? [{ name: "a.yml", type: "file", size: 1 }] : null),
+    read: async () => "on: push\njobs: {}\n",
+  });
+  const twice = await pins.scanTree(dup([{ name: "workflows", type: "dir" }, { name: "workflows", type: "dir" }]));
+  assert.deepEqual(twice.problems.map((p) => p.code), ["name-collision"]);
+  assert.match(twice.problems[0].message, /"workflows" and "workflows"/);
+  const hidden = await pins.scanTree(dup([{ name: "workflows", type: "dir" }, { name: "Workflows\u202e", type: "dir" }, { name: "WORKFLOWS", type: "dir" }]));
+  assert.deepEqual(hidden.problems.map((p) => p.code), ["name-collision"]);
+  assert.match(hidden.problems[0].message, /"workflows" and "WORKFLOWS"/);
+  const bidi = await pins.scanTree(dup([{ name: "w\u202ex", type: "dir" }, { name: "W\u202eX", type: "dir" }, { name: "workflows", type: "dir" }]));
+  assert.match(bidi.problems[0].message, /"w\\u202ex" and "W\\u202eX"/);
+  assert.doesNotMatch(bidi.problems[0].message, /\u202e/);
+  // the same tree without the twin is clean
+  assert.deepEqual((await scan({ ".github/workflows/a.yml": wf("./tools/Foo"), "tools/Foo/action.yml": okAct })).problems, []);
 });

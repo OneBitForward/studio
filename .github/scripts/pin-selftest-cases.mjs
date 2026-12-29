@@ -2,7 +2,7 @@
 // test/workflow-pins.test.js under node:test. Each function returns how many cases it ran.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,6 +119,20 @@ export function selftestTree(pins) {
       n++;
     }
     expect(repo("df-pinned", { ".github/workflows/a.yml": good, ".github/actions/d/action.yml": dockerAction(`docker://alpine@sha256:${D0}`) }), [], "Docker action from a digest-pinned image");
+    // names that a case-insensitive or width-folding checkout stores as one file: the twin that is not
+    // referenced could replace the one that was scanned, so any collision in a listed directory fails
+    const okAct = composite(`    - uses: actions/checkout@${SHA}`);
+    const badAct = composite("    - uses: actions/checkout@v4");
+    expect(repo("nc-fullwidth", { ".github/workflows/a.yml": usesLocal("./tools/foo"), "tools/foo/action.yml": okAct, "tools/\uff46oo/action.yml": badAct }), ["name-collision"], "fullwidth twin of a local action directory");
+    expect(repo("nc-above", { ".github/workflows/a.yml": usesLocal("./x/tools/act"), "x/tools/act/action.yml": okAct, "x/\uff54ools/act/action.yml": badAct }), ["name-collision"], "collision one level above the referenced directory");
+    expect(repo("nc-wf", { ".github/workflows/a.yml": good, ".github/workflows/\uff41.yml": good }), ["name-collision"], "fullwidth twin of a workflow file");
+    // An ASCII case twin or the Kelvin sign can only be created on a case-sensitive file system (Linux CI).
+    const probe = repo("nc-probe", { "a": "", "A": "" });
+    if (readdirSync(probe).length === 2) {
+      expect(repo("nc-case", { ".github/workflows/a.yml": usesLocal("./tools/Foo"), "tools/Foo/action.yml": okAct, "tools/foo/action.yml": badAct }), ["name-collision"], "ASCII case twin of a local action directory");
+      expect(repo("nc-kelvin", { ".github/workflows/a.yml": usesLocal("./tools/key"), "tools/key/action.yml": okAct, "tools/\u212aey/action.yml": badAct }), ["name-collision"], "Kelvin sign twin");
+      expect(repo("nc-workflows", { ".github/workflows/a.yml": good, ".github/Workflows/a.yml": bad }), ["name-collision"], "two workflows directories");
+    }
     // symbolic links and odd directories
     const linked = repo("link-file", { ".github/workflows/a.yml": good });
     symlinkSync(join(linked, ".github/workflows/a.yml"), join(linked, ".github/workflows/b.yml"));

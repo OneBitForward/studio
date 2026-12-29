@@ -98,14 +98,26 @@
   },
   "workflows-other-unpinned": {
     "title": "Other workflows pinned",
-    "what": "Every action used by the other workflow files is pinned to a full commit SHA. Today this check can at best warn: the workflow-lint gate and a quick text scan cannot fully prove pinning until the gate uses a YAML parser.",
-    "why": "Unpinned actions run whatever code the tag points to today, which is a supply-chain risk. A warning that says pinning is not fully verified is expected for now.",
+    "what": "Every action, reusable workflow and image used by the workflow files and actions on the default branch head is pinned to a full commit SHA or image digest. The harness reads the files at that one commit through the GitHub API and parses them with a real YAML parser; the workflow-lint gate on the same commit must agree.",
+    "why": "Unpinned actions run whatever code the tag points to today, which is a supply-chain risk.",
     "steps": [
-      "If the result is a warning that says pinning is not fully verified, nothing is required from you. It stays a warning by design until the harness gate uses a YAML parser.",
-      "If it is a failure, find the uses lines the detail names that end in a tag or branch.",
-      "Replace each with the action's commit SHA and keep the old tag in a trailing comment, then open a pull request."
+      "If it is a failure, open each file and line the detail names.",
+      "Replace each tag or branch with the action's 40-character commit SHA (keep the old tag in a trailing comment), pin images to a sha256 digest, and fix anything the detail calls unclear. Then open a pull request.",
+      "If it is a warning that says the harness dependencies are missing, run studio update on this machine and check again.",
+      "If it is a warning that something could not be read, run the check again later. If it stays, the detail names what could not be read."
     ],
     "settings": "/actions"
+  },
+  "workflows-token-permissions": {
+    "title": "Workflow token read-only",
+    "what": "The repository's default GITHUB_TOKEN permission for workflows is read-only, and GitHub Actions is not allowed to create or approve pull requests. GitHub shows these settings to admins only, so with other accounts this is checked by hand.",
+    "why": "A write token by default gives every workflow, including ones a pull request changes, more power than it needs. Letting Actions approve pull requests would let a workflow satisfy a review requirement by itself.",
+    "steps": [
+      "Open the repository's Actions settings with the link below (needs an admin).",
+      "Under Workflow permissions choose Read repository contents and packages permissions.",
+      "Turn off Allow GitHub Actions to create and approve pull requests, then save."
+    ],
+    "settings": "/settings/actions"
   },
   "main-runs": {
     "title": "Default branch CI",
