@@ -720,7 +720,8 @@ export function createServer({
     if (sessionsKept && Date.now() - sessionsKept.at < sessionsCacheMs && Date.now() >= sessionsKept.at) return Promise.resolve(sessionsKept.result);
     if (sessionsFlight) return sessionsFlight;
     const gen = sessionsGen;
-    sessionsFlight = studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS)
+    // --pending: the live compare of the check files, inside the listing's own budget (6 s at most).
+    sessionsFlight = studio(["product", "sessions", "--json", "--pending"], PRODUCTS_TIMEOUT_MS)
       .then((r) => {
         const list = readSessionList(r);
         if (list) plannersWaiting = waitingPlanners(list).length;

@@ -641,11 +641,11 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     const ask = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
     assert.equal(JSON.parse(ask.stdout).hookSpecificOutput.permissionDecision, "ask", "still asks after the restart");
     // sessions --json reads what is pending now (not the guard's record), with the digest to accept it.
-    const live = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending;
+    const live = JSON.parse((await sb.run(["sessions", "--json", "--pending"])).out).sessions[0].pending;
     assert.deepEqual(live.files, ["package.json#scripts"]);
     assert.match(live.digest, /^sha256:[0-9a-f]{64}$/);
     G.writeAsk(dir, [".husky/pre-commit"], Date.now());
-    assert.deepEqual(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending, live, "a stale guard record is not what is shown to accept");
+    assert.deepEqual(JSON.parse((await sb.run(["sessions", "--json", "--pending"])).out).sessions[0].pending, live, "a stale guard record is not what is shown to accept");
     // Only the Director accepts: refused under agent markers, nothing changes; start has no accept flag.
     for (const marker of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1" }, { CI: "true" }]) {
       for (const argv of [["accept-check-files", "pantry"], ["accept-check-files", "pantry", "--expect", live.digest]]) {
@@ -663,7 +663,7 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.match(show.out, /differ from the checks guard's baseline:\n {2}package\.json#scripts\nIf you agree with these changes, accept exactly them \(nothing is accepted yet\):\n {2}studio product accept-check-files pantry --expect sha256:[0-9a-f]{64}$/);
     assert.ok(show.out.includes(live.digest));
     assert.equal(G.readBaseline(dir).ts, b.ts);
-    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json"])).out), { ok: true, accepted: false, ...live });
+    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json"])).out), { ok: true, accepted: false, ...live, old: null, labels: ["package.json#scripts"] });
     // A change after the list was shown: refused, nothing accepted.
     writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "git push --force" } }));
     const stale = await sb.run(["accept-check-files", "pantry", "--expect", live.digest]);
@@ -687,11 +687,15 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.equal(lstatSync(join(dir, G.AUDIT_FILE)).mode & 0o777, 0o600);
     const ok = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
     assert.equal(ok.stdout, "", "accepted: the check runs under the normal rules");
-    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending, undefined);
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json", "--pending"])).out).sessions[0].pending, undefined);
     assert.match((await sb.run(["accept-check-files", "pantry"])).out, /nothing to accept/);
     // --source console (what Studio Console runs).
     writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "x" } }));
-    const c2 = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].pending;
+    // The listing's compare is cached for 30 seconds (same baseline): the change shows after that.
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json", "--pending"])).out).sessions[0].pending, undefined);
+    const later = () => Date.now() + G.PENDING_CACHE_MS + 1000;
+    const c2 = JSON.parse((await sb.run(["sessions", "--json", "--pending"], { now: later })).out).sessions[0].pending;
+    assert.deepEqual(c2.files, ["package.json#scripts"]);
     assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json", "--source", "console", "--expect", c2.digest])).out), { ok: true, accepted: true, changed: 1 });
     assert.equal(G.readAudit(dir).at(-1).via, "console");
     // A baseline that went missing for a product that had a planner: a note and an audit line.
@@ -813,6 +817,108 @@ test("root .git: plain git status asks when the worktree's .git changed, in any 
   assert.match(v.decide("git status").reason, /\.git changed/);
 });
 
+// slowHooks(ms): a stand-in for git's hooks lookup that takes ms first (a slow walk), counting its calls.
+function slowHooks(ms) {
+  const f = (wt, env, timeout) => {
+    f.calls++;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    return G.gitHooksDir(wt, env, timeout);
+  };
+  f.calls = 0;
+  return f;
+}
+
+test("listing compare: its own time budget, cached per baseline, never throws", () => {
+  const w = worktree();
+  w.baseline();
+  writeFileSync(join(w.wt, ".npmrc"), "x\n");
+  const slow = slowHooks(400);
+  const t = Date.now();
+  assert.deepEqual(G.listPending(w.dir, { budgetMs: 150, opts: { ...w.opts, hooksDir: slow } }), { unknown: true }, "over budget: unknown");
+  assert.ok(Date.now() - t < 2000);
+  // Cached (keyed on the baseline's mtime): the next read does not walk again.
+  assert.deepEqual(G.listPending(w.dir, { budgetMs: 150, opts: { ...w.opts, hooksDir: slow } }), { unknown: true });
+  assert.equal(slow.calls, 1);
+  assert.equal(lstatSync(join(w.dir, G.PENDING_FILE)).mode & 0o777, 0o600);
+  G.forgetPending(w.dir);
+  const p = G.listPending(w.dir, { opts: w.opts });
+  assert.deepEqual(p.files, [".npmrc"]);
+  assert.deepEqual(Object.keys(p).sort(), ["digest", "files", "more"]);
+  // A new baseline invalidates the cache through its mtime; after 30 seconds it is read again too.
+  writeFileSync(join(w.wt, ".npmrc"), "y\n");
+  assert.deepEqual(G.listPending(w.dir, { opts: w.opts }), p, "within the cache window");
+  assert.notEqual(G.listPending(w.dir, { opts: w.opts, now: () => Date.now() + G.PENDING_CACHE_MS + 1 }).digest, p.digest);
+  const later = G.pendingChanges(w.dir, w.wt, w.opts);
+  G.acceptBaseline(w.dir, w.wt, { via: "cli", expect: later.digest, opts: w.opts });
+  assert.equal(existsSync(join(w.dir, G.PENDING_FILE)), false, "accept drops the cache");
+  assert.equal(G.listPending(w.dir, { opts: w.opts }), null);
+  // A cache file of another shape is ignored; no budget left is unknown; nothing throws.
+  G.forgetPending(w.dir);
+  writeFileSync(join(w.dir, G.PENDING_FILE), JSON.stringify({ v: 1, mtime: null, ts: Date.now(), pending: { files: ["<b>"], more: 0, digest: "x" } }));
+  assert.equal(G.listPending(w.dir, { opts: w.opts }), null);
+  G.forgetPending(w.dir);
+  assert.deepEqual(G.listPending(w.dir, { budgetMs: 0, opts: w.opts }), { unknown: true });
+  G.forgetPending(w.dir);
+  assert.deepEqual(G.listPending(w.dir, { opts: { ...w.opts, hooksDir: () => { throw new Error("boom"); } } }), { unknown: true });
+  assert.equal(G.listPending(join(w.base, "nope"), {}), null, "no baseline: nothing to show");
+  // The snapshot gives git only what is left of its own bound.
+  let got = null;
+  assert.throws(() => G.snapshot(w.wt, { ...w.opts, limits: { ...G.LIMITS, ms: 1 }, now: (() => { let n = 0; return () => (n += 5); })(), hooksDir: (a, b, timeout) => { got = timeout; return "/x"; } }), /took (?:too long|longer than)/);
+  assert.equal(got, null, "no time left: git is not run");
+  G.snapshot(w.wt, { ...w.opts, limits: { ...G.LIMITS, ms: 1000 }, hooksDir: (a, b, timeout) => { got = timeout; return G.gitHooksDir(a, b, timeout); } });
+  assert.ok(got > 0 && got <= 1000, String(got));
+});
+
+test("sessions --pending: a slow worktree never fails or blanks the listing; the CLI lists every changed file", { skip: !hasTmux && "tmux is not installed" }, async () => {
+  const sb = sandbox({ max: 2 });
+  try {
+    const wts = [await sb.product("pantry"), await sb.product("meals")];
+    for (const n of ["pantry", "meals"]) assert.equal((await sb.run(["start", n, "--detach"])).code, 0);
+    for (const wt of wts) writeFileSync(join(wt, ".npmrc"), "x\n");
+    const slow = slowHooks(400);
+    const t = Date.now();
+    const r = await sb.run(["sessions", "--json", "--pending"], { guardOpts: { hooksDir: slow }, guardBudget: { perMs: 150, totalMs: 300 } });
+    assert.equal(r.code, 0, r.err);
+    const list = JSON.parse(r.out).sessions;
+    assert.deepEqual(list.map((x) => [x.name, x.state, x.pending]), [["meals", "running", { unknown: true }], ["pantry", "running", { unknown: true }]]);
+    assert.equal(slow.calls, 1, "the total budget was spent on the first: the second is not walked");
+    assert.ok(Date.now() - t < 3000);
+    // Without --pending nothing is compared (the plain listing other readers use).
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions.some((x) => "pending" in x), false);
+    // Stop drops the cache: the next read compares again, now within budget.
+    assert.equal((await sb.run(["stop", "meals"])).code, 0);
+    assert.equal((await sb.run(["start", "meals", "--detach"])).code, 0);
+    const again = JSON.parse((await sb.run(["sessions", "--json", "--pending"])).out).sessions.find((x) => x.name === "meals");
+    assert.deepEqual(again.pending.files, [".npmrc"]);
+    // The CLI shows every changed label, none dropped, unusual names made safe; the Console shows no button then.
+    const wt = wts[0];
+    mkdirSync(join(wt, "pkg x"));
+    writeFileSync(join(wt, "pkg x/package.json"), JSON.stringify({ scripts: { test: "x" } }));
+    for (let i = 0; i < 11; i++) {
+      mkdirSync(join(wt, `p${i}`));
+      writeFileSync(join(wt, `p${i}/jest.config.js`), "module.exports = {};\n");
+    }
+    const show = await sb.run(["accept-check-files", "pantry"]);
+    assert.equal(show.code, 0, show.err);
+    const lines = show.out.split("\n").filter((l) => l.startsWith("  ") && !l.includes("accept-check-files"));
+    assert.equal(lines.length, 13, show.out);
+    assert.ok(lines.includes("  pkg?x/package.json#scripts"), "shown, made safe, never dropped");
+    for (let i = 0; i < 11; i++) assert.ok(lines.includes(`  p${i}/jest.config.js`));
+    const j = JSON.parse((await sb.run(["accept-check-files", "pantry", "--json"])).out);
+    assert.equal(j.labels.length, 13);
+    assert.equal(j.files.length, 10);
+    assert.equal(j.more, 3);
+    const live = JSON.parse((await sb.run(["sessions", "--json", "--pending"], { now: () => Date.now() + G.PENDING_CACHE_MS + 1000 })).out).sessions.find((x) => x.name === "pantry").pending;
+    assert.equal(live.more, 3);
+    assert.equal(live.digest, j.digest, "the digest covers every label, shown or not");
+    const dir = join(sb.state, "planner", "pantry");
+    assert.equal((await sb.run(["accept-check-files", "pantry", "--expect", j.digest])).code, 0);
+    assert.deepEqual([G.readAudit(dir).at(-1).files.length, G.readAudit(dir).at(-1).more], [10, 3]);
+  } finally {
+    sb.kill();
+  }
+});
+
 test("guardCausedWait: the permission prompt follows the hook by seconds; an idle wait does not", () => {
   assert.equal(P.guardCausedWait(1000, 7000), true);
   assert.equal(P.guardCausedWait(1000, 1000), true);
@@ -820,6 +926,8 @@ test("guardCausedWait: the permission prompt follows the hook by seconds; an idl
   assert.equal(P.guardCausedWait(10_000, 5000), false, "a wait from before the ask");
   assert.equal(P.guardCausedWait(1000, 1000 + P.GUARD_WAIT_MS + 1), false);
 });
+
+const card0 = (page, n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|$)`).exec(page)[0];
 
 test("Console: the card and the Needs you row say why the guard stopped the planner; names are checked and escaped", () => {
   const at = "2026-12-29T11:00:00.000Z";
@@ -853,12 +961,17 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   const products = readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "example-org/monorepo", products: ["pantry", "meals", "notes"].map((name) => ({ name, location: "kickoff", branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages, leftover: false })) }) });
   const page = lifecyclePage(model, products, { csrf: "t" }, readSessions(r), guards);
   assert.match(page, /<strong>Waiting at its terminal:<\/strong> It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it and answer there\./);
-  assert.match(page, /Its check commands ask you first: it changed \.husky\/pre-commit and 2 more\./, "the card shows what is pending now, not the guard's older record");
+  assert.match(card0(page, "meals"), /it changed 3 check files, more than this page can show\. Review the whole list and accept it at a terminal:/, "the card shows what is pending now, not the guard's older record");
+  assert.match(card0(page, "meals"), /studio product accept-check-files meals/);
+  assert.doesNotMatch(card0(page, "meals"), /Accept these changes|name="expect"/, "no button unless the whole list is shown");
   assert.ok(!page.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
   // Accept these changes: the labels listed above a POST form with the token, on the card and the Needs you row.
   const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|$)`).exec(page)[0];
-  assert.match(card("meals"), /<ul class="small"><li><code>\.husky\/pre-commit<\/code><\/li><li>and 2 more \(run studio product accept-check-files meals to see them\)<\/li><\/ul>\n<form method="post" action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="meals"><input type="hidden" name="expect" value="sha256:b{64}"><button[^>]*>Accept these changes<\/button><\/form>/);
-  assert.match(card("pantry"), /<li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li>/);
+  assert.match(card("pantry"), /<ul class="small"><li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li><\/ul>\n<form method="post" action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><button[^>]*>Accept these changes<\/button><\/form>/);
+  // The listing could not compare in time: the terminal command, no button.
+  const unk = lifecyclePage(model, products, { csrf: "t" }, readSessions(out([{ name: "pantry", state: "running", pending: { unknown: true } }])), readGuards(out([{ name: "pantry", state: "running", pending: { unknown: true } }])));
+  assert.match(card0(unk, "pantry"), /could not compare the check files in time\. Run this to see what changed and accept it:[^]*studio product accept-check-files pantry/);
+  assert.doesNotMatch(card0(unk, "pantry"), /Accept these changes/);
   assert.doesNotMatch(card("notes"), /Accept these changes/, "no button without a valid label");
   assert.match(page, /Accepting does not answer a prompt waiting at its terminal/);
   assert.match(home, /action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><input type="hidden" name="from" value="home"><button/);

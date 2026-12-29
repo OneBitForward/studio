@@ -204,6 +204,7 @@ function readGuard(g) {
 // readPending: the sessions entry's pending part, or null for anything of another shape.
 function readPending(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  if (v.unknown === true) return { unknown: true };
   if (!Array.isArray(v.files) || v.files.length > MAX_LABELS || !v.files.every(validLabel)) return null;
   if (!Number.isInteger(v.more) || v.more < 0 || v.more > 1e6 || typeof v.digest !== "string" || !DIGEST_RE.test(v.digest)) return null;
   if (!v.files.length && !v.more) return null;
@@ -234,15 +235,20 @@ export function readSessions(result) {
 const plannerForm = (action, name, csrf, label, primary) =>
   `<form method="post" action="${action}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
-// acceptBlock: the check files that differ from the guard's baseline now (pending, read live), listed above Accept
-// these changes: a POST with the CSRF token and the digest of exactly this state, so the server accepts only
-// what is shown here (it refuses when the files changed since). It restarts nothing. from: "home" returns to
-// Needs you.
-export function acceptBlock(name, pending, csrf, from = "lifecycle") {
-  const items = pending.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("") + (pending.more ? `<li>and ${esc(String(pending.more))} more (run studio product accept-check-files ${esc(name)} to see them)</li>` : "");
-  return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(pending.files, pending.more))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
+// acceptBlock: the check files that differ from the guard's baseline now (pending, read live by the listing).
+// Accept these changes appears only when the whole list is shown here (more 0: every label fits and is one the
+// page can display): a POST with the CSRF token and the digest of exactly this state, so the server accepts
+// only what is shown (it refuses when the files changed since). Otherwise, and when the listing could not
+// compare in its time budget, the card gives the terminal command that lists everything and accepts it. It
+// restarts nothing. from: "home" returns to Needs you.
+export function acceptBlock(name, pending, ctx, from = "lifecycle") {
+  const review = cmd(`studio product accept-check-files ${name}`, ctx, "Review and accept at a terminal");
+  if (pending.unknown) return `<div class="lc-accept"><p class="small">The checks guard could not compare the check files in time. Run this to see what changed and accept it:</p>${review}</div>`;
+  if (pending.more) return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(String(pending.files.length + pending.more))} check files, more than this page can show. Review the whole list and accept it at a terminal:</p>${review}</div>`;
+  const items = pending.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("");
+  return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(pending.files))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
 <ul class="small">${items}</ul>
-<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
+<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
 }
 
 // plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
@@ -265,7 +271,7 @@ function plannerBlock(p, sessions, ctx, guards) {
   if (state !== "none") actions.push(plannerForm(PLANNER_STOP, p.name, ctx.csrf, "Stop", false));
   // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
   // card, with the button.
-  if (pending) detail += acceptBlock(p.name, pending, ctx.csrf);
+  if (pending) detail += acceptBlock(p.name, pending, ctx);
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }
