@@ -40,7 +40,9 @@
 
   /* Menu: Health's areas under it, each with a status indicator (icon shape plus hidden words, never colour alone). */
   .studio-subnav { margin-block-start: 2px; padding-inline-start: var(--ob-space-6); }
-  .studio-subnav__link { min-block-size: 30px; }
+  @container (width >= 760px) {
+    .studio-subnav__link { min-block-size: 30px; }
+  }
   .studio-ind { display: inline-flex; flex: none; margin-inline-start: auto; color: var(--ob-color-text-tertiary); }
   .studio-ind[data-status="pass"] { color: var(--ob-color-success); }
   .studio-ind[data-status="warn"] { color: var(--ob-color-warning); }
@@ -57,6 +59,7 @@
   .studio-titlebar__text { display: grid; gap: var(--ob-space-1); min-inline-size: 0; }
   .studio-titlebar__text > p { margin: 0; }
   .studio-titlebar__actions { align-items: center; justify-content: flex-end; }
+  .studio-titlebar:has(.studio-version) { align-items: flex-start; }
   .studio-titlebar__text > .ob-breadcrumb { margin-block-end: var(--ob-space-1); }
   .studio-title { margin: 0; font-family: var(--ob-font-display); font-size: var(--ob-font-size-2xl); font-weight: var(--ob-font-weight-display); letter-spacing: var(--ob-letter-spacing-display); line-height: var(--ob-line-height-tight); }
   .studio-main h2 { margin: 0; font-size: var(--ob-font-size-lg); font-weight: var(--ob-font-weight-heading); letter-spacing: var(--ob-letter-spacing-heading); }
@@ -121,6 +124,7 @@
   .studio-area .ob-card__title { overflow-wrap: anywhere; }
   .studio-area .ob-card__footer { justify-content: flex-start; }
   .studio-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ob-space-2); margin: 0; }
+  .studio-counts > div { display: flex; flex-direction: column; justify-content: space-between; gap: var(--ob-space-1); }
   .studio-counts dt { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
   .studio-counts dd { margin: 0; font-size: var(--ob-font-size-xl); font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
 
