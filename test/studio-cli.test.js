@@ -24,7 +24,7 @@ function cliSandbox({ brewOnPath = true, brew = true } = {}) {
   const home = join(dir, "home");
   mkdirSync(home);
   const PATH = [fake, ...(brewOnPath ? [join(prefix, "bin")] : []), ...(process.env.PATH ?? "").split(":").filter((d) => d && !d.includes("homebrew") && !d.includes(".local/bin"))].join(":");
-  return { dir, prefix, home, env: { HOME: home, PATH, STUDIO_TEST: "1", STUDIO_BREW_PREFIX: prefix } };
+  return { dir, prefix, home, env: { HOME: home, PATH, STUDIO_TEST: "1", STUDIO_TEST_HOME: home, STUDIO_BREW_PREFIX: prefix } };
 }
 const SANDBOX = cliSandbox();
 

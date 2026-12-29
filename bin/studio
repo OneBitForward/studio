@@ -271,6 +271,10 @@ studio_path_cmd() {
 # runner also sets NODE_TEST_CONTEXT in every test file it starts, which covers helpers that forgot.
 is_test_run() { [ "${STUDIO_TEST:-}" = 1 ] || [ -n "${NODE_TEST_CONTEXT:-}" ]; }
 
+# test_home_declared: the test helpers declared $HOME a sandbox (STUDIO_TEST_HOME equals HOME). Only then
+# may a test run write or remove anything under ~/.local/bin.
+test_home_declared() { [ -n "${STUDIO_TEST_HOME:-}" ] && [ "$STUDIO_TEST_HOME" = "${HOME:-}" ]; }
+
 # studio_brew_prefix: Homebrew's prefix; in a test run only STUDIO_BREW_PREFIX, never the real brew.
 studio_brew_prefix() {
   if is_test_run; then printf '%s' "${STUDIO_BREW_PREFIX:-}"; else brew --prefix 2>/dev/null; fi
@@ -288,6 +292,8 @@ studio_cli_dir() {
   if have brew && have find && prefix="$(studio_brew_prefix)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ ! -L "$prefix/bin" ] && [ -O "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin" &&
     [ -z "$(find "$prefix/bin" -maxdepth 0 -perm -002 -print 2>/dev/null)" ]; then
     printf '%s' "$prefix/bin"
+  elif is_test_run && ! test_home_declared; then
+    return 1
   else
     printf '%s' "$HOME/.local/bin"
   fi
@@ -305,7 +311,7 @@ is_studio_script() {
 link_cli() {
   local dir dest want t real old
   if ! dir="$(studio_cli_dir)"; then
-    say "skip    the studio command link: a test run without STUDIO_BREW_PREFIX never touches the real Homebrew or ~/.local/bin"
+    say "skip    the studio command link: a test run only links under STUDIO_BREW_PREFIX, or ~/.local/bin when STUDIO_TEST_HOME is HOME"
     return 0
   fi
   dest="$dir/studio"
@@ -331,7 +337,7 @@ link_cli() {
   fi
   # An older link in ~/.local/bin to this very checkout is now shadowed: remove it (only such a link).
   old="$HOME/.local/bin/studio"
-  if [ "$dir" != "$HOME/.local/bin" ] && [ -L "$old" ] && real="$(resolve_link "$old")" && [ "$real" = "$want" ]; then
+  if { ! is_test_run || test_home_declared; } && [ "$dir" != "$HOME/.local/bin" ] && [ -L "$old" ] && real="$(resolve_link "$old")" && [ "$real" = "$want" ]; then
     say "remove  $old (older link to this checkout; $dest is used now)"
     run rm -f "$old"
   fi
