@@ -11,7 +11,7 @@ cmd_product() {
     [ "${1:-}" = new ] || { say "--dry-run applies to: studio product new"; return 2; }
     set -- "$@" --dry-run
   fi
-  STUDIO_REPOS="$(config_effective STUDIO_REPOS)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
+  STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
 }
 
 # doctor_products: one line listing the products and any whose STATUS.md is malformed (read-only, no network).

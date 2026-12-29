@@ -1,14 +1,17 @@
 # Prototype rules
 
-The prototype demonstrates the spec. The Director clicks through it before any architecture or code. `studio product check <name>` enforces the rules marked (checked).
+The prototype demonstrates the spec. The Director clicks through it before any architecture or code. `studio product check <name>` enforces the rules marked (checked), and `studio product preview` serves (and renders) a prototype only when it passes.
+
+A prototype is static HTML and CSS. It carries no JavaScript of its own.
 
 ## Files
 
 1. Folder: `products/<name>/prototype/`. Real files and folders only, no symbolic links (checked).
 2. `index.html` is the entry page (checked). Every page is reachable from it by links (checked).
-3. One page per screen id, named after it: `s-01.html`, `s-02.html`, ... (flat, lowercase). A state can be its own page (`s-01-empty.html`) or an element on the screen's page reached by a fragment (`s-01.html#error`) (checked: the page and the id exist).
+3. One page per screen id, named after it: `s-01.html`, `s-02.html`, ... (flat, lowercase, no `--`). A state can be its own page (`s-01-empty.html`) or an element on the screen's page reached by a lowercase fragment (`s-01.html#error`) (checked: the page and the id exist, and the names are valid).
 4. Product CSS in one stylesheet such as `prototype.css`, every rule inside `@layer product { ... }` (checked: the layer is present). Never redefine `--ob-*` tokens.
-5. JavaScript only when a native element cannot do it (`<details>`, `popover` with `popovertarget`, `:target`, radio groups and `:checked`, links to state pages; the browser target is Baseline 2024). Then one small file next to the pages, and no network APIs (checked: no `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, dynamic `import()`, `http://` or `https://`).
+5. Only these file types: `.html`, `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif` (checked; the preview serves nothing else). No hidden files, no folder named `ds/`, every text file UTF-8 (checked).
+6. No JavaScript files at all: no `.js`, `.mjs`, `.cjs`, `.ts` or `.wasm` (checked). Interactions use native elements: `<details>`, `popover` with `popovertarget`, `:target`, radio groups and `:checked`, `<dialog>` opened by a link to a state page, and links between state pages (the browser target is Baseline 2024). The only scripts a page may load are the design system's own, by exact `src`: `/ds/theme-init.js`, `/ds/theme-switch.js`, `/ds/copy.js` (checked; only those present in the design system's `dist/` count).
 
 ## Each page
 
@@ -29,14 +32,15 @@ The prototype demonstrates the spec. The Director clicks through it before any a
 ```
 
 1. `<html>` carries the character and accent from `STATUS.md` (checked). Use the fonts stylesheet of that character (AGENT-GUIDE.md, Fonts).
-2. Reach the design system ONLY through absolute `/ds/<file>` URLs (`/ds/design-system.css`, `/ds/fonts-inter.css`, `/ds/copy.js`, `/ds/theme-switch.js`, `/ds/masks/…`, `/ds/fonts/…`). `studio product preview` maps `/ds/` to `packages/design-system/dist/`. The links must name real files there (checked). Never a relative path into the monorepo (`../../packages/…`), never `/node_modules/…`, `/packages/…`, `/products/…` or `/design-system/…`, and never another product (checked). The AGENT-GUIDE's examples use `/design-system/`; write `/ds/` instead.
+2. Reach the design system ONLY through absolute `/ds/<file>` URLs (`/ds/design-system.css`, `/ds/fonts-inter.css`, `/ds/copy.js`, `/ds/theme-switch.js`, `/ds/masks/…`, `/ds/fonts/…`). `studio product preview` serves `/ds/` from `packages/design-system/dist/` as committed on origin's default branch, never from the worktree's files, so a design-system change reaches the prototype only after it is merged. The links must name real files there (checked). Never a relative path into the monorepo (`../../packages/…`), never `/node_modules/…`, `/packages/…`, `/products/…` or `/design-system/…`, and never another product (checked). The AGENT-GUIDE's examples use `/design-system/`; write `/ds/` instead.
 3. Only `ob-` classes and tokens from AGENT-GUIDE.md; the HTML renderers in `packages/design-system/html.mjs` show the exact markup. Run `node packages/design-system/validate.mjs products/<name>/prototype`.
 4. A theme switch (the design system's `themeSwitch` markup) on every page, so light and dark can be checked.
-5. No inline `<script>`, `<style>`, `style=` or `on…=` attributes (checked). No `<base>` or meta refresh (checked).
-6. No remote or `data:` URLs, no `javascript:` URLs, no empty `#` links (checked). Links point to files that exist and fragments to ids that exist (checked).
-7. Realistic sample content: plausible names, dates, amounts and messages for the product's users. Never lorem ipsum. Never real personal data: invent people, use example.com addresses and 555 phone numbers.
-8. Keyboard: every action reachable with Tab, visible focus, logical order. Works at 390 pixels wide.
-9. No backend and no network requests. Forms submit with `method="get"` to the next screen's page, so the flow works without code.
+5. No inline `<script>`, `<style>`, `style=` or `on…=` attributes (checked). No HTML comments, CDATA or processing instructions: notes go in `spec.md` (checked). No `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<portal>`, `<applet>`, `<noscript>`, `<base>`, `srcdoc`, `ping` or `download` (checked). `<meta>` only for `charset` and the names `viewport`, `description`, `color-scheme`, `theme-color`, `robots`; never `http-equiv` (checked). In SVG: no `<foreignObject>`, no animation elements (`<set>`, `<animate…>`), no namespace prefixes other than `xlink:href` (checked). `<title>` and `<textarea>` hold plain text with no `<` (checked).
+6. No absolute or remote URLs in any attribute: no `https:`, `//host`, `data:`, `javascript:`, and no `mailto:` or `tel:` either. Write an outside address (a website, an email, a phone number) as plain text. Links point to the prototype's own pages; no empty `#` links (checked). Links point to files that exist and fragments to ids that exist (checked). In link attributes the only character reference allowed is `&amp;` (checked).
+7. CSS (stylesheets and `url(...)` in SVG attributes): `url()` and `@import` only to the prototype's own files or `/ds/`; no backslash escapes, no `image-set()` (checked).
+8. Realistic sample content: plausible names, dates, amounts and messages for the product's users. Never lorem ipsum. Never real personal data: invent people, use example.com addresses and 555 phone numbers.
+9. Keyboard: every action reachable with Tab, visible focus, logical order. Works at 390 pixels wide.
+10. No backend and no network requests. Forms submit with `method="get"` to the next screen's page, so the flow works without code.
 
 ## States
 
@@ -77,4 +81,6 @@ The check fails when (all checked):
 7. a flow names an unknown screen, or a page of one step has no link to a page of the next step;
 8. a page in the folder is not a screen or state in `map.json` (orphan), or cannot be reached from `index.html`;
 9. `map.json` is not valid JSON, is over 256 KB, or keys are not ids (`S-01`, `F-01`, `R-01`);
-10. `STATUS.md` is malformed, or the character or accent is undecided or not in the design system.
+10. `STATUS.md` is malformed, or the character or accent is undecided or not in the design system;
+11. a Director approval ref in `STATUS.md` is not a question in the question store for this product (`studio ask --project <name>`), is unanswered, or was answered with something other than approve;
+12. any of the file and page rules above is broken.

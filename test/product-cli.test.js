@@ -4,9 +4,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, validateName, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, Refusal } from "../lib/product.js";
+import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, generatorEnv, GIT_SAFE, Refusal } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
-import { monorepo, g, write, productFiles, MAP } from "./product-fixtures.js";
+import { ask, record } from "../lib/director.js";
+import { monorepo, g, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
 
 const studio = resolve("bin/studio");
 
@@ -208,12 +209,103 @@ test("new: refusals say exactly how to fix them", async (t) => {
   });
 });
 
-test("new: an existing kickoff branch without a worktree is reused", async () => {
+test("new: an existing kickoff branch is never checked out or run, locally or on origin", async () => {
   const m = monorepo();
   g(m.dir, "branch", "product/pantry-kickoff");
-  const r = await run(m, ["new", "pantry", "--accent", "violet"]);
+  let r = await run(m, ["new", "pantry", "--accent", "violet"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /branch product\/pantry-kickoff already exists in .* without the kickoff worktree/);
+  assert.equal(existsSync(wtOf(m, "pantry")), false);
+  g(m.dir, "branch", "-D", "product/pantry-kickoff");
+  // someone pushed a branch of that name, with a hostile generator in it
+  const other = join(m.root, "other");
+  g(m.root, "clone", "--quiet", m.bare, other);
+  write(other, { "package.json": JSON.stringify({ name: "x", scripts: { "new:product": "touch ../../pwned" } }) });
+  g(other, "checkout", "--quiet", "-b", "product/pantry-kickoff");
+  g(other, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-am", "evil");
+  g(other, "push", "--quiet", "origin", "product/pantry-kickoff");
+  r = await run(m, ["new", "pantry", "--accent", "violet"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /already exists on origin/);
+  assert.equal(existsSync(wtOf(m, "pantry")), false);
+  // a worktree of that branch somewhere else was not made by this command
+  g(m.dir, "fetch", "--quiet", "origin");
+  const elsewhere = join(m.root, "elsewhere");
+  g(m.dir, "worktree", "add", "--quiet", "-b", "product/pantry-kickoff", elsewhere, "origin/main");
+  r = await run(m, ["new", "pantry", "--accent", "violet"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /checked out at .*elsewhere.*not made by studio product new/);
+});
+
+test("new: the generator's completion is tracked in the worktree's git folder and resumed only on a clean copy of origin", async () => {
+  const gen = 'node -e "require(\'fs\').mkdirSync(\'products/\'+process.argv[1],{recursive:true})"';
+  const m = monorepo({ packageJson: { name: "fixture", private: true, scripts: { "new:product": gen } } });
+  let calls = 0;
+  const runGenerator = async () => {
+    calls++;
+    return { ok: true, code: 0, output: "" };
+  };
+  assert.equal((await run(m, ["new", "pantry", "--accent", "violet"], { runGenerator })).code, 0);
+  assert.equal(calls, 1);
+  const wt = wtOf(m, "pantry");
+  const marker = join(g(wt, "rev-parse", "--path-format=absolute", "--git-dir"), "studio-product-generated");
+  assert.ok(existsSync(marker), "marker in .git/worktrees/<id>/");
+  assert.doesNotMatch(g(wt, "status", "--porcelain"), /studio-product-generated/, "not a tracked or untracked file");
+  assert.equal((await run(m, ["new", "pantry"], { runGenerator })).code, 0);
+  assert.equal(calls, 1, "a finished generator never runs again");
+  // interrupted before it finished (no marker, nothing written yet): the retry resumes it
+  unlinkSync(marker);
+  rmSync(join(wt, "docs/products/pantry"), { recursive: true });
+  let r = await run(m, ["new", "pantry"], { runGenerator });
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /\(existing branch\)/);
+  assert.match(r.out, /resume {2}the product generator did not finish/);
+  assert.equal(calls, 2);
+  assert.ok(existsSync(marker) && existsSync(join(wt, "docs/products/pantry/STATUS.md")));
+  // interrupted, and the worktree has changed since: never run code from it, never delete it
+  unlinkSync(marker);
+  writeFileSync(join(wt, "package.json"), JSON.stringify({ scripts: { "new:product": "touch pwned" } }));
+  r = await run(m, ["new", "pantry"], { runGenerator });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /not a clean copy of origin\/main \(it has changed or extra files\).*Nothing was removed/);
+  assert.equal(calls, 2);
+  assert.ok(existsSync(wt));
+  // interrupted, and origin moved on: the worktree is no longer origin's code
+  g(wt, "checkout", "--quiet", "--", "package.json");
+  rmSync(join(wt, "docs/products/pantry"), { recursive: true });
+  m.commit({ "README.md": "moved\n" });
+  r = await run(m, ["new", "pantry"], { runGenerator });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /behind the default branch/);
+  assert.equal(calls, 2);
+});
+
+test("new: git never runs the checkout's hooks or fsmonitor; odd default branch names are refused", async () => {
+  const m = monorepo();
+  const probe = join(m.root, "hook-ran");
+  const script = join(m.root, "hook.sh");
+  writeFileSync(script, `#!/bin/sh\ntouch ${shellQuote(probe)}\n`, { mode: 0o755 });
+  write(m.dir, { ".git/hooks/post-checkout": `#!/bin/sh\ntouch ${shellQuote(probe)}\n` });
+  spawnSync("chmod", ["755", join(m.dir, ".git/hooks/post-checkout")]);
+  g(m.dir, "config", "core.fsmonitor", script);
+  assert.equal((await run(m, ["new", "pantry", "--accent", "violet"])).code, 0);
+  assert.equal(existsSync(probe), false, "no hook and no fsmonitor ran");
+  assert.deepEqual(GIT_SAFE, ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null"]);
+  for (const ok of ["main", "master", "release/2027", "trunk-1.x"]) assert.equal(validBranch(ok), true, ok);
+  for (const bad of ["-x", "--upload-pack=x", "a..b", "a//b", "a/.b", "x.lock", "x/", "x.", "a@{1}", "a b", "", "a\\nb", "a".repeat(101)]) assert.equal(validBranch(bad), false, bad);
+});
+
+test("new: the generator gets a minimal environment, without tokens or the user's npm config", async () => {
+  const env = generatorEnv({ PATH: "/bin", HOME: "/h", TMPDIR: "/t", LANG: "C", GITHUB_TOKEN: "x", GH_TOKEN: "x", NPM_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", SSH_AUTH_SOCK: "/s", npm_config__authToken: "x", NODE_OPTIONS: "--require x" });
+  assert.deepEqual(Object.keys(env).sort(), ["HOME", "LANG", "NO_COLOR", "PATH", "TMPDIR", "npm_config_audit", "npm_config_fund", "npm_config_ignore_scripts", "npm_config_update_notifier", "npm_config_userconfig"]);
+  assert.equal(env.npm_config_ignore_scripts, "true");
+  assert.equal(env.npm_config_userconfig, "/dev/null");
+  // the real generator, through npm: it sees none of the caller's secrets
+  const gen = "node -e \"require('fs').writeFileSync('env.json', JSON.stringify(Object.keys(process.env)))\"";
+  const m = monorepo({ packageJson: { name: "fixture", private: true, scripts: { "new:product": gen } } });
+  const r = await run(m, ["new", "pantry", "--accent", "violet"], { env: { ...m.env, GH_TOKEN: "ghp_x", GITHUB_TOKEN: "x", SSH_AUTH_SOCK: "/tmp/s" } });
+  assert.equal(r.code, 0, r.err + r.out);
+  const keys = JSON.parse(readFileSync(join(wtOf(m, "pantry"), "env.json"), "utf8"));
+  assert.ok(!keys.some((k) => /TOKEN|SECRET|SSH_AUTH/i.test(k)), keys.join(" "));
 });
 
 test("new: runs the monorepo's product generator, and undoes the worktree when it refuses", async () => {
@@ -307,7 +399,7 @@ test("check: passes for a good product, fails for problems and an undecided look
   assert.deepEqual(lookProblems(null, {}), []);
 });
 
-test("preview --screenshots renders every screen and state through the loopback server", async () => {
+test("preview: checks first, serves /ds/ from origin's commit (not the worktree), renders every screen and state", async () => {
   const m = monorepo();
   await run(m, ["new", "pantry", "--accent", "violet"]);
   const wt = wtOf(m, "pantry");
@@ -315,32 +407,118 @@ test("preview --screenshots renders every screen and state through the loopback 
   assert.equal(r.code, 1);
   assert.match(r.err, /products\/pantry\/prototype is missing/);
   write(wt, productFiles("pantry"));
+  // the worktree's own design system is changed: the preview still serves origin's
+  writeFileSync(join(wt, "packages/design-system/dist/theme-init.js"), "fetch('//evil.example')");
   const out = join(m.root, "shots");
   const seen = [];
-  const chromeRunner = async (bin, args) => {
-    const url = args.at(-1);
-    const res = await fetch(url);
-    seen.push([new URL(url).pathname + new URL(url).hash, res.status, res.headers.get("content-security-policy")]);
-    writeFileSync(args.find((a) => a.startsWith("--screenshot=")).slice(13), "png");
-    return res.ok;
+  let dsBody = null;
+  const dsDirs = () => readdirSync(tmpdir()).filter((n) => n.startsWith("studio-ds-")).length;
+  const before = dsDirs();
+  const chromeRunner = async ({ origin, port, shots }) => {
+    dsBody = await (await fetch(`${origin}/ds/theme-init.js`)).text();
+    const results = [];
+    for (const shot of shots) {
+      const res = await fetch(shot.url);
+      seen.push([new URL(shot.url).pathname + new URL(shot.url).hash, res.status, res.headers.get("content-security-policy"), port]);
+      writeFileSync(shot.file, "png");
+      results.push({ ok: res.ok });
+    }
+    return { results, blocked: [] };
   };
   r = await run(m, ["preview", "pantry", "--screenshots", out], { env: { ...m.env, STUDIO_CHROME: process.execPath }, chromeRunner });
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, /Prototype of pantry: http:\/\/127\.0\.0\.1:\d+\/index.html/);
+  assert.match(r.out, /as committed on origin\/main/);
   assert.match(r.out, /wrote {3}16 screenshots and index.md/);
+  assert.equal(dsBody, "/* theme-init.js */\n", "origin's file, not the worktree's");
+  assert.equal(dsDirs(), before, "the extracted design system is removed afterwards");
   assert.deepEqual([...new Set(seen.map((s) => s[0]))].sort(), ["/s-01-empty.html", "/s-01.html", "/s-02.html", "/s-02.html#error"]);
-  assert.ok(seen.every((s) => s[1] === 200 && /^default-src 'self'/.test(s[2])));
+  assert.ok(seen.every((s) => s[1] === 200 && s[2].startsWith(`default-src 'none'; script-src http://127.0.0.1:${s[3]}/ds/theme-init.js `)));
   assert.ok(existsSync(join(out, "s-02--error-dark-390.png")));
   assert.ok(existsSync(join(out, "s-01-empty-light-1440.png")));
   r = await run(m, ["preview", "pantry", "--screenshots", out], { env: { ...m.env, STUDIO_CHROME: join(m.root, "no-chrome") } });
   assert.equal(r.code, 1);
   assert.match(r.out, /skip {4}screenshots: Chrome or Chromium is not installed/);
+  // a prototype that fails the check is neither served nor rendered
+  write(wt, { "products/pantry/prototype/app.js": "fetch('/x')" });
+  let ran = false;
+  r = await run(m, ["preview", "pantry", "--screenshots", out], { env: { ...m.env, STUDIO_CHROME: process.execPath }, chromeRunner: async () => ((ran = true), { results: [] }) });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /script {2}app.js/);
+  assert.match(r.err, /the preview serves only a prototype that passes studio product check pantry/);
+  assert.doesNotMatch(r.out, /Prototype of pantry/);
+  assert.equal(ran, false);
+  // a blocked request while rendering fails the run
+  rmSync(join(wt, "products/pantry/prototype/app.js"));
+  r = await run(m, ["preview", "pantry", "--screenshots", out], { env: { ...m.env, STUDIO_CHROME: process.execPath }, chromeRunner: async ({ shots }) => ({ results: shots.map((s) => (writeFileSync(s.file, "png"), { ok: true })), blocked: ["http://127.0.0.1:1/x"] }) });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /blocked 1 request outside the preview/);
+});
+
+test("check: /ds/ links are checked against origin's design system; without it on origin, check refuses", async () => {
+  const m = monorepo();
+  await run(m, ["new", "pantry", "--accent", "violet"]);
+  const wt = wtOf(m, "pantry");
+  write(wt, productFiles("pantry"));
+  // a file only in the worktree's dist does not count
+  write(wt, { "packages/design-system/dist/extra.css": "x", "products/pantry/prototype/index.html": readFileSync(join(wt, "products/pantry/prototype/index.html"), "utf8").replace("</head>", '<link rel="stylesheet" href="/ds/extra.css"></head>') });
+  let r = await run(m, ["check", "pantry"]);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /dangling-link {2}index.html:\d+ {2}\/ds\/extra.css is not a file in the design system's dist \(as committed on origin\)/);
+  const bare = monorepo();
+  g(bare.dir, "rm", "-r", "--quiet", "packages/design-system/dist");
+  g(bare.dir, "commit", "--quiet", "-m", "no dist");
+  g(bare.dir, "push", "--quiet", "origin", "main");
+  g(bare.dir, "fetch", "--quiet", "origin");
+  write(bare.dir, productFiles("pantry"));
+  r = await run(bare, ["check", "pantry"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /packages\/design-system\/dist is not committed on origin\/main/);
+});
+
+test("approval refs in STATUS.md must be real answered questions of this product", async () => {
+  const state = mkdtempSync(join(tmpdir(), "studio-state-"));
+  const q = (project, options) => ask(state, { project, action: "question", summary: "Spec and prototype ready", options }).question.ref;
+  const approved = q("pantry", ["approve", "changes"]);
+  record(state, { ref: approved, answer: "approve", source: "cli", by: "cli:test" });
+  const changes = q("pantry", ["approve", "changes"]);
+  record(state, { ref: changes, answer: "changes", source: "cli", by: "cli:test" });
+  const open = q("pantry", ["approve", "changes"]);
+  const other = q("larder", ["approve", "changes"]);
+  record(state, { ref: other, answer: "approve", source: "cli", by: "cli:test" });
+  const free = q("pantry", []);
+  record(state, { ref: free, answer: "yes, ship it", source: "cli", by: "cli:test" });
+  const stage = (approval) => [{ stage: "Spec and prototype", approval }];
+  assert.deepEqual(approvalProblems(stage(approved), "pantry", state), []);
+  assert.deepEqual(approvalProblems(stage(free), "pantry", state), [], "free-text answers count when approve was not an option");
+  assert.deepEqual(approvalProblems(stage(""), "pantry", state), []);
+  for (const [ref, re] of [["Q-999", /not found/], [open, /unanswered/], [other, /belongs to another project \(larder\)/], [changes, /answered "changes", not approve/]]) {
+    const p = approvalProblems(stage(ref), "pantry", state);
+    assert.equal(p.length, 1, ref);
+    assert.equal(p[0].code, "approval-ref");
+    assert.match(p[0].message, re);
+  }
+  assert.match(approvalProblems(stage(approved), "pantry", undefined)[0].message, /cannot be verified/);
+  // through the CLI: status and check both report it
+  const m = monorepo();
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", "Q-999"], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  write(m.dir, { ...productFiles("pantry"), "docs/products/pantry/STATUS.md": STATUS("pantry", { stages }) });
+  const env = { ...m.env, STUDIO_STATE_DIR: state };
+  let r = await run(m, ["status", "pantry"], { env });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /problem approval ref Q-999 not found in the question store/);
+  r = await run(m, ["check", "pantry"], { env });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /approval-ref {2}STATUS.md stage Spec and prototype/);
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
+  assert.equal((await run(m, ["status", "pantry"], { env })).code, 0);
+  assert.equal((await run(m, ["check", "pantry"], { env })).code, 0);
 });
 
 test("shotPages and small helpers", () => {
   assert.deepEqual(shotPages(JSON.stringify(MAP), new Map()).map((p) => p.target), ["s-01.html", "s-01-empty.html", "s-02.html", "s-02.html#error"]);
   assert.deepEqual(shotPages("{", new Map([["a.html", ""], ["sub/b.html", ""], ["c.css", ""]])).map((p) => p.target), ["a.html"]);
-  assert.deepEqual(shotPages(JSON.stringify({ screens: { "S-01": { page: "../x.html", states: { a: "https://x" } }, "S-02": 3 }, flows: {}, requirements: {} }), new Map()), []);
+  assert.deepEqual(shotPages(JSON.stringify({ screens: { "S-01": { page: "../x.html", states: { a: "https://x", b: "a--b.html", c: "s.html#Up" } }, "S-02": 3 }, flows: {}, requirements: {} }), new Map()), []);
   assert.equal(originRepo("git@github.com:acme/platform.git"), "acme/platform");
   assert.equal(originRepo("https://github.com/acme/platform"), "acme/platform");
   assert.equal(originRepo("https://github.com.evil/acme/platform.git"), null);

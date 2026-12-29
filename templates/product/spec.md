@@ -2,7 +2,7 @@
 
 Status: draft. Written by the planner from [brief.md](brief.md), together with the prototype in `products/{{name}}/prototype/`. The Director reviews both together. `studio product check {{name}}` fails when they disagree.
 
-How ids work: a screen, flow or requirement is defined where a heading, list item or table row starts with its id (`S-01`, `F-01`, `R-01`). Define each id once; mention it anywhere else. Ids inside code blocks and HTML comments do not count. Example:
+How ids work: a screen, flow or requirement is defined where a heading, list item or table row starts with its id (`S-01`, `F-01`, `R-01`). Define each id once; mention it anywhere else (a paragraph that starts with an id only mentions it). Ids inside code blocks and HTML comments do not count. Example:
 
 ```text
 ### S-01 Today

@@ -506,3 +506,35 @@ test("the Console process writes the session file when it listens and removes it
   assert.deepEqual(readBootstrap(state), { missing: true }, "removed on exit");
   assert.deepEqual(readdirSync(join(state, "console")), [], "launch files removed on exit");
 });
+
+test("a shadow studio_session cookie (set from another loopback port) does not sign the Director out", async () => {
+  const server = createServer({ studioBin: "/bin/false", harnessStatus: async () => null });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const get = (path, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, path, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+        res.resume();
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  try {
+    const signIn = await get(`/?k=${server.launchKey}`);
+    const valid = /^studio_session=([0-9a-f]{64});/.exec(signIn.headers["set-cookie"][0])[1];
+    const shadow = "0".repeat(64);
+    const status = async (cookie) => (await get("/settings", { Cookie: cookie })).status;
+    const signedIn = async (cookie) => (await status(cookie)) !== 401;
+    assert.equal(await status(""), 401, "no cookie: not signed in");
+    assert.equal(await signedIn(`studio_session=${valid}`), true);
+    assert.equal(await signedIn(`studio_session=${shadow}; studio_session=${valid}`), true, "the shadow first");
+    assert.equal(await signedIn(`studio_session=${valid}; studio_session=${shadow}`), true, "the shadow last");
+    assert.equal(await signedIn(`other=1; studio_session=; studio_session=${shadow}; studio_session=${valid}`), true, "empty values are skipped");
+    assert.equal(await signedIn(`studio_session=${shadow}`), false, "only a shadow");
+    assert.equal(await signedIn(`${Array.from({ length: 8 }, () => `studio_session=${shadow}`).join("; ")}; studio_session=${valid}`), false, "at most 8 values are tried");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+  }
+});

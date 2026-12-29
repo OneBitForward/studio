@@ -58,7 +58,7 @@ Offer options wherever the answer is a choice. If the character or accent in `ST
 
 2.5. Write `spec.md` from the template headings: problem, users, jobs to be done, scope for version 1 and explicit non-goals, screens `S-01…`, flows `F-01…`, requirements `R-01…` (each testable: yes or no), data and its classification, pricing and Stripe touchpoints, privacy, success measures, risks, open questions.
 
-2.6. Build the prototype in `products/<name>/prototype/` by the rules in [prototype.md](prototype.md). In short: static HTML only, one page per screen, design-system components and tokens only, the product's character and accent, realistic sample content, working links along every flow, the key states of each screen, light and dark, keyboard and phone width, no network, no inline scripts or styles.
+2.6. Build the prototype in `products/<name>/prototype/` by the rules in [prototype.md](prototype.md). In short: static HTML and CSS only, no JavaScript of its own (only the design system's scripts), one page per screen, design-system components and tokens only, the product's character and accent, realistic sample content, working links along every flow, the key states of each screen, light and dark, keyboard and phone width, no network, no outside links (outside addresses are plain text), no inline scripts or styles, no comments.
 
 2.7. Before writing HTML or CSS: read `packages/design-system/dist/AGENT-GUIDE.md` and use the `modern-web-guidance` skill for the patterns you need (dialogs, forms, tables, navigation).
 
@@ -82,7 +82,7 @@ studio ask --project <name> --action question "Spec and prototype for <name> rea
 
 No code, secrets or personal data in the message.
 
-2.12. Do not start the architecture before the Director approves. On approve: state approved, date, Q ref.
+2.12. Do not start the architecture before the Director approves. On approve: state approved, date, Q ref. `studio product check` and `status` verify the ref: it must be this product's question in the question store, answered approve.
 
 2.13. On changes (now or in any later stage): update `spec.md` and the prototype TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10; ask again (2.11). Set the stage to changes requested while you work.
 
@@ -94,7 +94,7 @@ No code, secrets or personal data in the message.
 - the monorepo's boundary rules: a product never imports another product; shared code lives in `packages/`;
 - data model, auth and authorisation (server-side, per object), threat model;
 - what needs the Director: migrations, spend, deploys, publishing, security exceptions;
-- test strategy that meets the CI coverage gates (lines 90, branches 80, functions 85, per file 75, changed lines 90);
+- test strategy that meets the CI coverage gates (the current thresholds are in the harness's `docs/product-repos.md`, "What a product repo gets"; read them there, never copy them);
 - the PR plan: small PRs in dependency order, each with its goal, files and tests.
 
 2.15. For anything security-sensitive (auth, payments, personal data, secrets, uploads), run `security-gate` on the APPROACH, before any code. Run `architecture-gate` on the boundaries. Ask each for ALL findings in one pass. Fix and send BLOCK fixes back to the same gate for a delta check.

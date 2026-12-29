@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkProduct, classifyUrl, decodeEntities, formatProblems, loadProduct, parseMap, parseStatus, scanHtml, specIds, walk, safeDir, LIMITS, shown } from "../lib/product-check.js";
+import { attrText, checkProduct, classifyUrl, cssUrls, formatProblems, loadProduct, parseMap, parseStatus, scanHtml, specIds, walk, safeDir, LIMITS, shown } from "../lib/product-check.js";
 import { goodInput, MAP, PAGES, SPEC, STATUS, productFiles, write, DIST } from "./product-fixtures.js";
 
 const codes = (problems) => problems.map((p) => p.code).sort();
@@ -65,6 +65,11 @@ test("check: spec ids in code blocks, comments and inline code do not count; dup
   assert.ok(has(dup, "duplicate-id", /S-01 is defined more than once/));
   const undef = checkProduct(goodInput({ spec: `${SPEC}\nSee R-42 later.\n` }));
   assert.ok(has(undef, "undefined-id", /R-42/));
+  // a definition needs a heading, list or table marker; a paragraph that starts with an id only mentions it
+  const para = specIds("S-04 is mentioned first in a paragraph.\n- S-05: a list item\n| S-06 | a row |\n");
+  assert.deepEqual([...para.defined.keys()], ["S-05", "S-06"]);
+  assert.ok(para.referenced.has("S-04"));
+  assert.ok(has(checkProduct(goodInput({ spec: `${SPEC}\nR-04 starts this paragraph.\n` })), "undefined-id", /R-04/));
   // an unclosed comment runs on to the next lines
   const multi = specIds("<!-- start\n### S-05 hidden\n-->\n### S-06 shown <!-- x --> tail\n");
   assert.deepEqual([...multi.defined.keys()], ["S-06"]);
@@ -146,30 +151,108 @@ test("check: path tricks in page names and ids are refused", () => {
   assert.equal(p.filter((x) => x.code === "map-invalid").length, 2);
 });
 
-test("check: pages may not run inline code, load remote or data: content, or link nowhere", () => {
-  const bad = checkProduct(withPages({
-    "s-01-empty.html": `<!doctype html><html lang="en" data-character="crisp" data-accent="violet"><head>
-<script>alert(1)</script><style>p{}</style><base href="/x/"><meta http-equiv="Refresh" content="0;url=s-01.html">
-</head><body style="color:red" onload="x()">
+const page = (body, headExtra = "") => `<!doctype html><html lang="en" data-character="crisp" data-accent="violet"><head><meta charset="utf-8"><title>x</title>${headExtra}</head><body>${body}<a href="index.html">back</a></body></html>`;
+const onPage = (body, headExtra) => checkProduct(withPages({ "s-01-empty.html": page(body, headExtra) }));
+
+test("check: pages may not run code, load remote or data: content, or link nowhere", () => {
+  const bad = onPage(`<body style="color:red" onload="x()">
 <a href="https://example.com/">out</a><a href="//example.com/">proto</a><a href="java&#x09;script:alert(1)">js</a>
 <a href="&#106;avascript:alert(1)">js2</a><img src="data:image/png;base64,AAAA"><a href="#">empty</a>
 <a href="ftp://example.com/x">ftp</a><a href="..\\x.html">bs</a><a href="%zz">enc</a><a href="../../etc/passwd">up</a>
 <a href="missing.html">missing</a><a href="s-02.html#nope">nofrag</a><a href="mailto:a@example.com">mail</a><a href="tel:555">tel</a>
 <img srcset="a.png 1x, https://example.com/b.png 2x"><a href="/ds/nope.css">ds</a><link rel="stylesheet" href="/design-system/design-system.css">
-<link rel="stylesheet" href="/node_modules/@onebitforward/design-system/dist/design-system.css"><script src="/packages/design-system/dist/copy.js"></script>
-<a href="../../../packages/design-system/dist/copy.js">rel</a><a href="/products/other/prototype/index.html">other</a><a href="x%00.html">nul</a>
-<a href="index.html">back</a></body></html>`,
-  }));
+<link rel="stylesheet" href="/node_modules/@onebitforward/design-system/dist/design-system.css">
+<a href="../../../packages/design-system/dist/copy.js">rel</a><a href="/packages/design-system/dist/copy.js">pkg</a><a href="/products/other/prototype/index.html">other</a><a href="x%00.html">nul</a>`, "<style>p{}</style>");
   for (const [code, re] of [
-    ["inline-script", /inline <script>/], ["inline-style", /<style>/], ["inline-style", /style attribute/], ["event-handler", /onload/],
-    ["base-element"], ["meta-refresh"], ["bad-link", /https:\/\/example.com\/" points outside/], ["bad-link", /another site/],
-    ["bad-link", /java\tscript|javascript: URL/], ["bad-link", /data: URL/], ["bad-link", /empty # link/], ["bad-link", /\(ftp:\)/],
+    ["inline-style", /<style>/], ["inline-style", /style attribute/], ["event-handler", /onload/],
+    ["bad-link", /https:\/\/example.com\/" is an absolute URL/], ["bad-link", /another site/],
+    ["bad-link", /character reference/], ["bad-link", /data: URL/], ["bad-link", /empty # link/], ["bad-link", /\(ftp:\)/],
     ["bad-link", /backslash/], ["bad-link", /percent-encoding/], ["bad-link", /climbs out/], ["dangling-link", /missing.html/],
-    ["dangling-link", /no element with id nope/], ["bad-link", /b.png/], ["dangling-link", /\/ds\/nope.css is not a file/], ["bad-link", /another path; use \/ds\//], ["bad-link", /\(\/node_modules\/\)/],
-    ["bad-link", /\(\/packages\/\)/], ["bad-link", /\(\/products\/\)/], ["bad-link", /NUL/],
+    ["dangling-link", /no element with id nope/], ["bad-link", /b.png/], ["dangling-link", /\/ds\/nope.css is not a file/], ["bad-link", /\(\/design-system\/\)/], ["bad-link", /\(\/node_modules\/\)/],
+    ["bad-link", /\(\/packages\/\)/], ["bad-link", /\(\/products\/\)/], ["bad-link", /NUL/], ["bad-link", /mailto/], ["bad-link", /tel:/],
   ]) assert.ok(has(bad, code, re), `${code} ${re}`);
-  assert.equal(bad.filter((p) => /mail|tel/.test(p.message)).length, 0, "mailto: and tel: are allowed");
-  assert.equal(bad.filter((p) => p.code === "bad-link" && /javascript/.test(p.message)).length, 2);
+});
+
+test("check: no JavaScript but the design system's own scripts, by exact src", () => {
+  assert.deepEqual(onPage("", '<script src="/ds/theme-switch.js"></script>'), [], "a listed design-system script");
+  assert.ok(has(onPage("", '<script src="/ds/copy.js"></script>'), "dangling-link", /copy.js is not a file/), "listed, but not in dist on origin");
+  for (const s of [
+    "<script>alert(1)</script>",
+    '<script src="/ds/theme-init.js">alert(1)</script>',
+    '<script src="app.js"></script>',
+    '<script src="/ds/./theme-init.js"></script>',
+    '<script src="/ds/design-system.css"></script>',
+    '<script src="/ds/theme-init.js" src="//evil.example/x.js"></script>',
+    '<script src="/DS/theme-init.js"></script>',
+    "<script src></script>",
+    '<svg><script href="/ds/theme-init.js"></script></svg>',
+    '<SCRIPT SRC="//evil.example/x.js"></SCRIPT>',
+  ]) assert.ok(has(onPage("", s), "script"), s);
+  // every script file type in the folder fails, whatever links to it
+  for (const f of ["app.js", "m.mjs", "c.cjs", "x.wasm", "sub/t.ts"]) assert.ok(has(checkProduct(withPages({ [f]: "export {}" })), "script", new RegExp(f.replace(".", "\\."))), f);
+});
+
+test("check: the HTML scanner reads comments, raw text and attributes the way the browser does", () => {
+  // comments end as the HTML standard says, and every comment fails
+  assert.ok(has(onPage("<!-- never closed"), "comment"));
+  for (const c of ["<!-->", "<!--->", "<!-- x --!>", "<!-- a -- b -->", "<![CDATA[ x ]]>", "<?php x ?>", "<!x>", "</ 1>"]) {
+    const p = onPage(`${c}<script src="//evil.example/x.js"></script>`);
+    assert.ok(has(p, "script"), `the script after ${c} is seen`);
+    assert.ok(p.some((x) => ["comment", "cdata", "processing-instruction"].includes(x.code)), `${c} itself fails`);
+  }
+  // raw text: HTML reads it as text, SVG as markup; any "<" inside fails
+  for (const r of ['<textarea><a title="</textarea><img src=//evil.example/x>">x</textarea>', "<svg><title><script href=//evil.example/x></script></title></svg>", "<title>a<b</title>"]) {
+    assert.ok(has(onPage(r), "raw-text-markup"), r);
+  }
+  const ok = onPage("<textarea>plain text</textarea>");
+  assert.ok(!has(ok, "raw-text-markup"));
+  // unquoted values, case, entities, end-tag attributes
+  for (const [b, code] of [
+    ["<IMG SRC=//evil.example/x.png>", "bad-link"],
+    ["<img src=x.png SRCSET=//evil.example/y.png>", "bad-link"],
+    ["<a HREF=&#47;&#47;evil.example>x</a>", "bad-link"],
+    ['<a href="s-02.html&amp;x">x</a>', "dangling-link"],
+    ['<a href="&colon;">x</a>', "bad-link"],
+    ["</p title='>'><img src=//evil.example/z>", "bad-link"],
+    ["<a href=s-02.html ping=//evil.example/p>x</a>", "forbidden-attribute"],
+    ["<a href=s-02.html download>x</a>", "forbidden-attribute"],
+    ['<iframe srcdoc="<p>x</p>"></iframe>', "forbidden-attribute"],
+    ['<div title="https://example.com/">x</div>', "bad-link"],
+    ['<svg><rect fill="url(//evil.example/f)"/></svg>', "bad-link"],
+    ['<svg><rect fill="url(#nope)"/></svg>', "dangling-link"],
+    ['<form action="https://example.com/"></form>', "bad-link"],
+    ['<button formaction="//evil.example/">x</button>', "bad-link"],
+    ['<img src="x.png" attributionsrc="//evil.example/a">', "bad-link"],
+  ]) assert.ok(has(onPage(b), code), b);
+  assert.deepEqual(attrText("a&amp;b"), { text: "a&b" });
+  assert.match(attrText("a&b").why, /character reference/);
+});
+
+test("check: elements and meta tags that embed, redirect or rewrite are refused", () => {
+  for (const t of ["iframe", "frame", "frameset", "object", "embed", "portal", "applet", "fencedframe", "base", "xmp", "noembed", "noframes", "noscript", "plaintext"]) {
+    assert.ok(has(onPage(`<${t}></${t}>`), "forbidden-element", new RegExp(`<${t}>`)), t);
+  }
+  for (const svg of ["<svg><foreignObject><p>x</p></foreignObject></svg>", '<svg><a href="s-02.html"><set attributeName="href" to="//evil.example"/></a></svg>', '<svg><animate attributeName="xlink:href" values="//evil.example"/></svg>', "<svg><svg:script/></svg>"]) {
+    assert.ok(has(onPage(svg), "forbidden-element"), svg);
+  }
+  assert.ok(has(onPage('<svg><a xml:base="//evil.example/"></a></svg>'), "forbidden-attribute"));
+  assert.ok(has(onPage('<svg x:href="a"></svg>'), "forbidden-attribute"));
+  for (const m of ['<meta http-equiv="refresh" content="0;url=s-01.html">', '<meta http-equiv="Content-Security-Policy" content="x">', '<meta name="referrer" content="unsafe-url">', '<meta property="og:image" content="x">']) {
+    assert.ok(has(onPage("", m), "meta"), m);
+  }
+  assert.deepEqual(onPage("", '<meta name="viewport" content="width=device-width">'), []);
+});
+
+test("check: only the allowed file types, no hidden files, no ds/ folder, UTF-8 only", () => {
+  for (const f of ["notes.md", "data.txt", "font.woff2", "x.php", "noext"]) assert.ok(has(checkProduct(withPages({ [f]: "x" })), "file-type"), f);
+  for (const f of [".env", "sub/.hidden.css", ".git/config"]) assert.ok(has(checkProduct(withPages({ [f]: "x" })), "file-type", /hidden/), f);
+  assert.ok(has(checkProduct(withPages({ "ds/design-system.css": "@layer product {}" })), "file-type", /reserved/));
+  assert.ok(!has(checkProduct(withPages({ "logo.png": null, "art.webp": null })), "file-type"));
+  const root = mkdtempSync(join(tmpdir(), "studio-pcheck-enc-"));
+  write(root, productFiles("pantry"));
+  writeFileSync(join(root, "products/pantry/prototype/u16.html"), Buffer.from([0xff, 0xfe, 0x3c, 0x00]));
+  assert.ok(has(checkProduct(loadProduct(root, "pantry", { designSystemFiles: new Set(DIST) })), "encoding", /u16.html/));
+  assert.ok(has(onPage("a\0b"), "nul"));
 });
 
 test("check: the root element must carry the product's character and accent", () => {
@@ -180,17 +263,34 @@ test("check: the root element must carry the product's character and accent", ()
   assert.deepEqual(checkProduct(goodInput({ status: { character: "undecided", accent: "undecided" } })), [], "an undecided look is reported by the CLI, not here");
 });
 
-test("check: CSS outside @layer product, remote CSS, network JS and SVG scripts", () => {
+test("check: CSS outside @layer product, remote CSS, escapes and SVG scripts", () => {
   const p = checkProduct(withPages({
     "prototype.css": "p { background: url(https://example.com/x.png); }\n@import 'https://fonts.example/a.css';\n.a{mask:url(\"masks/none.svg\")}",
-    "app.js": "fetch('/x'); new WebSocket('ws://x'); import('./y.js');",
     "art.svg": '<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script><a href="https://example.com/">x</a></svg>',
   }));
   assert.ok(has(p, "css-layer"));
   assert.equal(p.filter((x) => x.code === "bad-link" && x.where === "prototype.css").length, 2);
   assert.ok(has(p, "dangling-link", /masks\/none.svg/));
-  for (const re of [/fetch/, /WebSocket/, /import/]) assert.ok(has(p, "network", re), re);
-  assert.ok(has(p, "inline-script", /art.svg/) && has(p, "bad-link", /art.svg/));
+  assert.ok(has(p, "script", /art.svg/) && has(p, "bad-link", /art.svg/));
+  const css = (text) => checkProduct(withPages({ "prototype.css": `@layer product {}\n${text}` }));
+  for (const [t, code] of [
+    ["a{background:u\\72l(//evil.example/x)}", "css"],
+    ['a{background:image-set("//evil.example/x" 1x)}', "css"],
+    ["a{background:-webkit-image-set(url(a.png) 1x)}", "css"],
+    ['a{background:src("//evil.example/x")}', "css"],
+    ['@import/**/"//evil.example/a.css";', "bad-link"],
+    ['a{content:"/*"} @import "//evil.example/b.css"; b{x:"*/"}', "bad-link"],
+    ["a{background:url(//*.evil.example/x)}", "bad-link"],
+    ["a{background:URL( '//evil.example/y' )}", "bad-link"],
+  ]) assert.ok(has(css(t), code), t);
+  assert.deepEqual(cssUrls("a{b:url(/*x*/)} /* url(//hidden) */ c{d:url( 'q.png' )}").urls, ["/*x*/", "q.png"]);
+  // SVG files: the XML declaration is fine; other processing instructions, DOCTYPE subsets and prefixes are not
+  const svg = (text) => checkProduct(withPages({ "art.svg": text }));
+  assert.deepEqual(svg('<?xml version="1.0" encoding="utf-8"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'), []);
+  assert.ok(has(svg('<?xml version="1.0" encoding="iso-2022-jp"?><svg></svg>'), "processing-instruction"));
+  assert.ok(has(svg('<?xml-stylesheet href="//evil.example/a.css"?><svg></svg>'), "processing-instruction"));
+  assert.ok(has(svg('<!DOCTYPE svg [<!ENTITY x "//evil.example">]><svg><a href="&x;"/></svg>'), "doctype"));
+  assert.ok(has(svg('<svg xmlns:h="http://www.w3.org/1999/xhtml"><h:script src="//evil.example/x.js"/></svg>'), "forbidden-element"));
 });
 
 test("check: index, symlinks, spec and an empty prototype", () => {
@@ -200,7 +300,11 @@ test("check: index, symlinks, spec and an empty prototype", () => {
   assert.ok(has(checkProduct(goodInput({ symlinks: ["evil.html"] })), "symlink", /evil.html/));
   assert.ok(has(checkProduct(goodInput({ spec: null })), "spec-missing"));
   assert.deepEqual(codes(checkProduct(goodInput({ files: new Map(), map: null }))), ["prototype-missing"]);
-  assert.deepEqual(checkProduct(goodInput({ designSystemFiles: null, files: new Map([...goodInput().files, ["logo.png", null]]) })), []);
+  assert.deepEqual(checkProduct(goodInput({ files: new Map([...goodInput().files, ["logo.png", null]]) })), []);
+  // without the design system's file list, /ds/ links cannot be checked, and that is a failure
+  const unknown = checkProduct(goodInput({ designSystemFiles: null, designSystemError: "packages/design-system/dist is not committed on origin/main" }));
+  assert.deepEqual(codes(unknown), ["design-system-missing"]);
+  assert.match(unknown[0].message, /not committed on origin\/main/);
 });
 
 test("check: scanners are linear on hostile input", () => {
@@ -211,19 +315,26 @@ test("check: scanners are linear on hostile input", () => {
   scanHtml("<!--".repeat(50_000));
   scanHtml("<script>".repeat(30_000));
   specIds(`${"S-01 ".repeat(50_000)}\n${"<!--".repeat(10_000)}`);
-  decodeEntities("&#".repeat(50_000) + "&amp".repeat(50_000));
+  attrText("&amp;".repeat(50_000));
+  cssUrls(`${"url(".repeat(30_000)}${"/*".repeat(30_000)}${"@import ".repeat(20_000)}`);
+  scanHtml("<textarea>".repeat(20_000));
   checkProduct(goodInput({ spec: "| ".repeat(100_000) }));
   assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
 });
 
-test("scanHtml, decodeEntities and classifyUrl details", () => {
-  const { tags } = scanHtml('<A HREF=x.html Data-X><img src=\'a.png\'/><p class="a\nb" id=k>t</p><br/><textarea><a href="no.html"></textarea><x =y><');
+test("scanHtml, attrText and classifyUrl details", () => {
+  const { tags, issues } = scanHtml('<A HREF=x.html Data-X><img src=\'a.png\'/><p class="a\nb" id=k>t</p><br/><textarea><a href="no.html"></textarea><x =y><');
   assert.deepEqual(tags.map((t) => t.name), ["a", "img", "p", "br", "textarea", "x"]);
   assert.deepEqual(tags[0].attrs, [{ name: "href", value: "x.html" }, { name: "data-x", value: null }]);
   assert.equal(tags[2].attrs[1].value, "k");
-  assert.equal(decodeEntities("&lt;&#x41;&#66;&colon;&unknown;&#0;&"), "<AB:&unknown;\ufffd&");
+  assert.deepEqual(issues.map((i) => i.code), ["raw-text-markup"]);
+  assert.deepEqual(scanHtml("<p title='x").issues.map((i) => i.code), ["unclosed-tag"]);
+  assert.deepEqual(scanHtml("<title>x").issues.map((i) => i.code), ["unclosed-tag"]);
+  // ASCII-only lowercase keeps positions: a dotted capital I before a tag does not shift the scan
+  assert.deepEqual(scanHtml("\u0130\u0130<img src=//evil.example/x>").tags[0].attrs[0].value, "//evil.example/x");
   assert.deepEqual(classifyUrl("sub/../s-01.html?x#y", "index.html"), { kind: "local", path: "s-01.html", fragment: "y" });
   assert.deepEqual(classifyUrl("/ds/fonts/a.woff2"), { kind: "design-system", path: "fonts/a.woff2", fragment: null });
+  assert.deepEqual(classifyUrl("ds/x.css", "index.html"), { kind: "design-system", path: "x.css", fragment: null }, "decided on the resolved path, as the server does");
   assert.equal(classifyUrl("/ds/../packages/x.css").kind, "bad", "dot segments are resolved before the prefix is read");
   assert.equal(classifyUrl("/%64s/../node_modules/x.js").kind, "bad");
   assert.deepEqual(classifyUrl("../a.css", "sub/page.html"), { kind: "local", path: "a.css", fragment: null });
@@ -242,7 +353,8 @@ test("loadProduct reads a checkout without following symbolic links", () => {
   write(root, productFiles("pantry"));
   write(root, Object.fromEntries(DIST.map((f) => [`packages/design-system/dist/${f}`, "x"])));
   const input = loadProduct(root, "pantry");
-  assert.deepEqual(checkProduct(input), []);
+  assert.deepEqual(checkProduct(input), [], "without a list from origin, the checkout's own dist is listed (standalone use)");
+  assert.ok(has(checkProduct(loadProduct(root, "pantry", { designSystemFiles: new Set(["design-system.css"]) })), "dangling-link", /theme-init.js/), "the given list is what counts");
   assert.equal(input.status.accent, "violet");
   assert.ok(input.designSystemFiles.has("fonts/inter-latin.woff2"));
   // a symlinked page and a symlinked folder inside the prototype

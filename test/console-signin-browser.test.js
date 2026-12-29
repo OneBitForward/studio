@@ -22,7 +22,7 @@ test("headless Chrome: the launch file signs in once, and no ticket stays in the
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
   const launch = signInFile(state, port, server.launchKey);
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const chrome = spawn(CHROME, ["--headless=new", "--use-mock-keychain", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let buf = "";
