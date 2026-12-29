@@ -595,8 +595,8 @@ doctor_agent_web_tools() {
       "Agents browse the web only through the duckduckgo and fetch MCP servers."
   elif [ -n "$unverified" ]; then
     warn agent-web-tools agents "could not verify how $unverified is started" \
-      "start each server with uvx name==x.y.z or npx name@x.y.z and nothing else" false \
-      "Only those exact forms can be checked. Other launchers, extra flags, URLs and remote servers are not verified."
+      "start each server with uvx name==x.y.z or npx name@x.y.z and nothing else (no env, cwd or extra settings)" false \
+      "Only those exact forms can be checked. Other launchers, extra flags, URLs, remote servers, and any env, cwd or extra settings on the entry are not verified."
   elif [ -n "$unpinned" ]; then
     warn agent-web-tools agents "web tool servers run an unpinned package: $unpinned" \
       "pin the package to an exact version (name@x.y.z for npx, name==x.y.z for uvx)" false \
@@ -655,7 +655,7 @@ doctor_harness_deps() {
 doctor_test_overrides() {
   [ -f "$CONFIG_FILE" ] || return 0
   local found="" k
-  for k in STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE STUDIO_TEST_MODE; do
+  for k in $TEST_ONLY_VARS; do
     # Set by the file itself (bin/studio saw it appear while sourcing), or written in it anywhere.
     case " ${TEST_ONLY_IGNORED:-} " in
       *" $k "*) found="$found$k "; continue ;;

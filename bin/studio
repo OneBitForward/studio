@@ -11,7 +11,7 @@ if [ -f "$CONFIG_FILE" ]; then
   # Test-only switches never take effect from the settings file (doctor reports them): remember
   # which were set in the environment before sourcing, then restore exactly that afterwards. This
   # does not depend on how the file spells them (one line, export, ;, eval).
-  TEST_ONLY_VARS="STUDIO_TEST_MODE STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE"
+  TEST_ONLY_VARS="STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_SKIP_NETWORK_CHECK STUDIO_TELEGRAM_API_BASE STUDIO_TEST_MODE"
   TEST_ONLY_SAVED=""
   for _v in $TEST_ONLY_VARS; do
     if eval "[ -n \"\${$_v+x}\" ]"; then
@@ -27,17 +27,31 @@ if [ -f "$CONFIG_FILE" ]; then
   # shellcheck disable=SC1090
   . "$CONFIG_FILE"
   set +a
+  # The file may have redefined unset; drop such functions first (best effort, the check below is
+  # what fails closed), then use the builtin.
+  builtin unset -f unset builtin command 2>/dev/null
   TEST_ONLY_IGNORED=""
   for _v in $TEST_ONLY_VARS; do
     case " $TEST_ONLY_SAVED " in
-      *" $_v "*) eval "export $_v=\"\${TEST_ONLY_WAS_$_v}\"" ;;
-      *) if eval "[ -n \"\${$_v+x}\" ]"; then TEST_ONLY_IGNORED="$TEST_ONLY_IGNORED$_v "; unset "$_v"; fi ;;
+      *" $_v "*) eval "export $_v=\"\${TEST_ONLY_WAS_$_v}\"" 2>/dev/null ;;
+      *) if eval "[ -n \"\${$_v+x}\" ]"; then TEST_ONLY_IGNORED="$TEST_ONLY_IGNORED$_v "; builtin unset "$_v" 2>/dev/null; fi ;;
     esac
+  done
+  # Fail closed: a test-only variable must hold exactly what the environment gave it (or be unset).
+  for _v in $TEST_ONLY_VARS; do
+    case " $TEST_ONLY_SAVED " in
+      *" $_v "*) eval "_val=\"\${$_v-}\"; _was=\"\${TEST_ONLY_WAS_$_v}\"" ;;
+      *) if eval "[ -n \"\${$_v+x}\" ]"; then _val=bad; _was=""; else _val=""; _was=""; fi ;;
+    esac
+    if [ "$_val" != "$_was" ]; then
+      printf 'error: %s still has a value from %s after it was loaded; remove it from that file\n' "$_v" "$CONFIG_FILE" >&2
+      exit 1
+    fi
   done
   if [ -n "$TEST_ONLY_IGNORED" ]; then
     printf 'warning: test-only settings in %s are ignored; remove them (see studio doctor)\n' "$CONFIG_FILE" >&2
   fi
-  unset _v _val
+  unset _v _val _was
 fi
 
 CLAUDE_HOME="${STUDIO_CLAUDE_HOME:-$HOME/.claude}"
