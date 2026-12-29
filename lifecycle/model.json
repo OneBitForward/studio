@@ -505,7 +505,7 @@
           ]
         },
         {
-          "text": "You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine question, an answer typed in the planner session also counts; the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself.",
+          "text": "You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself.",
           "who": [
             "Product Director"
           ]

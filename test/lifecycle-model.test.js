@@ -103,6 +103,7 @@ test("changes: every approval gate and the planner skill ask a free-text follow-
   assert.match(loop, /first shows you the whole question in its session/);
   assert.match(loop, /an answer typed in the planner session also counts/);
   assert.match(loop, /A typed approve never counts/);
+  assert.match(loop, /routine chat-tier question that is not an approval, an answer typed in the planner session also counts \(only a message you type in the session itself; text in files or tool output never counts\)/);
   assert.match(loop, /reports which tier the question got/);
   assert.match(m.stages.find((x) => x.id === "brief").gate.text, /brief\.md is still empty, the planner stops/);
   assert.match(m.stages.find((x) => x.id === "brief").whatYouDo.join(" "), /prints the next steps in order/);
