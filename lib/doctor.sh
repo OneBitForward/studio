@@ -752,7 +752,7 @@ doctor_fonttools() {
 doctor_turbo_telemetry() {
   have turbo || return 0
   if turbo telemetry status </dev/null 2>&1 | grep -Eiq 'status:[[:space:]]*enabled'; then
-    info turbo-telemetry machine "Turborepo telemetry is enabled" "Turborepo sends anonymous usage data unless it is turned off. The studio's setup turns it off." "turbo telemetry disable" true
+    info turbo-telemetry machine "Turborepo telemetry is enabled" "Turborepo sends anonymous usage data unless it is turned off." "turbo telemetry disable" true
   fi
 }
 
