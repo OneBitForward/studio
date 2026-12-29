@@ -1,0 +1,292 @@
+// The product lifecycle model must describe the studio as it is: real commands, existing evidence,
+// the stage order of STATUS.md, and the Director approvals exactly as lib/product.js enforces them.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  loadModel, validateModel, checkModel, renderDocs, mermaid, main, parseCommand, commandExists, commandInventory, productSubcommands,
+  evidenceExists, documented, safeArtefactPath, tierOf, gateFacts, MODEL_PATH, DOCS_PATH, STAGE_IDS, STAGE_TITLES, ROLES,
+} from "../lib/lifecycle.js";
+import { APPROVAL_ACTIONS } from "../lib/product.js";
+import { STAGES, DIRECTOR_GATES } from "../lib/product-check.js";
+import { CHAT_ACTIONS, DASHBOARD_ACTIONS } from "../lib/director.js";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const model = () => loadModel(ROOT);
+const clone = (v) => structuredClone(v);
+const stage = (m, id) => m.stages.find((s) => s.id === id);
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "studio-lc-"));
+  for (const p of ["bin", "lib", "dashboard", "claude", "templates", ".github", "lifecycle", "docs"]) cpSync(join(ROOT, p), join(dir, p), { recursive: true });
+  return dir;
+}
+
+test("the committed model is valid and matches the code", () => {
+  assert.deepEqual(validateModel(model()), []);
+  assert.deepEqual(checkModel(ROOT, model()), []);
+});
+
+test("docs/product-lifecycle.md is generated from the model and up to date", () => {
+  assert.equal(readFileSync(join(ROOT, DOCS_PATH), "utf8"), renderDocs(model()), "run: npm run lifecycle:docs");
+});
+
+test("stages: fixed ids and order; the first five are the STATUS.md stages", () => {
+  const m = model();
+  assert.deepEqual(m.stages.map((s) => s.id), ["brief", "spec", "architecture", "build", "launch", "maintain"]);
+  assert.deepEqual(m.stages.map((s) => s.title), [...STAGES, "Maintain"]);
+  assert.deepEqual(STAGE_TITLES, [...STAGES, "Maintain"]);
+  const swapped = clone(m);
+  [swapped.stages[1], swapped.stages[2]] = [swapped.stages[2], swapped.stages[1]];
+  assert.match(validateModel(swapped).join("\n"), /the stages must be brief, spec, architecture, build, launch, maintain, once each, in that order/);
+  const dropped = clone(m);
+  dropped.stages.pop();
+  assert.match(validateModel(dropped).join("\n"), /in that order/);
+  const renamed = clone(m);
+  stage(renamed, "spec").title = "Spec";
+  assert.match(validateModel(renamed).join("\n"), /stage spec: title must be Spec and prototype/);
+});
+
+test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier lib/director.js gives them", () => {
+  const m = model();
+  const approvals = m.stages.filter((s) => s.gate.kind === "approval");
+  assert.deepEqual(Object.fromEntries(approvals.map((s) => [s.title, s.gate.actions])), Object.fromEntries(Object.entries(APPROVAL_ACTIONS).map(([k, v]) => [k, [...v]])));
+  assert.deepEqual(new Set(approvals.map((s) => s.title)), DIRECTOR_GATES);
+  for (const s of approvals) {
+    const dashboard = s.gate.actions.some((a) => DASHBOARD_ACTIONS.includes(a));
+    assert.equal(s.gate.tier, dashboard ? "dashboard" : "chat", s.id);
+    assert.equal(s.gate.telegram, !dashboard, s.id);
+  }
+  assert.deepEqual([stage(m, "spec").gate.tier, stage(m, "architecture").gate.tier, stage(m, "launch").gate.tier], ["chat", "chat", "dashboard"]);
+  assert.equal(stage(m, "launch").gate.telegram, false, "Launch never counts from Telegram");
+  // Drift is caught by the check, in both directions.
+  const drift = clone(m);
+  stage(drift, "spec").gate.actions = ["question"];
+  assert.deepEqual(checkModel(ROOT, drift), ["stage spec: gate actions must be question, proposal-low-risk (lib/product.js APPROVAL_ACTIONS)"]);
+  const lost = clone(m);
+  stage(lost, "launch").gate = { kind: "planner", text: "x" };
+  assert.deepEqual(checkModel(ROOT, lost), ["stage Launch: lib/product.js APPROVAL_ACTIONS needs a Director approval, but the model's gate is not an approval"]);
+  const extra = clone(m);
+  stage(extra, "build").gate = { ...stage(m, "spec").gate };
+  assert.deepEqual(checkModel(ROOT, extra), ["stage build: lib/product.js APPROVAL_ACTIONS gives Build no Director approval", "stage build: lib/product-check.js does not treat Build as a Director gate"]);
+  // Tier and Telegram must follow the actions.
+  const wrongTier = clone(m);
+  stage(wrongTier, "launch").gate.tier = "chat";
+  assert.match(validateModel(wrongTier).join("\n"), /stage launch: gate tier must be dashboard for --action deploy/);
+  const telegram = clone(m);
+  stage(telegram, "launch").gate.telegram = true;
+  assert.match(validateModel(telegram).join("\n"), /stage launch: gate telegram must be false/);
+  const unknownAction = clone(m);
+  stage(unknownAction, "spec").gate.actions = ["approve-everything"];
+  assert.match(validateModel(unknownAction).join("\n"), /gate actions must list studio ask actions/);
+  const stray = clone(m);
+  stage(stray, "brief").gate.tier = "chat";
+  assert.match(validateModel(stray).join("\n"), /stage brief: gate tier is only for a Director approval/);
+  assert.equal(tierOf(["deploy"]), "dashboard");
+  assert.equal(tierOf(CHAT_ACTIONS), "chat");
+});
+
+test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
+  const inv = commandInventory(ROOT);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["check", "doctor-line", "list", "new", "preview", "status"]);
+  const m = model();
+  for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
+  assert.equal(commandExists("studio product start NAME", inv), false);
+  assert.equal(commandExists("studio frobnicate", inv), false);
+  assert.equal(commandExists("not a command", inv), false);
+  const fake = clone(m);
+  stage(fake, "build").commands.push("studio frobnicate now");
+  stage(fake, "spec").commands.push("studio product publish NAME");
+  assert.deepEqual(checkModel(ROOT, fake), [
+    'stage spec: command "studio product publish NAME" is not a studio command (bin/studio, studio product)',
+    'stage build: command "studio frobnicate now" is not a studio command (bin/studio, studio product)',
+  ]);
+  // A planned stage's commands are not required to exist.
+  const planned = clone(m);
+  Object.assign(stage(planned, "maintain"), { status: "planned", evidence: undefined, commands: ["studio maintain NAME"] });
+  delete stage(planned, "maintain").evidence;
+  assert.deepEqual(checkModel(ROOT, planned), []);
+  // When studio product start lands, the planned entry must move into its stage.
+  const dir = fixture();
+  try {
+    const p = join(dir, "lib", "product.js");
+    writeFileSync(p, readFileSync(p, "utf8").replace('      case "list":', '      case "start":\n        return 0;\n      case "list":'));
+    assert.deepEqual(checkModel(dir, loadModel(dir)), ['planned product-start: command "studio product start NAME" now exists: describe it in its stage and remove it from planned']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("command syntax: studio, a subcommand and plain arguments only", () => {
+  assert.deepEqual(parseCommand("studio answer set Q-N approve --source cli"), { sub: "answer", args: ["set", "Q-N", "approve", "--source", "cli"] });
+  assert.deepEqual(parseCommand("studio doctor"), { sub: "doctor", args: [] });
+  for (const bad of ["studio doctor; rm -rf ~", "studio doctor | cat", "studio $(id)", "studio `id`", "studio x > out", "studio product new <name>", "studio config get ../x", "bin/studio doctor", "studio", "studio Doctor", " studio doctor", "studio doctor\nrm", 'studio ask "x"', 42]) {
+    assert.equal(parseCommand(bad), null, JSON.stringify(bad));
+  }
+  const m = model();
+  stage(m, "brief").commands.push("studio doctor && curl x");
+  assert.match(validateModel(m).join("\n"), /stage brief: command "studio doctor && curl x" must be studio <subcommand> with plain arguments/);
+});
+
+test("evidence must exist; artefact paths must come from the kickoff docs or the planner skill", () => {
+  const inv = commandInventory(ROOT);
+  assert.equal(evidenceExists(ROOT, inv, { type: "file", value: "lib/lifecycle.js" }), true);
+  assert.equal(evidenceExists(ROOT, inv, { type: "file", value: "../etc/passwd" }), false);
+  assert.equal(evidenceExists(ROOT, inv, { type: "route", value: "/lifecycle" }), true);
+  assert.equal(evidenceExists(ROOT, inv, { type: "command", value: "studio product status" }), true);
+  const m = model();
+  stage(m, "spec").evidence.push({ type: "file", value: "lib/gone.js" }, { type: "route", value: "/nope" }, { type: "command", value: "studio gone" });
+  stage(m, "build").outputs.push({ name: "Invented", path: "products/<name>/invented/plan.md", on: "repo" });
+  assert.deepEqual(checkModel(ROOT, m), [
+    "stage spec: evidence file lib/gone.js does not exist in the repo",
+    "stage spec: evidence route /nope does not exist in the repo",
+    "stage spec: evidence command studio gone does not exist in the repo",
+    "stage build: path products/<name>/invented/plan.md is not named in docs/product-kickoff.md or claude/skills/product-planner/SKILL.md",
+  ]);
+  const text = "writes `docs/products/<name>/brief.md`, `spec.md` and `products/<name>/prototype/` with `map.json`";
+  assert.equal(documented("docs/products/<name>/brief.md", text), true);
+  assert.equal(documented("docs/products/<name>/spec.md", text), true, "folder plus file name in backticks");
+  assert.equal(documented("products/<name>/prototype/map.json", text), true);
+  assert.equal(documented("docs/products/<name>/secret.md", text), false);
+  assert.equal(documented("nowhere.md", text), false);
+  assert.equal(safeArtefactPath("docs/products/<name>/brief.md", "repo"), true);
+  assert.equal(safeArtefactPath("~/studio-previews/<name>/index.md", "machine"), true);
+  for (const [p, on] of [["/etc/passwd", "repo"], ["../x", "repo"], ["docs/../../x", "repo"], ["~/x", "repo"], ["docs/x", "machine"], ["docs/<script>", "repo"], ["a b", "repo"], ["docs/x", "cloud"], ["", "repo"]]) {
+    assert.equal(safeArtefactPath(p, on), false, `${p} ${on}`);
+  }
+  const bad = model();
+  stage(bad, "spec").outputs.push({ name: "x", path: "/etc/someone/x", on: "repo" });
+  assert.match(validateModel(bad).join("\n"), /stage spec: outputs path "\/etc\/someone\/x" must be a product-monorepo path/);
+});
+
+test("status is honest: live has evidence only, partly has both, planned has no evidence", () => {
+  const m = model();
+  assert.deepEqual(m.stages.map((s) => s.status), ["partly", "live", "live", "live", "partly", "partly"]);
+  const cases = [
+    [(x) => { stage(x, "spec").wouldBe = ["something missing"]; }, /stage spec: a live item has no wouldBe/],
+    [(x) => { stage(x, "spec").evidence = []; }, /stage spec: a live item needs evidence/],
+    [(x) => { delete stage(x, "brief").wouldBe; }, /stage brief: a partly built item needs evidence/],
+    [(x) => { stage(x, "brief").status = "planned"; }, /stage brief: a planned item cannot claim evidence/],
+    [(x) => { Object.assign(stage(x, "brief"), { status: "planned", evidence: [], wouldBe: [] }); }, /stage brief: a planned item needs wouldBe/],
+    [(x) => { stage(x, "brief").status = "beta"; }, /stage brief: status must be one of live, partly, planned/],
+    [(x) => { stage(x, "brief").evidence = "README.md"; }, /stage brief: evidence must be a list/],
+    [(x) => { stage(x, "brief").evidence = [{ type: "url", value: "x" }]; }, /evidence entries need a type/],
+    [(x) => { stage(x, "brief").evidence = [{ type: "command", value: "rm -rf" }]; }, /evidence command "rm -rf" must be studio/],
+    [(x) => { stage(x, "brief").wouldBe = "soon"; }, /stage brief: wouldBe must be a list/],
+    [(x) => { x.loops[0].evidence = []; }, /loop review: a live item needs evidence/],
+  ];
+  for (const [mutate, expected] of cases) {
+    const c = clone(m);
+    mutate(c);
+    assert.match(validateModel(c).join("\n"), expected, String(expected));
+  }
+});
+
+test("schema validation catches broken models", () => {
+  const cases = [
+    [(m) => { m.title = ""; }, /model needs a title/],
+    [(m) => { m.title = "a <b>"; }, /model: title must be one line/],
+    [(m) => { delete m.roles; }, /model needs roles/],
+    [(m) => { delete m.roles.CI; }, /roles: CI needs a description/],
+    [(m) => { m.roles.boss = "x"; }, /roles: unknown role boss/],
+    [(m) => { m.stages[0] = null; }, /stage 1: must be an object/],
+    [(m) => { m.stages[0].who = ["the boss"]; }, /stage brief: who must list roles/],
+    [(m) => { m.stages[0].who = ["CI", "CI"]; }, /stage brief: who must list roles/],
+    [(m) => { m.stages[0].whatYouDo = ["a", "b", "c", "d"]; }, /whatYouDo must be a list of 1 to 3 sentences/],
+    [(m) => { m.stages[0].short = "x".repeat(23); }, /short is longer than 22 characters/],
+    [(m) => { m.stages[0].summary = " "; }, /stage brief: needs a summary/],
+    [(m) => { m.stages[0].outputs = []; }, /stage brief: outputs must be a list with at least one entry/],
+    [(m) => { m.stages[0].inputs = "idea"; }, /stage brief: inputs must be a list/],
+    [(m) => { m.stages[0].inputs = [{}]; }, /every inputs entry needs a name/],
+    [(m) => { m.stages[0].inputs = [{ name: "a | b" }]; }, /inputs name must be one line/],
+    [(m) => { m.stages[0].gate = {}; }, /stage brief: gate needs a kind/],
+    [(m) => { m.stages[1].gate.where = []; }, /stage spec: gate where must be a list/],
+    [(m) => { m.stages[0].commands = []; }, /stage brief: commands must be a list of studio commands/],
+    [(m) => { m.loops = [m.loops[1], m.loops[0]]; }, /the loops must be review, question, in that order/],
+    [(m) => { m.loops[0] = 5; }, /loop \?: must be an object/],
+    [(m) => { m.loops[0].stages = ["nope"]; }, /loop review: stages must list stage ids/],
+    [(m) => { m.loops[0].steps = []; }, /loop review: needs steps/],
+    [(m) => { m.loops[0].steps[0] = { text: "", who: ["boss"] }; }, /loop review step 1: needs a text[^]*loop review step 1: who must list roles/],
+    [(m) => { m.loops[0].purpose = ""; }, /loop review: needs a purpose/],
+    [(m) => { delete m.channels.whyNotChat; }, /channels need whyNotChat/],
+    [(m) => { m.channels.list.pop(); }, /the channels must be telegram, console, terminal/],
+    [(m) => { m.channels.list[0].use = ""; }, /channel telegram: needs a use/],
+    [(m) => { m.planned.push({ id: "Bad" }); }, /planned Bad: id must be lowercase/],
+    [(m) => { m.planned.push({ ...m.planned[0] }); }, /duplicate planned id: guided-brief/],
+    [(m) => { m.planned[0].stages = []; }, /planned guided-brief: stages must list stage ids/],
+    [(m) => { m.planned[0].text = ""; }, /planned guided-brief: needs a text/],
+    [(m) => { m.planned[0].commands = ["curl x"]; }, /planned guided-brief: command "curl x" must be studio/],
+  ];
+  for (const [mutate, expected] of cases) {
+    const m = clone(model());
+    mutate(m);
+    assert.match(validateModel(m).join("\n"), expected, String(expected));
+  }
+  for (const bad of [null, [], "x", 3]) assert.deepEqual(validateModel(bad), ["model must be a JSON object"]);
+  assert.ok(validateModel({}).length > 3, "an empty object fails loudly");
+  const broken = clone(model());
+  broken.title = "";
+  assert.deepEqual(checkModel(ROOT, broken), ["model needs a title"], "checkModel stops at schema errors");
+  assert.deepEqual(ROLES.length, 7);
+  assert.deepEqual(STAGE_IDS.length, 6);
+});
+
+test("generated docs: Mermaid flow, statuses, approvals, loops and planned work, with model text neutralised", () => {
+  const docs = renderDocs(model());
+  assert.match(docs, /^# How a product goes from idea to live\n/);
+  assert.match(docs, /Generated from lifecycle\/model.json by `npm run lifecycle:docs`/);
+  assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief \(Partly built\)"\]/);
+  assert.match(docs, /s_build -->\|"Review loop"\| s_build/);
+  assert.match(docs, /s_launch -\.->\|"asks you to approve: terminal only"\| director/);
+  assert.match(docs, /class s_brief,s_launch,s_maintain partly/);
+  assert.match(docs, /High-stakes question \(dashboard tier\): only an answer confirmed at the terminal counts\. A Telegram answer never counts\./);
+  assert.match(docs, /### Why Telegram is not a chat with the planner/);
+  assert.match(docs, /Command: `studio product start NAME`/);
+  assert.deepEqual(gateFacts({ kind: "planner" }), []);
+  const m = clone(model());
+  m.intro = "Intro with *stars* <img src=x onerror=alert(1)> and\na break";
+  m.stages[0].short = 'say "hi"';
+  const out = renderDocs(m);
+  assert.ok(out.includes("Intro with \\*stars\\* \\<img src=x onerror=alert(1)\\> and a break"));
+  assert.match(mermaid(m), /s_brief\["1\. say #quot;hi#quot; \(Partly built\)"\]/);
+  const plain = clone(model());
+  for (const s of plain.stages) if (s.status === "partly") s.status = "live", delete s.wouldBe;
+  plain.planned = [];
+  const docsPlain = renderDocs(plain);
+  assert.doesNotMatch(docsPlain, /classDef partly[^]*class s_/);
+  assert.doesNotMatch(docsPlain, /Agreed, not built yet/);
+});
+
+test("main: --check, --write-docs and usage", () => {
+  const lines = [];
+  const log = (l) => lines.push(l);
+  assert.equal(main(["--check"], { root: ROOT, log }), 0);
+  assert.deepEqual(lines, ["lifecycle model is current"]);
+  assert.equal(main([], { root: ROOT, log }), 2);
+  const dir = fixture();
+  try {
+    writeFileSync(join(dir, DOCS_PATH), "stale\n");
+    lines.length = 0;
+    assert.equal(main(["--check"], { root: dir, log }), 1);
+    assert.deepEqual(lines, [`${DOCS_PATH} is out of date: run npm run lifecycle:docs`]);
+    rmSync(join(dir, DOCS_PATH));
+    lines.length = 0;
+    assert.equal(main(["--check"], { root: dir, log }), 1, "a missing doc is out of date too");
+    assert.equal(main(["--write-docs"], { root: dir, log }), 0);
+    assert.equal(readFileSync(join(dir, DOCS_PATH), "utf8"), renderDocs(loadModel(dir)));
+    const m = loadModel(dir);
+    m.title = "";
+    writeFileSync(join(dir, MODEL_PATH), JSON.stringify(m));
+    lines.length = 0;
+    assert.equal(main(["--write-docs"], { root: dir, log }), 1);
+    assert.deepEqual(lines, ["model needs a title"]);
+    lines.length = 0;
+    assert.equal(main(["--check"], { root: dir, log }), 1);
+    assert.deepEqual(lines, ["model needs a title"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

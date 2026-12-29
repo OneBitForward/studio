@@ -708,3 +708,24 @@ test("bin/studio link links every skill folder, and doctor checks each one", { s
   assert.equal(checks.find((c) => c.id === "claude-config-linked")?.status, "pass");
   assert.equal(checks.find((c) => c.id === "products")?.status, "info");
 });
+
+test("list --json: one JSON document with each product's stage table and no paths; refusals are JSON too", async () => {
+  const m = monorepo();
+  await run(m, ["new", "pantry", "--accent", "violet"]);
+  let r = await run(m, ["list", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  const data = JSON.parse(r.out);
+  assert.equal(data.ok, true);
+  assert.equal(data.repo, "acme/platform");
+  const pantry = data.products.find((p) => p.name === "pantry");
+  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 5, leftover: false });
+  assert.deepEqual(pantry.stages[0], { stage: "Brief", state: "in progress", date: pantry.stages[0].date, approval: "" });
+  assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], leftover: false });
+  assert.ok(!r.out.includes(m.dir), "no checkout paths in the JSON");
+  writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "| Product | pantry |\n");
+  assert.deepEqual(JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry").status, "malformed");
+  r = await run({ ...m, env: { ...m.env, STUDIO_REPOS: "" } }, ["list", "--json"]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(JSON.parse(r.out), { ok: false, message: "no managed repositories. Add the product monorepo first: studio repo add owner/name" });
+  assert.equal((await run(m, ["list", "--json", "extra"])).code, 2);
+});

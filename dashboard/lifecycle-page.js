@@ -1,0 +1,237 @@
+// The Product lifecycle page: server-rendered from lifecycle/model.json on every request, with the
+// Director's products from `studio product list --json`. Everything is readable without JavaScript:
+// every stage's details are on the page as sections the diagram links to. dashboard/app.js (with
+// lifecycle-client.js) only shows the selected stage's section and hides the others until found.
+import { layout, cliCommand } from "./pages.js";
+import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
+import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
+import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
+import { NAME_RE, STATES } from "../lib/product-check.js";
+
+const list = (v) => (Array.isArray(v) ? v : []);
+const REPO_URL = "https://github.com/OneBitForward/studio";
+const EVIDENCE_LABEL = { command: "Command", file: "File", route: "Console page" };
+const roleText = (r) => (r === "Product Director" ? "You (Product Director)" : r);
+
+// cmd: a studio command with a Copy button, written the way this machine runs it (studio-command.js).
+const cmd = (c, ctx, label = "Command") => codeBlock(String(c).replace(/^studio(?=\s|$)/, ctx.cli ?? "studio"), { label });
+
+function artefactList(items) {
+  return `<ul class="lc-artefacts">${list(items)
+    .map((a) => `<li><span>${esc(a.name)}</span>${a.path ? ` <code>${esc(a.path)}</code>${a.on === "machine" ? ' <span class="muted small">(on the Studio machine)</span>' : ""}` : ""}</li>`)
+    .join("")}</ul>`;
+}
+
+// evidenceList: what exists; a command is shown like every command, as code with a Copy button.
+function evidenceList(entries, ctx) {
+  return `<ul class="evidence">${list(entries)
+    .map((e) => (e.type === "command"
+      ? `<li class="arch-ev-command">${cmd(e.value, ctx, EVIDENCE_LABEL.command)}</li>`
+      : `<li><span class="ev-type">${EVIDENCE_LABEL[e.type] ?? "Item"}</span> <code>${esc(e.value)}</code></li>`))
+    .join("")}</ul>`;
+}
+
+function whoList(who) {
+  return `<ul class="lc-who">${list(who).map((r) => `<li${r === "Product Director" ? ' class="lc-you"' : ""}>${esc(roleText(r))}</li>`).join("")}</ul>`;
+}
+
+function gateBlock(gate) {
+  let out = `<p>${esc(gate.text)}</p>`;
+  if (gate.kind !== "approval") return out;
+  const [asked, tier] = gateFacts(gate);
+  const counts = gate.telegram ? badge("pass", "Yes") : badge("fail", "No, never");
+  out += `<dl class="lc-facts">
+<div><dt>How the planner asks</dt><dd>${esc(asked)}</dd></div>
+<div><dt>Kind of question</dt><dd>${esc(tier)}</dd></div>
+<div><dt>Does a Telegram answer count?</dt><dd>${counts}</dd></div>
+</dl>
+<h5>Where your answer counts</h5><ul class="lc-where">${list(gate.where).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+  return out;
+}
+
+function plannedFor(model, id) {
+  return list(model.planned).filter((p) => list(p.stages).includes(id));
+}
+
+function stagePane(model, s, i, ctx) {
+  const stages = list(model.stages);
+  const prev = stages[i - 1];
+  const next = stages[i + 1];
+  const st = lcStatus(s.status);
+  const planned = plannedFor(model, s.id);
+  let built = "";
+  if (list(s.evidence).length) built += `<h5>In the studio now</h5>${evidenceList(s.evidence, ctx)}`;
+  if (list(s.wouldBe).length) built += `<h5>Not built yet</h5><ul class="lc-missing">${s.wouldBe.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+  if (planned.length) built += `<h5>Agreed and planned</h5><ul class="lc-missing">${planned.map((p) => `<li><a href="#planned-${esc(p.id)}">${esc(p.title)}</a></li>`).join("")}</ul>`;
+  const nav = `<nav class="lc-pager" aria-label="Other stages">${prev ? `<a href="#stage-${esc(prev.id)}" data-stage-link="${esc(prev.id)}">${icon("chevron-left")}Previous: ${esc(prev.title)}</a>` : "<span></span>"}${next ? `<a href="#stage-${esc(next.id)}" data-stage-link="${esc(next.id)}">Next: ${esc(next.title)}${icon("chevron-right")}</a>` : ""}</nav>`;
+  return `<section class="lc-pane" id="stage-${esc(s.id)}" aria-labelledby="stage-${esc(s.id)}-h" data-pane-stage="${esc(s.id)}">
+<article class="ob-card ob-card__body card lc-stage s-${st}" tabindex="-1">
+<div class="card-head"><h3 id="stage-${esc(s.id)}-h"><span class="lc-step-num" aria-hidden="true">${i + 1}</span><span class="ob-visually-hidden">Stage ${i + 1}: </span>${esc(s.title)}</h3>${lcBadge(s.status)}</div>
+<p class="purpose">${esc(s.summary)}</p>
+<div class="lc-cols">
+<div><h4>What you do</h4><ul class="lc-you-do">${list(s.whatYouDo).map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>
+<div><h4>Who takes part</h4>${whoList(s.who)}</div>
+<div><h4>Goes in</h4>${list(s.inputs).length ? artefactList(s.inputs) : '<p class="muted">Nothing.</p>'}</div>
+<div><h4>Comes out</h4>${artefactList(s.outputs)}</div>
+</div>
+<h4>What ends this stage</h4>
+<div class="lc-gate-block">${gateBlock(s.gate)}</div>
+<h4>Commands</h4>
+<div class="lc-commands">${list(s.commands).map((c) => cmd(c, ctx)).join("")}</div>
+<h4>How much of this is built</h4>
+<div class="lc-built"><p>${lcBadge(s.status)}</p>${built}</div>
+${nav}
+</article>
+</section>`;
+}
+
+function loopCard(l) {
+  return `<article class="ob-card ob-card__body card lc-loop-card s-${lcStatus(l.status)}" id="loop-${esc(l.id)}" tabindex="-1" aria-labelledby="loop-${esc(l.id)}-h">
+<div class="card-head"><h3 id="loop-${esc(l.id)}-h">${esc(l.name)}</h3>${lcBadge(l.status)}</div>
+<p class="muted">${esc(l.where)}</p>
+<p>${esc(l.purpose)}</p>
+<ol class="flow-steps">${list(l.steps).map((st) => `<li>${esc(st.text)}<span class="step-parts">${list(st.who).map((r) => esc(roleText(r))).join(", ")}</span></li>`).join("")}</ol>
+</article>`;
+}
+
+// ---------- products ----------
+
+const LOCATIONS = ["main", "kickoff"];
+const PRODUCT_STATUS = ["ok", "missing", "malformed"];
+
+// readProducts: the result of `studio product list --json` as the page uses it. Anything that is not the
+// exact shape is left out (and counted), so a strange STATUS.md or a hostile name never reaches the page raw.
+export function readProducts(result) {
+  if (!result || result.timedOut) return { state: "error", message: "The studio command did not answer in time." };
+  let data = null;
+  try {
+    data = JSON.parse(String(result.stdout ?? ""));
+  } catch {
+    data = null;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return { state: "error", message: "The studio command did not return a product list." };
+  if (data.ok !== true) return { state: "error", message: typeof data.message === "string" ? data.message.slice(0, 500) : "The product list could not be read." };
+  if (result.code !== 0 || !Array.isArray(data.products)) return { state: "error", message: "The studio command did not return a product list." };
+  const products = [];
+  let skipped = 0;
+  for (const p of data.products) {
+    const ok = p && typeof p.name === "string" && NAME_RE.test(p.name) && LOCATIONS.includes(p.location) && PRODUCT_STATUS.includes(p.status)
+      && (p.current === null || p.current === "launched" || STAGE_TITLES.slice(0, 5).includes(p.current));
+    if (!ok) {
+      skipped++;
+      continue;
+    }
+    const stages = list(p.stages)
+      .filter((x) => x && STAGE_TITLES.includes(x.stage) && STATES.includes(x.state))
+      .map((x) => ({ stage: x.stage, state: x.state }));
+    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, leftover: p.leftover === true });
+  }
+  return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
+}
+
+// stageIndex: where in the six stages a product is (launched means Maintain); -1 when unknown.
+export function stageIndex(p) {
+  if (p.current === "launched") return STAGE_TITLES.length - 1;
+  return p.current ? STAGE_TITLES.indexOf(p.current) : -1;
+}
+
+// waitingFor: what the product is waiting for, in one plain sentence, and whether that is you.
+export function waitingFor(p) {
+  if (p.status === "missing") return { you: false, text: "Its STATUS.md is missing, so the studio cannot tell where it stands." };
+  if (p.status === "malformed") return { you: false, text: "Its STATUS.md has a problem, so its stage is unknown. The status command says what is wrong." };
+  if (p.current === "launched") return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
+  const state = p.stages.find((x) => x.stage === p.current)?.state;
+  const t = p.current;
+  if (state === "waiting for Director") return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
+  if (state === "changes requested") return { you: false, text: `The planner is making the changes you asked for in ${t}.` };
+  if (state === "in progress") return { you: false, text: `The planner is working on ${t}.` };
+  return { you: false, text: `${t} is next. It starts when a planner session picks the product up.` };
+}
+
+function productCard(p, model, ctx) {
+  const at = stageIndex(p);
+  const track = list(model.stages)
+    .map((s, i) => {
+      const cls = at < 0 ? "todo" : i < at ? "done" : i === at ? "current" : "todo";
+      const word = cls === "done" ? "finished" : cls === "current" ? "current stage" : "not reached yet";
+      return `<li class="lc-track__step is-${cls}"${cls === "current" ? ' aria-current="step"' : ""}><a href="#stage-${esc(s.id)}" data-stage-link="${esc(s.id)}">${cls === "done" ? icon("check") : `<span class="lc-track__num" aria-hidden="true">${i + 1}</span>`}<span>${esc(s.short ?? s.title)}</span><span class="ob-visually-hidden">, ${word}</span></a></li>`;
+    })
+    .join("");
+  const w = waitingFor(p);
+  const where = p.location === "main" ? "On the main branch" : `On its kickoff branch${p.branch ? ` ${p.branch}` : ""}`;
+  return `<li class="ob-card ob-card__body lc-product">
+<div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
+<p class="muted small">${esc(where)}${p.leftover ? ". A leftover kickoff copy is still there; studio product list says how to remove it." : ""}</p>
+<ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
+<p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
+${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
+</li>`;
+}
+
+function productsSection(model, products, ctx) {
+  let body;
+  if (!products || products.state !== "ok") {
+    body = callout("warning", "Your products could not be read", products?.message ?? "The product list is not available right now.", {
+      role: "status",
+      extra: `<p>The rest of this page does not depend on it. To see why, run:</p>${cmd("studio product list", ctx, "List products")}`,
+    });
+  } else if (products.products.length === 0) {
+    body = emptyState("No products yet", "Start your first product with this command. It prepares a separate working copy with a brief for you to fill in, and prints how to start the planner.", cmd("studio product new NAME", ctx, "Start a product"), "plus");
+  } else {
+    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx)).join("\n")}</ul>`;
+  }
+  const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
+  const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
+  return `<section class="lc-products" id="products" aria-labelledby="products-h"><h2 id="products-h">Your products</h2>${repo}${body}${skipped}</section>`;
+}
+
+// ---------- the page ----------
+
+export function lifecyclePage(model, products, ctx = {}) {
+  const stages = list(model.stages);
+  const counts = { live: 0, partly: 0, planned: 0 };
+  for (const s of stages) counts[lcStatus(s.status)]++;
+  const legend = ["live", "partly", "planned"]
+    .map((s) => `<li class="lg s-${s}"><span class="swatch" aria-hidden="true"></span>${lcBadge(s)}<span class="lg-text">${{ live: "works today", partly: "works, with pieces missing", planned: "agreed, not built yet" }[s]}</span></li>`)
+    .join("");
+  const roles = Object.entries(model.roles ?? {}).map(([r, d]) => `<div><dt>${esc(roleText(r))}</dt><dd>${esc(d)}</dd></div>`).join("");
+  const channels = list(model.channels?.list)
+    .map((c) => `<article class="ob-card ob-card__body card lc-channel" id="channel-${esc(c.id)}" aria-labelledby="channel-${esc(c.id)}-h"><h3 id="channel-${esc(c.id)}-h">${esc(c.name)}</h3><p class="purpose">${esc(c.use)}</p><p>${esc(c.text)}</p></article>`)
+    .join("\n");
+  const planned = list(model.planned)
+    .map((p) => `<li class="ob-card ob-card__body card lc-planned s-planned" id="planned-${esc(p.id)}"><div class="card-head"><h3>${esc(p.title)}</h3>${lcBadge("planned")}</div><p>${esc(p.text)}</p>
+<p class="muted small">For: ${list(p.stages).map((id) => stages.find((s) => s.id === id)).filter(Boolean).map((s) => `<a href="#stage-${esc(s.id)}" data-stage-link="${esc(s.id)}">${esc(s.title)}</a>`).join(", ")}</p>${list(p.commands).length ? `<p class="small">Command, once it exists (not available yet, so there is nothing to copy): ${p.commands.map((c) => `<span class="lc-future">${esc(c)}</span>`).join(", ")}</p>` : ""}</li>`)
+    .join("\n");
+
+  const body = `<div class="arch lc" data-lc data-lc-stages="${esc(stages.map((s) => s.id).join(" "))}">
+<header class="arch-hero">
+<div class="hero-text"><p class="eyebrow">Product lifecycle</p><h1>${esc(model.title)}</h1><p class="lede">${esc(model.intro)}</p></div>
+<div class="hero-side"><a class="ob-button ob-button--secondary" href="#products">Where your products are</a>
+<p class="muted small">${counts.live} live &middot; ${counts.partly} partly built &middot; ${counts.planned} planned</p></div>
+</header>
+<ul class="legend" aria-label="What the styles mean">${legend}<li class="lg"><span class="swatch lc-swatch-you" aria-hidden="true"></span><span><strong>You approve</strong> <span class="lg-text">the stage waits for your answer</span></span></li></ul>
+<section class="map lc-map" aria-labelledby="lc-map-h">
+<h2 id="lc-map-h" class="ob-visually-hidden">The six stages</h2>
+<p id="lc-map-desc" class="ob-visually-hidden">${esc(lifecycleDescription(model))}</p>
+<div class="map-frame"><div class="map-wide">${renderLifecycleSvg(model, layoutLifecycle(model))}</div><div class="map-narrow">${renderLifecycleStack(model)}</div></div>
+<p class="muted small lc-hint">Select a stage to see who does what, what you do, which files come out of it and what ends it.</p>
+</section>
+<section class="lc-stages" id="stages" aria-labelledby="stages-h">
+<h2 id="stages-h">The stages in detail</h2>
+<details class="lc-roles"><summary>Who is who</summary><dl>${roles}</dl></details>
+${stages.map((s, i) => stagePane(model, s, i, ctx)).join("\n")}
+</section>
+${productsSection(model, products, ctx)}
+<section class="lc-loops" id="loops" aria-labelledby="loops-h"><h2 id="loops-h">The two loops</h2>
+<div class="flow-grid">${list(model.loops).map(loopCard).join("\n")}</div></section>
+<section class="lc-channels" id="channels" aria-labelledby="channels-h"><h2 id="channels-h">Where you answer</h2>
+<div class="flow-grid">${channels}</div>
+${callout("info", "Why Telegram is not a chat with the planner", model.channels?.whyNotChat ?? "")}
+</section>
+${planned ? `<section class="lc-planned-list" id="planned" aria-labelledby="planned-h"><h2 id="planned-h">Agreed, not built yet</h2><ul class="cards lc-cards">${planned}</ul></section>` : ""}
+<footer class="arch-foot"><p>${icon("pass")}<span>This page is generated from <code>lifecycle/model.json</code>. The tests fail when a command or file named here stops existing, or when the approvals on this page differ from the code. The same text for GitHub readers: <a class="ob-link" href="${REPO_URL}/blob/main/docs/product-lifecycle.md" rel="noreferrer">docs/product-lifecycle.md</a>.</span></p></footer>
+</div>`;
+  return layout({ title: "Product lifecycle", current: "lifecycle", body, ctx, css: ["/architecture.css", "/lifecycle.css"] });
+}
+
+export { LC_STATUS, gateLabel, cliCommand };
