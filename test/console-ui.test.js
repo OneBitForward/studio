@@ -120,7 +120,7 @@ async function post(path, fields) {
   return request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin() }, body });
 }
 
-const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/design-system", "/nope"];
+const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/nope"];
 async function renderAll() {
   const out = {};
   for (const p of PAGES) out[p] = (await request(p)).body;

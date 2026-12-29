@@ -151,7 +151,7 @@ test("route: renders the page from the model file with the security headers", as
   // Every page links to it.
   const settingsNav = (await request("/architecture")).body;
   const links = [...settingsNav.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/health", "/health/machine", "/questions", "/settings", "/architecture", "/design-system"]);
+  assert.deepEqual(links, ["/health", "/health/machine", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system"]);
   assert.match(settingsNav, /<ul class="ob-nav__sub"><li><a class="ob-nav__link" href="\/health\/machine">This machine<span class="ob-nav__status ob-nav__status--unknown" role="img" aria-label="Not checked yet">/);
 });
 

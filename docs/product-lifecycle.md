@@ -1,0 +1,343 @@
+# How a product goes from idea to live
+
+<!-- Generated from lifecycle/model.json by `npm run lifecycle:docs`. Do not edit by hand. -->
+
+Every product goes through the same six stages, in this order. Agents do the work; you describe what you want, answer questions and give the approvals that matter. This page shows who does what in each stage, what you personally do, which files come out of it, and what has to happen before the next stage starts.
+
+The same model drives the Product lifecycle page of Studio Console (`studio console`, then Product lifecycle), which also shows where each of your products is. Tests fail when a command or file named here stops existing, or when the approvals here differ from the code.
+
+Status: **Live** works today. **Partly built** works, with the missing pieces named. **Planned** is agreed but not built.
+
+## The flow
+
+```mermaid
+flowchart LR
+  s_brief["1. Brief (Partly built)"]
+  s_spec["2. Spec and prototype"]
+  s_architecture["3. Architecture"]
+  s_build["4. Build"]
+  s_launch["5. Launch (Partly built)"]
+  s_maintain["6. Maintain (Partly built)"]
+  s_brief --> s_spec
+  s_spec --> s_architecture
+  s_architecture --> s_build
+  s_build --> s_launch
+  s_launch --> s_maintain
+  s_build -->|"Review loop"| s_build
+  s_maintain -->|"Review loop"| s_maintain
+  director(["You, the Product Director"])
+  s_spec -.->|"asks you to approve: Telegram or terminal"| director
+  s_architecture -.->|"asks you to approve: Telegram or terminal"| director
+  s_launch -.->|"asks you to approve: terminal only"| director
+  classDef partly stroke-dasharray: 6 3
+  classDef planned stroke-dasharray: 2 3,opacity:0.8
+  class s_brief,s_launch,s_maintain partly
+```
+
+## Who takes part
+
+| Role | What they do |
+| --- | --- |
+| Product Director | You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code. |
+| planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. |
+| implementers | Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time. |
+| security gate | A read-only Claude agent that reviews every change for security problems. It never edits. |
+| architecture gate | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. |
+| second reviewer | A second, independent reviewer of every pull request (Codex by default), run with studio review. |
+| CI | The automatic checks on GitHub (tests, coverage and security checks) that run on every pull request. |
+
+## The stages
+
+### 1. Brief
+
+You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. **Partly built.**
+
+Who: you, planner session.
+
+What you do:
+
+- Start the product with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.
+- Answer the planner's one batch of questions, and correct any assumption it wrote down.
+
+Goes in:
+
+- Your idea for the product
+
+Comes out:
+
+- The brief, with your answers and the planner's assumptions: `docs/products/<name>/brief.md`
+- The stage tracker that every later stage updates: `docs/products/<name>/STATUS.md`
+
+What ends it: If brief.md is still empty, the planner stops and tells you in the session which file to fill in, and offers to take the brief by dictation there; it sends one short question, not a request to dictate everything. The brief is finished when your answers are written into brief.md and the planner sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage.
+
+Commands:
+
+- `studio product new NAME`
+- `studio product status NAME`
+- `studio questions --open`
+
+In the studio now:
+
+- Command `studio product new`
+- File `templates/product/brief.md`
+- File `claude/skills/product-planner/SKILL.md`
+
+Not built yet:
+
+- The brief is a plain text file that you fill in yourself. Nothing guides you through it yet.
+
+Planned for this stage:
+
+- **Guided brief form in the Console.** A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you.
+- **One command to start the planner.** studio product start runs the planner session for a product and supervises it, instead of you opening a terminal and pasting the command that studio product new prints.
+
+### 2. Spec and prototype
+
+The planner writes the spec and builds a clickable prototype from design-system parts, and you review the two together. **Live.**
+
+Who: planner session, you.
+
+What you do:
+
+- Click through the prototype in the preview, or read the screenshots.
+- Answer the approval question with approve, or with changes; then say in your own words what should change when the planner asks.
+
+Goes in:
+
+- The finished brief: `docs/products/<name>/brief.md`
+
+Comes out:
+
+- The spec: screens, flows and requirements: `docs/products/<name>/spec.md`
+- The clickable prototype (static pages): `products/<name>/prototype/`
+- The map that links each requirement to its screens: `products/<name>/prototype/map.json`
+- Screenshots in light and dark, desktop and phone width: `~/studio-previews/<name>/index.md` (on the Studio machine)
+
+What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+
+- Asked with --action question or --action proposal-low-risk.
+- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
+- In Telegram: reply with the reference and approve, for example Q-12 approve.
+- At the terminal: studio answer set Q-N approve --source cli
+- The Console lists the question on Questions, with that command to copy.
+
+Commands:
+
+- `studio product preview NAME`
+- `studio product check NAME`
+- `studio questions --open`
+
+In the studio now:
+
+- Command `studio product check`
+- Command `studio product preview`
+- File `lib/product-check.js`
+- File `lib/product-preview.js`
+- File `claude/skills/product-planner/prototype.md`
+
+Planned for this stage:
+
+- **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
+
+### 3. Architecture
+
+The planner designs how the product will be built, and the security and architecture gates review that design before you approve it. **Live.**
+
+Who: planner session, security gate, architecture gate, you.
+
+What you do:
+
+- Read the planner's short summary, and architecture.md on the product's branch if you want the detail.
+- Approve it, or answer changes and then say in your own words what should change. You review the design, not code.
+
+Goes in:
+
+- The approved spec: `docs/products/<name>/spec.md`
+- The approved prototype: `products/<name>/prototype/`
+
+Comes out:
+
+- The architecture: parts, data, security and the plan of small pull requests: `docs/products/<name>/architecture.md`
+
+What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+
+- Asked with --action question or --action proposal-low-risk.
+- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
+- In Telegram: reply with the reference and approve, for example Q-12 approve.
+- At the terminal: studio answer set Q-N approve --source cli
+- The Console lists the question on Questions, with that command to copy.
+
+Commands:
+
+- `studio product status NAME`
+- `studio questions --open`
+
+In the studio now:
+
+- File `claude/skills/product-planner/SKILL.md`
+- File `claude/agents/security-gate.md`
+- File `claude/agents/architecture-gate.md`
+- Command `studio product status`
+
+Planned for this stage:
+
+- **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
+
+### 4. Build
+
+Implementers build the product in small pull requests, and every one of them goes through the review loop before it is merged. **Live.**
+
+Who: planner session, implementers, CI, security gate, architecture gate, second reviewer.
+
+What you do:
+
+- Nothing by default: agents may merge a pull request once its checks and reviews pass.
+- Answer a question when something needs you, for example a database change or anything that costs money.
+
+Goes in:
+
+- The approved architecture and its plan of pull requests: `docs/products/<name>/architecture.md`
+
+Comes out:
+
+- The product's code and tests, merged one reviewed pull request at a time: `products/<name>/`
+
+What ends it: Build is finished when every pull request in the architecture's plan is merged. There is no approval question for the stage itself; anything high-stakes on the way, such as a database migration or spending, gets its own question that only counts at the terminal.
+
+Commands:
+
+- `studio product status NAME`
+- `studio repo check`
+
+In the studio now:
+
+- File `claude/agents/implementer-opus.md`
+- File `claude/agents/implementer-sonnet.md`
+- File `.github/workflows/reusable-quality.yml`
+- File `.github/workflows/reusable-security.yml`
+- Command `studio review`
+
+### 5. Launch
+
+The product goes live only after you approve the production deploy at the Studio machine's terminal. **Partly built.**
+
+Who: planner session, you.
+
+What you do:
+
+- Read the deploy question on the Questions page of the Console.
+- Approve it at the Studio machine's terminal, where you confirm by typing the question's reference. A Telegram answer never counts here.
+
+Goes in:
+
+- The merged, reviewed code: `products/<name>/`
+
+Comes out:
+
+- The stage tracker, with the reference of your deploy approval: `docs/products/<name>/STATUS.md`
+
+What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+
+- Asked with --action deploy.
+- High-stakes question (dashboard tier): only an answer confirmed at the terminal counts. A Telegram answer never counts.
+- At the terminal only: studio answer set Q-N approve --source cli, then type the question's reference to confirm.
+- The Console lists the question on Questions, with that command to copy.
+
+Commands:
+
+- `studio questions --open`
+- `studio answer set Q-N approve --source cli`
+
+In the studio now:
+
+- Command `studio answer`
+- File `lib/director.js`
+- File `lib/product.js`
+
+Not built yet:
+
+- The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.
+- Approving in the Console instead of the terminal comes later, with passkey-signed approvals.
+
+Planned for this stage:
+
+- **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
+
+### 6. Maintain
+
+After launch the product is kept healthy with dependency updates, checks and fixes, through the same review loop as the build. **Partly built.**
+
+Who: planner session, implementers, CI, second reviewer, you.
+
+What you do:
+
+- Look at Health in the Console now and then: every managed repository has its own page.
+- Answer a question when an update or a fix needs you.
+
+Goes in:
+
+- The live product, and update proposals from Dependabot
+
+Comes out:
+
+- Small reviewed pull requests with updates and fixes: `products/<name>/`
+
+What ends it: Maintain has no end. A bigger change starts again with a brief.
+
+Commands:
+
+- `studio repo check`
+- `studio doctor`
+
+In the studio now:
+
+- Command `studio repo check`
+- File `templates/product-repo/.github/dependabot.yml`
+- Console page `/health`
+
+Not built yet:
+
+- STATUS.md has no Maintain row: after Launch, studio product status shows the product as launched.
+- Nothing starts maintenance work on a schedule yet: a planner session picks it up when someone asks.
+
+## The two loops
+
+### Review loop
+
+Inside Build and Maintain, for every pull request. No change is merged before the automatic checks, the two gates and a second reviewer have looked at it. **Live.**
+
+1. An implementer opens one small pull request. _(implementers)_
+2. CI runs the tests, the coverage check and the security checks. _(CI)_
+3. The security gate reviews it, and the architecture gate too where the structure changes. _(security gate, architecture gate)_
+4. The second reviewer reviews it. _(second reviewer)_
+5. The implementer fixes what they found. A fix for a blocking finding goes back to the same gate. _(implementers, planner session)_
+6. When the checks and reviews pass, the pull request is merged. Agents may do this themselves. _(planner session)_
+
+### Question loop
+
+Between the planner and you, in every stage. The planner never guesses about something only you can decide: it asks, waits for your answer and writes the decision down. **Live.**
+
+1. The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(planner session)_
+2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
+3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine question, an answer typed in the planner session also counts; the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
+4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
+5. The planner picks up your answer with studio answer get and continues. _(planner session)_
+6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
+
+## Where you answer
+
+| Channel | Used for | How it works |
+| --- | --- | --- |
+| Telegram | Routine questions and notices | Short questions with a reference such as Q-12 (routine questions, and the spec and architecture approvals), and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve. |
+| Studio Console | Reading questions, health and this page | Lists every open question, with the command to answer it. Answering in the Console itself comes later. |
+| The Studio machine's terminal | High-stakes approvals | Deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules are approved here, and you confirm by typing the question's reference. |
+
+### Why Telegram is not a chat with the planner
+
+Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending or publishing. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief.
+
+## Agreed, not built yet
+
+- **Guided brief form in the Console** (Brief). A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you.
+- **One command to start the planner** (Brief). studio product start runs the planner session for a product and supervises it, instead of you opening a terminal and pasting the command that studio product new prints. Command: `studio product start NAME`.
+- **Approvals tied to the exact files** (Spec and prototype, Architecture, Launch). An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
