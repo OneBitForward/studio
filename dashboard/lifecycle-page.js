@@ -9,7 +9,7 @@ import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
-import { changedText, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
+import { changedText, describe, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -163,6 +163,7 @@ export function waitingFor(p) {
 
 export const PLANNER_START = "/lifecycle/planner/start";
 export const PLANNER_STOP = "/lifecycle/planner/stop";
+export const PLANNER_ACCEPT = "/lifecycle/planner/accept";
 const SESSION_STATES = ["running", "waiting for input", "ended"];
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
@@ -222,6 +223,15 @@ export function readSessions(result) {
 const plannerForm = (action, name, csrf, label, primary) =>
   `<form method="post" action="${action}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
+// acceptBlock: the check files the planner changed since the guard's baseline, listed above Accept these changes
+// (a POST with the CSRF token; the server re-baselines and restarts nothing). from: "home" returns to Needs you.
+export function acceptBlock(name, guard, csrf, from = "lifecycle") {
+  const items = guard.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("");
+  return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(guard.files))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
+<ul class="small">${items}</ul>
+<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
+}
+
 // plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
 // (a kickoff working copy only; studio product start runs there) and Stop.
 function plannerBlock(p, sessions, ctx, guards) {
@@ -238,8 +248,9 @@ function plannerBlock(p, sessions, ctx, guards) {
   const actions = [];
   if ((state === "none" || state === "ended") && p.location === "kickoff") actions.push(plannerForm(PLANNER_START, p.name, ctx.csrf, "Start planning", true));
   if (state !== "none") actions.push(plannerForm(PLANNER_STOP, p.name, ctx.csrf, "Stop", false));
-  // Once it changed a check file, every check command asks for the rest of the session: say so on the card.
-  if (guard && !guard.waiting && guard.files.length && state !== "ended") detail += `<p class="muted small">Its check commands ask you first: it changed ${esc(changedText(guard.files))}.</p>`;
+  // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
+  // card, with the button.
+  if (guard?.files.length) detail += acceptBlock(p.name, guard, ctx.csrf);
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }

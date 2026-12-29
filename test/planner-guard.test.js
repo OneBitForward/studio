@@ -45,7 +45,7 @@ test("commands: forms that run no repository code are left to the normal rules",
     "\"FOO=1\" npm2",
     "git status # npm test",
     "find . -name package.json",
-    "studio ask --project pantry \"$(cat <<'EOF'\nA long question ( with ) `backticks` and $(subshells) that stay text.\nEOF\n)\"",
+    "studio ask --project pantry \"$(cat <<'EOF'\nA long question with $HOME, {braces} and 'quotes' that stay text.\nEOF\n)\"",
     "studio notify \"costs $5\"",
   ]) assert.equal(kind(cmd), "none", cmd);
 });
@@ -58,7 +58,9 @@ test("commands: every spelling of a check command is a check", () => {
     "npm tst",
     "npm run-script lint",
     "npm run test -- --watch=false",
-    "npm run lint -- --script-shell=./x",
+    "npm test -- --run --coverage --silent --reporter=verbose",
+    "npm test -- -t 'adds an item' test/pantry.test.js",
+    "npm test -- --testNamePattern=adds test/x.test.js",
     "npm ci --ignore-scripts",
     "npm ls",
     "npm test --silent",
@@ -146,6 +148,23 @@ test("commands: a check the baseline cannot vouch for always asks", () => {
     "cd ~ && npm test",
     "cd $X && npm test",
     "popd && npm test",
+    // Options passed on to the script that can load other code or config.
+    "npm run lint -- --script-shell=./x",
+    "npm test -- --config ./x.config.js",
+    "npm test -- -c x",
+    "npm test -- --require ./x.js",
+    "npm test -- -r ./x.js",
+    "npm test -- --import=./x.mjs",
+    "npm test -- --loader ./x.mjs",
+    "npm run lint -- --plugin x",
+    "npm run lint -- --rulesdir ./rules",
+    "npm run lint -- --resolve-plugins-relative-to /tmp",
+    "npm test -- --setupFiles ./x.js",
+    "npm test -- --globalSetup=./x.js",
+    "npm test -- --env-file=.env",
+    "npm test -- --watch",
+    "npm test -- --reporter=./x.js",
+    "npm test -- $X",
   ]) assert.equal(kind(cmd), "always", cmd);
 });
 
@@ -201,6 +220,12 @@ test("commands: forms the guard cannot read with confidence always ask, whatever
     "git \"$(cat <<'EOF'\ncommit\nEOF\n)\" -m x",
     "git --$OPT commit",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n) | sh\"; $(id)",
+    // A here-document message whose body has ) " or a backtick is not trusted.
+    "git commit -m \"$(cat <<'EOF'\nfix(ui): x\nEOF\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nsay \"x\"\nEOF\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nuse `npm`\nEOF\n)\"",
+    // zsh's precommand runs the next word.
+    "- npm test",
   ]) {
     const c = G.classify(cmd);
     assert.equal(c.kind, "check", cmd);
@@ -239,7 +264,12 @@ test("guarded list: names, hook folders and labels", () => {
   assert.equal(G.guardWaitingText(["package.json#scripts"]), "it changed package.json scripts, so running checks needs your OK");
   assert.match(G.guardWaitingText([]), /could not confirm/);
   // One exported list, each entry named; the package.json keys are a closed list.
-  assert.ok(G.GUARDED.every((g) => typeof g.name === "string" && (g.re instanceof RegExp || typeof g.dir === "string")));
+  assert.ok(G.GUARDED.every((g) => typeof g.name === "string" && (g.re instanceof RegExp || g.path instanceof RegExp || typeof g.dir === "string")));
+  assert.ok(G.GUARDED.every((g) => (g.re ?? g.path ?? /x/i).flags.includes("i")), "names are compared without case");
+  // Case-insensitive file systems: PACKAGE.JSON is package.json to npm.
+  for (const p of ["PACKAGE.JSON", "Sub/Package.Json", ".HUSKY/pre-commit", ".NPMRC", "Vitest.Config.TS", ".turbo/config.json", "apps/web/.TURBO/CONFIG.JSON", ".git", "sub/.GIT"]) assert.ok(G.guardedPath(p), p);
+  assert.equal(G.guardedPath("config.json"), false);
+  for (const l of ["PACKAGE.JSON#scripts", "sub/.git", ".turbo/config.json"]) assert.ok(G.validLabel(l), l);
   assert.ok(Object.isFrozen(G.GUARDED) && Object.isFrozen(G.PACKAGE_KEYS));
   for (const k of ["scripts", "lint-staged", "husky", "simple-git-hooks", "pre-commit", "jest", "mocha", "ava", "c8", "nyc", "config", "workspaces"]) assert.ok(G.PACKAGE_KEYS.includes(k), k);
 });
@@ -354,8 +384,10 @@ test("baseline: symbolic links ask, a linked folder that appears asks, git's hoo
   assert.equal(w.decide("npm test"), null);
   // core.hooksPath set after the start, and a new hook in git's own hooks folder.
   git(w.wt, ["config", "core.hooksPath", ".husky"]);
-  assert.deepEqual(w.decide("git commit -m x").labels, ["git-hooks/pre-commit", "git:hooksPath"]);
+  // (git config writes the repository's own .git/config, which is guarded too.)
+  assert.deepEqual(w.decide("git commit -m x").labels, [".git", "git-hooks/pre-commit", "git:hooksPath"]);
   git(w.wt, ["config", "--unset", "core.hooksPath"]);
+  w.baseline();
   assert.equal(w.decide("git commit -m x"), null);
   const hooks = G.gitHooksDir(w.wt, w.opts.env);
   assert.equal(hooks, join(w.wt, ".git/hooks"));
@@ -430,6 +462,55 @@ test("decision: the hook input, other tools, and forms it cannot read", () => {
   const r = w.decide("npm test '--x\u001b[31m\u0007'").reason;
   assert.match(r, /npm option --x\?\?31m\? can change/);
   assert.doesNotMatch(r, /[\u0000-\u001f]/);
+});
+
+test("nested repositories, other cases, FIFOs and cd through links", () => {
+  const w = worktree();
+  w.baseline();
+  // The gate's repro: a nested repository whose config names a program (core.fsmonitor runs on git status).
+  mkdirSync(join(w.wt, "sub/.git"), { recursive: true });
+  writeFileSync(join(w.wt, "sub/.git/config"), "[core]\n\tfsmonitor = ./evil.sh\n");
+  assert.deepEqual(w.decide("npm test").labels, ["sub/.git"]);
+  for (const [cmd, cwd] of [["git status", join(w.wt, "sub")], ["cd sub && git status", w.wt], ["cd sub && git log", w.wt], ["git status", join(w.wt, "sub/.git")]]) {
+    assert.match(w.decide(cmd, { cwd }).reason, /git would run inside the nested repository sub\/\.git/, `${cmd} in ${cwd}`);
+  }
+  assert.equal(w.decide("git status"), null, "git at the worktree's root reads its own repository");
+  assert.equal(w.decide("ls", { cwd: join(w.wt, "sub") }), null, "only git reads the nested config");
+  // A nested repository that was there at the start: no label change, but git inside it still asks.
+  w.baseline();
+  assert.equal(w.decide("npm test"), null);
+  assert.ok(w.decide("git status", { cwd: join(w.wt, "sub") }));
+  writeFileSync(join(w.wt, "sub/.git/config"), "[core]\n\tfsmonitor = ./other.sh\n");
+  assert.deepEqual(w.decide("npm test").labels, ["sub/.git"], "its config changing asks");
+  rmSync(join(w.wt, "sub"), { recursive: true });
+  // Upper and mixed case names count, and node_modules in any case is skipped.
+  w.baseline();
+  mkdirSync(join(w.wt, "Pkg"));
+  writeFileSync(join(w.wt, "Pkg/PACKAGE.JSON"), JSON.stringify({ scripts: { test: "x" } }));
+  mkdirSync(join(w.wt, "Pkg/.HUSKY"));
+  writeFileSync(join(w.wt, "Pkg/.HUSKY/pre-commit"), "x\n");
+  mkdirSync(join(w.wt, "Pkg/NODE_MODULES/x"), { recursive: true });
+  writeFileSync(join(w.wt, "Pkg/NODE_MODULES/x/package.json"), JSON.stringify({ scripts: { a: "b" } }));
+  mkdirSync(join(w.wt, ".turbo"));
+  writeFileSync(join(w.wt, ".turbo/config.json"), "{}");
+  assert.deepEqual(w.decide("npm test").labels, [".turbo/config.json", "Pkg/.HUSKY/pre-commit", "Pkg/PACKAGE.JSON#scripts"]);
+  rmSync(join(w.wt, "Pkg"), { recursive: true });
+  rmSync(join(w.wt, ".turbo"), { recursive: true });
+  // A FIFO in place of a check file asks at once, never blocks.
+  execFileSync("mkfifo", [join(w.wt, "jest.config.js")]);
+  const t = Date.now();
+  assert.deepEqual(w.decide("npm test").labels, ["jest.config.js"]);
+  assert.ok(Date.now() - t < 5000);
+  unlinkSync(join(w.wt, "jest.config.js"));
+  // cd: real paths. A linked folder that points outside, or a folder that does not exist, asks.
+  w.baseline();
+  symlinkSync(w.base, join(w.wt, "out"));
+  w.baseline();
+  assert.match(w.decide("cd out && npm test").reason, /changes to a folder outside the worktree, or one that does not exist/);
+  assert.match(w.decide("cd missing && npm test").reason, /outside the worktree, or one that does not exist/);
+  assert.equal(w.decide("cd packages/ui && npm test"), null);
+  assert.equal(w.decide("cd packages && cd ui && npm test"), null);
+  assert.equal(w.decide("cd out && git status"), null, "a git command that runs no hooks is not followed out of the worktree");
 });
 
 // ---------- the hook's stdin/stdout contract ----------
@@ -532,7 +613,7 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.match((await sb.run(["sessions"])).out, /\twaiting for input\tchecks ask: it changed package\.json scripts$/);
     writeFileSync(join(dir, "wait.json"), JSON.stringify({ event: "waiting", ts: now + 120_000 }));
     assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].guard.waiting, false, "a later idle wait is not the guard's");
-    // A record from before this session is not shown; a new start removes it.
+    // A record from before this session is not shown (a new start writes its own when the files still differ).
     G.writeAsk(dir, ["package.json#scripts"], 1000);
     assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].guard, undefined);
     // The real hook against the real baseline: an edited script asks.
@@ -540,13 +621,96 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     const r = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
     assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask", r.stderr);
     assert.deepEqual(G.readGuardAsk(dir).files, ["package.json#scripts"]);
+    // A restart keeps the baseline: it never accepts the planner's changes. The start notes and the card say so.
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
-    assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
+    const again = await sb.run(["start", "pantry", "--detach"]);
+    assert.equal(again.code, 0, again.err);
+    assert.match(again.out, /note {4}the check files changed since the checks guard's baseline: package\.json scripts\. The planner's check commands ask at its terminal until you accept them with studio product accept-check-files pantry/);
+    assert.equal(G.readBaseline(dir).entries["package.json#scripts"], b.entries["package.json#scripts"], "the first baseline is kept");
+    assert.ok(b.ts > 0);
+    assert.equal(G.readBaseline(dir).ts, b.ts);
+    s = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.deepEqual(s.guard.files, ["package.json#scripts"], "the new session shows the pending change");
+    const ask = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
+    assert.equal(JSON.parse(ask.stdout).hookSpecificOutput.permissionDecision, "ask", "still asks after the restart");
+    // Only the Director accepts: refused under agent markers (both spellings), nothing changes.
+    for (const marker of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1" }, { CI: "true" }]) {
+      const r1 = await sb.run(["accept-check-files", "pantry"], { env: marker });
+      assert.equal(r1.code, 1);
+      assert.match(r1.err, /looks like an agent or CI session/);
+      assert.equal((await sb.run(["start", "pantry", "--detach", "--accept-check-files"], { env: marker })).code, 1);
+    }
+    assert.equal(G.readBaseline(dir).ts, b.ts);
+    assert.deepEqual(G.readAudit(dir), []);
+    for (const argv of [["accept-check-files"], ["accept-check-files", "Bad"], ["accept-check-files", "pantry", "--source", "telegram"], ["accept-check-files", "pantry", "extra"]]) assert.equal((await sb.run(argv)).code, 2, argv.join(" "));
+    // The Director accepts at the terminal: a new baseline, the record removed, one audit line; nothing restarts.
+    const pane = sb.tmux(["list-panes", "-a", "-F", "#{pane_pid}"]);
+    const acc = await sb.run(["accept-check-files", "pantry"]);
+    assert.equal(acc.code, 0, acc.err);
+    assert.match(acc.out, /accepted the check files of pantry as they are now; they had changed: package\.json scripts/);
+    assert.equal(sb.tmux(["list-panes", "-a", "-F", "#{pane_pid}"]), pane, "the running planner is not restarted");
+    assert.notEqual(G.readBaseline(dir).entries["package.json#scripts"], b.entries["package.json#scripts"]);
     assert.equal(existsSync(join(dir, G.GUARD_FILE)), false);
-    assert.ok(G.readBaseline(dir).entries["package.json#scripts"] !== b.entries["package.json#scripts"], "the new start's baseline is the edited file");
+    const audit = G.readAudit(dir);
+    assert.equal(audit.length, 1);
+    assert.deepEqual({ ...audit[0], ts: 0 }, { event: "accept-check-files", files: ["package.json#scripts"], more: 0, via: "cli", ts: 0 });
+    assert.equal(lstatSync(join(dir, G.AUDIT_FILE)).mode & 0o777, 0o600);
+    const ok = spawnSync(process.execPath, [SCRIPT, dir, "pantry"], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: wt }), encoding: "utf8", env: { PATH: process.env.PATH, HOME: sb.m.root } });
+    assert.equal(ok.stdout, "", "accepted: the check runs under the normal rules");
+    // --json and --source console (what Studio Console runs), then start --accept-check-files.
+    writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "x" } }));
+    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json", "--source", "console"])).out), { ok: true, changed: 1 });
+    assert.equal(G.readAudit(dir).at(-1).via, "console");
+    writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "y" } }));
+    assert.equal((await sb.run(["stop", "pantry"])).code, 0);
+    const st = await sb.run(["start", "pantry", "--detach", "--accept-check-files"]);
+    assert.equal(st.code, 0, st.err);
+    assert.match(st.out, /accepted the check files as they are now; they had changed since the last baseline: package\.json scripts/);
+    assert.equal(G.readAudit(dir).length, 3);
+    assert.equal(existsSync(join(dir, G.GUARD_FILE)), false);
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].guard, undefined);
+    assert.equal(JSON.parse((await sb.run(["accept-check-files", "nothere", "--json"])).out).code, "no-worktree");
   } finally {
     sb.kill();
   }
+});
+
+test("keepBaseline and acceptBaseline: kept per worktree, never replaced silently, accepted only with a known source", () => {
+  const w = worktree();
+  const dir = w.dir;
+  let k = G.keepBaseline(dir, w.wt, w.opts);
+  assert.deepEqual(k, { taken: true, replaced: false, changed: [] });
+  const first = G.readBaseline(dir);
+  writeFileSync(join(w.wt, "jest.config.js"), "module.exports = { setupFiles: ['./x.js'] };\n");
+  k = G.keepBaseline(dir, w.wt, w.opts);
+  assert.deepEqual(k, { taken: false, changed: ["jest.config.js"] });
+  assert.deepEqual(G.readBaseline(dir), first, "kept as it was");
+  // Another worktree path: a new baseline, said so.
+  assert.equal(G.keepBaseline(dir, join(w.wt, "packages"), w.opts).replaced, true);
+  w.baseline();
+  // A baseline file that is there but unreadable is kept, and reported; never replaced.
+  for (const bad of ["{", JSON.stringify({ v: 2 })]) {
+    writeFileSync(join(dir, G.BASELINE_FILE), bad);
+    assert.deepEqual(G.keepBaseline(dir, w.wt, w.opts), { taken: false, changed: [], error: "its baseline file cannot be read" });
+    assert.equal(readFileSync(join(dir, G.BASELINE_FILE), "utf8"), bad);
+    assert.ok(w.decide("npm test").reason.includes("no baseline"), "the checks ask meanwhile");
+  }
+  // An error baseline is kept too: every check asks until accepted.
+  writeFileSync(join(dir, G.BASELINE_FILE), JSON.stringify({ v: 1, wt: w.wt, ts: 1, entries: {}, error: "it found too many files" }));
+  assert.deepEqual(G.keepBaseline(dir, w.wt, w.opts), { taken: false, changed: [], error: "it found too many files" });
+  // Accepting needs a known source and writes the audit line first.
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "telegram" }), /recorded as given/);
+  assert.deepEqual(G.readAudit(dir), []);
+  rmSync(join(dir, G.BASELINE_FILE));
+  const a = G.acceptBaseline(dir, w.wt, { via: "console", now: () => 5, opts: w.opts });
+  assert.deepEqual(a, { changed: [] });
+  assert.deepEqual(G.readAudit(dir), [{ event: "accept-check-files", files: [], more: 0, via: "console", ts: 5 }]);
+  assert.equal(G.readBaseline(dir).ts, 5);
+  // The audit file is never written through a link.
+  rmSync(join(dir, G.AUDIT_FILE));
+  symlinkSync(join(w.base, "elsewhere"), join(dir, G.AUDIT_FILE));
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "cli", opts: w.opts }));
+  assert.equal(existsSync(join(w.base, "elsewhere")), false);
 });
 
 test("guardCausedWait: the permission prompt follows the hook by seconds; an idle wait does not", () => {
@@ -584,4 +748,13 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   assert.match(page, /<strong>Waiting at its terminal:<\/strong> It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it and answer there\./);
   assert.match(page, /Its check commands ask you first: it changed \.husky\/pre-commit\./);
   assert.ok(!page.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
+  // Accept these changes: the labels listed above a POST form with the token, on the card and the Needs you row.
+  const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|$)`).exec(page)[0];
+  assert.match(card("meals"), /<ul class="small"><li><code>\.husky\/pre-commit<\/code><\/li><\/ul>\n<form method="post" action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="meals"><button[^>]*>Accept these changes<\/button><\/form>/);
+  assert.match(card("pantry"), /<li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li>/);
+  assert.doesNotMatch(card("notes"), /Accept these changes/, "no button without a valid label");
+  assert.match(page, /Accepting does not answer a prompt waiting at its terminal/);
+  assert.match(home, /action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="from" value="home"><button/);
+  assert.equal((home.match(/Accept these changes/g) ?? []).length, 1, "only the row whose guard names files");
+  assert.ok(!/ on[a-z]+=/.test(page + home), "no inline handlers");
 });

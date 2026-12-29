@@ -56,6 +56,8 @@ export function sandbox({ max } = {}) {
     STUDIO_STATE_DIR: state,
     STUDIO_TEST: "1",
     STUDIO_TEST_PLANNER_SOCKET: socket,
+    // Claude Code's managed settings folder: an empty one of the test's own, never the machine's.
+    STUDIO_TEST_MANAGED_SETTINGS_DIR: join(base, "managed"),
     USER: "tester",
     LOGNAME: "tester",
     SHELL: "/bin/sh",

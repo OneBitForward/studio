@@ -71,6 +71,7 @@ if (a[0] === "product" && a[1] === "list") { process.stdout.write(JSON.stringify
 if (a[0] === "product" && a[1] === "sessions") { process.stdout.write(JSON.stringify({ ok: true, sessions: [] })); process.exit(0); }
 if (a[0] === "product" && a[1] === "start") { const t = fs.readFileSync(d + "/start.json", "utf8"); process.stdout.write(t); process.exit(JSON.parse(t).ok ? 0 : 1); }
 if (a[0] === "product" && a[1] === "stop") process.exit(Number(fs.readFileSync(d + "/stop.code", "utf8")));
+if (a[0] === "product" && a[1] === "accept-check-files") { const t = fs.readFileSync(d + "/accept.json", "utf8"); process.stdout.write(t); process.exit(t.includes('"ok":true') ? 0 : 1); }
 process.exit(9);
 `);
   chmodSync(stub, 0o755);
@@ -94,6 +95,7 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     [{ ok: false, code: "no-subscription", message: "x" }, "planner-login", /not signed in with a subscription/],
     [{ ok: false, code: "user-allow", message: "x" }, "planner-user-allow", /user settings allow tools beyond MCP/],
     [{ ok: false, code: "user-settings", message: "x" }, "planner-user-settings", /could not be read/],
+    [{ ok: false, code: "hooks-off", message: "x" }, "planner-hooks-off", /hooks are switched off in your settings or by policy/],
     [{ ok: false, code: "agent", message: "x" }, "planner-failed", /did not succeed/],
   ];
   for (const [out, done, text] of cases) {
@@ -124,8 +126,34 @@ test("start and stop: refused without a session, cross-site, without the token, 
   assert.equal((await post("/lifecycle/planner/start", { body: "csrf=wrong&name=pantry" })).status, 403);
   assert.equal((await post("/lifecycle/planner/stop", { body: "name=pantry" })).status, 403);
   for (const name of ["", "Pantry", "a--b", "x;y", "../x", "%24(id)", "a".repeat(33)]) assert.equal((await post("/lifecycle/planner/start", { body: `csrf=${csrf}&name=${name}` })).status, 400, name);
+  for (const [headers, status] of [[{ ...origin(), Cookie: undefined }, 401], [{ Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site" }, 403], [{ "Sec-Fetch-Site": "same-origin" }, 403]]) assert.equal((await post("/lifecycle/planner/accept", { headers })).status, status);
+  assert.equal((await post("/lifecycle/planner/accept", { body: "csrf=wrong&name=pantry" })).status, 403);
+  assert.equal((await post("/lifecycle/planner/accept", { body: "name=pantry" })).status, 403);
+  assert.equal((await post("/lifecycle/planner/accept", { body: `csrf=${csrf}&name=x;y` })).status, 400);
+  assert.equal((await request("/lifecycle/planner/accept")).status, 405);
   const g = await request("/lifecycle/planner/start");
   assert.equal(g.status, 405);
   assert.equal(g.headers.allow, "POST");
   assert.equal(calls().length, before, "nothing ran");
+});
+
+test("Accept these changes: POST with the CSRF token runs accept-check-files from the Console, a fixed toast, back to where it came from", async () => {
+  writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, changed: 1 }));
+  let r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.location, "/lifecycle?done=planner-accepted#planner-pantry");
+  assert.deepEqual(calls().at(-1), ["product", "accept-check-files", "pantry", "--json", "--source", "console"]);
+  assert.match((await request("/lifecycle?done=planner-accepted")).body, /Accepted the check files as they are now/);
+  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry&from=home` });
+  assert.equal(r.headers.location, "/?done=planner-accepted");
+  r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry&from=elsewhere` });
+  assert.equal(r.headers.location, "/lifecycle?done=planner-accepted#planner-pantry", "only home is another place to return to");
+  for (const out of [JSON.stringify({ ok: false, code: "agent", message: "<script>" }), "not json"]) {
+    writeFileSync(join(dir, "accept.json"), out);
+    r = await request("/lifecycle/planner/accept", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+    assert.equal(r.headers.location, "/lifecycle?done=planner-accept-failed#planner-pantry");
+    const page = await request("/lifecycle?done=planner-accept-failed");
+    assert.match(page.body, /The check files were not accepted/);
+    assert.ok(!page.body.includes("<script>"), "the refusal text never reaches the page");
+  }
 });

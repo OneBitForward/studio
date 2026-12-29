@@ -175,6 +175,11 @@
       "reason": "Planners never attach to planner sessions."
     },
     {
+      "rule": "Bash(studio product accept-check-files*)",
+      "spellings": true,
+      "reason": "Only the Director accepts the planner's changed check files (studio product start* is denied too, so --accept-check-files is)."
+    },
+    {
       "rule": "Bash(studio channel*)",
       "spellings": true,
       "reason": "The Director channel is not the planner's to change."

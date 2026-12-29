@@ -126,6 +126,11 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   assert.throws(() => P.hookCommand("/odd path/node", "/d", "x1", "notify"), /plain path/);
 });
 
+test("launch: nested repositories, case variants and nested Claude settings are denied to Edit", () => {
+  const deny = composed().permissions.deny;
+  for (const r of [".git", ".git/**", "**/.git", "**/.git/**", ".GIT", ".NPMRC", ".HUSKY/**", "**/.claude/**"]) assert.ok(deny.includes(`Edit(/${WT}/${r})`), r);
+});
+
 test("names, socket and limits: the socket is never the channel's; caps are 1 to 4", () => {
   assert.equal(P.socketName({}), "studio-products");
   for (const s of ["studio", "studio-products", "studio-products-test-", "studio-products-test-AB12", "x"]) assert.equal(P.socketName({ STUDIO_TEST: "1", STUDIO_TEST_PLANNER_SOCKET: s }), "studio-products", s);
@@ -160,7 +165,8 @@ test("environment lists: clean-exec.sh planner allows exactly the names lib/plan
     encoding: "utf8",
   });
   // (bash supplies SHELL and TERM itself when they are unset; both are allowlisted names.)
-  assert.deepEqual(out.trim().split("\n").filter((l) => !/^(SHELL|TERM)=/.test(l)).sort(), ["HOME=/h", "PATH=/usr/bin:/bin", "STUDIO_AGENT=1", "STUDIO_STATE_DIR=/st"]);
+  const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash";
+  assert.deepEqual(out.trim().split("\n").filter((l) => !/^(SHELL|TERM)=/.test(l)).sort(), [`CLAUDE_CODE_SHELL=${shell}`, "HOME=/h", "PATH=/usr/bin:/bin", "STUDIO_AGENT=1", "STUDIO_STATE_DIR=/st"]);
   const kept = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
   assert.match(kept, /^CLAUDE_CONFIG_DIR=\/h\/alt$/m);
   const none = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
@@ -181,6 +187,43 @@ test("socket folder: a link, another user's or a non-private folder is refused",
   assert.throws(() => P.checkSocketDir(uid, tmp), /not a plain folder/);
   mkdirSync(join(tmp, `tmux-${uid + 1}`), { mode: 0o700 });
   assert.throws(() => P.checkSocketDir(uid + 1, tmp), /another user/);
+});
+
+test("hooks check: start refuses when user or managed settings switch hooks off", () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-hooks-"));
+  const sys = join(home, "managed");
+  mkdirSync(join(home, ".claude"));
+  mkdirSync(sys);
+  const env = { HOME: home, STUDIO_TEST: "1", STUDIO_TEST_MANAGED_SETTINGS_DIR: sys };
+  P.hooksCheck(env);
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ disableAllHooks: false }));
+  P.hooksCheck(env);
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ disableAllHooks: true }));
+  assert.throws(() => P.hooksCheck(env), (e) => e.code === "hooks-off" && /settings\.json sets disableAllHooks.*checks guard is a Claude Code hook/.test(e.message));
+  const alt = join(home, "alt");
+  mkdirSync(alt);
+  P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: alt }, { platform: "darwin" });
+  writeFileSync(join(alt, "settings.json"), JSON.stringify({ disableAllHooks: 1 }));
+  assert.throws(() => P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: alt }), /alt\/settings\.json sets disableAllHooks/);
+  writeFileSync(join(home, ".claude/settings.json"), "{}");
+  writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ allowManagedHooksOnly: true }));
+  assert.throws(() => P.hooksCheck(env), (e) => e.code === "hooks-off" && /managed-settings\.json sets allowManagedHooksOnly/.test(e.message));
+  writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ permissions: {} }));
+  P.hooksCheck(env);
+  mkdirSync(join(sys, "managed-settings.d"));
+  writeFileSync(join(sys, "managed-settings.d/10-x.json"), JSON.stringify({ disableAllHooks: true }));
+  assert.throws(() => P.hooksCheck(env), /10-x\.json sets disableAllHooks/);
+  writeFileSync(join(sys, "managed-settings.d/10-x.json"), "{");
+  assert.throws(() => P.hooksCheck(env), /10-x\.json is not valid JSON/);
+  rmSync(join(sys, "managed-settings.d/10-x.json"));
+  writeFileSync(join(sys, "managed-settings.d/notes.txt"), "disableAllHooks");
+  P.hooksCheck(env);
+  chmodSync(join(sys, "managed-settings.json"), 0o000);
+  if (process.getuid() !== 0) assert.throws(() => P.hooksCheck(env), /cannot be read/);
+  chmodSync(join(sys, "managed-settings.json"), 0o600);
+  // Outside test mode the override is ignored (here a platform with no managed settings folder).
+  P.hooksCheck({ HOME: home, STUDIO_TEST_MANAGED_SETTINGS_DIR: sys }, { platform: "win32" });
+  rmSync(home, { recursive: true });
 });
 
 // ---------- start, sessions, stop, attach (real tmux, private socket, stub claude) ----------
@@ -205,7 +248,9 @@ test("start: the pane gets only the allowlisted environment, whatever the caller
     assert.equal(r.code, 0, r.err);
     const env = await sb.waitFor(join(sb.dump, "env.txt"));
     assert.doesNotMatch(env, /secret/, "no planted value reaches the pane");
-    for (const k of ["GH_TOKEN", "ANTHROPIC_", "AWS_", "GOOGLE_", "OP_", "TELEGRAM", "NPM_TOKEN", "npm_config", "NODE_OPTIONS", "DYLD_", "LD_PRELOAD", "GIT_", "TMUX", "BROWSER", "SSH_AUTH_SOCK", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_CONFIG_DIR", "PLANTED"]) assert.ok(!env.split("\n").some((l) => l.startsWith(k)), k);
+    for (const k of ["GH_TOKEN", "ANTHROPIC_", "AWS_", "GOOGLE_", "OP_", "TELEGRAM", "NPM_TOKEN", "npm_config", "NODE_OPTIONS", "DYLD_", "LD_PRELOAD", "GIT_", "TMUX", "BROWSER", "SSH_AUTH_SOCK", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "PLANTED"]) assert.ok(!env.split("\n").some((l) => l.startsWith(k)), k);
+    // The only CLAUDE_CODE_ name is the harness's shell pin.
+    assert.deepEqual(env.split("\n").filter((l) => l.startsWith("CLAUDE_CODE_")), [`CLAUDE_CODE_SHELL=${existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash"}`]);
     assert.match(env, /^STUDIO_AGENT=1$/m);
     assert.match(env, new RegExp(`^STUDIO_STATE_DIR=${sb.state}$`, "m"));
     assert.match(env, new RegExp(`^HOME=${sb.m.root}$`, "m"));
