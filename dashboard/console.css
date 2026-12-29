@@ -27,6 +27,7 @@
 
   /* Sidebar: the colour-mode control sits above the version footer; on narrow screens it moves to Settings. */
   .ob-sidebar > .studio-theme { display: flex; align-self: stretch; }
+  /* upstream candidate: a compact ob-segmented size for narrow containers such as the sidebar */
   .ob-sidebar > .studio-theme .ob-segmented__option > span { padding-inline: var(--ob-space-1); }
   .ob-sidebar > .studio-theme[hidden] { display: none; }
   @container (width < 760px) {
@@ -46,6 +47,7 @@
   /* Callouts and code blocks */
   .studio-callout__body { display: grid; gap: var(--ob-space-2); min-inline-size: 0; }
   .studio-code { min-inline-size: 0; text-align: start; }
+  /* upstream candidate: an ob-code--wrap modifier, so long commands wrap instead of scrolling */
   .studio-code .ob-code__pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .studio-code__note { padding: 0 var(--ob-space-inset) var(--ob-space-3); color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
 

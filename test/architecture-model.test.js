@@ -376,7 +376,9 @@ test("try commands: bin/studio with a real subcommand and plain arguments, or an
   assert.equal(tryCommand("bin/studio review PR-NUMBER --no-post"), "review");
   assert.equal(tryCommand("bin/studio config get STUDIO_CHANNEL"), "config");
   assert.equal(tryCommand("ollama list"), "");
-  assert.deepEqual(TRY_OTHER, ["ollama list"]);
+  assert.deepEqual(TRY_OTHER, ["ollama list", "node scripts/vendor-design-system.mjs PLATFORM-DIR"]);
+  assert.equal(tryCommand("node scripts/vendor-design-system.mjs PLATFORM-DIR"), "");
+  assert.equal(tryCommand("node scripts/vendor-design-system.mjs /tmp/x"), null, "exact text only");
   for (const bad of ["bin/studio doctor; rm -rf ~", "bin/studio doctor | cat", "bin/studio doctor && x", "bin/studio $(id)", "bin/studio `id`",
     "bin/studio doctor > out", "bin/studio review <pr-number>", "bin/studio config get ../x", "curl https://example.com", "ollama run x",
     "bin/studio", "bin/studio Doctor", " bin/studio doctor", "bin/studio doctor\nrm x", "bin/studio secrets get \"x\"", 42]) {

@@ -3,9 +3,12 @@
   "commit": "07baeb78b4bbb320a5ce0a2f95aa5247cdc52f82",
   "version": "0.1.0",
   "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
-  "rewritten": [
-    "gallery/index.html"
-  ],
+  "rewritten": {
+    "gallery/index.html": {
+      "source": "demo/index.html",
+      "sourceSha256": "02807504357023b3ae0a124a869c8f8e177ac73bebceebf61f816e3d0ab3e4e1"
+    }
+  },
   "generated": [
     "csp-masks.css",
     "masks/*.svg"

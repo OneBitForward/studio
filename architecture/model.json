@@ -287,7 +287,8 @@
         }
       ],
       "try": [
-        "bin/studio console"
+        "bin/studio console",
+        "node scripts/vendor-design-system.mjs PLATFORM-DIR"
       ],
       "col": 1
     },
@@ -711,7 +712,7 @@
       "name": "Product repositories",
       "short": "Product repos",
       "purpose": "Where the products themselves are built, starting with the platform monorepo.",
-      "description": "Product code and the shared design system live in their own repositories, not here. The same agent team works on them, and the studio's gates apply there too. A product repo can make the gates stricter, never weaker.",
+      "description": "Product code and the shared design system live in their own repositories, not here. The same agent team works on them, and the studio's gates apply there too. A product repo can make the gates stricter, never weaker. Studio Console uses the design system from the platform repository: a copy of its built files, vendored at a pinned commit and refreshed only with the vendoring script.",
       "status": "live",
       "evidence": [
         {

@@ -23,7 +23,7 @@ export function runGit(cwd, args) {
 export async function readStatus(cwd, git = runGit) {
   const [branch, porcelain, head, counts] = await Promise.all([
     git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
-    git(cwd, ["status", "--porcelain", "--untracked-files=no"]),
+    git(cwd, ["status", "--porcelain", "--untracked-files=normal"]), // untracked files count as changes; ignored ones do not
     git(cwd, ["log", "-1", "--format=%h%x09%cs"]),
     git(cwd, ["rev-list", "--left-right", "--count", "HEAD...origin/main"]),
   ]);

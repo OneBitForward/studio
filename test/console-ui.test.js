@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import { healthPage, fixParts, renderFix, catalogueEntry, checkoutBanner, versio
 import { codexModels, timezones, knownTimezone, readValue, control, readBounded, MAX_MODELS_FILE, confirmText } from "../dashboard/settings-controls.js";
 import { readStatus, createHarnessStatus, onCleanMain, friendlyDate, runGit } from "../dashboard/harness-status.js";
 import { icon, badge, codeBlock, callout, toast, select, externalLink, emptyState } from "../dashboard/ui.js";
-import { vendor, commitOf, rewriteGallery, extractMasks, listFiles, FILES } from "../scripts/vendor-design-system.mjs";
+import { vendor, plan, write, assertClean, commitOf, rewriteGallery, extractMasks, listFiles, FILES } from "../scripts/vendor-design-system.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_DIR = join(ROOT, "dashboard", "vendor", "design-system");
@@ -54,13 +54,14 @@ test("the design system CSS loads nothing the CSP would block, except the masks 
   assert.ok(!/@import|https?:/.test(css.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "")));
 });
 
-// A throwaway platform checkout for the vendoring script.
-function fakePlatform({ worktree = false, packed = false } = {}) {
+// A throwaway platform checkout for the vendoring script. `refs` "git" makes a real repository with
+// one commit; "loose", "packed" and "worktree" write only the .git files commitOf reads.
+function fakePlatform({ refs = "git" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "studio-platform-"));
   const pkg = join(dir, "packages", "design-system");
-  for (const [src] of FILES) {
+  for (const [src, name] of FILES) {
     mkdirSync(join(pkg, src, ".."), { recursive: true });
-    cpSync(join(ROOT, "dashboard", "vendor", "design-system", FILES.find((f) => f[0] === src)[1]), join(pkg, src));
+    cpSync(join(VENDOR_DIR, name), join(pkg, src));
   }
   // The real source of the gallery, before the rewrite.
   const original = readFileSync(join(pkg, "demo", "index.html"), "utf8")
@@ -69,46 +70,115 @@ function fakePlatform({ worktree = false, packed = false } = {}) {
     .replace(/\n {2}<p class="demo-toolbar__note"><strong>In Studio Console\.<\/strong>[^\n]*/, "");
   writeFileSync(join(pkg, "demo", "index.html"), original);
   writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@onebitforward/design-system", version: "9.8.7" }));
+  if (refs === "git") {
+    const g = (...a) => execFileSync("git", ["-C", dir, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { stdio: "ignore" });
+    g("init", "-q", "-b", "main");
+    g("add", "-A");
+    g("commit", "-qm", "design system");
+    const sha1 = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    return { dir, pkg, sha1, original };
+  }
   const sha1 = "a".repeat(40);
-  const git = worktree ? join(dir, "gitdir") : join(dir, ".git");
+  const git = refs === "worktree" ? join(dir, "gitdir") : join(dir, ".git");
   mkdirSync(join(git, "refs", "heads"), { recursive: true });
   writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n");
-  if (packed) writeFileSync(join(git, "packed-refs"), `# pack-refs\n${sha1} refs/heads/main\n`);
+  if (refs === "packed") writeFileSync(join(git, "packed-refs"), `# pack-refs\n${sha1} refs/heads/main\n`);
   else writeFileSync(join(git, "refs", "heads", "main"), `${sha1}\n`);
-  if (worktree) writeFileSync(join(dir, ".git"), "gitdir: gitdir\n");
-  return { dir, sha1 };
+  if (refs === "worktree") writeFileSync(join(dir, ".git"), "gitdir: gitdir\n");
+  return { dir, pkg, sha1, original };
 }
 
-test("vendoring script: copies, rewrites, records hashes; reads loose, packed and worktree refs", () => {
-  for (const opts of [{}, { packed: true }, { worktree: true }]) {
-    const { dir, sha1 } = fakePlatform(opts);
-    const out = join(dir, "out");
-    const r = vendor(dir, out);
-    assert.equal(r.commit, sha1);
-    assert.equal(r.version, "9.8.7");
-    for (const [name, hash] of Object.entries(r.files)) assert.equal(sha(readFileSync(join(out, name))), hash);
-    assert.match(readFileSync(join(out, "gallery", "index.html"), "utf8"), /design system 9\.8\.7 from platform commit <code>aaaaaaaaaaaa<\/code>/);
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("vendoring script: copies, rewrites, records hashes and the source hash of each rewritten file", () => {
+  const { dir, sha1, original } = fakePlatform();
+  const out = join(dir, "out");
+  const r = vendor(dir, out);
+  assert.equal(r.commit, sha1);
+  assert.equal(r.version, "9.8.7");
+  assert.equal(r.source, "OneBitForward/platform packages/design-system");
+  for (const [name, hash] of Object.entries(r.files)) assert.equal(sha(readFileSync(join(out, name))), hash);
+  assert.deepEqual(r.rewritten, { "gallery/index.html": { source: "demo/index.html", sourceSha256: sha(Buffer.from(original)) } });
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "VENDOR.json"), "utf8")), r);
+  assert.ok(readFileSync(join(out, "gallery", "index.html"), "utf8").includes(`design system 9.8.7 from platform commit <code>${sha1.slice(0, 12)}</code>`));
   // The same inputs give the committed copy (apart from the commit and version in the gallery note).
-  const { dir } = fakePlatform();
-  const r = vendor(dir, join(dir, "out"));
   for (const name of Object.keys(RECORD.files).filter((n) => n !== "gallery/index.html")) assert.equal(r.files[name], RECORD.files[name], name);
+  assert.match(RECORD.rewritten["gallery/index.html"].sourceSha256, /^[0-9a-f]{64}$/);
+  // Refreshing over an earlier copy is allowed.
+  assert.equal(vendor(dir, out).commit, sha1);
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("vendoring script refuses symbolic links, oversized files, foreign packages and changed gallery markup", () => {
+test("vendoring script reads loose, packed and worktree refs", () => {
+  for (const refs of ["loose", "packed", "worktree"]) {
+    const { dir, sha1 } = fakePlatform({ refs });
+    assert.equal(commitOf(dir), sha1, refs);
+    assert.equal(plan(dir).record.commit, sha1, refs);
+    // Without a real repository the cleanliness check cannot run, so vendoring is refused.
+    assert.throws(() => vendor(dir, join(dir, "out")), /cannot read git status/);
+    assert.ok(!existsSync(join(dir, "out")));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("vendoring script refuses a platform checkout with uncommitted or untracked changes in the design system", () => {
+  const { dir, pkg } = fakePlatform();
+  writeFileSync(join(pkg, "dist", "icons.svg"), "<svg/>");
+  assert.throws(() => vendor(dir, join(dir, "out")), /uncommitted changes under packages\/design-system/);
+  execFileSync("git", ["-C", dir, "checkout", "-q", "--", "."]);
+  writeFileSync(join(pkg, "dist", "new-file.css"), "a{}");
+  assert.throws(() => vendor(dir, join(dir, "out")), /uncommitted changes/);
+  rmSync(join(pkg, "dist", "new-file.css"));
+  writeFileSync(join(dir, "elsewhere.txt"), "x");
+  assert.equal(vendor(dir, join(dir, "out")).version, "9.8.7", "changes outside packages/design-system do not matter");
+  assert.throws(() => assertClean(join(dir, "missing")), /cannot read git status/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("vendoring script replaces --out only when missing, empty or an earlier design system copy", () => {
   const { dir } = fakePlatform();
-  const css = join(dir, "packages", "design-system", "dist", "design-system.css");
+  const out = join(dir, "out");
+  writeFileSync(out, "a file");
+  assert.throws(() => vendor(dir, out), /--out is not a folder/);
+  rmSync(out);
+  mkdirSync(out);
+  writeFileSync(join(out, "precious.txt"), "keep me");
+  assert.throws(() => vendor(dir, out), /refusing to replace/);
+  assert.equal(readFileSync(join(out, "precious.txt"), "utf8"), "keep me", "nothing deleted");
+  writeFileSync(join(out, "VENDOR.json"), JSON.stringify({ source: "someone else" }));
+  assert.throws(() => vendor(dir, out), /refusing to replace/);
+  writeFileSync(join(out, "VENDOR.json"), "not json");
+  assert.throws(() => vendor(dir, out), /refusing to replace/);
+  assert.ok(existsSync(join(out, "precious.txt")));
+  rmSync(out, { recursive: true });
+  mkdirSync(out);
+  assert.equal(vendor(dir, out).version, "9.8.7", "an empty folder is fine");
+  assert.throws(() => write(join(dir, "packages"), plan(dir)), /refusing to replace/, "write checks too");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("vendoring script refuses symbolic links (file or parent folder), oversized files, foreign packages and changed gallery markup", () => {
+  const { dir, pkg } = fakePlatform();
+  const css = join(pkg, "dist", "design-system.css");
+  const saved = readFileSync(css);
   rmSync(css);
   symlinkSync("/etc/hosts", css);
   assert.throws(() => vendor(dir, join(dir, "out")), /not a regular file/);
   rmSync(css);
+  writeFileSync(css, saved);
+  // A symbolic link to a folder outside the package, holding the same files.
+  const outside = mkdtempSync(join(tmpdir(), "studio-outside-"));
+  cpSync(join(pkg, "dist"), join(outside, "dist"), { recursive: true });
+  rmSync(join(pkg, "dist"), { recursive: true });
+  symlinkSync(join(outside, "dist"), join(pkg, "dist"));
+  assert.throws(() => vendor(dir, join(dir, "out")), /outside packages\/design-system/);
+  rmSync(join(pkg, "dist"));
+  cpSync(join(outside, "dist"), join(pkg, "dist"), { recursive: true });
+  rmSync(outside, { recursive: true, force: true });
   writeFileSync(css, Buffer.alloc(2 * 1024 * 1024 + 1));
   assert.throws(() => vendor(dir, join(dir, "out")), /too large/);
   writeFileSync(css, "a{}");
-  writeFileSync(join(dir, "packages", "design-system", "package.json"), JSON.stringify({ name: "evil", version: "1.0.0" }));
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "evil", version: "1.0.0" }));
   assert.throws(() => vendor(dir, join(dir, "out")), /not the design system/);
+  assert.throws(() => plan(join(dir, "nowhere")), /missing/);
   assert.throws(() => commitOf(join(dir, "nowhere")), /not a git checkout/);
   assert.throws(() => rewriteGallery("<html></html>", { commit: "a".repeat(40), version: "1.0.0" }), /gallery markup changed/);
   assert.throws(() => extractMasks('a { mask: url("data:image/svg+xml,%3Cscript%3E"); }'), /unexpected mask image/);
@@ -116,7 +186,7 @@ test("vendoring script refuses symbolic links, oversized files, foreign packages
   rmSync(dir, { recursive: true, force: true });
   const usage = spawnSync(process.execPath, [join(ROOT, "scripts", "vendor-design-system.mjs")], { encoding: "utf8" });
   assert.equal(usage.status, 2);
-  const bad = spawnSync(process.execPath, [join(ROOT, "scripts", "vendor-design-system.mjs"), join(tmpdir(), "no-such-platform")], { encoding: "utf8" });
+  const bad = spawnSync(process.execPath, [join(ROOT, "scripts", "vendor-design-system.mjs"), join(tmpdir(), "no-such-platform"), "--out", join(tmpdir(), "no-such-out")], { encoding: "utf8" });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /vendor-design-system: missing/);
 });
@@ -350,7 +420,9 @@ test("the gallery is a signed-in page under /design-system/ with the same CSP", 
 
 // ---------- rule (a): every command is copyable ----------
 
-const COMMAND = /^(?:~\/\S+ |bin\/studio |studio |git |npm |brew |gh |cd |chmod |sudo )/;
+// The studio command is shown as ~/…/bin/studio when the checkout is under HOME, otherwise as an
+// absolute (possibly quoted) path; both count, so the test does not depend on where HOME is.
+const COMMAND = /^(?:~\/\S+ |\/\S+ |'\/[^']+' |bin\/studio |studio |git |npm |brew |gh |cd |chmod |sudo )/;
 test("rule (a): every shell command on every page is a code block with a Copy button", async () => {
   let blocks = 0;
   for (const [p, html] of consolePages(await renderAll())) {
@@ -370,6 +442,38 @@ test("rule (a): every shell command on every page is a code block with a Copy bu
   assert.match(handler, /navigator\.clipboard\.writeText\(text\)/, "clipboard write inside the click handler");
   assert.match(handler, /selectText\(code\)/, "fallback: select the text");
   assert.match(handler, /feedback\(btn, "Copied"\)/, "visible feedback");
+});
+
+test("rule (a): commands keep their Copy button when the checkout is not under HOME", async () => {
+  const saved = process.env.HOME;
+  process.env.HOME = join(tmpdir(), "not-a-prefix-home");
+  let other;
+  try {
+    other = createServer({ studioBin: join(dir, "studio"), codexHome, harnessStatus: async () => ({ ...harness, branch: "feat/x", clean: false }) });
+  } finally {
+    process.env.HOME = saved;
+  }
+  await new Promise((r) => other.listen(0, "127.0.0.1", r));
+  try {
+    const p = other.address().port;
+    const get = (path, ck) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: p, path, headers: { Host: `127.0.0.1:${p}`, ...(ck ? { Cookie: ck } : {}) } }, (res) => {
+        let d = "";
+        res.setEncoding("utf8").on("data", (c) => (d += c)).on("end", () => resolve({ headers: res.headers, body: d }));
+      }).on("error", reject);
+    });
+    const ck = (await get(`/?k=${other.launchKey}`)).headers["set-cookie"][0].split(";")[0];
+    const html = (await get("/settings", ck)).body;
+    const abs = join(ROOT, "bin", "studio");
+    const shown = /^[A-Za-z0-9._/~-]+$/.test(abs) ? abs : `'${abs}'`;
+    const m = new RegExp(`<code id="(cmd-\\d+)">${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} config set STUDIO_SECRETS VALUE</code>`).exec(html);
+    assert.ok(m, "absolute studio path in the command");
+    assert.ok(html.includes(`data-copy="${m[1]}"`));
+    assert.ok(COMMAND.test(`${shown} doctor`));
+    assert.ok(!html.includes("~/"), "no ~ when HOME is not a prefix");
+  } finally {
+    other.close();
+  }
 });
 
 test("rule (a): fix hints become commands with Copy, advice stays text", () => {
@@ -409,6 +513,53 @@ test("rule (b): the Codex model list comes from Codex's cache, as data, size-cap
   mkdirSync(join(d, "models_cache.json"));
   assert.equal(codexModels(d), null, "a directory is not read");
   assert.equal(readBounded("/dev/zero", 10), null, "a device is refused before reading");
+  rmSync(d, { recursive: true, force: true });
+});
+
+test("rule (b): a FIFO or a symbolic link at models_cache.json is refused at once (text-field fallback)", async () => {
+  const d = mkdtempSync(join(tmpdir(), "studio-codex-fifo-"));
+  const cache = join(d, "models_cache.json");
+  execFileSync("mkfifo", [cache]);
+  // In a child process, so a regression (a blocking open) fails on the timeout instead of hanging the suite.
+  const probe = `import("${new URL("../dashboard/settings-controls.js", import.meta.url).href}").then((m) => { console.log(JSON.stringify([m.codexModels(${JSON.stringify(d)}), m.readBounded(${JSON.stringify(cache)}, 10)])); })`;
+  const t0 = Date.now();
+  const r = spawnSync(process.execPath, ["-e", probe], { encoding: "utf8", timeout: 1000 });
+  assert.equal(r.status, 0, `FIFO read did not return within 1 s (${r.signal || r.stderr})`);
+  assert.deepEqual(JSON.parse(r.stdout), [null, null]);
+  assert.ok(Date.now() - t0 < 1000);
+  rmSync(cache);
+  // A symbolic link, even to a valid cache file, is not followed.
+  const real = join(d, "real.json");
+  writeFileSync(real, JSON.stringify(MODEL_CACHE));
+  symlinkSync(real, cache);
+  assert.equal(codexModels(d), null);
+  assert.equal(readBounded(cache, MAX_MODELS_FILE), null);
+  const html = settingsPage([CONFIG[0]], { csrf: "t" }, null, { models: codexModels(d) });
+  assert.match(html, /id="v-STUDIO_CODEX_MODEL" name="value" type="text"/);
+  rmSync(d, { recursive: true, force: true });
+});
+
+test("rule (b): the parsed model list is cached for a few seconds per file, keyed on mtime and size", () => {
+  const d = mkdtempSync(join(tmpdir(), "studio-codex-cache-"));
+  const cache = join(d, "models_cache.json");
+  writeFileSync(cache, JSON.stringify(MODEL_CACHE));
+  const fixed = 1_700_000_000; // whole seconds, so the mtime survives a round trip exactly
+  utimesSync(cache, fixed, fixed);
+  const t = 1_000_000;
+  const first = codexModels(d, t);
+  assert.equal(first.length, 2);
+  assert.equal(codexModels(d, t + 1000), first, "same object: not parsed again");
+  // Same size and mtime but new content is not seen until the cache expires.
+  const same = JSON.stringify(MODEL_CACHE).replace("gpt-6-luna", "gpt-6-lunb");
+  writeFileSync(cache, same);
+  utimesSync(cache, fixed, fixed);
+  assert.equal(codexModels(d, t + 2000), first);
+  assert.equal(codexModels(d, t + 6000)[1].value, "gpt-6-lunb", "expired: read again");
+  // A different size is read again at once.
+  writeFileSync(cache, JSON.stringify({ models: [{ slug: "only-one" }] }));
+  assert.deepEqual(codexModels(d, t + 6001), [{ value: "only-one", label: "only-one" }]);
+  rmSync(cache);
+  assert.equal(codexModels(d, t + 6002), null, "a removed file is not served from the cache");
   rmSync(d, { recursive: true, force: true });
 });
 
@@ -619,6 +770,15 @@ test("rule (e): harness status reads git safely and validates what it gets", asy
   assert.equal(clean.clean, true);
   assert.match(clean.commit, /^[0-9a-f]{4,}$/);
   assert.equal(clean.behind, null, "no origin/main: update state unknown");
+  // Ignored files do not count; an untracked file does (it is code the Console may now run).
+  writeFileSync(join(repo, ".gitignore"), "*.log\n");
+  g("add", ".gitignore");
+  g("commit", "-qm", "ignore logs");
+  writeFileSync(join(repo, "debug.log"), "x");
+  assert.equal((await readStatus(repo)).clean, true, "ignored files keep it clean");
+  writeFileSync(join(repo, "new.js"), "x");
+  assert.equal((await readStatus(repo)).clean, false, "an untracked file makes it not clean");
+  rmSync(join(repo, "new.js"));
   g("switch", "-qc", "feature");
   writeFileSync(join(repo, "f"), "2");
   const dirty = await readStatus(repo);

@@ -9,17 +9,22 @@
 // platform commit, the package version and a sha256 for every file it wrote. A test compares the
 // files with VENDOR.json, so the copy is refreshed only through this script, never by hand.
 //
-// Node built-ins only. It reads the commit from the platform's .git files (no git process), copies
-// only regular files (no symbolic links) of bounded size, and fails when an expected file or an
-// expected piece of the gallery markup is missing, so an upstream change is noticed, not papered over.
+// Node built-ins only. It reads the commit from the platform's .git files, refuses a platform checkout
+// with uncommitted changes under packages/design-system (one fixed `git status` call), copies only
+// regular files of bounded size that really live inside packages/design-system (no symbolic links,
+// also not in a parent folder), and fails when an expected file or an expected piece of the gallery
+// markup is missing, so an upstream change is noticed, not papered over. It replaces --out only when
+// that folder is missing, empty or an earlier copy of the design system (its VENDOR.json says so).
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = resolve(HERE, "..", "dashboard", "vendor", "design-system");
 const MAX_FILE = 2 * 1024 * 1024;
+export const SOURCE = "OneBitForward/platform packages/design-system";
 
 // [source path inside packages/design-system, name inside the vendored folder]
 export const FILES = [
@@ -39,8 +44,9 @@ const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 class VendorError extends Error {}
 
-// readRegular: a regular file (never a symbolic link) no larger than MAX_FILE.
-function readRegular(path) {
+// readRegular: a regular file (never a symbolic link) no larger than MAX_FILE. With `inside`, its real
+// path (parent folders resolved) must stay inside that real folder.
+function readRegular(path, inside) {
   let st;
   try {
     st = lstatSync(path);
@@ -48,6 +54,7 @@ function readRegular(path) {
     throw new VendorError(`missing: ${path}`);
   }
   if (!st.isFile()) throw new VendorError(`not a regular file: ${path}`);
+  if (inside && !realpathSync(path).startsWith(inside + sep)) throw new VendorError(`outside packages/design-system (symbolic link in its path): ${path}`);
   if (st.size > MAX_FILE) throw new VendorError(`too large: ${path}`);
   return readFileSync(path);
 }
@@ -183,19 +190,63 @@ export function rewriteGallery(html, { commit, version }) {
   return out;
 }
 
-export function vendor(platformDir, outDir = DEFAULT_OUT) {
+// assertClean: no uncommitted or untracked change under packages/design-system, so the recorded
+// commit really describes the files. Fixed argv, no shell; a failing git is a refusal too.
+export function assertClean(root) {
+  let out;
+  try {
+    out = execFileSync("git", ["-c", "core.fsmonitor=false", "-C", root, "status", "--porcelain", "--", "packages/design-system"], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 10_000,
+    });
+  } catch {
+    throw new VendorError(`cannot read git status of ${root}`);
+  }
+  if (out.trim()) throw new VendorError("the platform checkout has uncommitted changes under packages/design-system; commit or discard them first");
+}
+
+// assertReplaceable: --out may be replaced only when it is missing, an empty folder, or an earlier
+// copy of the design system. Anything else is refused and never deleted.
+export function assertReplaceable(outDir) {
+  const st = lstatSync(outDir, { throwIfNoEntry: false });
+  if (!st) return;
+  if (!st.isDirectory()) throw new VendorError(`--out is not a folder: ${outDir}`);
+  if (readdirSync(outDir).length === 0) return;
+  let record;
+  try {
+    record = JSON.parse(readRegular(join(outDir, "VENDOR.json")).toString("utf8"));
+  } catch {
+    record = null;
+  }
+  if (!record || record.source !== SOURCE) throw new VendorError(`refusing to replace ${outDir}: it is not empty and has no design system VENDOR.json`);
+}
+
+// plan: read and check every source file and build the copy in memory. Writes nothing.
+export function plan(platformDir) {
   const root = resolve(platformDir);
   const pkgDir = join(root, "packages", "design-system");
-  const pkg = JSON.parse(readRegular(join(pkgDir, "package.json")).toString("utf8"));
+  let inside;
+  try {
+    inside = realpathSync(pkgDir);
+  } catch {
+    throw new VendorError(`missing: ${pkgDir}`);
+  }
+  const pkg = JSON.parse(readRegular(join(pkgDir, "package.json"), inside).toString("utf8"));
   if (pkg.name !== "@onebitforward/design-system" || typeof pkg.version !== "string" || !/^\d+\.\d+\.\d+$/.test(pkg.version)) {
     throw new VendorError("packages/design-system/package.json is not the design system");
   }
   const commit = commitOf(root);
   const written = {};
+  const rewritten = {};
   const contents = [];
   for (const [src, name] of FILES) {
-    let buf = readRegular(join(pkgDir, src));
-    if (name === "gallery/index.html") buf = Buffer.from(rewriteGallery(buf.toString("utf8"), { commit, version: pkg.version }), "utf8");
+    let buf = readRegular(join(pkgDir, src), inside);
+    if (name === "gallery/index.html") {
+      rewritten[name] = { source: src, sourceSha256: sha256(buf) };
+      buf = Buffer.from(rewriteGallery(buf.toString("utf8"), { commit, version: pkg.version }), "utf8");
+    }
     contents.push([name, buf]);
     written[name] = sha256(buf);
     if (name === "design-system.css") {
@@ -207,23 +258,36 @@ export function vendor(platformDir, outDir = DEFAULT_OUT) {
       }
     }
   }
-  // Replace the folder only after every source file was read and checked.
+  const record = {
+    source: SOURCE,
+    commit,
+    version: pkg.version,
+    refreshedWith: "node scripts/vendor-design-system.mjs <platform-dir>",
+    rewritten,
+    generated: ["csp-masks.css", "masks/*.svg"],
+    files: written,
+  };
+  return { record, contents };
+}
+
+// write: replace outDir with the planned copy and its VENDOR.json.
+export function write(outDir, { record, contents }) {
+  assertReplaceable(outDir);
   rmSync(outDir, { recursive: true, force: true });
   for (const [name, buf] of contents) {
     mkdirSync(dirname(join(outDir, name)), { recursive: true });
     writeFileSync(join(outDir, name), buf);
   }
-  const record = {
-    source: "OneBitForward/platform packages/design-system",
-    commit,
-    version: pkg.version,
-    refreshedWith: "node scripts/vendor-design-system.mjs <platform-dir>",
-    rewritten: ["gallery/index.html"],
-    generated: ["csp-masks.css", "masks/*.svg"],
-    files: written,
-  };
   writeFileSync(join(outDir, "VENDOR.json"), `${JSON.stringify(record, null, 2)}\n`);
   return record;
+}
+
+export function vendor(platformDir, outDir = DEFAULT_OUT) {
+  assertReplaceable(outDir);
+  const planned = plan(platformDir);
+  assertClean(resolve(platformDir));
+  // Replace the folder only after every source file was read and checked.
+  return write(outDir, planned);
 }
 
 // listFiles: every file under dir, as forward-slash paths relative to it.

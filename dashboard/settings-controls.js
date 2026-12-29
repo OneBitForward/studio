@@ -1,7 +1,7 @@
 // Typed controls for the Settings page (Director rule: a setting with a known set of values is a
 // dropdown or picker, never free text) and the matching server-side validation. Validation here is
 // in addition to `studio config set`, which validates again; it never relaxes it.
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { esc, select } from "./ui.js";
@@ -12,22 +12,18 @@ export const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const LABEL_PATTERN = /^[\p{L}\p{N} ._()+:-]{1,64}$/u;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-// readBounded: a regular file no larger than `max`, read with a hard cap (a FIFO or device never blocks
-// the server: it is refused before reading). Returns null when missing, not a file or too large.
-export function readBounded(path, max) {
+// withRegularFile: opens `path` without following a symbolic link (O_NOFOLLOW) and without blocking
+// (O_NONBLOCK: opening a FIFO with no writer would otherwise hang the server), then calls fn(fd, stat)
+// only for a regular file no larger than `max`. A FIFO, device, directory or symbolic link is refused
+// after the open and before any read. Returns null when the file is missing, refused or fn throws.
+const OPEN_FLAGS = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+function withRegularFile(path, max, fn) {
   let fd;
   try {
-    fd = openSync(path, "r");
+    fd = openSync(path, OPEN_FLAGS);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > max) return null;
-    const buf = Buffer.alloc(st.size);
-    let got = 0;
-    while (got < st.size) {
-      const n = readSync(fd, buf, got, st.size - got, got);
-      if (n === 0) break;
-      got += n;
-    }
-    return buf.subarray(0, got).toString("utf8");
+    return fn(fd, st);
   } catch {
     return null;
   } finally {
@@ -35,12 +31,47 @@ export function readBounded(path, max) {
   }
 }
 
-// codexModels: the models Codex lists, read as data from Codex's own cache (CODEX_HOME or ~/.codex).
-// Only entries whose slug matches a strict pattern are kept; hidden models are left out.
-// Returns [{ value, label }] or null when the file is absent or unusable.
-export function codexModels(codexHome = process.env.CODEX_HOME || join(homedir(), ".codex")) {
-  const text = readBounded(join(codexHome, "models_cache.json"), MAX_MODELS_FILE);
-  if (text === null) return null;
+function readAll(fd, size) {
+  const buf = Buffer.alloc(size);
+  let got = 0;
+  while (got < size) {
+    const n = readSync(fd, buf, got, size - got, got);
+    if (n === 0) break;
+    got += n;
+  }
+  return buf.subarray(0, got).toString("utf8");
+}
+
+// readBounded: the text of a regular file no larger than `max`, or null (see withRegularFile).
+export function readBounded(path, max) {
+  return withRegularFile(path, max, (fd, st) => readAll(fd, st.size));
+}
+
+// The parsed model list is kept for a few seconds per file, keyed on its mtime and size, so a large
+// cache file is not parsed again on every Settings request.
+const MODELS_TTL_MS = 5000;
+const modelsCache = new Map();
+
+// codexModels: Codex's own model list, read as data. A symbolic link at models_cache.json is refused
+// (O_NOFOLLOW), so the Settings page falls back to the text field.
+export function codexModels(codexHome = process.env.CODEX_HOME || join(homedir(), ".codex"), now = Date.now()) {
+  const path = join(codexHome, "models_cache.json");
+  const hit = withRegularFile(path, MAX_MODELS_FILE, (fd, st) => {
+    const key = `${st.mtimeMs}:${st.size}`;
+    const cached = modelsCache.get(path);
+    if (cached && cached.key === key && now - cached.at < MODELS_TTL_MS) return { list: cached.list };
+    const list = parseModels(readAll(fd, st.size));
+    modelsCache.set(path, { key, at: now, list });
+    return { list };
+  });
+  if (!hit) {
+    modelsCache.delete(path);
+    return null;
+  }
+  return hit.list;
+}
+
+function parseModels(text) {
   let data;
   try {
     data = JSON.parse(text);
