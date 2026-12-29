@@ -15,6 +15,7 @@
   "brew-bundle": { "what": "That every package in the studio's Brewfile is installed.", "why": "A missing tool makes later checks or agent work fail.", "how": "Run the update, which installs what is missing." },
   "cmd-node": { "what": "That node is on the PATH.", "why": "The Console, the channel hook and several checks run on Node.js.", "how": "Install Node." },
   "fonttools": { "what": "Whether fonttools (pyftsubset) is installed.", "why": "It prepares the design system's font files from the upstream typefaces. Only a machine that prepares fonts needs it; the Console and CI do not, so a missing one is only a warning.", "how": "Install fonttools with Homebrew." },
+  "turbo-telemetry": { "what": "Whether Turborepo telemetry is enabled, when turbo is installed.", "why": "Turborepo sends anonymous usage data unless it is turned off. This is information only, never a warning.", "how": "Run turbo telemetry disable once." },
   "cmd-uv": { "what": "That uv is on the PATH.", "why": "uv runs the Python-based tools some agents use.", "how": "Install uv." },
   "tailscale": { "what": "That Tailscale is installed and connected.", "why": "Tailscale will carry the private connection from your devices to the Console. It is not used for access yet.", "how": "Install Tailscale and sign in." },
   "nvm": { "what": "Whether nvm is present.", "why": "nvm is allowed for per-project Node versions through .nvmrc." },

@@ -537,3 +537,19 @@ test("fonttools: warns (never fails) when pyftsubset is missing, with the brew c
   c = byId(ok.json(), "fonttools");
   assert.equal(c.status, "pass");
 });
+
+test("turbo telemetry: only when turbo is installed; info (never a warning) while telemetry is enabled, silent once it is off", { skip: !hasJq }, () => {
+  assert.equal(byId(sandbox().json(), "turbo-telemetry"), undefined, "no turbo, no check");
+  const on = sandbox({ stubs: { turbo: `[ "$1 $2" = "telemetry status" ] && printf 'Status: Enabled\\nLearn more: https://turborepo.com/docs/telemetry\\n'; exit 0` } });
+  const c = byId(on.json(), "turbo-telemetry");
+  assert.equal(c.status, "info");
+  assert.equal(c.fix, "turbo telemetry disable");
+  const off = sandbox({ stubs: { turbo: `[ "$1 $2" = "telemetry status" ] && printf 'Status: Disabled\\n'; exit 0` } });
+  assert.equal(byId(off.json(), "turbo-telemetry"), undefined);
+  const hang = sandbox({ stubs: { turbo: "sleep 30" } });
+  const t0 = Date.now();
+  assert.equal(byId(hang.json(), "turbo-telemetry"), undefined, "a hanging turbo is given up on");
+  assert.ok(Date.now() - t0 < 25_000);
+  const broken = sandbox({ stubs: { turbo: "exit 1" } });
+  assert.equal(byId(broken.json(), "turbo-telemetry"), undefined, "a turbo that cannot answer is not reported");
+});

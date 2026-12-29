@@ -119,10 +119,17 @@ one strict form:
   never its content (it could hold a credential);
 - each key appears once;
 - keys come from this allowlist: `ignore-scripts` (must be `true`),
-  `min-release-age` (whole days, at least 14), `save-exact`, `engine-strict`,
+  `min-release-age` (whole days, at least 14), `update-notifier` (`true` or
+  `false`; see below), `save-exact`, `engine-strict`,
   `fund`, `audit` (`true` or `false`), `package-lock` (must be `true`),
   `lockfile-version` (must be `3`), and `registry` (only
   `https://registry.npmjs.org/`).
+
+`update-notifier=false` is recommended: without it npm checks for a new npm
+version after every command. A root `.npmrc` that does not have that line is a
+warning, never a failure: the check prints `warning: update-notifier=false is
+missing ...` and Repositories health shows `deps-npmrc` as a warning with the
+line to copy, so existing repositories keep passing.
 
 Every other key fails, among them explicitly: `before`,
 `min-release-age-exclude`, `allow-scripts`, `dangerously-allow-all-scripts`,
@@ -232,6 +239,13 @@ job with a write token and runs no repository code. All inputs reach shell
 through `env`, never interpolated into `run:`.
 
 ## Onboarding
+
+Once per machine, if you use Turborepo: run `turbo telemetry disable`. Turborepo
+sends anonymous usage data unless it is turned off. `bin/studio doctor` shows an
+`info` row ("Turborepo telemetry is enabled") with that command when `turbo` is
+on PATH and telemetry is on; it never warns or fails, and shows nothing when
+telemetry is already off. Setup does not run it for you: `turbo` is not a
+harness dependency and installs per product.
 
 1. Copy `templates/product-repo/` into the product repo (a future
    `studio repo init` does this). Replace `__STUDIO_SHA__` with the 40-character
@@ -344,6 +358,7 @@ repo, in one pull request:
    ```ini
    ignore-scripts=true
    min-release-age=14
+   update-notifier=false
    ```
 
    Every other line must follow the strict format in ".npmrc format" above:

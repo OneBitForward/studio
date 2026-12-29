@@ -1,0 +1,50 @@
+# Commands and settings
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `bin/studio bootstrap` | First-time setup, then `doctor` |
+| `bin/studio update` | `git pull --ff-only`, re-apply every step, then `doctor` |
+| `bin/studio doctor` | Read-only health check. PASS, WARN or FAIL with a fix hint. Exits non-zero on FAIL |
+| `bin/studio link [--dry-run]` | Link Claude config, add the harness deny rules to Claude Code's settings ([details](web-guidance.md#deny-rules-in-claude-codes-settings)), and put the `studio` command on PATH ([see setup](setup.md)) |
+| `bin/studio config [list [--json] \| get KEY \| set KEY VALUE]` | Show or change per-machine settings |
+| `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured second reviewer on a GitHub PR and post its findings |
+| `bin/studio secrets status \| get NAME [--show] \| run -- COMMAND...` | Read agent secrets without showing or storing them ([see Secrets](secrets.md)) |
+| `bin/studio ask --project P --action A [--kind K] [--tier T] "summary" [--option A ...] [--link URL]` | Ask the Director; prints the ref (`Q-n`) and pings Telegram ([see Director channel](director-channel.md)) |
+| `bin/studio answer get REF [--wait SECONDS] \| set REF VALUE --source cli` | Read the accepted answer (exit 3 when none yet, 8 when withdrawn), or answer from the terminal (the Director only; the Console's Questions page does the same) |
+| `bin/studio questions [--open \| --history N] [--json]` | List Director questions and their status (open, answered, withdrawn); `--history N` lists every open question and the newest N (1-200) answered or withdrawn ones |
+| `bin/studio questions withdraw REF [--reason "text"]` | The Director only (terminal or Console): retire a question that is no longer needed |
+| `bin/studio notify --project P --kind digest\|blocker\|ci\|info "summary" [--link URL]` | Send one message to the Director |
+| `bin/studio channel install \| login \| start \| stop \| status \| logs \| attach` | Telegram concierge service (`install --dry-run` shows every generated file) |
+| `bin/studio bench embed\|prose MODEL... \| concurrency A B \| list \| compare [files] [--json]` | Benchmark local models ([see Choosing local models](local-models.md)) |
+| `bin/studio console` | Studio Console, the local web app: health of this machine and every managed repository, questions, settings, architecture and the design system gallery. `bin/studio dashboard` is the same command under its original name |
+| `bin/studio web-guidance search "<query>" \| retrieve <id>[,<id>] \| list [--categories \| -c <category>] \| fetch` | Chrome's Modern Web Guidance at the pinned, reviewed version, offline and sandboxed (see [docs/web-guidance.md](web-guidance.md)) |
+| `bin/studio product new <name> [--character C] [--accent A] [--repo owner/name] [--dry-run]` | Start a product in the product monorepo: a worktree on `product/<name>-kickoff`, the brief, spec and stage tracker, and the next step, `studio product start <name>` (see [docs/product-kickoff.md](product-kickoff.md)) |
+| `bin/studio product list \| status <name> \| check <name> \| preview <name> [--port N] [--screenshots DIR]` | Products and their stages; the spec-to-prototype check; the prototype served on 127.0.0.1 with optional light and dark screenshots at 1440 and 390 pixels |
+| `bin/studio product start <name> [--detach] \| attach <name> \| stop <name> \| sessions [--json]` | The planner session of a product, in its own tmux session (socket `studio-products`) with the harness permission allowlist (`config/planner-permissions.json`), a scrubbed environment and a notice when it waits at its terminal; also Start planning and Stop on the Console's Product lifecycle page (see [docs/product-kickoff.md](product-kickoff.md#planner-sessions)) |
+| `bin/studio version` | Short git SHA and date |
+
+## Settings
+
+Per-machine settings live in `machine.local.env` (gitignored, created from `machine.local.env.example`). Change them with `bin/studio config set KEY VALUE`, which validates the key and value, keeps other lines and comments, and writes atomically. Only the keys below are accepted, so secrets cannot be written there. `STUDIO_CONFIG_FILE` points the commands at another file.
+
+`bin/studio config list` prints one tab-separated line per key: key, effective value, default, allowed values, description. `--json` prints the same as a JSON array (needs `jq`). The schema is `config/schema.txt`. A setup UI can drive the harness through these commands.
+
+| Key | Default | Allowed |
+| --- | --- | --- |
+| `STUDIO_REVIEWER` | `codex` | `codex`, `claude`, `both`, `none` |
+| `STUDIO_CODEX_MODEL` | empty (Codex's own model) | free text |
+| `STUDIO_CLAUDE_REVIEW_MODEL` | `opus` | `opus`, `sonnet` |
+| `STUDIO_SECRETS` | `1password-service-account` | `1password-service-account`, `keychain` |
+| `STUDIO_OP_VAULT` | `Studio` | letters, digits, `_ . -` (1Password vault for `studio secrets`) |
+| `STUDIO_CHANNEL` | `telegram` | `telegram`, `none` |
+| `STUDIO_SKIP_MODELS` | empty | empty, `1` (skip model pulls on small machines) |
+| `STUDIO_CLAUDE_HOME` | `~/.claude` | absolute path or `~/...` |
+| `STUDIO_DIRECTOR_TELEGRAM_ID` | empty | digits only (the Director's numeric Telegram user ID) |
+| `STUDIO_DASHBOARD_PORT` | `4317` | digits only |
+| `STUDIO_STATE_DIR` | `~/.local/state/studio` | absolute path or `~/...` (durable state: Director questions, channel files) |
+| `STUDIO_QUIET_HOURS` | empty (none) | `HH:MM-HH:MM`, e.g. `22:00-08:00` |
+| `STUDIO_TIMEZONE` | empty (system time zone) | IANA name this machine knows, e.g. `Europe/Bucharest` (checked by `config set`; an unknown zone at run time falls back to the system zone and doctor warns) |
+
+`doctor` prints the effective reviewer and fails when the CLI of a configured reviewer is not on PATH.
