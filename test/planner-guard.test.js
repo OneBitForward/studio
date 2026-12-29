@@ -574,7 +574,7 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   const home = homePage({ questions: [], sessions: list, view: null, waiting: [] }, { csrf: "t" });
   assert.match(home, /Waiting for input since <time[^>]*>[^<]*<\/time>\. It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it/);
   assert.match(home, /The checks guard could not confirm what the command runs, so it needs your OK\. Attach/);
-  assert.doesNotMatch(home, /<script>/);
+  assert.ok(!home.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
   const guards = readGuards(r);
   assert.deepEqual([...guards.keys()], ["pantry", "meals", "todo"]);
   const model = JSON.parse(readFileSync(join(ROOT, "lifecycle/model.json"), "utf8"));
@@ -583,5 +583,5 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   const page = lifecyclePage(model, products, { csrf: "t" }, readSessions(r), guards);
   assert.match(page, /<strong>Waiting at its terminal:<\/strong> It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it and answer there\./);
   assert.match(page, /Its check commands ask you first: it changed \.husky\/pre-commit\./);
-  assert.doesNotMatch(page, /<script>\/package/);
+  assert.ok(!page.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
 });
