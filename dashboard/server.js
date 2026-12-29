@@ -433,7 +433,7 @@ export function createServer({
         if (url.pathname === "/health/machine") return machine(html, url, filter);
         if (url.pathname === STATUS_PATH) return sendJson(send, 200, statusJson());
         const ctx = await context(url);
-        if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled" }));
+        if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled", waiting: waitingKinds() }));
         if (url.pathname === "/questions") return questions(html, ctx);
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
         return settings(html, ctx);
@@ -620,6 +620,13 @@ export function createServer({
     const entry = snap.result.repos.find((r) => r && r.repo === repo) ?? null;
     return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at: snap.at, throttled: notice, failure: snap.failure, verify }));
   }
+
+  // waitingKinds: checks with no result and no failure yet (the first run is running or about to start).
+  const waitingKinds = () =>
+    [["machine", machineCheck], ["repos", repoCheck]].filter(([, c]) => {
+      const s = c.snapshot();
+      return !s.result && !s.failure;
+    }).map(([k]) => k);
 
   // statusJson: the background checks' state and times only (no results, errors, paths or secrets), for
   // app.js while a page waits for the first result.

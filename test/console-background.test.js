@@ -379,6 +379,11 @@ test("overview, pointer rows and the menu count confirmed checks apart from need
   assert.match(html, /<ul class="studio-area-cards" data-health-pending="machine">/, "the overview waits for the area being checked");
   assert.match(html, /<\/svg>Checking<\/span>[^]*The first check since the Console started is running\./);
   assert.match(html, /Out of date: the last check did not finish \(1 minute ago\): The repository check timed out\. Last result from <time datetime="2026-12-29T11:00:00.000Z"/);
+  // right after start: "Not checked yet" areas of a kind whose first run is about to start wait for it too
+  const early = { ...view, areas: [{ ...view.areas[0], state: "missing" }, { ...view.areas[1], state: "missing", counts: null }, view.areas[2]] };
+  assert.match(overviewPage(early, { csrf: "c" }, { waiting: ["machine", "repos"] }), /<ul class="studio-area-cards" data-health-pending="machine repos">/);
+  assert.match(overviewPage(early, { csrf: "c" }, { waiting: ["machine"] }), /<ul class="studio-area-cards" data-health-pending="machine">/);
+  assert.match(overviewPage(early, { csrf: "c" }), /<ul class="studio-area-cards">/, "a kind that already has a result never waits (a repository missing from it stays not checked)");
   assert.equal(overviewSentence(view), "Everything with a recent result is healthy. 2 areas have no recent result.");
   const nav = navMenu("health", view);
   assert.match(nav, /This machine<span class="ob-nav__status ob-nav__status--unknown" role="img" aria-label="Checking now">/);
@@ -513,6 +518,8 @@ test("status endpoint: GET with the session only, same-origin, states and times 
   const n = calls().length;
   for (let i = 0; i < 5; i++) await request("/health/status");
   assert.equal(calls().length, n, "asking never starts a check");
+  // the overview right after start: both first runs are about to start, so it waits for them
+  assert.match((await request("/health")).body, /<ul class="studio-area-cards" data-health-pending="machine repos">/);
   scenario({ slowMs: 300 });
   const page = await request(`/health/repos/${REPO}`); // the first view starts the check
   assert.match(page.body, /data-health-pending="repos"/);

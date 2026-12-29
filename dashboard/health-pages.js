@@ -245,8 +245,13 @@ export function overviewSentence(view) {
 
 const OVERALL = { pass: ["pass", "All good"], warn: ["warn", "Needs attention"], fail: ["fail", "Failing"], unknown: ["info", "Status unknown"] };
 
-export function overviewPage(view, ctx = {}, { throttled = false } = {}) {
-  const pending = [...new Set(view.areas.filter((a) => a.state === "checking").map((a) => (a.key === "machine" ? "machine" : "repos")))].join(" ");
+// `waiting`: the kinds of check that have no result and no failure yet (the first run is running or about to
+// start). Their "Not checked yet" areas wait for it too, so a page opened right after start shows the first
+// results in place.
+export function overviewPage(view, ctx = {}, { throttled = false, waiting = [] } = {}) {
+  const kindOf = (a) => (a.key === "machine" ? "machine" : "repos");
+  const waits = (a) => a.state === "checking" || (a.state === "missing" && waiting.includes(kindOf(a)));
+  const pending = [...new Set(view.areas.filter(waits).map(kindOf))].join(" ");
   const now = view.now || Date.now();
   const [bs, bl] = OVERALL[Object.hasOwn(OVERALL, view.overall) ? view.overall : "unknown"];
   const cards = view.areas.map((a, i) => areaCard(a, i, ctx, now)).join("\n");
@@ -257,7 +262,7 @@ export function overviewPage(view, ctx = {}, { throttled = false } = {}) {
   const body = `${titlebar("Health", "", "The whole system at a glance: this machine and every managed repository.")}
 ${notice}
 <div class="ob-card ob-card__body studio-overall" data-status="${view.overall}">${badge(bs, bl)}<p class="studio-overall__sentence">${esc(overviewSentence(view))}</p></div>
-<ul class="studio-area-cards"${pending ? ` data-health-pending="${pending}"` : ""}>
+<ul class="studio-area-cards"${pending ? ` data-health-pending="${esc(pending)}"` : ""}>
 ${cards}
 </ul>
 ${noRepos}`;
