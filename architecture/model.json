@@ -294,6 +294,10 @@
           "value": "/console/identify"
         },
         {
+          "type": "route",
+          "value": "/console/signed-in"
+        },
+        {
           "type": "file",
           "value": "dashboard/console-session.js"
         }

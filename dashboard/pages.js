@@ -123,7 +123,7 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 </dialog>`;
 
 // layout: the app shell with the sidebar navigation. `css` adds page stylesheets (served files only).
-export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false }) {
+export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "" }) {
   const sidebar = nav
     ? `<aside class="ob-sidebar">
 <a class="ob-brand" href="/health"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
@@ -138,7 +138,7 @@ ${themeControl()}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>${esc(title)} - ${APP}</title>
+${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
 <script src="${VENDOR}/theme-init.js"></script>
 <link rel="stylesheet" href="${VENDOR}/design-system.css">
@@ -223,6 +223,14 @@ ${callout("info", "This page needs a session", "In a terminal on this machine, r
 <p class="ob-text-secondary">The Console is not running? Start it, and it opens your browser signed in:</p>
 ${codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" })}`;
   return layout({ title: "Sign in needed", current: "", body, nav: false, ctx });
+}
+
+// signedInPage: the hop after signing in (see server.js): moves on to `to` (a fixed path) at once.
+export function signedInPage(to) {
+  if (!["/health", "/settings", "/questions"].includes(to)) to = "/health";
+  const body = `${titlebar("Signed in")}
+<p>Opening Studio Console. <a class="ob-link" href="${to}">Continue</a></p>`;
+  return layout({ title: "Signed in", current: "", body, nav: false, refresh: to });
 }
 
 // statusPage: a small page for refused or unknown requests, with a way back to Health.

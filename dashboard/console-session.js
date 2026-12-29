@@ -8,21 +8,27 @@
 // (a challenge only the holder of the key can answer, so the key is never sent to another listener),
 // then opens the default browser on a one-time sign-in link to 127.0.0.1.
 //
+// The link holds a one-time ticket, a bearer credential until it is used, so it never goes into a
+// program's arguments or environment (other local users can read those with ps or /proc). Instead it
+// goes into a launch file: a tiny HTML page (0600, random name, in the same private folder) whose only
+// action is a meta refresh to the link. The opener gets that file's path. The Console deletes the file
+// when the ticket is used, after a minute, when it starts and when it exits.
+//
 // Safety:
 // - The directory is 0700 and the file 0600, both owned by this user and never symbolic links. The file
 //   is written to a fresh temporary name (O_EXCL | O_NOFOLLOW) and renamed into place, read with
 //   O_NOFOLLOW, and removed when the Console exits (only by the Console that wrote it).
-// - The browser gets a one-time ticket (valid for a minute, accepted once), not the launch key, so the
-//   link that briefly shows in the opener's process arguments is useless after the browser used it.
-// - The opener runs without a shell, with one argument: a URL built only from digits, hex and fixed text.
-// Residual: any process running as this user can read the file (as it could read the terminal's
-// output); a ticket appears in the opener's arguments until the browser opens it (under a minute).
+// - The browser gets a one-time ticket (valid for a minute, accepted once), not the launch key.
+// - The opener runs without a shell, with one argument: the launch file's path, which must be inside the
+//   private folder and match the generated name (on WSL, a Windows path of a fixed character set).
+// Residual: any process running as this user can read these files (as it could read the terminal's
+// output).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { spawn } from "node:child_process";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SESSION_FILE = "session.json";
@@ -33,6 +39,12 @@ const NONCE = /^[0-9a-f]{32}$/;
 const TICKET = /^(\d{13})\.([0-9a-f]{32})\.([0-9a-f]{64})$/;
 // Every link handed to a browser: loopback, a port, and a key or ticket of digits, hex and dots only.
 const LINK = /^http:\/\/127\.0\.0\.1:\d{1,5}\/\?[kt]=[0-9a-f.]{1,200}$/;
+// Launch files: open-<the ticket's nonce>.html, so the Console can delete the one whose ticket was used.
+const LAUNCH_NAME = /^open-([0-9a-f]{32})\.html$/;
+// A Windows path from `wslpath -w` that cmd.exe cannot misread: \\wsl$\ or \\wsl.localhost\, then
+// letters, digits, dot, dash and underscore only (no spaces, quotes, &, |, ^, % or < >).
+const WIN_PATH = /^\\\\wsl(?:\.localhost|\$)\\[A-Za-z0-9._-]{1,64}(?:\\[A-Za-z0-9._-]{1,255}){1,64}$/;
+const OPENER_WAIT_MS = 5_000;
 
 export class SessionError extends Error {}
 
@@ -140,6 +152,81 @@ export function removeBootstrap(stateDir, key) {
   }
 }
 
+// launchHtml: the launch file's page. Its only action is a meta refresh to the sign-in link (no script);
+// it sends no referrer, and has a plain link for a browser that ignores the refresh.
+export function launchHtml(link) {
+  if (!LINK.test(link) || !link.includes("/?t=")) throw new SessionError("refusing to write an unexpected link");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${link}">
+<title>Opening Studio Console</title>
+</head>
+<body>
+<p><a href="${link}" rel="noreferrer">Open Studio Console</a></p>
+</body>
+</html>
+`;
+}
+
+// writeLaunchFile: the launch file for a sign-in link, 0600 in the private folder, created exclusively
+// (O_EXCL | O_NOFOLLOW: never through a link, never over another file). Returns its path.
+export function writeLaunchFile(stateDir, link) {
+  const body = launchHtml(link);
+  const nonce = TICKET.exec(link.slice(link.indexOf("?t=") + 3))?.[2];
+  if (!nonce) throw new SessionError("refusing to write an unexpected link");
+  const dir = sessionDir(stateDir, true);
+  const file = join(dir, `open-${nonce}.html`);
+  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, body);
+  } finally {
+    closeSync(fd);
+  }
+  return file;
+}
+
+// launchPathOk: a path the opener may be given: exactly <stateDir>/console/open-<32 hex>.html.
+export function launchPathOk(stateDir, file) {
+  if (typeof stateDir !== "string" || typeof file !== "string" || !stateDir.startsWith("/")) return false;
+  return LAUNCH_NAME.test(basename(file)) && file === join(stateDir, "console", basename(file)) && file.startsWith("/");
+}
+
+// removeLaunchFile: delete the launch file of a used ticket (by its nonce). Never throws.
+export function removeLaunchFile(stateDir, nonce) {
+  if (!isNonce(nonce)) return false;
+  try {
+    unlinkSync(join(stateDir, "console", `open-${nonce}.html`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// pruneLaunchFiles: delete launch files older than maxAgeMs (0: all of them). Only in a safe private
+// folder; never throws. Returns how many were removed.
+export function pruneLaunchFiles(stateDir, { maxAgeMs = TICKET_MS, now = Date.now() } = {}) {
+  let removed = 0;
+  try {
+    const dir = sessionDir(stateDir, false);
+    if (!dir) return 0;
+    for (const name of readdirSync(dir)) {
+      if (!LAUNCH_NAME.test(name)) continue;
+      const file = join(dir, name);
+      const st = lstatSync(file, { throwIfNoEntry: false });
+      if (!st || !(st.isFile() || st.isSymbolicLink())) continue;
+      if (maxAgeMs > 0 && now - st.mtimeMs <= maxAgeMs) continue;
+      try {
+        unlinkSync(file);
+        removed++;
+      } catch { /* gone already */ }
+    }
+  } catch { /* an unsafe or unreadable folder is left alone */ }
+  return removed;
+}
+
 const hmac = (key, label, text) => createHmac("sha256", key).update(`${label}\n${text}`).digest("hex");
 const sameHex = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -212,7 +299,7 @@ export const isNonce = (n) => typeof n === "string" && NONCE.test(n);
 // signInLink: the one-time link the browser opens. Throws for anything but the fixed shape.
 export function signInLink(port, ticket) {
   const link = `http://127.0.0.1:${port}/?t=${ticket}`;
-  if (!Number.isInteger(port) || !TICKET.test(ticket) || !LINK.test(link)) throw new SessionError("refusing to open an unexpected link");
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !TICKET.test(ticket) || !LINK.test(link)) throw new SessionError("refusing to open an unexpected link");
   return link;
 }
 
@@ -226,43 +313,69 @@ export function isWsl(env = process.env, read = (p) => readFileSync(p, "utf8")) 
   }
 }
 
-// openers: the commands that open a URL in the default browser, in order of preference. Each is a
-// program and an argument list, run without a shell. cmd.exe parses its command line itself, so the
-// URL is checked against LINK (no spaces, quotes, &, |, ^, % or other characters it treats specially).
-export function openers(url, { platform = process.platform, env = process.env, read } = {}) {
-  if (!LINK.test(url)) throw new SessionError("refusing to open an unexpected link");
-  if (platform === "darwin") return [["open", [url]]];
+// windowsPath: `wslpath -w <file>` (no shell), or null when it fails.
+function windowsPath(file) {
+  try {
+    return execFileSync("wslpath", ["-w", file], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// openers: the commands that open the launch file in the default browser, in order of preference. Each
+// is a program and an argument list, run without a shell; the only argument that varies is the launch
+// file's path (checked by launchPathOk; it starts with "/", so it is never read as an option). Neither
+// the ticket nor the key is in any argument. cmd.exe parses its command line itself, so on WSL it only
+// gets a Windows path that matches WIN_PATH; wslview takes the Linux path.
+export function openers(file, { stateDir, platform = process.platform, env = process.env, read, winPath = windowsPath } = {}) {
+  if (!launchPathOk(stateDir, file)) throw new SessionError("refusing to open an unexpected file");
+  if (platform === "darwin") return [["open", [file]]];
   if (platform === "linux") {
-    if (isWsl(env, read)) return [["wslview", [url]], ["cmd.exe", ["/c", "start", "", url]]];
-    return [["xdg-open", [url]]];
+    if (!isWsl(env, read)) return [["xdg-open", [file]]];
+    const list = [["wslview", [file]]];
+    const w = winPath(file);
+    if (typeof w === "string" && WIN_PATH.test(w)) list.push(["cmd.exe", ["/c", "start", "", w]]);
+    return list;
   }
   return [];
 }
 
-// openBrowser: try each opener until one starts. Never throws; resolves { ok, command }.
-export async function openBrowser(url, { platform, env, read, spawnFn = spawn } = {}) {
+// runOpener: start one opener and wait for its exit status (open, xdg-open, wslview and start return
+// quickly). Exit 0: opened. A failure to start or another status: not opened. Still running after
+// waitMs: it is the browser itself in the foreground (some xdg-open fallbacks), so it counts as opened.
+function runOpener(spawnFn, cmd, args, waitMs) {
+  return new Promise((done) => {
+    let child;
+    try {
+      child = spawnFn(cmd, args, { stdio: "ignore", detached: true, shell: false });
+    } catch {
+      return done(false);
+    }
+    const timer = setTimeout(() => {
+      child.unref?.();
+      done(true);
+    }, waitMs);
+    timer.unref?.();
+    child.once("error", () => {
+      clearTimeout(timer);
+      done(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      done(code === 0);
+    });
+  });
+}
+
+// openBrowser: try each opener until one succeeds. Never throws; resolves { ok, command }.
+export async function openBrowser(file, { stateDir, platform, env, read, winPath, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
   let list;
   try {
-    list = openers(url, { platform, env, read });
+    list = openers(file, { stateDir, platform, env, read, winPath });
   } catch {
     return { ok: false, command: null };
   }
-  for (const [cmd, args] of list) {
-    const started = await new Promise((done) => {
-      let child;
-      try {
-        child = spawnFn(cmd, args, { stdio: "ignore", detached: true, shell: false });
-      } catch {
-        return done(false);
-      }
-      child.once("error", () => done(false));
-      child.once("spawn", () => {
-        child.unref();
-        done(true);
-      });
-    });
-    if (started) return { ok: true, command: cmd };
-  }
+  for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs)) return { ok: true, command: cmd };
   return { ok: false, command: null };
 }
 
@@ -286,8 +399,32 @@ export function pidAlive(pid) {
 
 const START = "studio console";
 
+// signInFile: a fresh ticket for the Console on `port`, written to a launch file. Returns { file, link, nonce }.
+export function signInFile(stateDir, port, key, now = Date.now()) {
+  const ticket = makeTicket(key, now);
+  const link = signInLink(port, ticket);
+  return { file: writeLaunchFile(stateDir, link), link, nonce: ticket.split(".")[1] };
+}
+
+// autoOpen: `studio console` opening the browser on start. True when a browser opened; without a state
+// directory (no launch file possible) or when no opener works, false (and no launch file is left).
+export async function autoOpen({ stateDir, port, key, open = (file) => openBrowser(file, { stateDir }) }) {
+  if (!stateDir) return false;
+  let launch;
+  try {
+    launch = signInFile(stateDir, port, key);
+  } catch {
+    return false;
+  }
+  if ((await open(launch.file)).ok) return true;
+  removeLaunchFile(stateDir, launch.nonce);
+  return false;
+}
+
 // openRunning: `studio console open`. Returns the exit code; writes plain lines through out/err.
-export async function openRunning({ stateDir, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), alive = pidAlive, identify = checkIdentity, open = openBrowser, now = Date.now } = {}) {
+// When no browser opens, the one-time link is printed only to an interactive terminal (never into a
+// log or a pipe).
+export async function openRunning({ stateDir, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), alive = pidAlive, identify = checkIdentity, open = (file) => openBrowser(file, { stateDir }), now = Date.now, isTTY = Boolean(process.stdout.isTTY) } = {}) {
   let found;
   try {
     found = readBootstrap(stateDir);
@@ -309,15 +446,26 @@ export async function openRunning({ stateDir, out = (s) => process.stdout.write(
     err(`Port ${port} does not answer as the running Studio Console, so nothing was opened. Restart it with: ${START}\n`);
     return 1;
   }
-  const link = signInLink(port, makeTicket(key, now()));
-  const opened = await open(link);
+  let launch;
+  try {
+    launch = signInFile(stateDir, port, key, now());
+  } catch (e) {
+    err(`studio console open: ${e instanceof SessionError ? e.message : "cannot write the launch file"}\n`);
+    return 1;
+  }
+  const opened = await open(launch.file);
   if (opened.ok) {
     out(`Opened Studio Console in your browser (http://127.0.0.1:${port}).\n`);
     return 0;
   }
-  // No browser could be started: the one-time link still works for a minute in this user's terminal.
-  out(`Could not open a browser. Open this one-time link within a minute:\n${link}\n`);
-  return 0;
+  removeLaunchFile(stateDir, launch.nonce);
+  if (isTTY) {
+    // This user's terminal only: the link works once, within a minute.
+    out(`Could not open a browser. Open this one-time link within a minute:\n${launch.link}\n`);
+    return 0;
+  }
+  err(`Could not open a browser. Run studio console open in an interactive terminal, or open the link printed where the Console is running.\n`);
+  return 1;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -8,6 +8,17 @@
 // `studio console open` signs a browser in without that link: see console-session.js (a session file
 // in the private state directory, a challenge that proves this server holds the key, and a one-time
 // ticket the browser exchanges for the cookie).
+//
+// Signing in (key or ticket): GET /?k=… or /?t=… sets the cookie and answers 303 to /console/signed-in,
+// a page without the credential in its address that moves on (meta refresh) to the page asked for. The
+// hop is needed because a ticket arrives from a file: page (the launch file), a cross-site navigation:
+// browsers do not send a SameSite=Strict cookie along a redirect chain that a cross-site navigation
+// started, but they do on the next navigation, which this origin's own page starts.
+// Which requests may sign in (Sec-Fetch-Site; no header at all is an older browser, accepted):
+// - key: "none" (typed, pasted or opened from the terminal) or "same-origin";
+// - ticket: those, or "cross-site" only for a top-level page load (Sec-Fetch-Mode navigate and
+//   Sec-Fetch-Dest document), which is what a navigation from a file: page carries;
+// - "same-site" (another port on this machine) never; anything else is refused with 403.
 import { createServer as createHttpServer } from "node:http";
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -19,7 +30,7 @@ import { validateModel } from "../lib/architecture.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { createRepoHealth, loadRepoCatalogue } from "./repos-route.js";
-import { settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
+import { settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
 import { overviewPage, machinePage, repoPage, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -27,7 +38,7 @@ import { readCache, parseRepoList } from "../lib/repos.js";
 import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
-import { createTicketCheck, identifyProof, isNonce, makeTicket, openBrowser, removeBootstrap, shouldAutoOpen, signInLink, stateDirOf, writeBootstrap } from "./console-session.js";
+import { autoOpen, createTicketCheck, identifyProof, isNonce, pruneLaunchFiles, removeBootstrap, removeLaunchFile, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..");
@@ -38,6 +49,8 @@ const CONFIG_TIMEOUT_MS = 10_000;
 const QUESTIONS_TIMEOUT_MS = 10_000;
 const DOCTOR_CACHE_MS = 60_000;
 const COOKIE = "studio_session";
+// Where a sign-in may land (the `to` of /console/signed-in): fixed pages only.
+const SIGNED_IN = { health: "/health", settings: "/settings", questions: "/questions" };
 const HEALTH_CATALOGUE = join(REPO, "config", "health-checks.json");
 const MAX_SESSIONS = 50;
 
@@ -282,15 +295,26 @@ export function createServer({
       // Launch link: a valid key (printed in the terminal) or a one-time ticket (from studio console
       // open) becomes a session cookie, then the key or ticket leaves the URL.
       if (req.method === "GET" && (url.searchParams.has("k") || url.searchParams.has("t"))) {
-        const valid = url.searchParams.has("k") ? safeEqual(url.searchParams.get("k"), launchKey) : ticketOk(url.searchParams.get("t"));
+        const byKey = url.searchParams.has("k");
+        if (!signInSite(req, byKey)) return html(403, unauthorizedPage({ cli }));
+        const ticket = url.searchParams.get("t");
+        const valid = byKey ? safeEqual(url.searchParams.get("k"), launchKey) : ticketOk(ticket);
         if (!valid) return html(401, unauthorizedPage({ cli }));
+        if (!byKey) server.onTicketUsed?.(ticket.split(".")[1]);
         const sid = randomBytes(32).toString("hex");
         sessions.push(sid);
         if (sessions.length > MAX_SESSIONS) sessions.shift();
+        const to = Object.hasOwn(SIGNED_IN, url.pathname.slice(1)) ? url.pathname.slice(1) : "health";
         return send(303, "text/plain; charset=utf-8", "", {
-          Location: ["/settings", "/questions"].includes(url.pathname) ? url.pathname : "/health",
+          Location: `/console/signed-in?to=${to}`,
           "Set-Cookie": `${COOKIE}=${sid}; HttpOnly; SameSite=Strict; Path=/`,
         });
+      }
+      // The hop after signing in: no credential in this address; moves on to a fixed page.
+      if (url.pathname === "/console/signed-in") {
+        if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+        const to = url.searchParams.get("to");
+        return html(200, signedInPage(SIGNED_IN[Object.hasOwn(SIGNED_IN, to ?? "") ? to : "health"]));
       }
       if (!authenticated(req)) return html(401, unauthorizedPage({ cli }));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
@@ -369,6 +393,13 @@ export function createServer({
   server.headersTimeout = 5_000;
   server.requestTimeout = 10_000;
   server.launchKey = launchKey;
+
+  // signInSite: who may use a key or a ticket (see the top of this file).
+  function signInSite(req, byKey) {
+    const site = req.headers["sec-fetch-site"];
+    if (site === undefined || site === "none" || site === "same-origin") return true;
+    return !byKey && site === "cross-site" && req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
+  }
 
   // navigationSite: a GET from this Console, a typed address or a bookmark (no header, or "none"); never cross-site.
   function navigationSite(req) {
@@ -563,7 +594,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const server = createServer({ repoStatusFile: join(dirname(settingsFile), ".repo-health.json") });
   let stateDir = null;
   const cleanup = () => {
-    if (stateDir) removeBootstrap(stateDir, server.launchKey);
+    if (stateDir) {
+      removeBootstrap(stateDir, server.launchKey);
+      pruneLaunchFiles(stateDir, { maxAgeMs: 0 });
+    }
     stateDir = null;
   };
   server.on("error", (e) => {
@@ -577,16 +611,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     try {
       stateDir = stateDirOf();
       writeBootstrap(stateDir, { port, key: server.launchKey });
+      // Launch files: left over from an earlier run, used (deleted at once) or older than a minute.
+      pruneLaunchFiles(stateDir, { maxAgeMs: 0 });
+      server.onTicketUsed = (nonce) => stateDir && removeLaunchFile(stateDir, nonce);
+      setInterval(() => stateDir && pruneLaunchFiles(stateDir), TICKET_MS / 4).unref();
     } catch (e) {
       stateDir = null;
       console.log(`(studio console open will not find this Console: ${e.message})`);
     }
     console.log("Press Ctrl-C to stop. To open it signed in from another terminal: studio console open");
     server.warmup();
-    if (shouldAutoOpen()) {
-      const opened = await openBrowser(signInLink(port, makeTicket(server.launchKey)));
-      if (!opened.ok) console.log("Could not open a browser; open the link above.");
-    }
+    // Opening the browser goes through a launch file (the ticket never appears in a program's
+    // arguments); without a usable state directory there is no launch file, so nothing is opened.
+    if (shouldAutoOpen() && !(await autoOpen({ stateDir, port, key: server.launchKey }))) console.log("Could not open a browser; open the link above.");
   });
   process.on("exit", cleanup);
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {

@@ -259,7 +259,7 @@ test("with default timings the server answers a quick second re-check with a not
   });
   try {
     const login = await req2(`/?k=${s2.launchKey}`);
-    assert.equal(login.headers.location, "/health");
+    assert.equal(login.headers.location, "/console/signed-in?to=health");
     const ck = login.headers["set-cookie"][0].split(";")[0];
     const before = checkCalls().length;
     const page = await req2(PAGE, { cookie: ck });
@@ -314,4 +314,9 @@ test("the navigation is the design system's sidebar (nav, nav item with sub-item
   assert.ok(sticky, "a sticky sidebar rule inside the wide container query");
   for (const decl of ["position: sticky;", "inset-block-start: 0;", "align-self: start;", "block-size: 100dvh;", "overflow-y: auto;"]) assert.ok(sticky[1].includes(decl), decl);
   assert.doesNotMatch(own.replace(sticky[0], ""), /position: (sticky|fixed)/, "nothing else is pinned (the narrow top row scrolls with the page)");
+  // A check's detail line starts on the title's line: title-start exists only because the design
+  // system's check row names a "title" area in both its wide and its narrow grid.
+  assert.match(own, /\.studio-check__detail \{ grid-column: title-start \/ -1;/);
+  assert.match(css, /\.ob-check__summary \{[^}]*grid-template-areas: "status title meta chevron";/);
+  assert.match(css, /@container \(width < 30rem\) \{\n\s*\.ob-check__summary \{[^}]*grid-template-areas: "status meta chevron" "title title title";/);
 });

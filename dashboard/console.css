@@ -76,7 +76,11 @@
   .studio-overall__when { font-size: var(--ob-font-size-xs); }
   .studio-filter-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
   .studio-checklist { display: grid; gap: var(--ob-space-6); }
-  /* A check's own result line, under its title (the design system's check row has no slot for it). */
+  /* A check's own result line, under its title (the design system's check row has no slot for it).
+     title-start is the line the design system's grid-template-areas creates for its "title" area (every
+     named area defines <name>-start and <name>-end lines): column 2 on wide rows ("status title meta
+     chevron"), column 1 on narrow rows ("title title title"). So the detail starts exactly where the
+     title starts in both layouts, and runs to the row's end (measured in Chrome at 1440 and 390 px). */
   .studio-check__detail { grid-column: title-start / -1; min-inline-size: 0; color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-sm); overflow-wrap: anywhere; }
   .studio-steps { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-6); }
 

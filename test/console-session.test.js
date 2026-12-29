@@ -5,7 +5,6 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
-import { EventEmitter } from "node:events";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "../dashboard/server.js";
 import {
   stateDirOf, writeBootstrap, readBootstrap, removeBootstrap, validRecord, identifyProof, makeTicket, createTicketCheck, checkIdentity,
-  signInLink, isWsl, openers, openBrowser, shouldAutoOpen, pidAlive, openRunning, SessionError, TICKET_MS,
+  signInLink, isWsl, shouldAutoOpen, pidAlive, openRunning, SessionError, TICKET_MS, writeLaunchFile, removeLaunchFile,
 } from "../dashboard/console-session.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -263,7 +262,7 @@ test("the Console's side: /console/identify needs no session but refuses cross-s
     const ticket = makeTicket(server.launchKey);
     const first = await get(`/settings?t=${ticket}`);
     assert.equal(first.status, 303);
-    assert.equal(first.headers.location, "/settings");
+    assert.equal(first.headers.location, "/console/signed-in?to=settings", "the ticket leaves the address at once");
     assert.match(first.headers["set-cookie"][0], /^studio_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/);
     const replay = await get(`/?t=${ticket}`);
     assert.equal(replay.status, 401, "a ticket works once");
@@ -271,59 +270,51 @@ test("the Console's side: /console/identify needs no session but refuses cross-s
     assert.equal((await get(`/?t=${makeTicket(KEY)}`)).status, 401, "a ticket from another key");
     assert.equal((await get("/?t=garbage")).status, 401);
     assert.equal((await get(`/?k=${server.launchKey}`)).status, 303, "the printed launch link still works");
+    // Who may use a ticket (Sec-Fetch-*): a top-level page load from anywhere (the launch file is a
+    // file: page, so cross-site), typed or same-origin; never another port on this host (same-site), never
+    // a subresource or frame. A refused request does not use the ticket up.
+    const nav = { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
+    for (const [headers, status] of [
+      [{ "Sec-Fetch-Site": "cross-site", ...nav }, 303],
+      [{ "Sec-Fetch-Site": "none", ...nav }, 303],
+      [{ "Sec-Fetch-Site": "same-origin", ...nav }, 303],
+      [{}, 303],
+      [{ "Sec-Fetch-Site": "same-site", ...nav }, 403],
+      [{ "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image" }, 403],
+      [{ "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe" }, 403],
+      [{ "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" }, 403],
+      [{ "Sec-Fetch-Site": "cross-site" }, 403],
+    ]) {
+      const t = makeTicket(server.launchKey);
+      const r = await get(`/?t=${t}`, headers);
+      assert.equal(r.status, status, JSON.stringify(headers));
+      if (status === 403) {
+        assert.equal(r.headers["set-cookie"], undefined);
+        assert.equal((await get(`/?t=${t}`)).status, 303, "a refused request did not use the ticket");
+      }
+    }
+    // The Console deletes the launch file of a used ticket.
+    const used = [];
+    server.onTicketUsed = (nonceUsed) => used.push(nonceUsed);
+    const t2 = makeTicket(server.launchKey);
+    await get(`/?t=${t2}`);
+    assert.deepEqual(used, [t2.split(".")[1]]);
+    await get(`/?k=${server.launchKey}`);
+    assert.equal(used.length, 1, "the key has no launch file");
   } finally {
     server.close();
   }
 });
 
-// ---------- the opener ----------
+// ---------- the opener (more in console-launch.test.js) ----------
 
-test("sign-in link and openers: loopback only, a fixed character set, the right program per OS, never a shell", () => {
+test("sign-in link: loopback only, a fixed character set", () => {
   const ticket = makeTicket(KEY, 1_800_000_000_000, "ab".repeat(16));
-  const link = signInLink(4999, ticket);
-  assert.equal(link, `http://127.0.0.1:4999/?t=${ticket}`);
-  for (const [port, t] of [[4999, `${ticket}&x=1`], [4999, "x y"], ["4999", ticket], [4999, KEY], [4999, `${ticket}"`]]) assert.throws(() => signInLink(port, t), /unexpected link/, `${port} ${t}`);
-  assert.deepEqual(openers(link, { platform: "darwin", env: {} }), [["open", [link]]]);
-  assert.deepEqual(openers(link, { platform: "linux", env: {}, read: () => "Linux version 6.1 (gcc)" }), [["xdg-open", [link]]]);
-  assert.deepEqual(openers(link, { platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu" } }), [["wslview", [link]], ["cmd.exe", ["/c", "start", "", link]]]);
-  assert.deepEqual(openers(link, { platform: "linux", env: {}, read: () => "Linux version 5.15.90.1-microsoft-standard-WSL2" })[0], ["wslview", [link]]);
-  assert.deepEqual(openers(link, { platform: "win32", env: {} }), []);
-  // Anything that could change what cmd.exe, open or xdg-open do is refused before a program is chosen.
-  for (const bad of [`${link}&calc`, `${link} --args`, `http://127.0.0.1:4999/?t=a|b`, `http://127.0.0.1:4999/?t=a^b`, `http://127.0.0.1:4999/?t=%41`, "http://evil.example:4999/?t=ab", `https://127.0.0.1:4999/?t=ab`, `-a Safari http://127.0.0.1:1/?t=ab`, `http://127.0.0.1:4999/?t=ab\n`]) {
-    assert.throws(() => openers(bad, { platform: "linux", env: { WSL_INTEROP: "x" } }), /unexpected link/, JSON.stringify(bad));
-  }
+  assert.equal(signInLink(4999, ticket), `http://127.0.0.1:4999/?t=${ticket}`);
+  for (const [port, t] of [[4999, `${ticket}&x=1`], [4999, "x y"], ["4999", ticket], [4999, KEY], [4999, `${ticket}"`], [0, ticket], [65536, ticket], [-1, ticket]]) assert.throws(() => signInLink(port, t), /unexpected link/, `${port} ${t}`);
   assert.equal(isWsl({ WSL_INTEROP: "/run/x" }), true);
+  assert.equal(isWsl({}, () => "Linux version 5.15.90.1-microsoft-standard-WSL2"), true);
   assert.equal(isWsl({}, () => { throw new Error("no /proc"); }), false);
-});
-
-function fakeSpawn(results) {
-  const calls = [];
-  const fn = (cmd, args, opts) => {
-    calls.push({ cmd, args, opts });
-    const r = results.shift();
-    if (r === "throw") throw new Error("spawn failed");
-    const child = new EventEmitter();
-    child.unref = () => (child.unrefed = true);
-    setImmediate(() => (r === "ok" ? child.emit("spawn") : child.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }))));
-    return child;
-  };
-  return { fn, calls };
-}
-
-test("openBrowser: tries each opener without a shell, detached; a failure is never fatal", async () => {
-  const link = signInLink(4999, makeTicket(KEY));
-  let f = fakeSpawn(["ok"]);
-  assert.deepEqual(await openBrowser(link, { platform: "darwin", env: {}, spawnFn: f.fn }), { ok: true, command: "open" });
-  assert.deepEqual(f.calls, [{ cmd: "open", args: [link], opts: { stdio: "ignore", detached: true, shell: false } }]);
-  f = fakeSpawn(["enoent", "ok"]);
-  assert.deepEqual(await openBrowser(link, { platform: "linux", env: { WSL_DISTRO_NAME: "U" }, spawnFn: f.fn }), { ok: true, command: "cmd.exe" }, "no wslview: cmd.exe");
-  assert.deepEqual(f.calls[1].args, ["/c", "start", "", link]);
-  f = fakeSpawn(["throw", "enoent"]);
-  assert.deepEqual(await openBrowser(link, { platform: "linux", env: { WSL_DISTRO_NAME: "U" }, spawnFn: f.fn }), { ok: false, command: null });
-  f = fakeSpawn([]);
-  assert.deepEqual(await openBrowser(`${link}&x`, { platform: "darwin", spawnFn: f.fn }), { ok: false, command: null });
-  assert.equal(f.calls.length, 0, "a bad link never reaches a program");
-  assert.deepEqual(await openBrowser(link, { platform: "aix", env: {}, spawnFn: f.fn }), { ok: false, command: null });
 });
 
 test("auto-open: only in an interactive terminal, unless --no-open, STUDIO_CONSOLE_OPEN=0, CI or the test runner", () => {
@@ -399,21 +390,50 @@ test("console open: no Console, an unsafe file, a stopped Console, a port that i
   try {
     x = io();
     opened = [];
-    assert.equal(await openRunning({ stateDir: live, open: async (l) => (opened.push(l), { ok: true, command: "open" }), ...x }), 0);
+    assert.equal(await openRunning({ stateDir: live, open: async (f) => (opened.push(f), { ok: true, command: "open" }), ...x }), 0);
     assert.match(x.o.out, new RegExp(`Opened Studio Console in your browser \\(http://127\\.0\\.0\\.1:${cport}\\)`));
     assert.equal(opened.length, 1);
-    assert.match(opened[0], new RegExp(`^http://127\\.0\\.0\\.1:${cport}/\\?t=\\d{13}\\.[0-9a-f]{32}\\.[0-9a-f]{64}$`));
-    assert.ok(!opened[0].includes(server.launchKey), "the browser gets a one-time ticket, not the key");
-    assert.ok(!x.o.out.includes(server.launchKey));
-    // the ticket signs in, once
+    // The opener gets the launch file's path; the ticket is only inside the file.
+    assert.match(opened[0], /\/console\/open-[0-9a-f]{32}\.html$/);
+    assert.equal(opened[0], join(live, "console", opened[0].split("/").pop()));
+    assert.doesNotMatch(opened[0], /\?t=|\d{13}\./);
+    assert.equal(mode(opened[0]), 0o600);
+    assert.equal(statSync(opened[0]).uid, process.getuid());
+    const page = readFileSync(opened[0], "utf8");
+    const link = new RegExp(`http://127\\.0\\.0\\.1:${cport}/\\?t=\\d{13}\\.[0-9a-f]{32}\\.[0-9a-f]{64}`).exec(page)[0];
+    assert.ok(opened[0].endsWith(`open-${link.split("?t=")[1].split(".")[1]}.html`), "named after the ticket's nonce");
+    assert.ok(!page.includes(server.launchKey) && !x.o.out.includes(server.launchKey) && !x.o.out.includes(link), "the key and the ticket are not printed");
+    // the ticket signs in, once, and its launch file is deleted when it is used
+    server.onTicketUsed = (nonceUsed) => removeLaunchFile(live, nonceUsed);
     const use = (path) => new Promise((resolve) => http.get({ host: "127.0.0.1", port: cport, path, headers: { Host: `127.0.0.1:${cport}` } }, (res) => { res.resume(); resolve(res.statusCode); }));
-    const path = opened[0].slice(`http://127.0.0.1:${cport}`.length);
+    const path = link.slice(`http://127.0.0.1:${cport}`.length);
     assert.equal(await use(path), 303);
-    assert.equal(await use(path), 401);
-    // no browser could be started: the one-time link is printed for this user's terminal
+    assert.ok(!existsSync(opened[0]), "deleted after the sign-in");
+    assert.equal(await use(path), 401, "a second redemption fails");
+    // no browser could be started: the link goes to an interactive terminal only, and the file is deleted
     x = io();
-    assert.equal(await openRunning({ stateDir: live, open: async () => ({ ok: false, command: null }), ...x }), 0);
+    opened = [];
+    assert.equal(await openRunning({ stateDir: live, isTTY: true, open: async (f) => (opened.push(f), { ok: false, command: null }), ...x }), 0);
     assert.match(x.o.out, /Could not open a browser\. Open this one-time link within a minute:\nhttp:\/\/127\.0\.0\.1:\d+\/\?t=/);
+    assert.ok(!existsSync(opened[0]));
+    x = io();
+    opened = [];
+    assert.equal(await openRunning({ stateDir: live, isTTY: false, open: async (f) => (opened.push(f), { ok: false, command: null }), ...x }), 1);
+    assert.doesNotMatch(x.o.out + x.o.err, /\?t=/, "never into a pipe or a log");
+    assert.match(x.o.err, /Could not open a browser\. Run studio console open in an interactive terminal/);
+    assert.ok(!existsSync(opened[0]));
+    // a launch file cannot be written (the folder became unsafe after the check): nothing is opened
+    chmodSync(join(live, "console"), 0o700);
+    const saved = process.getuid;
+    let calls = 0;
+    x = io();
+    try {
+      assert.equal(await openRunning({ stateDir: live, alive: () => true, identify: async () => ((process.getuid = () => saved.call(process) + 1), true), open: async () => (calls++, { ok: true }), ...x }), 1);
+    } finally {
+      process.getuid = saved;
+    }
+    assert.equal(calls, 0);
+    assert.match(x.o.err, /not owned by this user/);
   } finally {
     server.close();
   }
@@ -450,6 +470,7 @@ test("studio console open and --no-open through bin/studio", () => {
 
 test("the Console process writes the session file when it listens and removes it when it stops", async () => {
   const state = fresh();
+  writeLaunchFile(state, `http://127.0.0.1:1/?t=${makeTicket(KEY, Date.now(), "0".repeat(32))}`);
   const port = await freePort();
   const stub = join(base, `studio-stub-${n}`);
   writeFileSync(stub, "#!/bin/sh\nexit 0\n");
@@ -471,8 +492,11 @@ test("the Console process writes the session file when it listens and removes it
     assert.equal(mode(sessionFile(state)), 0o600);
     const x = io();
     const opened = [];
-    assert.equal(await openRunning({ stateDir: state, open: async (l) => (opened.push(l), { ok: true }), ...x }), 0);
+    // A leftover launch file from an earlier run was removed at start.
+    assert.ok(!existsSync(join(state, "console", `open-${"0".repeat(32)}.html`)));
+    assert.equal(await openRunning({ stateDir: state, open: async (f) => (opened.push(f), { ok: true }), ...x }), 0);
     assert.equal(opened.length, 1);
+    assert.ok(existsSync(opened[0]));
     assert.ok(!out.includes("Could not open a browser"), "stdout is not a terminal: no browser was started");
   } finally {
     const exited = new Promise((r) => child.on("exit", r));
@@ -480,4 +504,5 @@ test("the Console process writes the session file when it listens and removes it
     await exited;
   }
   assert.deepEqual(readBootstrap(state), { missing: true }, "removed on exit");
+  assert.deepEqual(readdirSync(join(state, "console")), [], "launch files removed on exit");
 });
