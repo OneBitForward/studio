@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # studio doctor: read-only health check. Each check is recorded once and rendered as text or JSON.
-# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have and
+# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have, claude_settings_file and
 # the helpers from os.sh, config.sh, secrets.sh. Never prints secret values. Bash 3.2 compatible.
 #
 # Record (one tab-separated line): status id group title detail fix manual
@@ -632,6 +632,41 @@ doctor_web_guidance() {
   esac
 }
 
+# doctor_claude_deny_rules: every harness-managed deny rule (config/claude-permissions.json) is in
+# permissions.deny of the Claude settings. Read-only (lib/claude-permissions.js check).
+doctor_claude_deny_rules() {
+  if ! have node; then
+    info claude-deny-rules agents "harness deny rules not checked: node is not installed"
+    return 0
+  fi
+  local out status title fix manual detail
+  out="$(env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" check "$(claude_settings_file)" 2>/dev/null)" || {
+    fail claude-deny-rules agents "harness deny rules could not be checked" "bin/studio link"
+    return 0
+  }
+  status="$(printf '%s\n' "$out" | sed -n 's/^status //p')"
+  title="$(printf '%s\n' "$out" | sed -n 's/^title //p')"
+  fix="$(printf '%s\n' "$out" | sed -n 's/^fix //p')"
+  manual="$(printf '%s\n' "$out" | sed -n 's/^manual //p')"
+  detail="$(printf '%s\n' "$out" | sed -n 's/^detail //p')"
+  [ "$manual" = true ] || manual=false
+  case "$status" in
+    pass) pass claude-deny-rules agents "$title" "$detail" ;;
+    *) fail claude-deny-rules agents "${title:-harness deny rules could not be checked}" "${fix:-bin/studio link}" "$manual" "$detail" ;;
+  esac
+}
+
+# doctor_fonttools: fonttools (pyftsubset) prepares the design system's fonts. Needed only on a machine that
+# prepares them, so missing is a warning.
+doctor_fonttools() {
+  if have pyftsubset; then
+    pass fonttools machine "fonttools (pyftsubset) on PATH" "The design system's font preparation checks the exact version it needs."
+  else
+    warn fonttools machine "fonttools not on PATH (needed only to prepare design system fonts)" "brew install fonttools" false \
+      "Only a machine that re-subsets the design system's fonts needs it; the Console and CI do not."
+  fi
+}
+
 doctor_machine_autologin() {
   os_is_macos && have defaults || return 0
   if defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
@@ -730,6 +765,7 @@ doctor_collect() {
   check_cmd cmd-node machine node "brew install node"
   check_cmd cmd-gh github gh "brew install gh"
   check_cmd cmd-uv machine uv "brew install uv"
+  doctor_fonttools
   check_cmd cmd-ollama local-models ollama "brew install ollama"
   check_cmd cmd-claude agents claude "$(os_cli_install_hint claude-code)"
   if have gh; then
@@ -742,6 +778,7 @@ doctor_collect() {
   fi
   doctor_links
   doctor_web_guidance
+  doctor_claude_deny_rules
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"
   else
