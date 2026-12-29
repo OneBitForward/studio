@@ -31,6 +31,11 @@ test("deps-npmrc: pass, missing, wrong settings, symbolic link, too large, not a
   assert.equal(noNotifier.status, "warn", "a missing update-notifier=false is a warning, never a failure");
   assert.match(noNotifier.detail, /but not update-notifier=false/);
   assert.deepEqual(noNotifier.fix.copy, ["update-notifier=false"]);
+  assert.match(noNotifier.detail, /Add the line update-notifier=false to \.npmrc\./);
+  const trueNotifier = byId(await run(withFiles({ "package.json": "{}", ".npmrc": "ignore-scripts=true\nmin-release-age=14\nupdate-notifier=true\n" })), "deps-npmrc");
+  assert.equal(trueNotifier.status, "warn");
+  assert.match(trueNotifier.detail, /Replace the existing update-notifier line in \.npmrc with update-notifier=false/);
+  assert.equal(byId(await run(withFiles({ "package.json": "{}", ".npmrc": "ignore-scripts=true\nmin-release-age=14\nupdate-notifier=false\n" })), "deps-npmrc").status, "pass");
 
   const wrong = byId(await run(withFiles({ "package.json": "{}", ".npmrc": `ignore-scripts=false\n${TOKEN_LINE}\n` })), "deps-npmrc");
   assert.equal(wrong.status, "fail");

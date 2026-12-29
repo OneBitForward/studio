@@ -751,7 +751,24 @@ doctor_fonttools() {
 # shown when it is already off.
 doctor_turbo_telemetry() {
   have turbo || return 0
-  if turbo telemetry status </dev/null 2>&1 | grep -Eiq 'status:[[:space:]]*enabled'; then
+  local out pid i=0 text=""
+  out="$(mktemp "${TMPDIR:-/tmp}/studio-turbo.XXXXXX")" || return 0
+  # Run from / (no project turbo.json is read), with turbo's own update check off, and give up after 5 seconds
+  # (macOS has no timeout command). Any failure stays silent.
+  (cd / && TURBO_NO_UPDATE_NOTIFIER=1 turbo telemetry status </dev/null >"$out" 2>&1) &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+  else
+    wait "$pid" 2>/dev/null && text="$(head -c 2000 "$out")"
+  fi
+  rm -f "$out"
+  if printf '%s\n' "$text" | grep -Eiq 'status:[[:space:]]*enabled'; then
     info turbo-telemetry machine "Turborepo telemetry is enabled" "Turborepo sends anonymous usage data unless it is turned off." "turbo telemetry disable" true
   fi
 }

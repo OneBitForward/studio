@@ -775,7 +775,7 @@ channel_screen_state() {
 channel_plugin_listening() {
   local pid
   have ps || return 2
-  pid="$(channel_tmux "$1" display-message -p -t "=$CHANNEL_SESSION" '#{pane_pid}' 2>/dev/null)" || return 2
+  pid="$(channel_tmux "$1" display-message -p -t "=$CHANNEL_SESSION:" '#{pane_pid}' 2>/dev/null)" || return 2
   case "$pid" in "" | *[!0-9]*) return 2 ;; esac
   ps -A -o pid=,ppid=,command= 2>/dev/null | awk -v root="$pid" '
     { p[$1] = $2; c = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", c); cmd[$1] = c }
@@ -811,7 +811,15 @@ channel_logs() {
   if [ -f "$CH_RUNDIR/service.log" ]; then
     if grep -q "^$CHANNEL_START_MARKER" "$CH_RUNDIR/service.log"; then
       say "== service log ($CH_RUNDIR/service.log, since the last service start)"
-      awk -v m="$CHANNEL_START_MARKER" 'index($0, m) == 1 { n = 0 } { l[++n] = $0 } END { for (i = (n > 100 ? n - 99 : 1); i <= n; i++) print l[i] }' "$CH_RUNDIR/service.log" | channel_printable
+      # A ring of the last 100 lines (memory stays bounded); at each marker the 20 lines before it are kept
+      # as "previous run", so a run that died shows how.
+      awk -v m="$CHANNEL_START_MARKER" '
+        index($0, m) == 1 { pn = 0; for (i = (n > 20 ? n - 19 : 1); i <= n; i++) prev[++pn] = r[i % 100]; n = 0 }
+        { r[++n % 100] = $0 }
+        END {
+          if (pn > 0) { print "-- previous run, last lines before this start:"; for (i = 1; i <= pn; i++) print prev[i]; print "-- current run:" }
+          for (i = (n > 100 ? n - 99 : 1); i <= n; i++) print r[i % 100]
+        }' "$CH_RUNDIR/service.log" | channel_printable
     else
       say "== service log ($CH_RUNDIR/service.log, last 20 lines; no service start marker yet)"
       tail -n 20 "$CH_RUNDIR/service.log" | channel_printable

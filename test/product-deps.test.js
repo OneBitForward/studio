@@ -412,7 +412,11 @@ test("goodRepo is not shared between runs", () => {
 test(".npmrc: update-notifier=false is recommended, so its absence is a warning and never a failure", () => {
   assert.deepEqual(npmrcWarnings("ignore-scripts=true\nmin-release-age=14\nupdate-notifier=false\n"), []);
   assert.deepEqual(npmrcWarnings("ignore-scripts=true\r\nupdate-notifier=false\r\n"), []);
-  for (const rc of ["ignore-scripts=true\nmin-release-age=14\n", "update-notifier=true\n", "# update-notifier=false\n"]) assert.match(npmrcWarnings(rc)[0], /update-notifier=false is missing.*add the line update-notifier=false/, rc);
+  for (const rc of ["ignore-scripts=true\nmin-release-age=14\n", "# update-notifier=false\n"]) assert.match(npmrcWarnings(rc)[0], /update-notifier=false is missing.*add the line update-notifier=false/, rc);
+  // The key already there with another value: say to replace it (a second line is a duplicate key that fails).
+  assert.match(npmrcWarnings("update-notifier=true\n")[0], /replace the existing update-notifier line in \.npmrc with update-notifier=false \(do not add a second one/);
+  assert.doesNotMatch(npmrcWarnings("update-notifier=true\n")[0], /add the line/);
+  assert.ok(checkNpmrc("ignore-scripts=true\nmin-release-age=14\nupdate-notifier=true\nupdate-notifier=false\n").some((m) => /set again/.test(m)));
   // the key is allowed (any boolean) so an existing repository that sets it never fails
   assert.deepEqual(checkNpmrc("ignore-scripts=true\nmin-release-age=14\nupdate-notifier=true\n"), []);
   const r = policy((f) => (f[".npmrc"] = "ignore-scripts=true\nmin-release-age=14\n"));

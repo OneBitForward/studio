@@ -919,6 +919,8 @@ test("supervisor: a session waiting at a prompt, denied tool calls and a missing
   writeFileSync(join(sb.dir, "ps.txt"), "  100     1 bash studio channel _session\n  200     1 /opt/homebrew/bin/bun run --cwd /p/telegram start\n");
   await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "8" });
   assert.equal(health(), "not-listening");
+  // The probe asks for the pane pid with the pane target "=NAME:" (a bare "=NAME" prints nothing on real tmux).
+  assert.match(readFileSync(join(sb.dir, "calls.log"), "utf8"), /display-message -p -t =studio-concierge: #\{pane_pid\}$/m);
 });
 
 test("screen state: only the bottom of the screen counts, and a refusal must start its line", () => {
@@ -1095,8 +1097,18 @@ test("channel logs: only the current run's service.log lines, and one clear line
   writeFileSync(join(sb.state, "channel", "service.log"), `old run line\n${marker} 2026-01-01T00:00:00Z\nolder run line\n${marker} 2026-01-02T00:00:00Z\ncurrent run line\n`);
   const out = sb.run({}, "channel", "logs").stdout;
   assert.match(out, /== service log \(.*service\.log, since the last service start\)/);
-  assert.match(out, /current run line/);
-  assert.doesNotMatch(out, /old run line|older run line|2026-01-01/);
+  const [before, current] = out.split("-- current run:\n");
+  assert.match(before, /-- previous run, last lines before this start:\n[\s\S]*older run line/);
+  assert.match(current, /current run line/);
+  assert.doesNotMatch(current, /older run line|old run line|2026-01-01/);
+  // Bounded: 100 lines of the current run, and the 20 lines before the last marker as the previous run.
+  writeFileSync(join(sb.state, "channel", "service.log"), Array.from({ length: 50 }, (_, i) => `prev ${i}\n`).join("") + `${marker} 2026-01-03T00:00:00Z\n` + Array.from({ length: 150 }, (_, i) => `cur ${i}\n`).join(""));
+  const big = sb.run({}, "channel", "logs").stdout;
+  assert.match(big, /prev 49\n-- current run:\ncur 50\n/);
+  assert.doesNotMatch(big, /prev 29\b|cur 49\n/);
+  assert.match(big, /prev 30\n/);
+  assert.match(big, /cur 149\n/);
+  assert.equal((big.match(/^cur \d+$/gm) || []).length, 100);
   assert.match(out, /== concierge screen: there is no concierge pane \(the session is not running; bin\/studio channel start\)/);
   assert.doesNotMatch(out, /can't find pane/);
   // With a session, capture-pane gets the pane target "=NAME:" (a bare "=NAME" is not one for capture-pane).

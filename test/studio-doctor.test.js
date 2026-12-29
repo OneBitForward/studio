@@ -546,6 +546,10 @@ test("turbo telemetry: only when turbo is installed; info (never a warning) whil
   assert.equal(c.fix, "turbo telemetry disable");
   const off = sandbox({ stubs: { turbo: `[ "$1 $2" = "telemetry status" ] && printf 'Status: Disabled\\n'; exit 0` } });
   assert.equal(byId(off.json(), "turbo-telemetry"), undefined);
+  const hang = sandbox({ stubs: { turbo: "sleep 30" } });
+  const t0 = Date.now();
+  assert.equal(byId(hang.json(), "turbo-telemetry"), undefined, "a hanging turbo is given up on");
+  assert.ok(Date.now() - t0 < 25_000);
   const broken = sandbox({ stubs: { turbo: "exit 1" } });
   assert.equal(byId(broken.json(), "turbo-telemetry"), undefined, "a turbo that cannot answer is not reported");
 });
