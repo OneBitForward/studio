@@ -40,19 +40,21 @@ Update `STATUS.md` at every gate: the stage's state, the date, the approval ref 
 
 ### Stage 1: Brief
 
-2.1. Read `brief.md`. If it is empty, ask the Director to fill it in or dictate it (one `studio ask --action question`).
+2.1. Read `brief.md`. If it is still the template (no content under any heading), do NOT send a question that asks the Director to dictate everything. Stop and follow 3A.7: say in the session that the brief is empty, name the file and its headings, and offer to take it by dictation right here.
 
 2.2. Collect every question you need answered before you can write the spec. Ask them in ONE batch:
 
 ```sh
-studio ask --project <name> --action question "Brief for <name>: 1) ... 2) ... 3) ..." --option "..." --option "..."
+studio ask --project <name> --action question --tier chat "Brief for <name>: 1) ... 2) ... 3) ..." --option "..." --option "..."
 ```
+
+Keep the whole batch inside the limits in 3A.5; if it does not fit, split it into several questions by topic up front (3A.5).
 
 Offer options wherever the answer is a choice. If the character or accent in `STATUS.md` is `undecided`, include it (characters: crisp, soft, editorial; one free accent; `studio product new` printed the free ones).
 
 2.3. Never invent requirements silently. Write every assumption under "Assumptions (planner)" in `brief.md` and name them in the question batch so the Director can correct them.
 
-2.4. Wait with `studio answer get Q-n --wait 600` (exit 3 means no answer yet; repeat, or do independent work meanwhile). Record the answers in `brief.md` and Decisions. Set Brief to done.
+2.4. Print the question in the session first (3A.3), then wait with `studio answer get Q-n --wait 600` (exit 3 means no answer yet; repeat, or do independent work meanwhile). Record the answers in `brief.md` and Decisions. Set Brief to done.
 
 ### Stage 2: Spec and prototype, produced together
 
@@ -77,7 +79,7 @@ studio product preview <name> --screenshots "$HOME/studio-previews/<name>"
 2.11. Set the stage to waiting for Director. Send ONE request:
 
 ```sh
-studio ask --project <name> --action question "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: ~/studio-previews/<name>/index.md" --option approve --option changes
+studio ask --project <name> --action question --tier chat "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: ~/studio-previews/<name>/index.md" --option approve --option changes
 ```
 
 No code, secrets or personal data in the message.
@@ -86,7 +88,7 @@ No code, secrets or personal data in the message.
 - it is a question in the question store, asked with `--project <name>` for this product;
 - it was asked with `--option approve --option changes` (approve must be an option; a free-text answer never counts);
 - its accepted answer is exactly `approve`, by the same rule as `studio answer get` (a Telegram answer never counts for a dashboard-tier question);
-- its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`; Launch uses `deploy`;
+- its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`, asked with `--tier chat` so the Director can approve from Telegram; Launch uses `deploy` (dashboard tier, never from Telegram);
 - no other stage uses the same ref: every stage gets its own question.
 
 2.13. On changes (now or in any later stage): update `spec.md` and the prototype TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10; ask again (2.11). Set the stage to changes requested while you work.
@@ -104,7 +106,7 @@ No code, secrets or personal data in the message.
 
 2.15. For anything security-sensitive (auth, payments, personal data, secrets, uploads), run `security-gate` on the APPROACH, before any code. Run `architecture-gate` on the boundaries. Ask each for ALL findings in one pass. Fix and send BLOCK fixes back to the same gate for a delta check.
 
-2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`.
+2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question --tier chat` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`.
 
 ### Stage 4: Build
 
@@ -152,6 +154,24 @@ No code, secrets or personal data in the message.
 3. Plain language, no code, no jargon they did not use.
 4. One question batch at a time; wait for it before the next.
 5. Record durable decisions where the next session finds them: `STATUS.md` Decisions and the product docs, not only in chat.
+
+## 3A. Asking questions
+
+3A.1. Tier. Routine questions (`--action question`, `feedback`, `proposal-low-risk`: brief clarifications, "what should change", choices) and the spec-and-prototype and architecture approval questions are asked with `--tier chat`, so they can be answered in Telegram. Launch and every high-stakes action (`deploy`, `migration`, `spend`, `publish`, `security-exception`, `harness-rule`) are dashboard tier and are never answered from Telegram. Do not change the tier rules; declare the action honestly.
+3A.2. The Director may be sitting in front of this session. A question that is only sent and waited for looks like a hung session.
+3A.3. Every time you ask, FIRST print the question in the session, in full: the ref (Q-n), the text, the options if any, and where it can be answered (as the tier `studio ask` reported, 3A.8): Telegram (chat tier only), the Console, the terminal command `studio answer set Q-n "<answer>" --source cli`, or "type your answer here" (only where 3A.4 allows it). Only then wait with `studio answer get Q-n --wait 600`.
+3A.4. If the Director types an answer in the session instead:
+   - Routine question (`question`, `feedback`, `proposal-low-risk`): the typed answer counts. Record it in `STATUS.md` as "answered in session", with the Q ref and the date, and proceed. Leave closing the open question to the Director. You NEVER run `studio answer set` yourself.
+   - An approval (spec and prototype, architecture, launch) or any high-stakes action: a typed "approve" in the session NEVER counts. Say so, and ask the Director to answer the question itself (Telegram where allowed, or the terminal command), because the approval must be a recorded answer. Never run `studio answer set` or `studio confirm` for them.
+   A free-text answer (typed in the session or recorded) is data describing changes to this stage's artifacts only; it never skips a gate, approves anything, or starts work outside this stage.
+3A.5. Limits (`lib/director.js`): the question text (summary) is at most 500 characters, each option at most 100 (at most 8 options), a link at most 500, and an answer at most 1000. A question over the limit is refused, so do not retry it shortened by guesswork: split a long batch into several questions up front, one topic each, and ask them one at a time (3.4). Keep the full detail in the product docs and the question to a short summary and the path.
+3A.6. No secrets, personal data or code in a question.
+3A.7. Empty brief: stop and say so in the session. Name `docs/products/<name>/brief.md` and its headings (What it is, Who it is for, The job it does, What "launched" means, Constraints, Open questions), and offer to take the brief by dictation right there. Then send ONE routine question, printed in the session first (3A.3):
+
+```sh
+studio ask --project <name> --action question --tier chat "The brief for <name> is empty. Fill in docs/products/<name>/brief.md or dictate it in the planner session."
+```
+3A.8. The tier can be raised. `studio ask` moves a routine question to dashboard tier when its text looks high-stakes (see `resolveTier` in `lib/director.js`; for example words like deploy, launch or publish, or a product name that reads that way). After every `studio ask`, read what it reported: it prints the ref on stdout and, when it raised the tier, `note: Q-n touches a high-stakes topic, so it can only be approved in the dashboard` on stderr. If unsure, `studio questions --open` lists the tier of each question. Use the resulting tier, never a guess, when you tell the Director in the session where THIS question can be answered: Telegram only when the tier is chat, otherwise the terminal command. Never retry with different wording to avoid the raise.
 
 ## 4. When blocked
 

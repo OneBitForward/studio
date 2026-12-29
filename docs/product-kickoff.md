@@ -14,7 +14,7 @@ A product is planned and built by a fresh Claude session, the planner, working t
 
    The character and accent come from the design system's manifest. One accent per product: an accent another product already uses is refused unless `--allow-shared-accent` is given after the Director agreed. Without `--character` or `--accent` they stay `undecided` and the planner asks.
 
-2. **Planner session.** The command prints the next step:
+2. **Planner session.** The command prints the next steps, in order: 1) fill in the brief (`docs/products/<name>/brief.md` in the worktree), or dictate it to the planner, 2) start the planner:
 
    ```sh
    cd '<checkout>/.claude/worktrees/product-<name>' && claude '/product-planner <name>'
@@ -22,7 +22,9 @@ A product is planned and built by a fresh Claude session, the planner, working t
 
    `claude "<prompt>"` starts an interactive session with that first prompt (`claude --help`), and `/product-planner` invokes the skill linked by `studio link`. The skill is `claude/skills/product-planner/SKILL.md`; it is the working method.
 
-3. **Brief.** The planner reads the brief and sends the Director one batch of clarifying questions through `studio ask`. Assumptions are written down, never silently turned into requirements.
+3. **Brief.** The planner reads the brief and sends the Director one batch of clarifying questions through `studio ask`. Assumptions are written down, never silently turned into requirements. If the brief is empty (still the template), the planner stops, says so in the session, names the file and its headings and offers to take the brief by dictation there; it sends one short routine question and no "dictate everything" batch.
+
+   **How the planner asks.** The Director may be sitting in front of the session, so every time the planner asks it first prints the question in the session in full (the ref `Q-n`, the text, the options, and where to answer: Telegram, the Console, `studio answer set Q-n "<answer>" --source cli`, or typing it in the session), and only then waits with `studio answer get Q-n --wait 600`. Routine questions (`question`, `feedback`, `proposal-low-risk`) and the spec and architecture approvals are asked with `--tier chat`, so they can be answered from Telegram; a production launch is `deploy`, dashboard tier, never from Telegram. An answer typed in the session counts for a routine question: the planner records it in `STATUS.md` as "answered in session" with the Q ref and date and goes on, and the Director closes the open question. A typed "approve" never counts for an approval or a high-stakes action: the planner asks the Director to answer the question itself, because an approval must be a recorded answer. The planner never runs `studio answer set`. A question summary is at most 500 characters, an option 100 (8 options), an answer 1000, so the planner splits a long batch into several questions up front, one topic each.
 
 4. **Spec and prototype.** The planner writes the spec (screens `S-01`, flows `F-01`, requirements `R-01`) and a static prototype in `products/<name>/prototype/`, with `map.json` linking each requirement to the screens that show it. Before asking the Director it runs:
 
