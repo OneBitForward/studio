@@ -262,11 +262,11 @@ export function signedInPage(to) {
   return layout({ title: "Signed in", current: "", body, nav: false, refresh: to });
 }
 
-// statusPage: a small page for refused or unknown requests, with a way back to Health.
+// statusPage: a small page for refused or unknown requests, with a way back to the home page.
 export function statusPage(title, message, ctx = {}, extra = "") {
   const body = `${titlebar(title)}
 ${callout("danger", title, message, { role: "alert", extra })}
-<p><a class="ob-link" href="/health">Back to Health</a></p>`;
+<p><a class="ob-link" href="${HOME}">Back to Needs you</a></p>`;
   return layout({ title, current: "", body, ctx });
 }
 

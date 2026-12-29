@@ -150,6 +150,12 @@ test("pieces: area lines, since times, repository needs, expiring confirmations"
   assert.deepEqual(areaLine({ state: "fresh", counts: { warn: 1 } }), ["warn", "1 warning"]);
   assert.deepEqual(areaLine({ state: "fresh", counts: { manual: 2 } }), ["manual", "2 need you"]);
   assert.deepEqual(areaLine({ state: "fresh", counts: { pass: 4 } }), ["pass", "All good"]);
+  assert.deepEqual(areaLine({ state: "fresh", counts: { info: 2 } }), ["pass", "All good"]);
+  // A result with no checks at all is not "All good" (statusOfCounts says unknown).
+  assert.deepEqual(areaLine({ state: "fresh", counts: { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 } }), ["info", "No checks yet"]);
+  const none = homePage({ questions: [], sessions: [], view: view([fresh("machine", { pass: 0 })]) }, ctx);
+  assert.match(none, /href="\/health\/machine" data-status="unknown"><span class="studio-pointer__name">This machine<\/span><span class="ob-badge">[^]*?No checks yet<\/span>/);
+  assert.ok(!none.slice(none.indexOf(`id="${HOME_HEALTH_ID}"`)).includes("All good"));
   for (const [state, text] of [["checking", "Checking now"], ["missing", "Not checked yet"], ["error", "Check did not finish"], ["stale", "Out of date"]]) assert.deepEqual(areaLine({ state, counts: { fail: 3 } }), ["info", text]);
   assert.equal(sinceTime(NaN, NOW), "");
   assert.equal(sinceTime(Date.parse("2026-12-28T09:05:00Z"), NOW), '<time datetime="2026-12-28T09:05:00.000Z">28 Dec, 09:05 UTC</time>');
@@ -220,7 +226,14 @@ const a = process.argv.slice(2);
 fs.appendFileSync(here + "/calls.log", JSON.stringify(a) + "\\n");
 if (a[0] === "product" && a[1] === "sessions") {
   if (!fs.existsSync(here + "/sessions.json")) process.exit(1);
-  process.stdout.write(fs.readFileSync(here + "/sessions.json", "utf8"));
+  const out = fs.readFileSync(here + "/sessions.json", "utf8");
+  // slow-sessions: answer only once the file "release" exists (a first check can finish meanwhile)
+  const wait = () => (!fs.existsSync(here + "/slow-sessions") || fs.existsSync(here + "/release") ? (process.stdout.write(out), process.exit(0)) : setTimeout(wait, 20));
+  wait();
+  return;
+}
+if (a[0] === "doctor") {
+  process.stdout.write(JSON.stringify({ version: "t", os: "t", checks: [{ id: "node", group: "machine", status: "pass", title: "Node" }] }));
   process.exit(0);
 }
 if (a[0] === "config" && a[1] === "list") {
@@ -265,7 +278,7 @@ before(async () => {
   // The last repository check, as `studio repo check` leaves it: two checks need you.
   const seed = join(dir, ".repo-health.json");
   writeFileSync(seed, JSON.stringify({ at: new Date().toISOString(), repos: [{ repo: REPO, kind: "product", status: "warn", counts: { pass: 10, manual: 2 } }] }), { mode: 0o600 });
-  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => null, stateDir, repoStatusFile: seed });
+  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => null, stateDir, repoStatusFile: seed, sessionsCacheMs: 0 });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -423,5 +436,85 @@ test("a Console without its state folder: the home page says the questions could
     assert.ok(!page.body.includes("Nothing needs you right now."));
   } finally {
     s.close();
+  }
+});
+
+// ---------- review round ----------
+
+test("the Product lifecycle page's menu count is the one after its own session read", async () => {
+  setSessions([]);
+  await request("/"); // count: no waiting planner
+  setSessions([{ name: "pantry", started: "2026-12-29T10:00:00.000Z", state: "waiting for input" }]);
+  const open = readLines(paths(stateDir).questions).filter((x) => findQuestion(stateDir, x.ref)?.status === "open").length;
+  const page = await request("/lifecycle");
+  assert.equal(page.status, 200);
+  assert.equal(Number((/data-needs-count>(\d+)</.exec(page.body) || [])[1] ?? 0), open + 1);
+  setSessions([]);
+});
+
+test("error pages lead back to Needs you", async () => {
+  const nf = await request("/nope");
+  assert.equal(nf.status, 404);
+  assert.match(nf.body, /<a class="ob-link" href="\/">Back to Needs you<\/a>/);
+  assert.ok(!nf.body.includes("Back to Health"));
+});
+
+test("planner sessions are read once for quick reloads (home and Lifecycle share it); Start and Stop clear it", async () => {
+  const s = createServer({ studioCommand: UNLINKED, studioBin: join(dir, "studio"), codexHome: join(dir, "no-codex"), harnessStatus: async () => null, stateDir, sessionsCacheMs: 60_000 });
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const p = s.address().port;
+  const req = (path, { method = "GET", headers = {}, body } = {}) => new Promise((done, fail) => {
+    const r = http.request({ host: "127.0.0.1", port: p, path, method, headers: { Host: `127.0.0.1:${p}`, ...headers } }, (res) => {
+      let d = "";
+      res.setEncoding("utf8").on("data", (x) => (d += x)).on("end", () => done({ status: res.statusCode, headers: res.headers, body: d }));
+    });
+    r.on("error", fail);
+    if (body !== undefined) r.write(body);
+    r.end();
+  });
+  const sessionReads = () => calls().filter((c) => c[0] === "product" && c[1] === "sessions").length;
+  try {
+    setSessions([{ name: "pantry", started: "2026-12-29T10:00:00.000Z", state: "waiting for input" }]);
+    const c = (await req(`/?k=${s.launchKey}`)).headers["set-cookie"][0].split(";")[0];
+    const token = /name="csrf" value="([0-9a-f]+)"/.exec((await req("/health", { headers: { Cookie: c } })).body)[1];
+    const before = sessionReads();
+    assert.match((await req("/", { headers: { Cookie: c } })).body, /<code>pantry<\/code>/);
+    await req("/", { headers: { Cookie: c } });
+    await req("/lifecycle", { headers: { Cookie: c } });
+    assert.equal(sessionReads(), before + 1, "one read for three quick views");
+    setSessions([]);
+    assert.match((await req("/", { headers: { Cookie: c } })).body, /<code>pantry<\/code>/, "still the kept read");
+    const form = new URLSearchParams({ csrf: token, name: "pantry" }).toString();
+    const stop = await req("/lifecycle/planner/stop", { method: "POST", headers: { Cookie: c, Origin: `http://127.0.0.1:${p}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(form) }, body: form });
+    assert.equal(stop.status, 303);
+    const after = await req("/", { headers: { Cookie: c } });
+    assert.ok(!after.body.includes("<code>pantry</code>"), "Stop cleared the kept read");
+    assert.equal(sessionReads(), before + 2);
+  } finally {
+    s.close();
+  }
+});
+
+test("a first health check that finishes during the session read: the page shows its result (one board snapshot, read after it)", async () => {
+  setSessions([]);
+  writeFileSync(join(dir, "slow-sessions"), "");
+  rmSync(join(dir, "release"), { force: true });
+  try {
+    assert.equal(server.health.machine.snapshot().attempted, false);
+    const page = request("/");
+    // The session read is under way; the first doctor run starts and finishes before it answers.
+    while (!calls().some((c) => c[0] === "product" && c[1] === "sessions" && existsSync(join(dir, "slow-sessions")))) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 50));
+    await server.health.machine.refresh();
+    assert.ok(server.health.machine.snapshot().result, "the first result is in");
+    writeFileSync(join(dir, "release"), "");
+    const body = (await page).body;
+    const health = body.slice(body.indexOf(`id="${HOME_HEALTH_ID}"`));
+    assert.match(health, /href="\/health\/machine" data-status="pass"><span class="studio-pointer__name">This machine<\/span>[^]*?All good<\/span><span class="ob-text-secondary studio-pointer__when">Checked /);
+    assert.ok(!health.includes("Not checked yet"), "never the old 'missing' state left without a pending marker");
+    assert.match(body, /<a class="ob-nav__link" href="\/health\/machine">This machine<span class="ob-nav__status ob-nav__status--ok"/, "the menu uses the same snapshot");
+  } finally {
+    rmSync(join(dir, "slow-sessions"), { force: true });
+    rmSync(join(dir, "release"), { force: true });
   }
 });

@@ -13,7 +13,7 @@
 import { esc, plural, badge, callout, codeBlock, emptyState } from "./ui.js";
 import { layout, titlebar, questionCards, cliCommand, HISTORY_ID } from "./pages.js";
 import { relativeTime } from "./health-ui.js";
-import { repoHref } from "./health-status.js";
+import { repoHref, statusOfCounts } from "./health-status.js";
 import { isValidRepo } from "../lib/repos.js";
 import { NAME_RE } from "../lib/product-check.js";
 
@@ -121,7 +121,8 @@ export function areaLine(a) {
   if (c.fail) parts.push(`${c.fail} failing`);
   if (c.warn) parts.push(plural(c.warn, "warning"));
   if (c.manual) parts.push(`${c.manual} ${c.manual === 1 ? "needs" : "need"} you`);
-  if (!parts.length) return ["pass", "All good"];
+  // Nothing passed or reported either (no checks at all): not "All good" (statusOfCounts says unknown).
+  if (!parts.length) return statusOfCounts(c) === "unknown" ? ["info", "No checks yet"] : ["pass", "All good"];
   return [c.fail ? "fail" : c.warn ? "warn" : "manual", parts.join(", ")];
 }
 
@@ -137,7 +138,7 @@ function healthSection(view, waiting, now) {
     .map((a) => {
       const [status, text] = areaLine(a);
       const when = Number.isFinite(a.at) && (a.state === "fresh" || a.state === "stale") ? `<span class="ob-text-secondary studio-pointer__when">${a.state === "stale" ? "Last checked" : "Checked"} ${relativeTime(a.at, now)}</span>` : "";
-      return `<li><a class="studio-pointer" href="${esc(a.href)}" data-status="${a.state === "fresh" ? esc(status) : "unknown"}"><span class="studio-pointer__name">${esc(a.repo ?? a.label)}</span>${badge(status, text)}${when}</a></li>`;
+      return `<li><a class="studio-pointer" href="${esc(a.href)}" data-status="${a.state === "fresh" && status !== "info" ? esc(status) : "unknown"}"><span class="studio-pointer__name">${esc(a.repo ?? a.label)}</span>${badge(status, text)}${when}</a></li>`;
     });
   const attrs = pending ? ` data-health-pending="${esc(pending)}" data-pending-part="${HOME_HEALTH_ID}"` : "";
   return `<section class="studio-section studio-home__section" id="${HOME_HEALTH_ID}" aria-labelledby="${HOME_HEALTH_ID}-h"${attrs}>

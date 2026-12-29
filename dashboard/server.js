@@ -174,6 +174,8 @@ const TOASTS = {
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
 const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings" };
 const PLANNER_TIMEOUT_MS = 60_000;
+// A planner-sessions read is reused this long, so quick reloads do not start a process each time.
+const SESSIONS_CACHE_MS = 3_000;
 const QREF = /^Q-[1-9][0-9]{0,8}$/;
 
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
@@ -216,6 +218,8 @@ export function createServer({
   now = Date.now,
   // confirmRepoCheck from lib/confirm-cli.js; replaceable only so tests can give it a fake GitHub.
   repoConfirm = confirmRepoCheck,
+  // How long one planner-sessions read is reused by the home and Product lifecycle pages.
+  sessionsCacheMs = SESSIONS_CACHE_MS,
 } = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
@@ -417,7 +421,7 @@ export function createServer({
     };
     const text = (status, msg, extra) => send(status, "text/plain; charset=utf-8", `${msg}\n`, extra);
     const page = async (status, title, msg, extra) => html(status, statusPage(title, msg, await context()), extra);
-    const FORBIDDEN = ["Request refused", "This request did not come from a dashboard page. Go back to Health and try again."];
+    const FORBIDDEN = ["Request refused", "This request did not come from a Console page. Go back to Needs you and try again."];
     const html = (status, body, extra) => send(status, "text/html; charset=utf-8", body, extra);
     try {
       const port = server.address().port;
@@ -692,31 +696,50 @@ export function createServer({
     }
     if (validateLifecycle(model).length > 0) return unavailable();
     const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
-    return html(200, lifecyclePage(model, readProducts(list), ctx, readSessions(sessionList)));
+    // The menu's count after this read, not the one from before it.
+    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList)));
   }
 
   // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
-  // shared by the Product lifecycle and home pages. Each readable answer updates the menu's count.
+  // shared by the Product lifecycle and home pages, and reused for sessionsCacheMs. Each readable answer
+  // updates the menu's count. Start planning and Stop clear it (forgetSessions); a read that was already
+  // running when they did is not kept.
   let sessionsFlight = null;
-  const plannerSessions = () =>
-    (sessionsFlight ??= studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS)
+  let sessionsKept = null; // {at, result}
+  let sessionsGen = 0;
+  const forgetSessions = () => {
+    sessionsKept = null;
+    sessionsGen++;
+  };
+  const plannerSessions = () => {
+    if (sessionsKept && Date.now() - sessionsKept.at < sessionsCacheMs && Date.now() >= sessionsKept.at) return Promise.resolve(sessionsKept.result);
+    if (sessionsFlight) return sessionsFlight;
+    const gen = sessionsGen;
+    sessionsFlight = studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS)
       .then((r) => {
         const list = readSessionList(r);
         if (list) plannersWaiting = waitingPlanners(list).length;
+        if (gen === sessionsGen && sessionsCacheMs > 0) sessionsKept = { at: Date.now(), result: r };
         return r;
       })
       .finally(() => {
         sessionsFlight = null;
-      }));
+      });
+    return sessionsFlight;
+  };
 
   // home: "Needs you" (home-page.js). The questions come from the store in-process and the sessions from
   // the shared read; the health parts are the status board's view. It starts no check (not even a first
   // one: the background runs do that) and calls no GitHub.
+  // The health view and the waiting kinds are read together, after the sessions read: a first check that
+  // finished meanwhile shows its result, and one still running keeps the pending marker.
   async function home(html, ctx) {
     const sessions = readSessionList(await plannerSessions());
     const list = readQuestions();
-    const page = { ...ctx, needs: { questions: list ? openQuestions(list).length : null, planners: plannersWaiting } };
-    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: ctx.status, waiting: waitingKinds() }, page));
+    const status = board.view();
+    const waiting = waitingKinds();
+    const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, planners: plannersWaiting } };
+    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, page));
   }
 
   // plannerAction: Start planning and Stop on the Product lifecycle page. POST only, same origin, CSRF token,
@@ -731,6 +754,7 @@ export function createServer({
     const name = form.get("name") ?? "";
     if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
     let done;
+    forgetSessions();
     if (url.pathname === PLANNER_START) {
       const r = await studio(["product", "start", name, "--detach", "--json"], PLANNER_TIMEOUT_MS);
       let out = null;
@@ -744,6 +768,7 @@ export function createServer({
       const r = await studio(["product", "stop", name], PLANNER_TIMEOUT_MS);
       done = r.code === 0 ? "planner-stopped" : "planner-failed";
     }
+    forgetSessions(); // the sessions changed: the next view reads them again
     return send(303, "text/plain; charset=utf-8", "", { Location: `/lifecycle?done=${done}#planner-${name}` });
   }
 
