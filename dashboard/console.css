@@ -3,7 +3,9 @@
 @layer product {
   body { margin: 0; }
   .studio-shell { min-block-size: 100vh; min-block-size: 100dvh; }
-  .studio-shell > .ob-shell__layout { min-block-size: inherit; }
+  /* Narrow: the menu row keeps its own height and the page takes the rest of a short window. */
+  .studio-shell > .ob-shell__layout { min-block-size: inherit; grid-template-rows: auto 1fr; }
+  @container (width >= 760px) { .studio-shell > .ob-shell__layout { grid-template-rows: 1fr; } }
   .studio-main {
     gap: var(--ob-space-6);
     inline-size: 100%;
@@ -123,27 +125,29 @@
   .studio-pointer__counts { font-size: var(--ob-font-size-sm); }
   .studio-pointer__when { margin-inline-start: auto; font-size: var(--ob-font-size-xs); }
 
-  /* Design system: the gallery in a frame that takes all the height left under the heading. One
-     vertical scrollbar per page (Director): on this page the Console itself does not scroll; the shell is
-     exactly the window's height, the main column is a flex column and the frame gets the rest
-     (flex: 1, min-block-size: 0), so the only scrollbar is the gallery's own and its sticky toolbar
-     keeps working. On narrow screens the menu row sits above and the frame fills what is left. */
+  /* Design system. One vertical scrollbar per page (Director). From 760px wide the Console itself does
+     not scroll on this page: the shell is exactly the window's height, the main column is a flex column
+     (title, intro, typeface note) and the frame gets the rest (flex: 1; min-block-size: 0), so the only
+     scrollbar is the gallery's own and its sticky toolbar keeps working; the menu stays put. Narrower,
+     a frame would be left a sliver under the menu row and the intro, so the frame is not shown: the page
+     scrolls as any other and links to the gallery as its own page. The shell is the size container,
+     so this is a viewport query. */
   .studio-gallery {
-    display: block;
+    display: none;
     inline-size: 100%;
-    block-size: max(32rem, calc(100dvh - 15rem));
     border: var(--ob-size-border) solid var(--ob-color-border);
     border-radius: var(--ob-radius-card);
     background: var(--ob-color-background);
   }
   .studio-licences { margin-block-end: var(--ob-space-3); font-size: var(--ob-font-size-sm); }
-  .studio-shell:has(.studio-main--fill) { block-size: 100vh; block-size: 100dvh; overflow: hidden; }
-  .studio-shell:has(.studio-main--fill) > .ob-shell__layout { block-size: 100%; grid-template-rows: auto minmax(0, 1fr); }
-  .studio-main--fill { display: flex; flex-direction: column; min-block-size: 0; padding-block-end: calc(var(--ob-space-inset) + 4px); }
-  .studio-main--fill > * { flex: none; }
-  .studio-main--fill > .studio-gallery { flex: 1 1 auto; min-block-size: 0; block-size: auto; }
-  @container (width >= 760px) {
-    .studio-shell:has(.studio-main--fill) > .ob-shell__layout { grid-template-rows: minmax(0, 1fr); }
+  @media (width >= 760px) {
+    .studio-gallery { display: block; }
+    .studio-gallery-narrow { display: none; }
+    .studio-shell:has(.studio-main--fill) { block-size: 100vh; block-size: 100dvh; overflow: hidden; }
+    .studio-shell:has(.studio-main--fill) > .ob-shell__layout { block-size: 100%; grid-template-rows: minmax(0, 1fr); }
+    .studio-main--fill { display: flex; flex-direction: column; min-block-size: 0; padding-block-end: calc(var(--ob-space-inset) + 4px); }
+    .studio-main--fill > * { flex: none; }
+    .studio-main--fill > .studio-gallery { flex: 1 1 auto; min-block-size: 0; }
   }
 
   /* Settings */

@@ -373,6 +373,7 @@ export function designSystemPage(ctx = {}, vendor = {}) {
   const body = `${titlebar("Design system", `<a class="ob-button ob-button--secondary" href="${GALLERY_URL}">Open full page</a>`)}
 <p class="ob-text-secondary">The Console uses design system ${esc(version)}, which shows platform commit <code>${esc(commit)}</code>. Every token and component, in every character, accent and colour mode.</p>
 <p class="ob-text-secondary studio-licences">Typefaces, served from this Console: ${TYPEFACES.map(([name, file]) => `${esc(name)} (<a class="ob-link" href="${VENDOR}/fonts/${file}">licence</a>)`).join(", ")}. Each is under the SIL Open Font License 1.1. The Console itself uses Inter; the gallery shows every character.</p>
-<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>`;
+<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>
+<p class="studio-gallery-narrow">On a narrow screen the gallery opens as its own page: <a class="ob-link" href="${GALLERY_URL}">open the design system gallery</a>.</p>`;
   return layout({ title: "Design system", current: "design-system", body, ctx, fill: true });
 }

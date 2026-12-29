@@ -24,7 +24,7 @@ function sandbox({ stubs = {}, store = { "studio-op-service-account": TOKEN }, e
   const dir = mkdtempSync(join(tmpdir(), "studio-doctor-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq", "node"]) {
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq", "node", "ln"]) {
     const p = which(t);
     if (p) symlinkSync(p, join(bin, t));
   }

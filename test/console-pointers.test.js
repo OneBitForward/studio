@@ -71,3 +71,18 @@ test("This machine counts machine checks only; repositories keep their own menu 
   assert.match(parts.list, /gh authenticated/);
   assert.doesNotMatch(parts.list.slice(0, parts.list.indexOf("g-repositories")), /repository a\/b/);
 });
+
+test("design system page: one scroll area (the frame fills a locked shell when wide; a link to the gallery page when narrow)", async () => {
+  const { designSystemPage } = await import("../dashboard/pages.js");
+  const { readFileSync } = await import("node:fs");
+  const html = designSystemPage({}, { version: "0.3.0", commit: "a".repeat(40) });
+  assert.match(html, /<main[^>]*class="[^"]*studio-main--fill/);
+  assert.ok(html.indexOf("studio-licences") < html.indexOf("<iframe"), "the typeface note sits above the frame");
+  assert.match(html, /<p class="studio-gallery-narrow">[^]*href="\/design-system\/gallery"/);
+  assert.doesNotMatch(html, /style=/);
+  const css = readFileSync(new URL("../dashboard/console.css", import.meta.url), "utf8");
+  const wide = css.slice(css.indexOf("@media (width >= 760px)"));
+  assert.match(wide, /\.studio-shell:has\(\.studio-main--fill\) \{ block-size: 100vh; block-size: 100dvh; overflow: hidden; \}/);
+  assert.match(wide, /\.studio-main--fill > \.studio-gallery \{ flex: 1 1 auto; min-block-size: 0; \}/);
+  assert.match(wide, /\.studio-gallery-narrow \{ display: none; \}/);
+});
