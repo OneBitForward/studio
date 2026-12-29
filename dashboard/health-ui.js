@@ -3,15 +3,18 @@
 // Server-rendered on the design system; filtering works without JavaScript (app.js only enhances it).
 // Every dynamic value goes through esc().
 import { esc, plural, icon, badge, codeBlock, copyName, emptyState, externalLink, statusOf, STATUS, ds } from "./ui.js";
+import { friendlyDate } from "./harness-status.js";
 export { plural, externalLink };
 
 export const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label]));
 
 // The status filter: a fixed list. Anything else (markup, __proto__, empty) means "all checks".
+// Repository pages add "Confirmed" (checks the Director confirmed); This machine has no confirmations.
 export const FILTERS = ["pass", "warn", "fail", "manual"];
-export const FILTER_LABEL = { pass: "Passed", warn: "Warnings", fail: "Failing", manual: "Needs you" };
-const FILTER_NOTE = { pass: "passed checks", warn: "warnings", fail: "failing checks", manual: "checks that need you" };
-export const parseFilter = (value) => (typeof value === "string" && FILTERS.includes(value) ? value : "");
+export const REPO_FILTERS = [...FILTERS, "confirmed"];
+export const FILTER_LABEL = { pass: "Passed", warn: "Warnings", fail: "Failing", manual: "Needs you", confirmed: "Confirmed" };
+const FILTER_NOTE = { pass: "passed checks", warn: "warnings", fail: "failing checks", manual: "checks that need you", confirmed: "checks you confirmed" };
+export const parseFilter = (value, filters = FILTERS) => (typeof value === "string" && filters.includes(value) ? value : "");
 
 export function statusIcon(status) {
   return icon(STATUS[statusOf(status)].icon);
@@ -122,27 +125,39 @@ export function repoGroup(id) {
   return "other";
 }
 
-// normaliseChecks: { id, title, detail, fix, status, needsYou, group } for doctor ("machine") or repo checks.
-export function normaliseChecks(checks, source = "machine") {
+// normaliseChecks: { id, title, detail, fix, status, needsYou, group, confirmed, confirmable } for doctor
+// ("machine") or repo checks. For repository checks, `confirmedOf(check)` (health-confirmations.js
+// confirmationOf, bound to the repository) says whether the Director's confirmation holds; a confirmed check
+// shows as passed, or as a warning while it expires within 14 days, and never as needs you.
+export function normaliseChecks(checks, source = "machine", { confirmedOf = () => null, confirmableOf = () => false } = {}) {
   const list = Array.isArray(checks) ? checks.filter((c) => c && typeof c === "object") : [];
   return list.map((c) => {
-    const status = statusOf(c.status);
+    let status = statusOf(c.status);
+    const confirmed = source === "repo" ? confirmedOf(c) : null;
+    if (confirmed) status = confirmed.soon ? "warn" : "pass";
     return {
       id: typeof c.id === "string" ? c.id : "",
       title: c.title,
       detail: c.detail,
       fix: c.fix,
       status,
-      needsYou: status === "manual" || (c.manual === true && (status === "warn" || status === "fail")),
+      needsYou: !confirmed && (status === "manual" || (c.manual === true && (status === "warn" || status === "fail"))),
       group: source === "repo" ? repoGroup(c.id) : c.group === undefined || c.group === null || c.group === "" ? "other" : String(c.group),
+      confirmed,
+      confirmable: source === "repo" && !confirmed && confirmableOf(c),
     };
   });
 }
 
+// countChecks: per status; a confirmed check counts as confirmed (and as a warning while it expires soon),
+// never as passed or needs you.
 export function countChecks(list) {
-  const counts = { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 };
+  const counts = { pass: 0, warn: 0, fail: 0, manual: 0, info: 0, confirmed: 0 };
   for (const c of list) {
-    if (c.status === "manual") counts.manual++;
+    if (c.confirmed) {
+      counts.confirmed++;
+      if (c.confirmed.soon) counts.warn++;
+    } else if (c.status === "manual") counts.manual++;
     else {
       counts[c.status]++;
       if (c.needsYou) counts.manual++;
@@ -151,57 +166,90 @@ export function countChecks(list) {
   return counts;
 }
 
-export const matches = (c, filter) => !filter || (filter === "manual" ? c.needsYou : c.status === filter);
+export const matches = (c, filter) => {
+  if (!filter) return true;
+  if (filter === "manual") return c.needsYou;
+  if (filter === "confirmed") return Boolean(c.confirmed);
+  if (filter === "pass") return c.status === "pass" && !c.confirmed;
+  return c.status === filter;
+};
 
 // ---------- summary with the four filter cards ----------
 
 export function summarySentence(counts, total) {
   if (!total) return "No checks were reported.";
   const worst = counts.fail ? "fail" : counts.warn ? "warn" : counts.manual ? "manual" : "pass";
-  if (worst === "pass") return `All ${plural(counts.pass, "check")} passed. Nothing needs you.`;
+  if (worst === "pass") return counts.confirmed ? `All ${plural(counts.pass, "check")} passed and ${counts.confirmed} confirmed by you. Nothing needs you.` : `All ${plural(counts.pass, "check")} passed. Nothing needs you.`;
   const bits = [];
   if (counts.fail) bits.push(`${counts.fail} failing`);
   if (counts.warn) bits.push(plural(counts.warn, "warning"));
   const m = counts.manual;
-  return `${bits.length ? `${bits.join(" and ")}. ` : ""}${m ? `${m} ${m === 1 ? "needs" : "need"} you.` : "Nothing needs you."} ${counts.pass} passed${counts.info ? `, ${counts.info} for information` : ""}.`;
+  return `${bits.length ? `${bits.join(" and ")}. ` : ""}${m ? `${m} ${m === 1 ? "needs" : "need"} you.` : "Nothing needs you."} ${counts.pass} passed${confirmedText(counts)}${counts.info ? `, ${counts.info} for information` : ""}.`;
 }
+const confirmedText = (counts) => (counts.confirmed ? `, ${counts.confirmed} confirmed by you` : "");
 
 const WORST_LABEL = { pass: "All good", warn: "Needs attention", fail: "Failing", manual: "Needs you" };
 
-// The design system's stat statuses for the four filters ("Needs you" has the user icon).
-const STAT_STATUS = { pass: "success", warn: "warning", fail: "danger", manual: "needs-you" };
+// The design system's stat statuses for the filters ("Needs you" has the user icon; "Confirmed" is a plain tile).
+const STAT_STATUS = { pass: "success", warn: "warning", fail: "danger", manual: "needs-you", confirmed: "neutral" };
 
 // filterTiles: the design system's stat grid (statGrid) with the four tiles as filter buttons
 // (aria-pressed). The renderer writes type="button"; the Console makes each a submit button of the GET
 // form, with its filter value, so a click filters without JavaScript too. Every other byte is the
 // renderer's. An upstream change to that markup fails here (and in the tests), not silently.
 // (`statGrid` is only replaced by tests.)
-export function filterTiles(counts, filter, statGrid = ds.statGrid) {
-  const grid = statGrid(FILTERS.map((s) => ({ label: FILTER_LABEL[s], value: counts[s] ?? 0, status: STAT_STATUS[s], pressed: filter === s })));
+export function filterTiles(counts, filter, statGrid = ds.statGrid, filters = FILTERS) {
+  const grid = statGrid(filters.map((s) => ({ label: FILTER_LABEL[s], value: counts[s] ?? 0, status: STAT_STATUS[s], pressed: filter === s })));
   const parts = grid.split('<button type="button" class="ob-stat');
-  if (parts.length !== FILTERS.length + 1) throw new Error("design system stat grid markup changed");
+  if (parts.length !== filters.length + 1) throw new Error("design system stat grid markup changed");
   return parts.reduce((out, part, i) => {
-    const s = FILTERS[i - 1];
+    const s = filters[i - 1];
     return `${out}<button type="submit" name="status" value="${filter === s ? "" : s}" data-filter-value="${s}" data-filter-note="${esc(FILTER_NOTE[s])}" class="ob-stat${part}`;
   });
 }
 
-// healthSummary: one sentence and the four tiles. The tiles are buttons in a GET form, so a click
+// healthSummary: one sentence and the filter tiles (four, five on repository pages). The tiles are buttons in a GET form, so a click
 // filters the list (?status=…) without JavaScript too; the pressed tile clears the filter.
-export function healthSummary(list, { filter = "", action = "", checked = "" } = {}) {
+export function healthSummary(list, { filter = "", action = "", checked = "", filters = FILTERS } = {}) {
   const counts = countChecks(list);
   const worst = counts.fail ? "fail" : counts.warn ? "warn" : counts.manual ? "manual" : "pass";
   return `<section class="studio-summary" aria-labelledby="summary-h" data-health-summary>
 <h2 class="ob-visually-hidden" id="summary-h">Summary</h2>
 <div class="ob-card ob-card__body studio-overall" data-status="${worst}">${badge(worst, WORST_LABEL[worst])}<p class="studio-overall__sentence">${esc(summarySentence(counts, list.length))}</p>${checked ? `<p class="ob-text-tertiary studio-overall__when">${checked}</p>` : ""}</div>
-<form class="studio-stats" method="get" action="${esc(action)}" id="health-filter" aria-label="Show only checks with this status" data-filter>${filterTiles(counts, filter)}</form>
+<form class="studio-stats" method="get" action="${esc(action)}" id="health-filter" aria-label="Show only checks with this status" data-filter>${filterTiles(counts, filter, ds.statGrid, filters)}</form>
 </section>`;
 }
 
 // ---------- one check ----------
 
+// The date part of an ISO time as "28 Mar 2027" in a <time> element (UTC, like studio confirm --list).
+const dateTime = (iso) => `<time datetime="${esc(iso)}">${esc(friendlyDate(String(iso).slice(0, 10)))}</time>`;
+const CHECK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const confirmCommand = (ctx, id) => `${(ctx && ctx.cli) || "bin/studio"} confirm repo ${ctx && ctx.repo} ${id}`;
+
+// confirmationSections: a confirmed check says who confirmed it, when, and until when; while it expires
+// within 14 days it also gives the command to renew it (the Director runs it on this machine's terminal).
+// A check the Director could confirm, but has not, gives the command to record that check.
+function confirmationSections(c, ctx) {
+  if (c.confirmed) {
+    const k = c.confirmed;
+    const left = k.soon ? ` That is ${k.daysLeft === 0 ? "today" : `in ${plural(k.daysLeft, "day")}`}: check it again on GitHub and renew it.` : "";
+    const renew = k.soon && ctx.repo && CHECK_ID.test(c.id) ? codeBlock(confirmCommand(ctx, c.id), { label: "Renew on this machine's terminal" }) : "";
+    return [["Confirmed by the Director", `<p class="studio-confirmed">Confirmed on ${dateTime(k.confirmedAt)}, expires ${dateTime(k.expiresAt)}.${esc(left)}</p>${renew}`]];
+  }
+  if (c.confirmable && ctx.repo && CHECK_ID.test(c.id)) {
+    return [["Checked it yourself?", `<p>GitHub shows this setting only to admins, so the harness cannot read it. If you checked it on GitHub, record that on this machine's terminal: it then counts as confirmed by you until the confirmation expires (90 days, at most 180).</p>${codeBlock(confirmCommand(ctx, c.id), { label: "Confirm on this machine's terminal" })}`]];
+  }
+  return [];
+}
+
 // fixSections: what to do about a check, as [heading, trusted HTML] sections of the check's body.
 function fixSections(c, entry, ctx) {
+  if (c.confirmed) {
+    const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
+    const link = externalLink(fix.url, "Open the GitHub settings page");
+    return [...confirmationSections(c, ctx), ...(link ? [["", `<p class="ob-cluster">${link}</p>`]] : [])];
+  }
   const attention = c.status === "fail" || c.status === "warn" || c.needsYou;
   const how = entry.how ? `<p>${esc(entry.how)}</p>` : "";
   if (typeof c.fix === "string" || c.fix === undefined || c.fix === null) {
@@ -220,11 +268,13 @@ function fixSections(c, entry, ctx) {
     const cmd = fix.command ? codeBlock(fix.command, { label: "Command" }) : "";
     out.push(["How to fix it", `${how}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}`]);
   }
+  out.push(...confirmationSections(c, ctx));
   const links = [externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
   if (links.length) out.push(["", `<p class="ob-cluster">${links.join("")}</p>`]);
   return out;
 }
 
+export const CONFIRMED_MARK = "Confirmed by the Director";
 // The design system's check statuses.
 const CHECK_STATUS = { pass: "pass", warn: "warn", fail: "fail", manual: "needs-you", info: "info" };
 const NO_DETAILS = '\n    <p class="ob-text-secondary">No further details.</p>';
@@ -244,10 +294,13 @@ function insertOnce(html, anchor, insert, { replace = false } = {}) {
 // (`render` is only replaced by tests, to prove a changed upstream markup is noticed.)
 export function checkHtml(c, entry = {}, ctx = {}, render = ds.check) {
   const title = c.title === undefined || c.title === null || c.title === "" ? "Unnamed check" : String(c.title);
+  // A confirmed check: the badge says "Confirmed" (or "Expires soon"), and the trailing mark is the design
+  // system's needs-you badge (the person icon) labelled "Confirmed by the Director".
   let html = render({
     status: CHECK_STATUS[c.status] ?? "info",
     title,
-    trailing: c.needsYou && c.status !== "manual" ? { status: "needs-you" } : undefined,
+    ...(c.confirmed ? { label: c.confirmed.soon ? "Expires soon" : "Confirmed" } : {}),
+    trailing: c.confirmed ? { status: "needs-you", label: CONFIRMED_MARK } : c.needsYou && c.status !== "manual" ? { status: "needs-you" } : undefined,
     what: typeof entry.what === "string" ? entry.what : undefined,
     why: typeof entry.why === "string" ? entry.why : undefined,
     headingLevel: 3,
@@ -264,17 +317,18 @@ export function checkHtml(c, entry = {}, ctx = {}, render = ds.check) {
 
 // checkRow: the row in the list. The <li> carries what the filter needs (status, needs-you, hidden).
 export function checkRow(c, entry = {}, ctx = {}, { hidden = false } = {}) {
-  return `<li data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""} data-key="${esc(c.id)}"${hidden ? " hidden" : ""}>${checkHtml(c, entry, ctx)}</li>`;
+  return `<li data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""}${c.confirmed ? " data-confirmed" : ""} data-key="${esc(c.id)}"${hidden ? " hidden" : ""}>${checkHtml(c, entry, ctx)}</li>`;
 }
 
 // ---------- the grouped list ----------
 
-const rank = (c) => (c.status === "fail" ? 0 : c.status === "warn" ? 1 : c.needsYou ? 2 : c.status === "pass" ? 4 : 3);
+const rank = (c) => (c.status === "fail" ? 0 : c.status === "warn" ? 1 : c.needsYou ? 2 : c.confirmed ? 3 : c.status === "pass" ? 5 : 4);
 
 // checkGroups: groups in a fixed order (unknown groups after them), problems first in each group.
 // While filtered, rows and groups that do not match carry `hidden`, so the list works without script
 // and app.js can switch filters in place.
-export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx = {}, filter = "", empty = "" } = {}) {
+export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx = {}, filter = "", empty = "", repo = "" } = {}) {
+  const rowCtx = repo ? { ...ctx, repo } : ctx;
   const order = [...groups];
   const known = new Set(order.map(([id]) => id));
   for (const c of list) {
@@ -296,7 +350,7 @@ export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx
       // the filter state on each row or the "need attention" note, so the wrapper is written here.
       return `<section class="ob-check-group" aria-labelledby="${esc(gid)}" data-group${visible ? "" : " hidden"}>
 <div class="ob-check-group__header"><h2 class="ob-check-group__title" id="${esc(gid)}">${esc(label)}</h2><span class="ob-count">${items.length}<span class="ob-visually-hidden"> ${items.length === 1 ? "check" : "checks"}</span></span>${bad ? `<span class="ob-text-secondary">${plural(bad, "needs attention", "need attention")}</span>` : ""}</div>
-<ul class="ob-check-list">${items.map((c) => checkRow(c, catalogueEntry(catalogue, c.id), ctx, { hidden: !matches(c, filter) })).join("\n")}</ul>
+<ul class="ob-check-list">${items.map((c) => checkRow(c, catalogueEntry(catalogue, c.id), rowCtx, { hidden: !matches(c, filter) })).join("\n")}</ul>
 </section>`;
     })
     .filter(Boolean)

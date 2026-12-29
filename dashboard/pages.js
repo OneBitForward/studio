@@ -66,8 +66,10 @@ const indStatus = (s) => (Object.hasOwn(IND, s) ? s : "unknown");
 // areaTitle: the status in words with the age of the result (the indicator's text alternative).
 export function areaTitle(area, now = Date.now()) {
   if (!area || area.state === "missing") return "Not checked yet";
+  if (area.state === "checking") return "Checking now";
   const ago = agoText(area.at, now);
   if (area.state === "error") return `The last check did not finish (${ago})`;
+  if (area.state === "stale" && area.error) return `Out of date: the last check did not finish, last result ${ago}`;
   if (area.state === "stale") return `Out of date: last checked ${ago}`;
   return `${IND[indStatus(area.status)][1].replace(/^./, (c) => c.toUpperCase())}, checked ${ago}`;
 }
@@ -91,7 +93,7 @@ function menuHref(href) {
 export function navMenu(current = "", view = DEFAULT_VIEW) {
   const v = view && Array.isArray(view.areas) ? view : DEFAULT_VIEW;
   const now = v.now || Date.now();
-  const known = v.areas.filter((a) => a.state !== "missing" && a.state !== "error");
+  const known = v.areas.filter((a) => a.state !== "missing" && a.state !== "error" && a.state !== "checking");
   const children = v.areas
     .map((a) => ({ a, href: menuHref(a.href) }))
     .filter((x) => x.href !== null)

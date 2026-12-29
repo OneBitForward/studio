@@ -14,7 +14,7 @@ const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathn
 import { settingsPage, layout, plural } from "../dashboard/pages.js";
 import { repoPage, repoParts } from "../dashboard/health-pages.js";
 import { relativeTime, checkRow, statusIcon, externalLink, STATUS_LABEL, normaliseChecks, repoGroup, REPO_GROUPS } from "../dashboard/health-ui.js";
-import { createRepoHealth, loadRepoCatalogue } from "../dashboard/repos-route.js";
+import { repoCheckRun, loadRepoCatalogue } from "../dashboard/repos-route.js";
 import { catalogue } from "./repo-fixtures.js";
 
 const HOSTILE = '<script>alert("x")</script> & \'q\'';
@@ -62,6 +62,7 @@ process.exit(9);
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
   cookie = r.headers["set-cookie"][0].split(";")[0];
+  await server.health.repos.refresh(); // the result the pages render from (background checks are not started)
 });
 after(() => server.close());
 
@@ -136,7 +137,6 @@ test("a repository page escapes every dynamic string; an invalid name in the rep
 });
 
 test("the overview has a card per managed repository, with counts, the time it was checked, a link and the old anchor", async () => {
-  await request(PAGE); // runs the check
   const b = (await request("/health")).body;
   assert.match(b, /<section class="ob-card studio-area" id="r-example-org-example-repo" aria-labelledby="area-h-1" data-status="fail">/);
   assert.match(b, /<a class="ob-link" href="\/health\/repos\/example-org\/example-repo">example-org\/example-repo<\/a>/);
@@ -180,21 +180,21 @@ test("empty, broken and missing results", async () => {
   assert.match(r.body, /Not checked yet/);
   assert.match(r.body, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>[^<]*bin\/studio repo check example-org\/example-repo<\/code>/);
   setScenario({ raw: "not json", code: 3 });
-  await postRecheck({ csrf: t });
+  const failed = await postRecheck({ csrf: t, repo: REPO });
+  assert.equal(failed.headers.location, PAGE, "no 'checked again' toast after a failed check");
   r = await request(PAGE);
-  assert.equal(r.status, 502);
-  assert.match(r.body, /Repository check failed/);
-  assert.match(r.body, /href="\/health\/repos\/example-org\/example-repo">Try again/);
+  assert.equal(r.status, 200, "a failed check keeps the last result");
+  assert.match(r.body, /<div data-recheck-notice><div class="ob-callout ob-callout--warning" role="status">[^]*Out of date<\/p>[^]*The last check did not finish \(just now\): The repository check did not return a valid result\. These results are from just now\./);
+  assert.match((await request("/health")).body, /Out of date: the last check did not finish \(just now\): The repository check did not return a valid result\. Last result from <time/);
   setScenario({ report: REPORT });
   await postRecheck({ csrf: t });
   assert.equal((await request(PAGE)).status, 200);
 });
 
 test("helpers: timeout, catalogue, links, relative times, groups for every repository check id", async () => {
-  const rh = createRepoHealth({ studio: async () => ({ code: -1, stdout: "", stderr: "", timedOut: true }) });
-  const out = await rh.get(false);
-  assert.equal(out.report, null);
-  assert.equal(out.timedOut, true);
+  const out = await repoCheckRun(async () => ({ code: -1, stdout: "", stderr: "", timedOut: true }))();
+  assert.deepEqual(out, { value: null, error: "The repository check timed out.", timedOut: true });
+  assert.deepEqual(await repoCheckRun(async () => ({ code: 1, stdout: "[]", stderr: "", timedOut: false }))(), { value: null, error: "The repository check did not return a valid result.", timedOut: false });
   assert.deepEqual(loadRepoCatalogue(join(dir, "missing.json")), {});
   writeFileSync(join(dir, "array.json"), "[1]");
   assert.deepEqual(loadRepoCatalogue(join(dir, "array.json")), {});
@@ -224,28 +224,7 @@ test("helpers: timeout, catalogue, links, relative times, groups for every repos
   assert.match(repoParts(null, {}, {}, { repo: "a/b" }).list, /No checks reported/);
 });
 
-test("forced re-check is allowed once per minute: cached result and a notice otherwise", async () => {
-  let t = 1000;
-  let n = 0;
-  const seen = [];
-  const studio = async () => ({ code: 1, stdout: JSON.stringify({ at: "x", repos: [{ repo: "a/b", kind: "product", status: "pass", counts: {}, checks: [] }] }), stderr: "", timedOut: false, n: ++n });
-  const rh = createRepoHealth({ studio, now: () => t, onResult: (r) => seen.push(r) });
-  assert.equal((await rh.get(true)).throttled, undefined);
-  assert.equal(n, 1);
-  assert.equal(seen.length, 1, "every finished check is reported to the status board");
-  t += 59_000;
-  assert.equal((await rh.get(true)).throttled, true);
-  assert.equal(n, 1);
-  assert.equal((await rh.get(false)).report.repos.length, 1);
-  t += 2_000;
-  assert.equal((await rh.get(true)).throttled, undefined);
-  assert.equal(n, 2);
-  const bad = createRepoHealth({ studio: async () => ({ code: 3, stdout: "nope", stderr: "", timedOut: false }), now: () => t });
-  assert.equal((await bad.get(true)).report, null);
-  t += 5_000;
-  const again = await bad.get(true);
-  assert.equal(again.throttled, true);
-  assert.equal(again.report, null);
+test("a throttled page notice; repoPage without a result", () => {
   assert.match(repoPage("a/b", null, {}, {}, { throttled: true }), /less than a minute old/);
 });
 
@@ -267,8 +246,11 @@ test("with default timings the server answers a quick second re-check with a not
     const ck = login.headers["set-cookie"][0].split(";")[0];
     const before = checkCalls().length;
     const page = await req2(PAGE, { cookie: ck });
+    assert.match(page.body, /data-health-pending="repos"/, "no result yet: the first view starts the check and answers at once");
     await req2(PAGE, { cookie: ck });
-    assert.equal(checkCalls().length, before + 1, "second view is served from the 60 s cache");
+    while (s2.health.repos.snapshot().running) await new Promise((r) => setTimeout(r, 10));
+    await req2(PAGE, { cookie: ck });
+    assert.equal(checkCalls().length, before + 1, "later views read the kept result; they never start a check");
     const t = /name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
     const re = await req2("/health/repos/recheck", { method: "POST", cookie: ck, body: `csrf=${t}&repo=${encodeURIComponent(REPO)}` });
     assert.equal(re.status, 303);

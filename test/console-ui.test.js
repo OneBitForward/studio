@@ -705,7 +705,7 @@ test("rule (f): version line says up to date, or how to update with a copyable c
   const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
   assert.match(css, /\.studio-update:not\(:target, \.studio-update--open\), \.studio-update--js:not\(\.studio-update--open\) \{ display: none; \}/);
   const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
-  assert.match(app, /ctl\.setAttribute\("role", "button"\);\n {2}ctl\.setAttribute\("aria-expanded", String\(open\)\);/);
+  assert.match(app, /ctl\.setAttribute\("role", "button"\);\n {4}ctl\.setAttribute\("aria-expanded", String\(open\)\);/);
   harness = { ...harness, behind: 1 };
   try {
     const html = (await request("/health/machine")).body;
