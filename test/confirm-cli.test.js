@@ -268,6 +268,13 @@ test("--clear and --prune drop the removed confirmations from the cached summary
   await cli(dir).run("repo", PRODUCT, "secret-scanning");
   assert.equal(await cli(dir, { env }).run("--clear", ID), 0);
   assert.equal(readFileSync(cacheFile, "utf8"), before);
+  // A summary written by an older version (no repoId) is matched by the record's repository name.
+  writeFileSync(cacheFile, JSON.stringify({ at: new Date(T0).toISOString(), repos: [{ repo: PRODUCT, kind: "product", status: "pass", counts: { pass: 20, manual: 2, confirmed: 2 }, confirmations: [{ checkId: "secret-scanning", expiresAt: new Date(T0 + 5 * DAY).toISOString() }, { checkId: "push-protection", expiresAt: new Date(T0 + 5 * DAY).toISOString() }] }] }));
+  await cli(dir).run("repo", PRODUCT, "secret-scanning");
+  assert.equal(await cli(dir, { env }).run("--clear", ID), 0);
+  const legacy = JSON.parse(readFileSync(cacheFile, "utf8")).repos[0];
+  assert.equal(legacy.status, "manual");
+  assert.equal(legacy.counts.confirmed, 0);
   for (const f of [join(dir, "none.json"), join(dir, "nodir", "c.json")]) {
     await cli(dir).run("repo", PRODUCT, "secret-scanning");
     assert.equal(await cli(dir, { env: { STUDIO_REPO_CACHE: f } }).run("--clear", ID), 0);
@@ -438,7 +445,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
   assert.match(text, /CONFIRMED Secret scanning: .*\n {12}confirmed by you until \d{4}-\d{2}-\d{2}; confirmation expires in 7 days/);
   if (which("jq")) {
     const d = JSON.parse(run("doctor", "--json").stdout).checks.find((c) => c.id === "repo-example-org-example-repo");
-    assert.match(d.detail, /1 confirmed by you \(confirmation expires in 7 days\)/);
+    assert.match(d.title, /1 confirmed by you \(confirmation expires in 7 days\)/);
   }
   assert.match(run("confirm", "--list").stdout, /r4242-secret-scanning\tvalid\texample-org\/example-repo\tsecret-scanning\tuntil/);
 });

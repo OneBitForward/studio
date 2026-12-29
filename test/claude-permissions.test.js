@@ -1,6 +1,6 @@
 // Harness-managed Claude Code deny rules: the config, the add-only merge into settings.json (studio link),
 // every refusal, formatting, concurrency, and the doctor check. Every test uses a temporary folder as HOME.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -21,6 +21,18 @@ const home = () => {
   return dir;
 };
 const quiet = { log: () => {} };
+// studio link also puts `studio` on PATH, in Homebrew's bin when brew is on PATH: tests that run it
+// with the real PATH put a fake brew first, whose prefix is a temp folder, so no test writes the
+// real Homebrew bin. The folder is outside the test's HOME so file listings there stay exact.
+const brewDirs = [];
+const testPath = () => {
+  const prefix = mkdtempSync(join(tmpdir(), "studio-perms-brew-"));
+  brewDirs.push(prefix);
+  mkdirSync(join(prefix, "bin"));
+  writeFileSync(join(prefix, "bin", "brew"), `#!/bin/sh\n[ "$1" = --prefix ] && printf '%s\\n' '${prefix}'\n`, { mode: 0o755 });
+  return `${join(prefix, "bin")}:${process.env.PATH}`;
+};
+after(() => { for (const d of brewDirs) rmSync(d, { recursive: true, force: true }); });
 const files = (dir) => readdirSync(dir).sort();
 const sink = () => {
   let text = "";
@@ -535,7 +547,7 @@ test("command line: usage, link, --dry-run, check and refusals with exit codes",
 test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-run, and HOME unset changes nothing", () => {
   const dir = home();
   const studio = resolve(ROOT, "bin", "studio");
-  const env = { PATH: process.env.PATH, HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  const env = { PATH: testPath(), HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env") };
   let r = spawnSync(studio, ["link", "--dry-run"], { env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes(`[dry-run] deny    ${MANAGED[0]} (would create ${join(dir, ".claude", "settings.json")})`));
@@ -543,6 +555,7 @@ test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-r
   r = spawnSync(studio, ["link"], { env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, ".claude", "settings.json"), "utf8")), { permissions: { deny: MANAGED } });
+  assert.ok(lstatSync(join(env.PATH.split(":")[0], "studio")).isSymbolicLink(), "the studio command went to the fake Homebrew bin");
   // A refused settings file makes studio link fail, after the other links were made.
   writeFileSync(join(dir, ".claude", "settings.json"), "{ // mine\n}\n");
   r = spawnSync(studio, ["link"], { env, encoding: "utf8" });
@@ -551,7 +564,7 @@ test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-r
   assert.equal(readFileSync(join(dir, ".claude", "settings.json"), "utf8"), "{ // mine\n}\n");
   // HOME unset and no STUDIO_CLAUDE_HOME: studio stops before doing anything.
   const bare = home();
-  r = spawnSync(studio, ["link"], { env: { PATH: process.env.PATH, STUDIO_CONFIG_FILE: join(bare, "none.env") }, cwd: bare, encoding: "utf8" });
+  r = spawnSync(studio, ["link"], { env: { PATH: testPath(), STUDIO_CONFIG_FILE: join(bare, "none.env") }, cwd: bare, encoding: "utf8" });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /HOME/);
   assert.deepEqual(files(bare), []);
@@ -598,7 +611,7 @@ test("studio link and doctor use CLAUDE_CONFIG_DIR like Claude Code; STUDIO_CLAU
   const studio = resolve(ROOT, "bin", "studio");
   const cfg = join(dir, "claude-config");
   mkdirSync(cfg, { mode: 0o700 });
-  const base = { PATH: process.env.PATH, HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  const base = { PATH: testPath(), HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env") };
   let r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: `${cfg}/` }, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(cfg, "settings.json"), "utf8")), { permissions: { deny: MANAGED } });

@@ -23,17 +23,30 @@ CHANNEL_INBOX_DAYS=7
 CHANNEL_TICK=10
 
 # real_bin NAME: the first NAME on PATH that is not a cmux shim, else a known install directory.
+# A candidate is skipped when its path, or its directory with symlinks resolved, names cmux (the
+# terminal app puts its own claude and tmux shims first on PATH; its tmux shim answers
+# "Unsupported tmux compatibility command" for the channel's socket).
 # STUDIO_BIN_DIRS replaces the fallback directories (tests set it empty).
 real_bin() {
   local p d
   for p in $(type -ap "$1" 2>/dev/null); do
     case "$p" in *cmux*) continue ;; esac
+    case "$(cd -P "$(dirname "$p")" 2>/dev/null && pwd)" in *cmux*) continue ;; esac
     if [ -x "$p" ]; then printf '%s' "$p"; return 0; fi
   done
   for d in ${STUDIO_BIN_DIRS-/opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin $HOME/.local/bin /usr/bin}; do
     if [ -x "$d/$1" ]; then printf '%s' "$d/$1"; return 0; fi
   done
   return 1
+}
+
+# channel_tmux TMUX ARGS...: TMUX on the channel's own socket, whatever the caller's terminal set:
+# TMUX and TMUX_PANE (inside another tmux), TMUX_TMPDIR (moves the socket, so the session the
+# service started would not be found) and a terminal app's tmux-compatibility switch are removed.
+channel_tmux() {
+  local t="$1"
+  shift
+  /usr/bin/env -u TMUX -u TMUX_PANE -u TMUX_TMPDIR -u CMUX_CLAUDE_TEAMS_CMUX_BIN "$t" -L "$CHANNEL_SOCKET" "$@"
 }
 
 # plain_path PATH: true when PATH is safe to put in permission rules, plists and units unquoted.
@@ -82,6 +95,10 @@ channel_hook_command() {
 # dontAsk denies everything not allowed here. The hook (lib/concierge-hook.js) is deny-by-default:
 # only Read and Write on the concierge's files and Telegram reply (to the Director, no files) and
 # react get through.
+# File-writing permission is an Edit(...) rule: Claude Code checks the Write tool against Edit rules
+# (a Write(...) rule is not consulted for a path, so the first live run was denied in dontAsk mode).
+# An Edit rule also covers changing an existing reply; the hook allows only Write of a new file of
+# the exact reply shape, and the Edit tool is not loaded (--tools Read,Write) and is refused by it.
 channel_settings_json() {
   local p="$CHANNEL_TOOL_PREFIX" hook
   hook="$(channel_hook_command "$1" "$2")"
@@ -101,7 +118,7 @@ channel_settings_json() {
     "allow": [
       "Read(/$CH_CONCIERGE/open-questions.json)",
       "Read(/$CH_CONCIERGE/CLAUDE.md)",
-      "Write(/$CH_REPLIES/*.json)",
+      "Edit(/$CH_REPLIES/*.json)",
       "${p}reply",
       "${p}react"
     ],
@@ -114,6 +131,9 @@ channel_settings_json() {
       "Read(/$CH_CLAUDE_CONFIG/**)",
       "Edit(/$CH_CONCIERGE/CLAUDE.md)",
       "Edit(/$CH_CONCIERGE/open-questions.json)",
+      "Edit(/$CH_TELEGRAM/**)",
+      "Edit(/$CH_DIRECTOR/**)",
+      "Edit(/$CH_CLAUDE_CONFIG/**)",
       "${p}download_attachment",
       "${p}edit_message"
     ]
@@ -135,6 +155,32 @@ channel_claude_args() {
     --model sonnet \
     --name "$CHANNEL_SESSION" \
     --append-system-prompt "$CHANNEL_PROMPT"
+}
+
+# channel_onboard_args: the first-run session's arguments: the concierge's own restrictions and
+# settings, without --channels (no Telegram connection, no token) and without the session name.
+channel_onboard_args() {
+  printf '%s\n' \
+    --restricted \
+    --tools Read,Write \
+    --permission-mode dontAsk \
+    --settings "$CH_SETTINGS" \
+    --model sonnet \
+    --append-system-prompt "$CHANNEL_PROMPT"
+}
+
+# channel_login_path: PATH for claude auth login and the first-run session: the system directories
+# first (so /usr/bin/open, not a terminal app's shim, opens the default browser), then the
+# directories of the real claude, node and bun.
+channel_login_path() {
+  local out="/usr/bin:/bin:/usr/sbin:/sbin" t b d
+  for t in claude node bun; do
+    b="$(real_bin "$t")" || continue
+    d="$(dirname "$b")"
+    plain_path "$d" || continue
+    case ":$out:" in *":$d:"*) ;; *) out="$out:$d" ;; esac
+  done
+  printf '%s' "$out"
 }
 
 # channel_service_path: PATH for the service, from the directories of the tools it needs.
@@ -387,8 +433,48 @@ channel_subscription_ok() {
   printf '%s' "$auth" | jq -e '.loggedIn == true and .authMethod == "claude.ai" and (.apiProvider // "firstParty") == "firstParty"' >/dev/null 2>&1
 }
 
+# channel_onboarded: the concierge's config dir has been through Claude Code's first run (theme,
+# security notes: hasCompletedOnboarding) and the Director accepted the folder trust prompt for the
+# concierge directory (projects[<dir>].hasTrustDialogAccepted, for the directory or a parent, as
+# written or with symlinks resolved). Read as data from its .claude.json; the harness never writes
+# these keys: `studio channel login` runs the one interactive session where the Director answers.
+# Sets CH_ONBOARD_MISSING to what is missing (first-run screens, folder trust).
+channel_onboarded() {
+  local cfg="$CH_CLAUDE_CONFIG/.claude.json" p list=""
+  CH_ONBOARD_MISSING="first-run screens and folder trust"
+  [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 1
+  have jq || return 1
+  # Trust recorded for the home folder or / does not count: Claude Code trusts those for one run only,
+  # and a folder this broad is not a decision about the concierge's folder.
+  for p in "$CH_CONCIERGE" "$(cd -P "$CH_CONCIERGE" 2>/dev/null && pwd)"; do
+    while [ -n "$p" ] && [ "$p" != / ]; do
+      case "$p" in "${HOME%/}" | "$(cd -P "$HOME" 2>/dev/null && pwd)") break ;; esac
+      list="$list$p
+"
+      p="$(dirname "$p")"
+    done
+  done
+  if ! jq -e '.hasCompletedOnboarding == true' "$cfg" >/dev/null 2>&1; then return 1; fi
+  CH_ONBOARD_MISSING="folder trust"
+  jq -e --arg paths "$list" '
+    . as $root | type == "object" and (($root.projects // {}) | type == "object") and
+    any(($paths | split("\n"))[] | select(. != ""); ($root.projects[.] | type == "object") and $root.projects[.].hasTrustDialogAccepted == true)
+  ' "$cfg" >/dev/null 2>&1 || return 1
+  CH_ONBOARD_MISSING=""
+}
+
 # channel_preflight [supervisor]: 0 when the concierge may run; otherwise 1 with the reason in CH_WHY.
 channel_preflight() {
+  channel_preflight_guards "${1:-}" || return 1
+  if ! channel_onboarded; then
+    CH_WHY="the concierge's first run is not done ($CH_ONBOARD_MISSING), so its session would wait at a prompt instead of listening; run bin/studio channel login and answer the prompts once"
+    return 1
+  fi
+}
+
+# channel_preflight_guards [supervisor]: every guard except the first-run check (channel login runs
+# the first-run session only when these hold).
+channel_preflight_guards() {
   local id
   CH_WHY=""
   id="$(config_effective STUDIO_DIRECTOR_TELEGRAM_ID)"
@@ -417,6 +503,27 @@ channel_env_files() {
   done
 }
 
+# channel_protected_folder: on macOS, prints the folder privacy protection (TCC) covers that holds
+# the checkout (~/Documents, ~/Desktop, ~/Downloads, iCloud Drive), by its real path. A LaunchAgent
+# cannot read files there: launchd logs "bin/studio: Operation not permitted" (exit status 126).
+channel_protected_folder() {
+  os_is_macos || return 1
+  local real d p
+  real="$(cd -P "$REPO" 2>/dev/null && pwd)" || real="$REPO"
+  for d in Documents Desktop Downloads "Library/Mobile Documents"; do
+    for p in "$HOME/$d" "$(cd -P "$HOME/$d" 2>/dev/null && pwd)"; do
+      case "$p" in "" | / | "$HOME/" ) continue ;; esac
+      # shellcheck disable=SC2088 # printed for the reader, not expanded
+      case "$real/" in "$p/"*) printf '~/%s' "$d"; return 0 ;; esac
+      # shellcheck disable=SC2088
+      case "$REPO/" in "$p/"*) printf '~/%s' "$d"; return 0 ;; esac
+    done
+  done
+  return 1
+}
+
+CHANNEL_PROTECTED_WHY="macOS does not let background services (launchd) read files in Documents, Desktop, Downloads or iCloud Drive, so the channel service would fail with \"Operation not permitted\" (exit status 126)."
+
 # ---------- install ----------
 
 channel_install() {
@@ -431,6 +538,13 @@ channel_install() {
   esac
   state_dir_safe || return 2
   plain_path "$REPO" || { say "the studio repo path may only contain letters, digits and _ . / + @ : - ($REPO)"; return 2; }
+  local prot
+  if prot="$(channel_protected_folder)"; then
+    say "FAIL  checkout-location: the studio checkout is inside $prot ($REPO)."
+    say "      $CHANNEL_PROTECTED_WHY"
+    say "      Fix: move the checkout out of $prot (for example to ~/work), then run bin/studio channel install from the new place."
+    return 1
+  fi
   channel_paths
   envs="$(channel_env_files)"
   if [ -n "$envs" ]; then
@@ -480,11 +594,14 @@ channel_install() {
 
   say "== concierge command"
   say "studio secrets run -- claude $(channel_claude_args | tr '\n' ' ')"
+  local c
+  c="$(studio_cmd)"
   say ""
   say "Next:"
-  say "  1. bin/studio channel login   (once: signs the concierge's own config directory in to your Claude subscription)"
-  say "  2. bin/studio channel start"
-  say "  3. bin/studio channel attach  (once: accept the folder trust prompt, then detach with Ctrl-b d)"
+  say "  1. $c channel login   (once: signs the concierge's own config directory in to your Claude subscription"
+  say "                                 in your default browser, then runs its first-run screens and folder trust prompt here)"
+  say "  2. $c channel start"
+  say "  3. $c channel status  (send the bot a test answer and check that it is recorded)"
   if ! os_is_macos; then
     say "Linux: to keep the channel running while you are logged out, run: sudo loginctl enable-linger \$USER"
   fi
@@ -498,6 +615,25 @@ channel_service_loaded() {
   else
     systemctl --user is-active --quiet "$CHANNEL_UNIT" 2>/dev/null
   fi
+}
+
+# channel_service_last_exit: the service's last exit status when it is not running now and that
+# status was not 0 (launchd keeps a failing KeepAlive job loaded and restarts it every 30 s, so
+# "loaded" alone does not mean it works). Prints nothing otherwise.
+channel_service_last_exit() {
+  local line pid st
+  if os_is_macos; then
+    line="$(launchctl list 2>/dev/null | awk -v l="$CHANNEL_LABEL" '$3 == l { print $1 " " $2; exit }')"
+    [ -n "$line" ] || return 0
+    pid="${line%% *}"
+    st="${line#* }"
+    [ "$pid" = "-" ] || return 0
+  else
+    systemctl --user is-active --quiet "$CHANNEL_UNIT" 2>/dev/null && return 0
+    st="$(systemctl --user show -p ExecMainStatus --value "$CHANNEL_UNIT" 2>/dev/null)"
+  fi
+  case "$st" in "" | 0 | *[!0-9-]* | -) return 0 ;; esac
+  printf '%s' "$st"
 }
 
 channel_start() {
@@ -532,25 +668,134 @@ channel_stop() {
     run systemctl --user disable --now "$CHANNEL_UNIT" || true
   fi
   if tmux="$(real_bin tmux)"; then
-    run "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
+    run channel_tmux "$tmux" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
   fi
 }
 
-# channel_login: sign the concierge's config directory in to the Claude subscription (interactive).
+# channel_login_exec CMD...: run CMD (claude) for the Director at the terminal with an allowlisted
+# environment (lib/clean-exec.sh login) and the system directories first on PATH. No BROWSER, no API
+# key or provider variable, no studio setting and no terminal-app shim reaches it.
+channel_login_exec() {
+  PATH="$(channel_login_path)" CLAUDE_CONFIG_DIR="$CH_CLAUDE_CONFIG" \
+    "$REPO/lib/clean-exec.sh" login "$@"
+}
+
+# channel_login: once, interactively: sign the concierge's config directory in to the Claude
+# subscription (the default browser opens), then run its first-run session here so the theme,
+# security notes and folder trust prompts never block the background session.
 channel_login() {
   channel_paths
   [ -d "$CH_CLAUDE_CONFIG" ] || { say "not installed: run bin/studio channel install first"; return 1; }
+  local claude a args=()
+  claude="$(real_bin claude)" || { say "claude not found: $(os_cli_install_hint claude-code)"; return 1; }
   if [ "$DRY_RUN" = 1 ]; then
-    say "[dry-run] CLAUDE_CONFIG_DIR=$CH_CLAUDE_CONFIG claude auth login --claudeai"
+    say "[dry-run] PATH=$(channel_login_path) CLAUDE_CONFIG_DIR=$CH_CLAUDE_CONFIG claude auth login --claudeai"
+    say "[dry-run] then once, in $CH_CONCIERGE: claude $(channel_onboard_args | tr '\n' ' ')"
     return 0
   fi
-  concierge_claude auth login --claudeai
+  if channel_subscription_ok; then
+    say "ok      the concierge is signed in with your Claude subscription"
+  else
+    say "== sign-in (your default browser opens; sign in with your Claude subscription, never an API key)"
+    channel_login_exec "$claude" auth login --claudeai || { say "sign-in did not finish; run bin/studio channel login again"; return 1; }
+    channel_subscription_ok || { say "the concierge is not signed in with a claude.ai subscription; run bin/studio channel login again"; return 1; }
+    say "ok      signed in"
+  fi
+  if channel_onboarded; then
+    say "ok      first-run screens and folder trust are done"
+    return 0
+  fi
+  if ! channel_preflight_guards; then
+    say "not starting the first-run session: $CH_WHY"
+    return 1
+  fi
+  while IFS= read -r a; do args+=("$a"); done <<EOF_ARGS
+$(channel_onboard_args)
+EOF_ARGS
+  cat <<EOF_HELP
+== first run (once)
+Claude now starts once, here, in the concierge's folder with its own settings, so its first-run
+screens are answered by you and never block the background session. It does not connect to
+Telegram and no bot token is read. Expect:
+  1. A theme picker: choose any theme and press Enter.
+  2. Security notes: read them and press Enter.
+  3. Possibly "Use Claude Code's terminal setup?": either answer is fine.
+  4. "Quick safety check: is this a project you created or one you trust?" for
+     $CH_CONCIERGE
+     Choose "Yes, I trust this folder". It holds only the concierge's CLAUDE.md,
+     open-questions.json and replies/.
+  5. The prompt: type /exit and press Enter. Do not send a message, and never run /telegram:configure.
+     A notice that the telegram plugin's server failed to start is expected here (no token).
+EOF_HELP
+  (cd "$CH_CONCIERGE" && TELEGRAM_STATE_DIR="$CH_TELEGRAM" TELEGRAM_ACCESS_MODE=static ENABLE_CLAUDEAI_MCP_SERVERS=false \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 channel_login_exec "$claude" "${args[@]}") || true
+  if channel_onboarded; then
+    say "ok      first run done. Next: $(studio_cmd) channel start"
+  else
+    say "the first run is not complete yet ($CH_ONBOARD_MISSING); run bin/studio channel login again and answer every prompt"
+    return 1
+  fi
 }
 
 channel_session_alive() {
   local tmux
   tmux="$(real_bin tmux)" || return 1
-  "$tmux" -L "$CHANNEL_SOCKET" has-session -t "=$CHANNEL_SESSION" 2>/dev/null
+  channel_tmux "$tmux" has-session -t "=$CHANNEL_SESSION" 2>/dev/null
+}
+
+# channel_capture TMUX: the concierge screen with its recent scrollback, wrapped lines joined.
+channel_capture() {
+  channel_tmux "$1" capture-pane -p -J -S -300 -t "=$CHANNEL_SESSION" 2>/dev/null
+}
+
+# channel_screen_state TEXT: what the concierge screen shows that needs attention, else nothing.
+#   prompt        a first-run or folder-trust screen is waiting for a key press (not listening)
+#   denied:TOOLS  its permission rules refused tool calls (TOOLS: the tool names, comma-separated)
+channel_screen_state() {
+  # Only the bottom of the screen counts (the last 30 lines with text): a first-run screen fills it,
+  # and a refusal is the latest tool result. Telegram messages shown higher up in the transcript, or
+  # in an earlier turn, cannot set a state. A refusal must also start its line (after the tool-result
+  # mark), as Claude Code prints it, not sit inside a quoted message.
+  local tail tools
+  tail="$(printf '%s\n' "$1" | awk '{ l[NR] = $0; if ($0 ~ /[^[:space:]]/) last = NR } END { for (i = last - 29; i <= last; i++) if (i > 0) print l[i] }')"
+  case "$tail" in
+    *"Quick safety check"* | *"Yes, I trust this folder"* | *"Choose the text style"* | *"Security notes:"* | *"Use Claude Code's terminal setup?"*)
+      printf 'prompt'
+      return 0 ;;
+  esac
+  tools="$(printf '%s\n' "$tail" | sed -n 's/^[[:space:]]*\(⎿[[:space:]]*\)\{0,1\}\(Error: \)\{0,1\}Permission to use \([A-Za-z_][A-Za-z0-9_]*\) has been denied.*/\3/p' | awk '!seen[$0]++' | tr '\n' ',')"
+  tools="${tools%,}"
+  if [ -n "$tools" ]; then printf 'denied:%s' "$tools"; fi
+}
+
+# channel_plugin_listening TMUX: 0 when a process under the concierge pane is the telegram plugin's
+# server (a bun process, or a command line naming telegram other than claude's own --channels),
+# 1 when there is none, 2 when it cannot be told (no ps, no pane).
+channel_plugin_listening() {
+  local pid
+  have ps || return 2
+  pid="$(channel_tmux "$1" display-message -p -t "=$CHANNEL_SESSION" '#{pane_pid}' 2>/dev/null)" || return 2
+  case "$pid" in "" | *[!0-9]*) return 2 ;; esac
+  ps -A -o pid=,ppid=,command= 2>/dev/null | awk -v root="$pid" '
+    { p[$1] = $2; c = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", c); cmd[$1] = c }
+    END {
+      found = 0
+      for (k in p) {
+        if (k == root) continue
+        x = k; n = 0
+        while (x != "" && x != root && n < 64) { x = p[x]; n++ }
+        if (x != root) continue
+        split(cmd[k], w, " "); b = w[1]; sub(/.*\//, "", b)
+        if (b == "bun" || (cmd[k] ~ /telegram/ && cmd[k] !~ /--channels/)) found = 1
+      }
+      exit found ? 0 : 1
+    }'
+}
+
+# channel_printable: the input with control characters (escape sequences, carriage returns, bells)
+# removed, tabs and newlines kept, so a log line or screen text cannot drive the terminal it is shown in.
+channel_printable() {
+  LC_ALL=C tr -d '\000-\010\013-\037\177'
 }
 
 channel_logs() {
@@ -558,13 +803,17 @@ channel_logs() {
   local tmux
   if [ -f "$CH_LOG" ]; then
     say "== supervisor log ($CH_LOG)"
-    tail -n 100 "$CH_LOG"
+    tail -n 100 "$CH_LOG" | channel_printable
   else
     say "no supervisor log yet"
   fi
+  if [ -f "$CH_RUNDIR/service.log" ]; then
+    say "== service log ($CH_RUNDIR/service.log, last 20 lines)"
+    tail -n 20 "$CH_RUNDIR/service.log" | channel_printable
+  fi
   if channel_session_alive && tmux="$(real_bin tmux)"; then
     say "== concierge screen"
-    "$tmux" -L "$CHANNEL_SOCKET" capture-pane -p -t "=$CHANNEL_SESSION"
+    channel_tmux "$tmux" capture-pane -p -t "=$CHANNEL_SESSION" | channel_printable
   fi
 }
 
@@ -572,16 +821,22 @@ channel_attach() {
   local tmux
   tmux="$(real_bin tmux)" || { say "tmux not found: brew install tmux"; return 1; }
   channel_session_alive || { say "the concierge session is not running (bin/studio channel start)"; return 1; }
-  exec "$tmux" -L "$CHANNEL_SOCKET" attach -t "=$CHANNEL_SESSION"
+  exec /usr/bin/env -u TMUX -u TMUX_PANE -u TMUX_TMPDIR -u CMUX_CLAUDE_TEAMS_CMUX_BIN "$tmux" -L "$CHANNEL_SOCKET" attach -t "=$CHANNEL_SESSION"
 }
 
 channel_status() {
   DOCTOR_FILE="$(mktemp "${TMPDIR:-/tmp}/studio-doctor.XXXXXX")" || return 1
+  CHANNEL_SERVICE_EXIT=""
   doctor_channel
   doctor_render_text
   local fails
   fails="$(grep -c '^fail	' "$DOCTOR_FILE")"
   rm -f "$DOCTOR_FILE"
+  if [ -n "$CHANNEL_SERVICE_EXIT" ] && [ -f "$CH_RUNDIR/service.log" ]; then
+    say ""
+    say "== service log ($CH_RUNDIR/service.log, last 20 lines)"
+    tail -n 20 "$CH_RUNDIR/service.log" | channel_printable
+  fi
   [ "$fails" -eq 0 ]
 }
 
@@ -598,32 +853,62 @@ channel_clean_inbox() {
   find "$CH_TELEGRAM/inbox" -type f -mmin +$((CHANNEL_INBOX_DAYS * 1440)) -exec rm -f {} + 2>/dev/null || true
 }
 
+# channel_health TMUX ALIVE_TICKS: the running concierge's state, from its screen and processes.
+#   prompt | denied:TOOLS (see channel_screen_state) | ok | not-listening | starting | unknown
+# The plugin's process is looked for only after 6 ticks (a minute), once it has had time to start.
+channel_health() {
+  local screen rc=0
+  screen="$(channel_screen_state "$(channel_capture "$1")")"
+  if [ -n "$screen" ]; then printf '%s' "$screen"; return 0; fi
+  if [ "$2" -lt 6 ]; then printf 'starting'; return 0; fi
+  channel_plugin_listening "$1" || rc=$?
+  case "$rc" in 0) printf 'ok' ;; 1) printf 'not-listening' ;; *) printf 'unknown' ;; esac
+}
+
+# channel_health_note STATE: the supervisor log line for a state change (nothing for starting/unknown).
+channel_health_note() {
+  case "$1" in
+    prompt) channel_log "concierge is waiting at a first-run or folder-trust screen and is NOT listening: run bin/studio channel login (or bin/studio channel attach and answer it)" ;;
+    denied:*) channel_log "concierge tool call denied by its permission rules: ${1#denied:} (the answer was not recorded; run bin/studio channel status)" ;;
+    not-listening) channel_log "concierge session is running but the telegram plugin's process is not, so it is NOT listening (bin/studio channel logs)" ;;
+    ok) channel_log "concierge is listening (telegram plugin running)" ;;
+  esac
+}
+
 channel_run() {
   channel_paths
-  local tmux now last=0 backoff=5 tick=0 ingested refused=""
+  local tmux now last=0 backoff=5 tick=0 ingested refused="" alive=0 health="" health_last=""
   mkdir -p "$CH_RUNDIR" && chmod 700 "$CH_RUNDIR" || return 1
   if ! tmux="$(real_bin tmux)"; then
     channel_log "tmux not found; install it with: brew install tmux"
     sleep 60
     return 1
   fi
-  if [ -n "${STUDIO_TEST_MODE:-}" ] && [ -z "${STUDIO_CHANNEL_MAX_TICKS:-}" ]; then
-    channel_log "refusing to run: STUDIO_TEST_MODE is set (tests only, with a tick limit)"
-    return 1
+  # Tests only: any STUDIO_TEST_MODE needs a tick limit of 1 to 1000, or the supervisor refuses, so a
+  # test can never leave one running forever.
+  if [ -n "${STUDIO_TEST_MODE:-}" ]; then
+    case "${STUDIO_CHANNEL_MAX_TICKS:-}" in
+      "" | *[!0-9]* | 0*) channel_log "refusing to run: STUDIO_TEST_MODE is set (tests only, with a tick limit)"; return 1 ;;
+    esac
+    if [ "$STUDIO_CHANNEL_MAX_TICKS" -gt 1000 ]; then
+      channel_log "refusing to run: STUDIO_TEST_MODE is set (tests only, with a tick limit)"
+      return 1
+    fi
   fi
-  trap 'channel_log "supervisor stopping"; "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null; exit 0' TERM INT HUP
+  rm -f "$CH_RUNDIR/health"
+  trap 'channel_log "supervisor stopping"; rm -f "$CH_RUNDIR/health"; channel_tmux "$tmux" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null; exit 0' TERM INT HUP
   channel_log "supervisor started"
   while :; do
     # Every tick: if a guard stops holding (access.json changed, hook broken, checkout moved off
     # main), stop the concierge and do not restart it until the guard holds again.
     if ! channel_preflight supervisor; then
       if [ "$refused" != "$CH_WHY" ]; then channel_log "concierge stopped: $CH_WHY"; refused="$CH_WHY"; fi
-      "$tmux" -L "$CHANNEL_SOCKET" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
+      channel_tmux "$tmux" kill-session -t "=$CHANNEL_SESSION" 2>/dev/null || true
     elif [ -n "$refused" ]; then
       channel_log "preflight passes again"
       refused=""
     fi
-    if [ -z "$refused" ] && ! "$tmux" -L "$CHANNEL_SOCKET" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
+    if [ -z "$refused" ] && ! channel_tmux "$tmux" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
       now="$(date +%s)"
       if [ "$last" != 0 ]; then
         # Quick exits back off up to 5 minutes; a session that ran for a while restarts soon.
@@ -643,6 +928,22 @@ channel_run() {
       # An allowlisted environment, so the tmux server and the pane never carry caller variables.
       "$REPO/lib/clean-exec.sh" tmux "$tmux" -L "$CHANNEL_SOCKET" new-session -d -s "$CHANNEL_SESSION" -x 200 -y 50 \
         -c "$CH_CONCIERGE" "$REPO/bin/studio" channel _session || channel_log "tmux new-session failed"
+      alive=0
+    elif [ -n "$refused" ]; then
+      alive=0
+    fi
+    # Alive is not the same as listening: a first-run or trust screen, denied tool calls or a missing
+    # plugin process are logged once per change and kept in channel/health for channel status.
+    if [ -z "$refused" ] && channel_tmux "$tmux" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
+      alive=$((alive + 1))
+      health="$(channel_health "$tmux" "$alive")"
+    else
+      health=""
+    fi
+    if [ "$health" != "$health_last" ]; then
+      channel_health_note "$health"
+      health_last="$health"
+      if [ -n "$health" ]; then printf '%s\n' "$health" >"$CH_RUNDIR/health"; else rm -f "$CH_RUNDIR/health"; fi
     fi
     ingested="$(director_exec ingest 2>&1)" || true
     if [ -n "$ingested" ]; then channel_log "$ingested"; fi
@@ -652,7 +953,7 @@ channel_run() {
     if [ $((tick % 360)) = 0 ]; then channel_clean_inbox; fi
     tick=$((tick + 1))
     # Tests only: stop after N ticks (honoured only with STUDIO_TEST_MODE=1).
-    if [ "${STUDIO_TEST_MODE:-}" = 1 ] && [ -n "${STUDIO_CHANNEL_MAX_TICKS:-}" ] && [ "$tick" -ge "$STUDIO_CHANNEL_MAX_TICKS" ]; then
+    if [ -n "${STUDIO_TEST_MODE:-}" ] && [ "$tick" -ge "$STUDIO_CHANNEL_MAX_TICKS" ]; then
       channel_log "supervisor stopping (test tick limit)"
       return 0
     fi

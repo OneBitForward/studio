@@ -87,21 +87,24 @@ cmd_confirm() {
 }
 
 # doctor_repos: one line per managed repository, from the last "studio repo check" (no network).
+# Each is a pointer to that repository's results (kind pointer, href its Console page), not a check
+# with a fix: the details are `studio repo check <repo>`. Exit codes are unchanged (never a FAIL).
 doctor_repos() {
-  local list status repo detail
+  local list status repo summary age at title
   list="$(repo_list)"
   if [ -z "$list" ]; then
     info repos github "no managed repositories (studio repo add owner/name)"
     return 0
   fi
   have node || { info repos github "managed repositories not summarised (node missing)"; return 0; }
-  while IFS="$(printf '\t')" read -r status repo detail; do
+  while IFS="$(printf '\t')" read -r status repo summary age at; do
     [ -n "$repo" ] || continue
+    title="repository $repo: $summary${age:+ (checked $age)}"
     case "$status" in
-      pass) pass "repo-$(slug "$repo")" github "repository $repo" "$detail" ;;
-      warn) warn "repo-$(slug "$repo")" github "repository $repo needs attention" "studio repo check $repo" false "$detail" ;;
-      manual) warn "repo-$(slug "$repo")" github "repository $repo needs you" "studio repo check $repo" true "$detail" ;;
-      *) info "repo-$(slug "$repo")" github "repository $repo" "$detail" ;;
+      pass) pointer pass "repo-$(slug "$repo")" github "$title" false "/health/repos/$repo" "$at" "studio repo check $repo" ;;
+      warn) pointer warn "repo-$(slug "$repo")" github "$title" false "/health/repos/$repo" "$at" "studio repo check $repo" ;;
+      manual) pointer warn "repo-$(slug "$repo")" github "$title" true "/health/repos/$repo" "$at" "studio repo check $repo" ;;
+      *) pointer info "repo-$(slug "$repo")" github "$title" false "/health/repos/$repo" "$at" "studio repo check $repo" ;;
     esac
   done <<EOF_REPOS
 $(STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" node "$REPO/lib/repos.js" doctor-lines 2>/dev/null)

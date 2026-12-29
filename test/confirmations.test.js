@@ -392,11 +392,11 @@ test("cache and doctor: each confirmation counts until its own expiry", async ()
     confirmations: [{ checkId: "secret-scanning", expiresAt: records[0].expiresAt }, { checkId: "push-protection", expiresAt: records[1].expiresAt }],
   });
   const line = (now) => R.doctorLines([PRODUCT], cache, now)[0];
-  assert.match(line(T0), /^pass\texample-org\/example-repo\t20 pass, 0 warn, 0 fail, 0 need you, 2 confirmed by you \(checked 0h ago\)/);
+  assert.equal(line(T0), `pass\texample-org/example-repo\tall 20 pass, 2 confirmed by you\t0h ago\t${new Date(T0).toISOString()}`);
   assert.match(line(T0 + 10 * DAY), /2 confirmed by you \(confirmation expires in 10 days\)/);
-  assert.match(line(T0 + 20 * DAY), /^manual\t.*1 need you, 1 confirmed by you \(checked/, "only the expired one needs you again");
+  assert.match(line(T0 + 20 * DAY), /^manual\texample-org\/example-repo\t1 needs you, 1 confirmed by you\t/, "only the expired one needs you again");
   assert.match(line(T0 + 95 * DAY), /confirmation expires in 5 days/);
-  assert.match(line(T0 + 100 * DAY), /^manual\t.*2 need you \(checked/);
+  assert.match(line(T0 + 100 * DAY), /^manual\texample-org\/example-repo\t2 need you\t/);
   // A plain repository keeps the old slim shape (plus its id).
   const plain = await run(PRODUCT, routes(), [], T0);
   R.writeCache(file, { at: new Date(T0).toISOString(), repos: [plain] });
@@ -414,7 +414,7 @@ test("cache and doctor: each confirmation counts until its own expiry", async ()
   const f = R.readCache(file).repos[0];
   assert.equal(f.counts.confirmed, 1);
   assert.equal(f.repoId, undefined);
-  assert.match(R.doctorLines([PRODUCT], R.readCache(file), T0)[0], /^warn\t.*fails rules; .*0 need you, 1 confirmed by you/);
+  assert.match(R.doctorLines([PRODUCT], R.readCache(file), T0)[0], /^warn\texample-org\/example-repo\tall 0 pass, 1 confirmed by you\t/);
 });
 
 test("dropCachedConfirmations: only the removed checks of that repository id; best effort", () => {
@@ -433,6 +433,17 @@ test("dropCachedConfirmations: only the removed checks of that repository id; be
   assert.equal(R.readCache(file).repos[1].status, "warn", "warn stays warn");
   assert.equal(R.readCache(file).repos[1].confirmations, undefined);
   assert.equal(R.dropCachedConfirmations(file, []), 0);
+  // An entry from an older version (no repoId) matched by name: nothing counts as confirmed, it needs you.
+  const legacy = { repo: "example-org/legacy", kind: "product", status: "pass", counts: { pass: 3, manual: 2, confirmed: 2 }, confirmations: [{ checkId: "secret-scanning", expiresAt: until }, { checkId: "push-protection", expiresAt: until }] };
+  writeFileSync(file, JSON.stringify({ at: new Date(T0).toISOString(), repos: [legacy, { ...legacy, repo: "example-org/untouched" }, { repo: "example-org/none", status: "pass", counts: { pass: 1 } }] }));
+  assert.equal(R.dropCachedConfirmations(file, [{ repoId: 9, checkId: "secret-scanning" }]), 0, "no name, no match");
+  assert.equal(R.dropCachedConfirmations(file, [{ repoId: 9, checkId: "secret-scanning", repo: "example-org/legacy" }, { repoId: 9, checkId: "x", repo: "example-org/none" }]), 1);
+  const after = R.readCache(file).repos;
+  assert.equal(after[0].status, "manual");
+  assert.equal(after[0].counts.confirmed, 0);
+  assert.equal(after[0].confirmations, undefined);
+  assert.equal(after[1].counts.confirmed, 2, "another repository is untouched");
+  assert.equal(after[2].status, "pass");
   assert.equal(R.dropCachedConfirmations(join(dir, "none.json"), [{ repoId: 1, checkId: "x" }]), 0);
   assert.equal(statSync(file).mode & 0o777, 0o600);
 });

@@ -47,7 +47,15 @@ What can and cannot be read with a non-admin account:
 | Review-thread state of open pull requests | GraphQL only | not checked |
 
 `studio doctor` adds one line per managed repository from the result of the last
-`studio repo check` (no network access of its own).
+`studio repo check` (no network access of its own). Each line is a pointer to that
+repository's results, not a check with a fix: `WARN  repository owner/name: 1 failing,
+2 warnings, 6 need you (checked 5h ago)  -> details: studio repo check owner/name`. In
+`doctor --json` these entries have `kind: "pointer"`, `href` (the Console page), `checkedAt` and
+`details` (the command), and an empty `fix`. The exit code is unchanged (they never fail doctor).
+On the Console's This machine page they are compact rows under "Repositories" that link to each
+repository's page, with no fix block; a result older than an hour gets the neutral "Out of date"
+badge and "last checked", not a warning. They do not count towards This machine's numbers or
+its menu status: each repository has its own menu entry with its own status.
 
 The Console renders each repository page with `dashboard/health-ui.js`, the same renderer as
 the This machine page: summary cards that filter the list, checks grouped by area (access,

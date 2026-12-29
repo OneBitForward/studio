@@ -113,10 +113,16 @@ esac
   // The full run wrote the cache that doctor reads.
   const d = hasJq ? JSON.parse(sb.run("doctor", "--json").stdout).checks.find((c) => c.id === "repo-example-org-example-repo") : null;
   if (d) {
+    // A pointer to the repository's own results, not a check with a fix.
     assert.equal(d.status, "warn");
-    assert.match(d.title, /needs attention/);
-    assert.match(d.detail, /fails rules/);
-    assert.equal(d.fix, "studio repo check example-org/example-repo");
+    assert.match(d.title, /^repository example-org\/example-repo: \d+ failing, \d+ warnings, \d+ need you \(checked 0h ago\)$/);
+    assert.equal(d.fix, "");
+    assert.equal(d.kind, "pointer");
+    assert.equal(d.href, "/health/repos/example-org/example-repo");
+    assert.equal(d.details, "studio repo check example-org/example-repo");
+    assert.ok(!Number.isNaN(Date.parse(d.checkedAt)));
+    const text = sb.run("doctor").stdout;
+    assert.match(text, /WARN {2}repository example-org\/example-repo: .* \(checked 0h ago\) {2}-> details: \S*studio repo check example-org\/example-repo$/m);
   }
 });
 
@@ -127,7 +133,9 @@ test("doctor: info without repos, not-checked line without a cache, no network",
   const sb = sandbox({ env: "STUDIO_REPOS=example-org/example-repo\n", gh: "exit 1" });
   const c = JSON.parse(sb.run("doctor", "--json").stdout).checks.find((x) => x.id === "repo-example-org-example-repo");
   assert.equal(c.status, "info");
-  assert.match(c.detail, /studio repo check/);
+  assert.equal(c.title, "repository example-org/example-repo: not checked yet");
+  assert.equal(c.details, "studio repo check example-org/example-repo");
+  assert.equal(c.checkedAt, null);
 });
 
 const HOSTILE = [

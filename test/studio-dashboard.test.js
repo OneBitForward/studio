@@ -5,6 +5,9 @@ import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
+import { createStudioCommand } from "../dashboard/studio-command.js";
+// The Console as on a machine where `studio link` has not run: commands show the checkout's path.
+const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
 
 const HOSTILE = '<script>alert("x")</script> & \'q\'';
 const SHELLY = "gpt x; $(touch pwned) `id` | cat";
@@ -58,7 +61,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-dash-"));
   log = join(dir, "calls.log");
   setScenario({ doctor: DOCTOR, config: CONFIG });
-  server = createServer({ studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS });
+  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
