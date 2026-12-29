@@ -20,19 +20,21 @@ The skill `claude/skills/modern-web-guidance/SKILL.md` (the studio's own text) t
 ## What the wrapper does
 
 - **One place to pin.** `config/agent-tools.json` holds the version, its sha512 `integrity`, the `tree` hash of the unpacked files, the publish date, the review date, the source, the licence and a one-line review note.
+- **Node.** Node 25 or later. Its permission model controls the network; on an older Node the wrapper refuses to run, and doctor reports it.
 - **Fetch.** This happens on the first use, and in `studio bootstrap` and `studio update`. The wrapper runs `npm pack modern-web-guidance@<version>` in a new temporary folder with:
   - install scripts off and the public registry fixed
-  - empty user and global npm settings and an empty working folder
+  - empty user and global npm settings, and a working folder with an empty `package.json`, so npm treats it as the project root and reads no `.npmrc` from any folder above it
   - an environment with only `PATH`, a throwaway `HOME`/`TMPDIR` and proxy settings (no `npm_config_*`, `NODE_OPTIONS` or tokens)
 - **Verify, then unpack.** The tarball is read into memory once, and its sha512 must equal the manifest before it is even decompressed. The same bytes are then unpacked by a strict reader. It accepts only regular files and folders under `package/`. It refuses links, devices, absolute paths, `..`, backslashes, control characters, duplicates and oversized archives. The parsed files must also match the committed `tree` hash before anything is written.
-- **Cache.** The package lives in `STUDIO_STATE_DIR/cache/modern-web-guidance/<version>-<12 hex of the hash>/`. It is moved into place with one rename. Every run hashes the whole tree again (about 20 ms) and compares it with the committed `tree` value, so a changed, added or linked file, or a folder another process planted there, triggers a clean re-fetch. Each cache folder must be a real folder owned by this user and not writable by others. Other versions are removed after a bump.
+- **Cache.** The package lives in `STUDIO_STATE_DIR/cache/modern-web-guidance/<version>-<12 hex of the hash>/`. It is moved into place with one rename. Every run hashes the whole tree again (about 20 ms) and compares it with the committed `tree` value, so a changed, added or linked file, or a folder another process planted there, triggers a clean re-fetch. Each cache folder must be a real folder owned by this user and not writable by others. Other versions are removed after a bump. The state folder itself is checked the same way: it must be a real folder you own, and not writable by group or others. The version folder may hold only `package/` and the harness's own `.mwgrc` and marker files. Paths that differ only in case are refused, because they would collide on macOS.
 - **Run.** The wrapper runs the package's CLI directly with `node` (never `npx`) under Node's permission model:
   - it can read only its own folder
   - it cannot write files, start processes or workers, load addons or build code from strings
   - on Node 25 and later, it cannot use the network either
   - the environment is empty apart from `HOME`/`TMPDIR` (its own folder), `PATH`, `LANG`, `NO_COLOR` and `DISABLE_TELEMETRY=1`
 - **Arguments.** Only `search`, `retrieve` and `list` are accepted. The query is plain text of at most 200 characters and cannot start with `-`. Ids and categories must match `^[a-z0-9-]+(,[a-z0-9-]+)*$`, with at most 10 ids. User values go after `--`, or into a single `--category=`. Arguments are passed as argv, never through a shell.
-- **Output.** Terminal escape sequences, other control characters and bidirectional overrides are removed. Output over 32 KB is cut. The full text goes to a private file under the cache folder, and a note names that file. Stack-trace lines from upstream errors are dropped. A run times out after 30 s; a fetch after 3 minutes.
+- **Rewritten output.** Guides tell the reader to run upstream commands, for example 234 cross-references of the form ``(via `npx -y modern-web-guidance@latest retrieve "id"`)``, and upstream messages print `npx modern-web-guidance@latest set-allow-…`. In everything the wrapper prints (stdout, stderr and overflow files), a runner command (`npx`, `pnpx`, `bunx`, `npm exec`, `pnpm dlx`, `yarn dlx`) for the package becomes `studio web-guidance search|retrieve|list …`. Any other such command, or a remaining `modern-web-guidance@…`, becomes "(not available in this harness)". The scan runs in linear time.
+- **Output.** Terminal escape sequences, other control characters, bidirectional overrides, zero-width and tag characters, and all other default-ignorable code points are removed. Output over 32 KB is cut. The full text goes to a private file under the cache folder, and a note names that file. Stack-trace lines from upstream errors are dropped. The tool writes into files the wrapper opened, not pipes, so output is complete even when it exits right after writing. A run times out after 30 s; a fetch after 3 minutes.
 
 ## Health check
 
@@ -45,7 +47,9 @@ The skill `claude/skills/modern-web-guidance/SKILL.md` (the studio's own text) t
   - the cache does not match. Fix: `bin/studio web-guidance fetch`.
   - an upstream, self-updating install is present. Doctor only reports it and removes nothing. It looks for a `modern-web-guidance` skill folder that is not the studio's link (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`), the plugin enabled or installed in Claude Code, the `GoogleChrome/modern-web-guidance` marketplace, or an `npx modern-web-guidance@latest` permission rule.
 
-Doctor makes no network calls, so it cannot tell whether a newer release exists. Watching for new releases is a follow-up for the daily update job.
+Doctor also fails when the state folder, or any folder below it, is not private (it names the folder and the fix), and when Node is older than 25.
+
+Doctor makes no network calls, so it cannot tell whether a newer release exists. Watching for new releases is a follow-up for the daily update job. Upstream installs inside a project (a project's `.claude/settings.json`, `.claude/skills/` or `.agents/skills/`) are not detected yet; that is a follow-up too.
 
 ## Review record: 1.0.5 (reviewed 2026-12-29)
 
@@ -71,6 +75,8 @@ Doctor makes no network calls, so it cannot tell whether a newer release exists.
   | `retrieve` of three guides | 0 | 39 KB |
   | `list --categories` | 0 | JSON lines |
   | unknown id | 1 | message on stderr |
+
+Result after the review, through the wrapper: of the 216 guides that `list` returns, 197 retrieve. The other 19 are withheld behind upstream's opt-in for Origin Trial or single-engine features, and the harness does not opt in. In the 197, 453 cross-references were rewritten, and no upstream command was left.
 
 ## Moving to a newer release
 
