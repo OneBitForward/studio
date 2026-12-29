@@ -40,7 +40,7 @@ Update `STATUS.md` at every gate: the stage's state, the date, the approval ref 
 
 ### Stage 1: Brief
 
-2.1. Read `brief.md`. Check it with the `brief` line of `studio product status <name>` (`template`, `filled`, `missing` or `too large`; never judge by eye). `filled` means at least one Director section (What it is to Open questions) has real text that differs from the template; a cleared file counts as `template`. On `template`, `missing` (re-run `studio product new <name>`) or `too large` (tell the Director to shorten it): do NOT send a question that asks the Director to dictate everything. Stop and follow 3A.7: say in the session that the brief is empty, name the file and its headings, and offer to take it by dictation right here.
+2.1. Read `brief.md`. Check it with the `brief` line of `studio product status <name>` (`template`, `filled`, `missing` or `too large`; never judge by eye). `filled` means at least one Director section (What it is to Open questions) has real text that differs from the template; a cleared file counts as `template`. On `template`, `missing` (re-run `studio product new <name>`) or `too large` (tell the Director to shorten it): do NOT send a question that asks the Director to dictate everything. Stop and follow 3A.7: say in the session that the brief is empty, name the file and its headings, and offer to take it by dictation right here. A brief written with Studio Console's New product form (`studio product new --brief-stdin`) is the Director's document like any other: each section the Director filled starts with the line `Director's text:`, and the same content rules apply (3A.9).
 
 2.2. Collect every question you need answered before you can write the spec. Ask them in ONE batch:
 

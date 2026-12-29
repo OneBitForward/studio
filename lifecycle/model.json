@@ -21,7 +21,8 @@
         "planner session"
       ],
       "whatYouDo": [
-        "Start the product with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.",
+        "Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief and shows the command that starts the planner, to copy into a terminal.",
+        "Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.",
         "Answer the planner's one batch of questions, and correct any assumption it wrote down."
       ],
       "inputs": [
@@ -61,12 +62,20 @@
           "value": "templates/product/brief.md"
         },
         {
+          "type": "route",
+          "value": "/products/new"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/brief-form.js"
+        },
+        {
           "type": "file",
           "value": "claude/skills/product-planner/SKILL.md"
         }
       ],
       "wouldBe": [
-        "The brief is a plain text file that you fill in yourself. Nothing guides you through it yet."
+        "Starting the planner is still a command you copy into a terminal; the Console has no button for it."
       ]
     },
     {
@@ -575,14 +584,6 @@
     "whyNotChat": "Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending or publishing. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief."
   },
   "planned": [
-    {
-      "id": "guided-brief",
-      "title": "Guided brief form in the Console",
-      "stages": [
-        "brief"
-      ],
-      "text": "A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you."
-    },
     {
       "id": "product-start",
       "title": "One command to start the planner",

@@ -638,8 +638,8 @@ Commands:
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
   product     Start and track a product through brief, spec + prototype, architecture, build, launch:
-                product new <name> [--character crisp|soft|editorial] [--accent ACCENT] [--repo owner/name] [--dry-run]
-                product list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
+                product new <name> [--character crisp|soft|editorial] [--accent ACCENT] [--repo owner/name] [--brief-stdin] [--dry-run]
+                product looks [--json] | list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
   confirm     The Director only, on a terminal: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help
