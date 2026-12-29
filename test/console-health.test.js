@@ -454,7 +454,7 @@ test("Health pages: one h1, the active entry marked, pressed state on filters, l
     const b = (await request(p)).body;
     assert.equal((b.match(/<h1\b/g) || []).length, 1, p);
     assert.equal((b.match(/aria-current="page"/g) || []).length, p === "/health" ? 1 : 2, `${p}: the menu entry (and the breadcrumb on subpages)`);
-    assert.match(b, new RegExp(`<a class="ob-nav__link[^"]*" href="${p.replace(/\//g, "\\/")}" aria-current="page"`), p);
+    assert.match(b, new RegExp(`<a class="ob-nav__link[^"]*" href="${p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}" aria-current="page"`), p);
     assert.match(b, /<p class="ob-visually-hidden" aria-live="polite" data-announce><\/p>/, p);
     assert.match(b, /<ul class="ob-nav studio-subnav" aria-label="Health areas">/, p);
     if (p !== "/health") {
