@@ -64,7 +64,8 @@ cmd_repo() {
       ;;
     check)
       have node || { say "node is required: brew install node"; return 1; }
-      STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" \
+      # The state dir holds the Director confirmations (studio confirm) the check applies.
+      STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
         node "$REPO/lib/repos.js" check "$@"
       ;;
     *)
@@ -72,6 +73,17 @@ cmd_repo() {
       return 2
       ;;
   esac
+}
+
+# cmd_confirm ARGS...: studio confirm (lib/confirm-cli.js), the Director's record that a setting GitHub shows to
+# admins only was checked by hand. The Director only: agents never run it (claude/STUDIO.md, and the
+# studio-confirm deny rules), and confirming needs a code typed on /dev/tty. There is no dry run.
+cmd_confirm() {
+  [ "$DRY_RUN" = 1 ] && { say "studio confirm has no --dry-run; use studio confirm --list to see the records" >&2; return 2; }
+  have node || { say "node is required: brew install node" >&2; return 1; }
+  state_dir_safe || return 1
+  STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+    env -u NODE_OPTIONS node "$REPO/lib/confirm-cli.js" "$@"
 }
 
 # doctor_repos: one line per managed repository, from the last "studio repo check" (no network).

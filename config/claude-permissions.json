@@ -1,6 +1,6 @@
 {
   "description": "Claude Code permission rules the harness manages. studio link adds every rule in deny to permissions.deny in the user's Claude settings (~/.claude/settings.json): add-only, never removing, reordering or changing anything else, and never adding allow rules or hooks. studio doctor (claude-deny-rules) checks they are present. Change this list only in a pull request the Product Director approved (a harness rule).",
-  "approved": "Product Director, 2026-12-29: block agents from running the upstream Modern Web Guidance package directly; they use studio web-guidance (pinned, offline, sandboxed).",
+  "approved": "Product Director, 2026-12-29: block agents from running the upstream Modern Web Guidance package directly; they use studio web-guidance (pinned, offline, sandboxed). Product Director, 2026-12-29: block agents from running studio confirm; only the Director records a confirmation, on a terminal.",
   "deny": [
     "Bash(npx *modern-web-guidance*)",
     "Bash(pnpx *modern-web-guidance*)",
@@ -13,6 +13,12 @@
     "Bash(npm install *modern-web-guidance*)",
     "Bash(npm i *modern-web-guidance*)",
     "Bash(npm add *modern-web-guidance*)",
-    "Bash(modern-web-guidance*)"
+    "Bash(modern-web-guidance*)",
+    "Bash(studio confirm*)",
+    "Bash(bin/studio confirm*)",
+    "Bash(./bin/studio confirm*)",
+    "Bash(/*/bin/studio confirm*)",
+    "Bash(~/*/bin/studio confirm*)",
+    "Bash(../*/bin/studio confirm*)"
   ]
 }

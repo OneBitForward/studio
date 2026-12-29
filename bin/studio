@@ -609,11 +609,12 @@ Commands:
               ACTION: question | feedback | proposal-low-risk (chat allowed), or
                       deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
   answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet)
-              answer set REF VALUE --source cli (dashboard-tier: type the ref on the terminal to confirm)
+              answer set REF VALUE --source cli (dashboard-tier: type the code shown on the terminal to confirm)
   questions   List questions for the Director: questions [--open] [--json]
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
+  confirm     The Director only, on a terminal: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help
 
@@ -655,6 +656,7 @@ case "$CMD" in
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
   repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
+  confirm) cmd_confirm ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   console | dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;

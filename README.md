@@ -104,6 +104,10 @@ Typefaces (design system 0.3.0). The Console's character is crisp, so its pages 
 
 It is a local admin surface: exact `Host` check (421 otherwise), authenticated GET and POST, same-origin check on page loads (`Sec-Fetch-Site`), POST only for changes with a per-process CSRF token and a same-origin `Origin`, an 8 KiB body limit with short request timeouts, a strict Content-Security-Policy and no shell (commands run as argv arrays in their own process group, killed on timeout). `STUDIO_BIN` points the server at another `studio` script (tests).
 
+## Confirmed by the Director
+
+Some repository settings GitHub shows to admins only, so `studio repo check` reports them as "needs you". After you check one by hand on GitHub, record it on the Studio machine's terminal with `studio confirm repo <owner/name> <check-id> [--days N]` (90 days by default, at most 180). It re-checks the repository live, shows what you attest to and asks for a random code shown only on your terminal. The item then stays `manual` but counts as "confirmed by you" until it expires or the repository's owner, default branch, the reason or the check's text changes. `studio confirm --list`, `--clear <id>` and `--prune` manage the records. Agents never run `studio confirm`; the harness deny rules block it for them. Details: [Confirming what GitHub hides](docs/repo-health.md#confirming-what-github-hides).
+
 ## Director channel
 
 The Product Director gets a Telegram message whenever an agent needs input, and can answer routine questions from the chat. One shared Studio bot serves every product. Every message starts with its project, for example `[reminders]`.
@@ -140,13 +144,13 @@ The Product Director gets a Telegram message whenever an agent needs input, and 
 | Tier | Use for | Where it can be answered |
 | --- | --- | --- |
 | `chat` | Pick an option, feedback, proceed or hold, a low-risk proposal | Telegram, or `studio answer set REF VALUE --source cli` |
-| `dashboard` | Production deploys, schema migrations, spending, public publishing, security exceptions, changes to the harness's own rules | For now, the Studio machine's terminal (`studio answer set`, typing the ref to confirm); the dashboard later. Telegram gets a summary and a link only. |
+| `dashboard` | Production deploys, schema migrations, spending, public publishing, security exceptions, changes to the harness's own rules | For now, the Studio machine's terminal (`studio answer set`, typing the code it shows to confirm); the dashboard later. Telegram gets a summary and a link only. |
 
 The harness enforces the tier in code, not by instruction. `studio answer get` ignores any Telegram-sourced answer to a dashboard-tier question.
 
 - As defence in depth, a chat-tier question whose summary, options or link text touches a high-stakes topic (deploy or ship to prod, go live, publish, migrations, dropping data, money, security exceptions, harness rules) is moved to the dashboard tier. Text is NFKC-normalised and lookalike letters are mapped before matching. Mis-declaring an action is a rule violation; the detector is a backstop, not the gate.
 - The tier is derived again whenever the questions are read: a dashboard action or `approval` kind, a high-stakes text, or a missing or unknown action makes a question dashboard tier, whatever its stored `tier` says. A stored tier can only raise it.
-- Until the dashboard can approve with identity, the terminal stands in for it. `studio answer set` on a dashboard-tier question opens `/dev/tty` and asks you to type the ref. The answer records provenance (`confirm: {method: "tty", pid, ppid, uid, tty, at}`) for audit, and only answers recorded this way count.
+- Until the dashboard can approve with identity, the terminal stands in for it. `studio answer set` on a dashboard-tier question writes the question, the answer and a fresh random 6-character code to `/dev/tty` only, and reads what you type from `/dev/tty` only (never stdin or stdout, so it cannot be piped in or captured). It refuses without a controlling terminal and when an agent or CI marker is set (`CLAUDECODE`, `CLAUDE_CODE_*`, `CODEX_*`, `AI_AGENT`, `STUDIO_AGENT` (which the harness sets for the second reviewer it starts), `CI`, `GITHUB_ACTIONS`; `lib/tty-confirm.js`, shared with `studio confirm`). Chat-tier answers are unchanged. The answer records provenance (`confirm: {method: "tty", pid, ppid, uid, tty, at}`) for audit, and only answers recorded this way count.
 - Be clear about what this is: on a machine where agents run as the same user, the confirmation stops accidents, not a misbehaving agent. A same-user process could drive a pseudo-terminal or write the state files directly. The real boundary arrives with identity-bound dashboard approval.
 
 **The concierge.** `studio channel` runs the official Claude Code Telegram plugin (`telegram@claude-plugins-official`) in a narrow Claude Code session. Its only job is to record the Director's answers.

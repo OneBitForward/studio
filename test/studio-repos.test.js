@@ -587,8 +587,8 @@ test("cache is validated, coerced and written exclusively", () => {
   const c = R.readCache(f);
   assert.equal(c.at, "");
   assert.equal(c.repos.length, 2);
-  assert.deepEqual(c.repos[0], { repo: "a/b", kind: "product", status: "warn", counts: { pass: 3, warn: 0, fail: 0, manual: 1, info: 0 } });
-  assert.deepEqual(c.repos[1].counts, { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 });
+  assert.deepEqual(c.repos[0], { repo: "a/b", kind: "product", status: "warn", counts: { pass: 3, warn: 0, fail: 0, manual: 1, info: 0, confirmed: 0 } });
+  assert.deepEqual(c.repos[1].counts, { pass: 0, warn: 0, fail: 0, manual: 0, info: 0, confirmed: 0 });
   assert.equal(R.doctorLines(["a/b"], c)[0], "warn\ta/b\t1 needs you\tat an unknown time\t");
   writeFileSync(f, JSON.stringify({ at: "2026-01-01T00:00:00Z", repos: "x" }));
   assert.equal(R.readCache(f), null);
