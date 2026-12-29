@@ -106,6 +106,9 @@
   .studio-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ob-space-2); margin: 0; }
   .studio-counts > div { display: flex; flex-direction: column; justify-content: space-between; gap: var(--ob-space-1); }
   .studio-counts dt { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
+  /* Waiting for the first result of a background check (app.js loads it in place). */
+  .studio-pending { display: grid; gap: var(--ob-space-2); justify-items: start; }
+  .studio-pending__title { display: inline-flex; align-items: center; gap: var(--ob-space-2); font-weight: var(--ob-font-weight-semibold); }
   .studio-counts dd { margin: 0; font-size: var(--ob-font-size-xl); font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
 
   /* This machine: managed repositories as compact rows that link to their own pages (no fix block). */

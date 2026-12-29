@@ -132,6 +132,24 @@ test("GET /products/new: the form, with labels, hints, limits, the free accents 
   assert.deepEqual(calls().filter((x) => x.args[1] === "looks").at(-1).args, ["product", "looks", "--json"]);
 });
 
+test("background checks (#74): the form pages never carry data-health-pending, so app.js never swaps their content", async () => {
+  setScenario({});
+  // The first machine and repository checks are still pending for the whole test.
+  const c = await console_({ firstDelays: { machine: 60_000, repos: 60_000 } });
+  const health = await request(c, "/health");
+  assert.match(health.body, /data-health-pending=/, "the Health overview waits for the first result");
+  const csrf = await csrfOf(c);
+  const pages = [await request(c, "/products/new"), await post(c, { ...GOOD, name: "Bad Name" }, { csrf }), await request(c, `/products/created?r=${"0".repeat(32)}`)];
+  for (const r of pages) {
+    assert.ok(!r.body.includes("data-health-pending"), "no pending marker in the menu or the page");
+    assert.ok(!r.body.includes("data-health-summary") && !r.body.includes("data-health-list"), "no other swap target");
+  }
+  // app.js replaces <main> only from loadInPlace, which runs only when a [data-health-pending] element exists.
+  const app = readFileSync(new URL("../dashboard/app.js", import.meta.url), "utf8");
+  assert.match(app, /const pending = document\.querySelector\("\[data-health-pending\]"\);\nif \(pending &&/);
+  assert.equal((app.match(/main\.replaceChildren\(\.\.\.fresh\.childNodes\)/g) ?? []).length, 1, "one in-place swap, in loadInPlace");
+});
+
 test("GET /products/new: needs a session and a same-origin navigation; looks that cannot be read give a hint", async () => {
   setScenario({});
   const c = await console_();
