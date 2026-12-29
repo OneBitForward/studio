@@ -143,6 +143,9 @@ test("products: what each product is waiting for, and where it is", () => {
   const unv = readProducts(ok([p({ location: "main", branch: "try-out", unverified: 1 }), p({ name: "odd", unverified: "9" }), p({ name: "many", unverified: 99 })])).products;
   assert.deepEqual(unv.map((x) => x.unverified), [1, 0, 6], "a count, bounded; anything else is 0");
   assert.match(waitingFor(unv[0]).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Spec and prototype, its last verified stage\.$/);
+  const brief = readProducts(ok([p({ current: "Brief", stages: stagesOf(["done", "not started"]), unverified: 1 })])).products[0];
+  assert.match(waitingFor(brief).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Brief/);
+  assert.match(lifecyclePage(MODEL, { state: "ok", repo: "acme/platform", products: [brief], skipped: 0 }), /Approval not verified<\/span>/);
   const unvPage = lifecyclePage(MODEL, { state: "ok", repo: "acme/platform", products: [unv[0]], skipped: 0 });
   assert.match(unvPage, /Approval not verified<\/span>/);
   assert.match(unvPage, /In the main checkout, on the branch try-out/);

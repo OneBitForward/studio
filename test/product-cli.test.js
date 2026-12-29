@@ -648,6 +648,16 @@ test("approval refs in STATUS.md must be real answered questions of this product
   assert.equal((await run(m, ["check", "pantry"], { env })).code, 0);
   p = await listed();
   assert.deepEqual([p.current, p.unverified, p.stages[1].verified], ["Architecture", 0, true]);
+  // Any stage with a ref problem counts, not only approved ones: a done Brief with a bogus ref, and a current
+  // stage with one (current stays where STATUS.md says, since nothing before it is unverified).
+  const bogus = stages.map((s) => (s[0] === "Brief" ? [s[0], s[1], s[2], "Q-998"] : s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s));
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: bogus }) });
+  assert.equal((await run(m, ["status", "pantry"], { env })).code, 1, "status fails");
+  p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[0].verified, p.stages[1].verified], ["Brief", 1, false, true], "and the list is not cleaner");
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[0] === "Architecture" ? [s[0], s[1], s[2], "Q-997"] : s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
+  p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[2].verified], ["Architecture", 1, false]);
 });
 
 test("shotPages and small helpers", () => {
