@@ -9,8 +9,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const CMD = "/mnt/c/Windows/System32/cmd.exe";
-import { autoOpen, launchHtml, launchPathOk, makeTicket, openBrowser, openerEnv, openers, runOpener, pruneLaunchFiles, removeLaunchFile, signInFile, signInLink, writeBootstrap, writeLaunchFile } from "../dashboard/console-session.js";
+import { autoOpen, launchHtml, launchPathOk, makeTicket, localDirTrusted, openBrowser, openerEnv, openers, runOpener, pruneLaunchFiles, removeLaunchFile, signInFile, signInLink, writeBootstrap, writeLaunchFile } from "../dashboard/console-session.js";
 
+const st = (o) => ({ isDirectory: () => !!o.dir, isFile: () => !o.dir && !o.link, isSymbolicLink: () => !!o.link, uid: 0, mode: 0o755, ...o });
+const ROOT_OK = () => st({ dir: true });
 const KEY = "a1".repeat(24);
 let base;
 before(() => {
@@ -237,7 +239,7 @@ test("openers: absolute system paths only; a hostile PATH or BROWSER is never us
   assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\o.html", exists: none }), []);
   // wslview in /usr/local/bin only, cmd.exe missing from its mount path.
   assert.deepEqual(
-    openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\o.html", exists: (p) => p === "/usr/local/bin/wslview" }),
+    openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\o.html", exists: (p) => p === "/usr/local/bin/wslview", stat: (p) => (p.endsWith("wslview") ? st({}) : st({ dir: true })) }),
     [["/usr/local/bin/wslview", [file]]],
   );
   const bad = fakeSpawn([]);
@@ -248,13 +250,13 @@ test("openers: absolute system paths only; a hostile PATH or BROWSER is never us
 test("openerEnv: exactly the allowlist with a fixed PATH; BROWSER, the caller's PATH and loader or shell hooks never pass", () => {
   const hostile = { PATH: "/evil", BROWSER: "/evil/b", DEFAULT_BROWSER: "x", LD_PRELOAD: "x", LD_LIBRARY_PATH: "x", DYLD_INSERT_LIBRARIES: "x", NODE_OPTIONS: "--require x", BASH_ENV: "x", ENV: "x", WSLENV: "x", SECRET: "s" };
   assert.deepEqual(openerEnv(hostile, "darwin"), { PATH: "/usr/bin:/bin" });
-  assert.deepEqual(openerEnv(hostile, "linux"), { PATH: "/usr/bin:/bin:/usr/local/bin" });
+  assert.deepEqual(openerEnv(hostile, "linux", { stat: ROOT_OK }), { PATH: "/usr/bin:/bin:/usr/local/bin" });
   const names = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DBUS_SESSION_BUS_ADDRESS", "DESKTOP_SESSION", "KDE_FULL_SESSION", "GNOME_DESKTOP_SESSION_ID", "WSL_DISTRO_NAME", "WSL_INTEROP"];
   const all = Object.fromEntries(names.map((n) => [n, `v-${n}`]));
-  assert.deepEqual(openerEnv({ ...hostile, ...all }, "linux"), { PATH: "/usr/bin:/bin:/usr/local/bin", ...all });
+  assert.deepEqual(openerEnv({ ...hostile, ...all }, "linux", { stat: ROOT_OK }), { PATH: "/usr/bin:/bin:/usr/local/bin", ...all });
   // Non-strings and values with NUL or a line break are dropped.
-  assert.deepEqual(openerEnv({ HOME: "a\nb", USER: "a\0b", LANG: "x\ry", DISPLAY: 5, LC_ALL: undefined, LOGNAME: "ok" }, "linux"), { PATH: "/usr/bin:/bin:/usr/local/bin", LOGNAME: "ok" });
-  assert.equal(openerEnv(undefined, "linux").PATH, "/usr/bin:/bin:/usr/local/bin");
+  assert.deepEqual(openerEnv({ HOME: "a\nb", USER: "a\0b", LANG: "x\ry", DISPLAY: 5, LC_ALL: undefined, LOGNAME: "ok" }, "linux", { stat: ROOT_OK }), { PATH: "/usr/bin:/bin:/usr/local/bin", LOGNAME: "ok" });
+  assert.equal(openerEnv(undefined, "linux", { stat: ROOT_OK }).PATH, "/usr/bin:/bin:/usr/local/bin");
 });
 
 test("runOpener: a real stand-in opener sees only the minimal environment", async () => {
@@ -287,5 +289,68 @@ test("xdg-open for real (Linux, when installed): a BROWSER script and a hostile 
     assert.equal(existsSync(marker), false, "nothing from BROWSER or the caller's PATH ran");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("/usr/local/bin: an opener or helper there needs a root-owned, not group- or world-writable file and directory", async () => {
+  const d = fresh();
+  const { file } = signInFile(d, 4999, KEY);
+  const only = (p) => (q) => q === p;
+  const win = "\\\\wsl$\\U\\x\\o.html";
+  const wsl = { WSL_DISTRO_NAME: "U" };
+  const run = (stat, extra = {}) => openers(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux", exists: only("/usr/local/bin/xdg-open"), stat, ...extra });
+  const x = [["/usr/local/bin/xdg-open", [file]]];
+  assert.deepEqual(run(() => st({ dir: true, isFile: () => true })), x);
+  assert.deepEqual(run((p) => (p.endsWith("xdg-open") ? st({}) : st({ dir: true }))), x);
+  // another owner, or group- or world-writable: the file, or the directory
+  assert.deepEqual(run((p) => (p.endsWith("xdg-open") ? st({ uid: 1000 }) : st({ dir: true }))), []);
+  assert.deepEqual(run((p) => (p.endsWith("xdg-open") ? st({ mode: 0o775 }) : st({ dir: true }))), []);
+  assert.deepEqual(run((p) => (p.endsWith("xdg-open") ? st({ mode: 0o757 }) : st({ dir: true }))), []);
+  assert.deepEqual(run((p) => (p.endsWith("xdg-open") ? st({}) : st({ dir: true, uid: 501 }))), []);
+  assert.deepEqual(run((p) => (p.endsWith("xdg-open") ? st({}) : st({ dir: true, mode: 0o777 }))), []);
+  assert.deepEqual(run(() => { throw new Error("ENOENT"); }), []);
+  // a symbolic link counts only when its target (and the target's directory) passes the same test
+  const link = (target, targetStat, dirStat) => (p) => (p === "/usr/local/bin/xdg-open" ? st({ link: true }) : p === target ? targetStat : p === "/opt/x" ? dirStat : st({ dir: true }));
+  assert.deepEqual(run(link("/opt/x/xdg-open", st({}), st({ dir: true })), { real: () => "/opt/x/xdg-open" }), x);
+  assert.deepEqual(run(link("/opt/x/xdg-open", st({ uid: 1000 }), st({ dir: true })), { real: () => "/opt/x/xdg-open" }), []);
+  assert.deepEqual(run(link("/opt/x/xdg-open", st({}), st({ dir: true, mode: 0o777 })), { real: () => "/opt/x/xdg-open" }), []);
+  assert.deepEqual(run(link("/opt/x/xdg-open", st({}), st({ dir: true })), { real: () => { throw new Error("loop"); } }), []);
+  // /usr/bin wins over /usr/local/bin, and is not ownership-checked
+  assert.deepEqual(run(() => { throw new Error("no stat"); }, { exists: () => true }), [["/usr/bin/xdg-open", [file]]]);
+  // the child PATH drops /usr/local/bin when the directory fails the test
+  assert.equal(localDirTrusted(ROOT_OK), true);
+  assert.equal(localDirTrusted(() => st({ dir: true, uid: 501 })), false);
+  assert.equal(localDirTrusted(() => st({})), false, "not a directory");
+  assert.equal(localDirTrusted(() => { throw new Error("x"); }), false);
+  assert.equal(openerEnv({}, "linux", { stat: () => st({ dir: true, mode: 0o777 }) }).PATH, "/usr/bin:/bin");
+  assert.equal(openerEnv({}, "darwin", { stat: ROOT_OK }).PATH, "/usr/bin:/bin");
+  const sp = fakeSpawn(["ok"]);
+  await openBrowser(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux", exists: () => true, stat: () => st({ dir: true, uid: 501 }), spawnFn: sp.fn, waitMs: 100 });
+  assert.equal(sp.calls[0].opts.env.PATH, "/usr/bin:/bin");
+  // WSL: wslpath is resolved from the system directories only; without it there is no cmd.exe opener
+  const wslCtx = { stateDir: d, platform: "linux", env: wsl, stat: ROOT_OK };
+  assert.deepEqual(openers(file, { ...wslCtx, exists: (p) => p === "/mnt/c/Windows/System32/cmd.exe", winPath: () => win }), [[CMD, ["/c", "start", "", win]]]);
+  assert.deepEqual(openers(file, { ...wslCtx, exists: (p) => p === "/mnt/c/Windows/System32/cmd.exe" }), [], "wslpath missing: no cmd.exe opener");
+});
+
+test("windowsPath (WSL): a fake wslpath first on PATH is never run; the real one is called by absolute path with the minimal environment", { skip: process.platform === "win32" }, () => {
+  const d = fresh();
+  const { file } = signInFile(d, 4999, KEY);
+  const bin = mkdtempSync(join(tmpdir(), "wslpath-"));
+  try {
+    const marker = join(bin, "ran");
+    writeFileSync(join(bin, "wslpath"), `#!/bin/sh\ntouch "${marker}"\necho '\\\\wsl$\\U\\evil\\o.html'\n`, { mode: 0o755 });
+    const saved = process.env.PATH;
+    process.env.PATH = `${bin}:${saved}`;
+    try {
+      // nothing in the system directories: no wslpath, so no Windows path, and the shim is not run
+      const none = openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U", PATH: process.env.PATH }, exists: (p) => p === "/mnt/c/Windows/System32/cmd.exe" });
+      assert.deepEqual(none, []);
+      assert.equal(existsSync(marker), false, "the wslpath shim on PATH never ran");
+    } finally {
+      process.env.PATH = saved;
+    }
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
   }
 });

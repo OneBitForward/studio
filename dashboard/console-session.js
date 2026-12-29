@@ -25,10 +25,10 @@
 // output).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, realpathSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SESSION_FILE = "session.json";
@@ -313,10 +313,14 @@ export function isWsl(env = process.env, read = (p) => readFileSync(p, "utf8")) 
   }
 }
 
-// windowsPath: `wslpath -w <file>` (no shell), or null when it fails.
-function windowsPath(file) {
+// windowsPath: `wslpath -w <file>` (no shell), or null when it fails. wslpath is an absolute system path
+// (never found through PATH) and runs with the minimal opener environment, so no shim can receive the
+// private launch-file path; its output is bounded and the caller still checks it against WIN_PATH.
+function windowsPath(file, { env = process.env, exists = existsSync, stat = lstatSync, real = realpathSync } = {}) {
+  const wslpath = systemOpener("wslpath", { exists, stat, real });
+  if (!wslpath) return null;
   try {
-    return execFileSync("wslpath", ["-w", file], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync(wslpath, ["-w", file], { encoding: "utf8", timeout: 2000, maxBuffer: 4096, env: openerEnv(env, "linux", { stat }), stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return null;
   }
@@ -333,25 +337,61 @@ const MAC_OPEN = "/usr/bin/open";
 const LINUX_DIRS = ["/usr/bin", "/bin", "/usr/local/bin"];
 const WSL_CMD = "/mnt/c/Windows/System32/cmd.exe";
 
-// systemOpener: the absolute path of `name` in the first fixed system directory that has it, else null.
-function systemOpener(name, exists) {
-  for (const dir of LINUX_DIRS) if (exists(`${dir}/${name}`)) return `${dir}/${name}`;
+// A program or directory in /usr/local/bin counts only when it is root-owned and not group- or
+// world-writable (the file and its directory); a symbolic link counts only when its target passes the
+// same test. /usr/bin and /bin are the operating system's own and are not checked.
+const LOCAL_BIN = "/usr/local/bin";
+function rootOnly(st) {
+  return Boolean(st) && st.uid === 0 && (st.mode & 0o022) === 0;
+}
+export function localDirTrusted(stat = lstatSync) {
+  try {
+    const st = stat(LOCAL_BIN);
+    return st.isDirectory() && rootOnly(st);
+  } catch {
+    return false;
+  }
+}
+function localFileTrusted(path, { stat, real }) {
+  try {
+    let target = path;
+    let st = stat(path);
+    if (st.isSymbolicLink()) {
+      target = real(path);
+      st = stat(target);
+    }
+    return st.isFile() && rootOnly(st) && rootOnly(stat(dirname(target)));
+  } catch {
+    return false;
+  }
+}
+
+// systemOpener: the absolute path of `name` in the first fixed system directory that has it (and, in
+// /usr/local/bin, passes the ownership test), else null.
+function systemOpener(name, { exists = existsSync, stat = lstatSync, real = realpathSync } = {}) {
+  for (const dir of LINUX_DIRS) {
+    const path = `${dir}/${name}`;
+    if (!exists(path)) continue;
+    if (dir === LOCAL_BIN && !(localDirTrusted(stat) && localFileTrusted(path, { stat, real }))) continue;
+    return path;
+  }
   return null;
 }
 
-export function openers(file, { stateDir, platform = process.platform, env = process.env, read, winPath = windowsPath, exists = existsSync } = {}) {
+export function openers(file, { stateDir, platform = process.platform, env = process.env, read, winPath = windowsPath, exists = existsSync, stat = lstatSync, real = realpathSync } = {}) {
+  const sys = { exists, stat, real };
   if (!launchPathOk(stateDir, file)) throw new SessionError("refusing to open an unexpected file");
   if (platform === "darwin") return [[MAC_OPEN, [file]]];
   if (platform === "linux") {
     const list = [];
     if (!isWsl(env, read)) {
-      const xdg = systemOpener("xdg-open", exists);
+      const xdg = systemOpener("xdg-open", sys);
       if (xdg) list.push([xdg, [file]]);
       return list;
     }
-    const view = systemOpener("wslview", exists);
+    const view = systemOpener("wslview", sys);
     if (view) list.push([view, [file]]);
-    const w = winPath(file);
+    const w = winPath(file, { env, ...sys });
     if (typeof w === "string" && WIN_PATH.test(w) && exists(WSL_CMD)) list.push([WSL_CMD, ["/c", "start", "", w]]);
     return list;
   }
@@ -362,14 +402,20 @@ export function openers(file, { stateDir, platform = process.platform, env = pro
 // honours BROWSER and finds its helpers through PATH, so neither the caller's PATH nor BROWSER (nor
 // LD_*, DYLD_*, NODE_OPTIONS, BASH_ENV, ENV) may reach it. Only the names that locate the desktop
 // session are copied, and only plain strings. WSL_DISTRO_NAME and WSL_INTEROP let wslview and cmd.exe
-// reach Windows; WSLENV is not needed for that, so it is not passed.
+// reach Windows; WSLENV is not needed for that, so it is not passed. /usr/local/bin stays on the PATH
+// only while that directory is root-owned and not group- or world-writable.
+// Residual (accepted): the desktop's handler lookup on Linux follows the user's XDG_*, DBUS and HOME
+// settings, which are kept (dropping them breaks Flatpak and NixOS desktops). A process running as the
+// same user that rewrites them can choose the handler; it could already run anything as that user.
+// macOS resolves the handler by user id and is unaffected.
 const OPENER_ENV = [
   "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP",
   "XDG_SESSION_TYPE", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DBUS_SESSION_BUS_ADDRESS",
   "DESKTOP_SESSION", "KDE_FULL_SESSION", "GNOME_DESKTOP_SESSION_ID", "WSL_DISTRO_NAME", "WSL_INTEROP",
 ];
-export function openerEnv(env = process.env, platform = process.platform) {
-  const out = { PATH: platform === "darwin" ? "/usr/bin:/bin" : "/usr/bin:/bin:/usr/local/bin" };
+export function openerEnv(env = process.env, platform = process.platform, { stat = lstatSync } = {}) {
+  const local = platform !== "darwin" && localDirTrusted(stat);
+  const out = { PATH: local ? "/usr/bin:/bin:/usr/local/bin" : "/usr/bin:/bin" };
   for (const k of OPENER_ENV) {
     const v = env[k];
     if (typeof v === "string" && !/[\0\r\n]/.test(v)) out[k] = v;
@@ -405,14 +451,14 @@ export function runOpener(spawnFn, cmd, args, waitMs, env) {
 }
 
 // openBrowser: try each opener until one succeeds. Never throws; resolves { ok, command }.
-export async function openBrowser(file, { stateDir, platform = process.platform, env = process.env, read, winPath, exists, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
+export async function openBrowser(file, { stateDir, platform = process.platform, env = process.env, read, winPath, exists, stat, real, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
   let list;
   try {
-    list = openers(file, { stateDir, platform, env, read, winPath, exists });
+    list = openers(file, { stateDir, platform, env, read, winPath, exists, stat, real });
   } catch {
     return { ok: false, command: null };
   }
-  const childEnv = openerEnv(env, platform);
+  const childEnv = openerEnv(env, platform, stat ? { stat } : undefined);
   for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs, childEnv)) return { ok: true, command: basename(cmd) };
   return { ok: false, command: null };
 }
