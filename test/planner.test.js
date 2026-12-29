@@ -400,9 +400,15 @@ test("sessions: waiting for input from the hook state, ended when the planner ex
     await sb.waitFor(join(sb.dump, "env.txt"));
     const dir = join(sb.state, "planner", "pantry");
     assert.equal(hookMain([dir, "pantry", "notify"], { input: () => JSON.stringify({ notification_type: "permission_prompt", message: "Claude needs permission" }), notify: () => {} }), 0);
-    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].state, "waiting for input");
+    const waiting = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.equal(waiting.state, "waiting for input");
+    // since: when the planner started waiting (the hook's time), as ISO; only while it waits.
+    assert.match(waiting.since, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    assert.ok(Date.parse(waiting.since) >= Date.parse(waiting.started));
     hookMain([dir, "pantry", "working"], { notify: () => {} });
-    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].state, "running");
+    const working = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.equal(working.state, "running");
+    assert.equal(working.since, undefined);
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
     writeFileSync(join(sb.dump, "exit-now"), "");
     rmSync(join(sb.dump, "env.txt"));

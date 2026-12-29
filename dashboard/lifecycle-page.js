@@ -164,9 +164,12 @@ export const PLANNER_START = "/lifecycle/planner/start";
 export const PLANNER_STOP = "/lifecycle/planner/stop";
 const SESSION_STATES = ["running", "waiting for input", "ended"];
 
-// readSessions: `studio product sessions --json` as the page uses it: name -> state, for well-formed entries
-// only. null when the sessions cannot be read (the card then offers no actions).
-export function readSessions(result) {
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+
+// readSessionList: `studio product sessions --json` as the Console uses it: [{name, state, since}] for
+// well-formed entries only (since: when a waiting planner started waiting, ms, or null). null when the
+// sessions cannot be read.
+export function readSessionList(result) {
   if (!result || result.timedOut || result.code !== 0) return null;
   let data = null;
   try {
@@ -175,9 +178,20 @@ export function readSessions(result) {
     return null;
   }
   if (!data || data.ok !== true || !Array.isArray(data.sessions)) return null;
-  const out = new Map();
-  for (const x of data.sessions) if (x && typeof x.name === "string" && NAME_RE.test(x.name) && SESSION_STATES.includes(x.state)) out.set(x.name, x.state);
+  const out = [];
+  for (const x of data.sessions) {
+    if (!x || typeof x.name !== "string" || !NAME_RE.test(x.name) || !SESSION_STATES.includes(x.state)) continue;
+    const since = x.state === "waiting for input" && typeof x.since === "string" && ISO.test(x.since) ? Date.parse(x.since) : NaN;
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null });
+  }
   return out;
+}
+
+// readSessions: the same as name -> state, as the Lifecycle page uses it. null when the sessions cannot be
+// read (the card then offers no actions).
+export function readSessions(result) {
+  const list = readSessionList(result);
+  return list ? new Map(list.map((x) => [x.name, x.state])) : null;
 }
 
 // plannerForm: a POST with the CSRF token and the product name (validated again by the server).

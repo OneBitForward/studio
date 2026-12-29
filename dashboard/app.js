@@ -200,11 +200,13 @@ initDisclosures(document);
 // every two seconds while the page is visible, at low priority. When the runs it waits for have ended it
 // fetches this same page and replaces the content and the menu: no full reload, and the address, scroll
 // position and colour mode stay. Without script the page's Reload link does the same.
+// A page with forms (the home page) marks one part (data-pending-part): only that part is replaced, so
+// <main>, and whatever is being typed in it, stays (console-client.js pendingPart).
 const pending = document.querySelector("[data-health-pending]");
 if (pending && typeof fetch === "function" && typeof DOMParser === "function") {
-  client.then((m) => waitForResult(m, m.pendingKinds(pending.dataset.healthPending)));
+  client.then((m) => waitForResult(m, m.pendingKinds(pending.dataset.healthPending), pending.dataset.pendingPart));
 }
-async function waitForResult(m, kinds) {
+async function waitForResult(m, kinds, part) {
   if (!kinds.length) return;
   const until = Date.now() + m.POLL_LIMIT_MS;
   const sleep = () => new Promise((r) => setTimeout(r, m.POLL_MS));
@@ -222,31 +224,44 @@ async function waitForResult(m, kinds) {
     const status = json ? m.readStatus(await res.json().catch(() => null)) : null;
     if (!status) return pendingError(m.recheckError(res.status));
     if (!m.pendingDone(status, kinds)) continue;
-    return loadInPlace();
+    return loadInPlace(m.pendingPart(part));
   }
   pendingError("The check is taking longer than expected. Reload the page to see whether it has finished.");
 }
-async function loadInPlace() {
+async function loadInPlace(part) {
+  const unexpected = () => pendingError("The Console did not answer as expected. Reload the page.");
+  if (!part) return unexpected();
   let doc;
   try {
     const res = await fetch(location.href, { credentials: "same-origin", redirect: "error", cache: "no-store" });
     if (!res.ok && res.status !== 502) throw new Error("unexpected answer");
     doc = new DOMParser().parseFromString(await res.text(), "text/html");
   } catch {
-    return pendingError("The Console did not answer as expected. Reload the page.");
+    return unexpected();
   }
-  const main = document.getElementById("main");
-  const fresh = doc.getElementById("main");
   const nav = doc.querySelector('.ob-sidebar > nav[aria-label="Console"]');
-  if (!main || !fresh) return pendingError("The Console did not answer as expected. Reload the page.");
-  main.replaceChildren(...fresh.childNodes);
+  let root;
+  if (part.main) {
+    const main = document.getElementById("main");
+    const fresh = doc.getElementById("main");
+    if (!main || !fresh) return unexpected();
+    main.replaceChildren(...fresh.childNodes);
+    if (doc.title) document.title = doc.title;
+    root = main;
+  } else {
+    // Only this part: <main> and its forms stay as they are.
+    const old = document.getElementById(part.id);
+    const fresh = doc.getElementById(part.id);
+    if (!old || !fresh) return unexpected();
+    root = document.importNode(fresh, true);
+    old.replaceWith(root);
+  }
   if (nav) document.querySelector('.ob-sidebar > nav[aria-label="Console"]')?.replaceWith(nav);
-  if (doc.title) document.title = doc.title;
-  initDisclosures(main);
+  initDisclosures(root);
   announce("The check finished. The results are shown.");
   // Still waiting (for example the overview, where another area is still running): keep going.
-  const again = main.querySelector("[data-health-pending]");
-  if (again) client.then((m) => waitForResult(m, m.pendingKinds(again.dataset.healthPending)));
+  const again = root.matches("[data-health-pending]") ? root : root.querySelector("[data-health-pending]");
+  if (again) client.then((m) => waitForResult(m, m.pendingKinds(again.dataset.healthPending), again.dataset.pendingPart));
 }
 function pendingError(text) {
   const box = document.querySelector("[data-health-pending]");

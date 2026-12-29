@@ -127,6 +127,15 @@
   .studio-pointer__name { font-weight: var(--ob-font-weight-semibold); overflow-wrap: anywhere; }
   .studio-pointer__counts { font-size: var(--ob-font-size-sm); }
   .studio-pointer__when { margin-inline-start: auto; font-size: var(--ob-font-size-xs); }
+  /* A row is one link: its name is underlined on hover and keyboard focus, like every link (Director). */
+  .studio-pointer:is(:hover, :focus-visible) .studio-pointer__name { text-decoration: underline; text-underline-offset: 0.2em; }
+
+  /* Home ("Needs you", home-page.js): sections in the order of what waits for you, at a reading width
+     (the design system's --ob-size-reading, as the New product form), because they carry forms. */
+  .studio-home__section { max-inline-size: max(var(--ob-size-reading), 46rem); }
+  .studio-home__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ob-space-1) var(--ob-space-4); }
+  .studio-home__list { display: grid; gap: var(--ob-space-gap); margin: 0; padding: 0; list-style: none; }
+  .studio-home__name { margin: 0; font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-heading); overflow-wrap: anywhere; }
 
   /* Design system. One vertical scrollbar per page (Director). From 760px wide the Console itself does
      not scroll on this page: the shell is exactly the window's height, the main column is a flex column

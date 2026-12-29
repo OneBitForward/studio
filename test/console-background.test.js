@@ -435,10 +435,10 @@ test("client: the status answer has a fixed shape; pending kinds; when the wait 
   assert.equal(client.pendingDone(st, []), false);
   // the browser side: polls at low priority, only the status endpoint, then loads the same page without a reload
   const app = readFileSync(new URL("../dashboard/app.js", import.meta.url), "utf8");
-  const wait = /async function waitForResult\(m, kinds\) \{[^]*?\n\}\n/.exec(app)[0];
+  const wait = /async function waitForResult\(m, kinds, part\) \{[^]*?\n\}\n/.exec(app)[0];
   assert.match(wait, /fetch\("\/health\/status", \{ headers: \{ Accept: "application\/json" \}, credentials: "same-origin", redirect: "error", cache: "no-store", priority: "low" \}\)/);
   assert.match(wait, /document\.visibilityState !== "hidden"/, "no polling while the tab is hidden");
-  const load = /async function loadInPlace\(\) \{[^]*?\n\}\n/.exec(app)[0];
+  const load = /async function loadInPlace\(part\) \{[^]*?\n\}\n/.exec(app)[0];
   assert.match(load, /new DOMParser\(\)\.parseFromString\(await res\.text\(\), "text\/html"\)/);
   assert.match(load, /main\.replaceChildren\(\.\.\.fresh\.childNodes\)/);
   assert.doesNotMatch(app, /location\.reload\(\);\n\s*\}\n\s*async function waitForResult/, "no full reload");
