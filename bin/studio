@@ -515,6 +515,7 @@ case "$CMD" in
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
   repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
+  confirm) cmd_confirm ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;
   console | dashboard) cmd_dashboard ${ARGS[@]+"${ARGS[@]}"} ;;

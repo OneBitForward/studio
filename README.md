@@ -101,6 +101,10 @@ Typefaces (design system 0.3.0). The Console's character is crisp, so its pages 
 
 It is a local admin surface: exact `Host` check (421 otherwise), authenticated GET and POST, same-origin check on page loads (`Sec-Fetch-Site`), POST only for changes with a per-process CSRF token and a same-origin `Origin`, an 8 KiB body limit with short request timeouts, a strict Content-Security-Policy and no shell (commands run as argv arrays in their own process group, killed on timeout). `STUDIO_BIN` points the server at another `studio` script (tests).
 
+## Confirmed by the Director
+
+Some repository settings GitHub shows to admins only, so `studio repo check` reports them as "needs you". After you check one by hand on GitHub, record it on the Studio machine's terminal with `studio confirm repo <owner/name> <check-id> [--days N]` (90 days by default, at most 180). It re-checks the repository live, shows what you attest to and asks for a random code shown only on your terminal. The item then stays `manual` but counts as "confirmed by you" until it expires or the repository's default branch, the reason or the check's text changes. `studio confirm --list`, `--clear <id>` and `--prune` manage the records. Agents never run `studio confirm`; the harness deny rules block it for them. Details: [Confirming what GitHub hides](docs/repo-health.md#confirming-what-github-hides).
+
 ## Director channel
 
 The Product Director gets a Telegram message whenever an agent needs input, and can answer routine questions from the chat. One shared Studio bot serves every product. Every message starts with its project, for example `[reminders]`.

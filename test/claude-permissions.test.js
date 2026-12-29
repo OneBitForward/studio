@@ -7,12 +7,14 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, familyOf, link, loadManaged, main, parseSettings, planMerge, readSettings, settingsPathProblem, BACKUPS_KEPT, FAMILIES, MAX_SETTINGS, PermissionsError, RUNNERS } from "../lib/claude-permissions.js";
+import { check, familyOf, link, loadManaged, main, parseSettings, planMerge, readSettings, settingsPathProblem, BACKUPS_KEPT, CONFIRM_SPELLINGS, FAMILIES, MAX_SETTINGS, PermissionsError, RUNNERS } from "../lib/claude-permissions.js";
 import { runsUpstream } from "../lib/web-guidance.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(ROOT, "lib", "claude-permissions.js");
 const MANAGED = loadManaged();
+const MWG = MANAGED.filter((r) => familyOf(r) === "modern-web-guidance");
+const CONFIRM = MANAGED.filter((r) => familyOf(r) === "studio-confirm");
 const home = () => {
   const dir = mkdtempSync(join(tmpdir(), "studio-perms-"));
   chmodSync(dir, 0o700);
@@ -26,18 +28,20 @@ const sink = () => {
 };
 const json2 = (o) => `${JSON.stringify(o, null, 2)}\n`;
 
-test("config: the managed deny rules are Bash rules for every runner of the upstream package, and nothing else", () => {
+test("config: the managed deny rules are Bash rules for every runner of the upstream package and for studio confirm, and nothing else", () => {
   const cfg = JSON.parse(readFileSync(join(ROOT, "config", "claude-permissions.json"), "utf8"));
   assert.deepEqual(Object.keys(cfg).sort(), ["approved", "deny", "description"], "deny rules only: no allow, hooks or other settings");
-  assert.equal(MANAGED.length, 12);
+  assert.equal(MANAGED.length, 18);
+  assert.equal(MWG.length + CONFIRM.length, MANAGED.length, "every rule belongs to one of the two families");
+  assert.deepEqual(CONFIRM, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio confirm*)`), "one rule per spelling of studio confirm, nothing broader");
   for (const runner of ["npx", "pnpx", "bunx", "bun x", "npm exec", "npm x", "pnpm dlx", "yarn dlx", "npm install", "npm i", "npm add"]) {
     assert.ok(MANAGED.includes(`Bash(${runner} *modern-web-guidance*)`), runner);
   }
   assert.ok(MANAGED.includes("Bash(modern-web-guidance*)"), "the bare binary");
   // The same rules in permissions.allow are what the web-guidance doctor check reports as running upstream.
-  for (const r of MANAGED) assert.ok(runsUpstream(r), r);
-  // The wrapper agents use is never matched: no rule starts with studio or bin/studio.
-  for (const r of MANAGED) assert.ok(!/\((?:bin\/)?studio\b/.test(r), r);
+  for (const r of MWG) assert.ok(runsUpstream(r), r);
+  // The wrapper agents use is never matched: no upstream rule starts with studio or bin/studio.
+  for (const r of MWG) assert.ok(!/\((?:bin\/)?studio\b/.test(r), r);
 });
 
 test("config: anything unexpected is refused before a settings file is read", () => {
@@ -64,8 +68,9 @@ test("config: anything unexpected is refused before a settings file is read", ()
 });
 
 test("rule families: only exact family grammar is accepted; broad, runner-only or wildcard-only rules refuse the whole config", () => {
-  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance"], "adding a family is a reviewed code change");
-  for (const r of MANAGED) assert.equal(familyOf(r), "modern-web-guidance", r);
+  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance", "studio-confirm"], "adding a family is a reviewed code change");
+  for (const r of MWG) assert.equal(familyOf(r), "modern-web-guidance", r);
+  for (const r of CONFIRM) assert.equal(familyOf(r), "studio-confirm", r);
   const broad = [
     "Bash(*)", "Bash( * )", "Bash(**)", "Bash(git *)", "Bash(studio *)", "Bash(bin/studio *)", "Bash(node *)", "Bash(npx *)", "Bash(npm *)",
     "Bash(*modern-web-guidance*)", "Bash(* modern-web-guidance*)", "Bash(npx*modern-web-guidance*)", "Bash(npx  *modern-web-guidance*)",
@@ -73,6 +78,11 @@ test("rule families: only exact family grammar is accepted; broad, runner-only o
     "Bash(curl *modern-web-guidance*)", "Bash(sh -c *modern-web-guidance*)", "Bash(npx *modern-web-guidance* && rm -rf *)", "Bash(npx *other-package*)",
     "Bash(npx *MODERN-WEB-GUIDANCE*)", "Bash(npx *modern-web-guidance*\n)", "bash(npx *modern-web-guidance*)", "Bash(npx:*)", "Bash(modern-web-guidance:*)",
     "Read(**/modern-web-guidance*)", "Bash", "WebFetch", "", null,
+    // studio-confirm: only the exact spellings, never a broader studio rule or a free-floating wildcard
+    "Bash(studio *)", "Bash(studio c*)", "Bash(studio confirm)", "Bash(studio confirm *)", "Bash(*studio confirm*)", "Bash(* studio confirm*)", "Bash(*/studio confirm*)",
+    "Bash(/*/studio confirm*)", "Bash(/*studio confirm*)", "Bash(/bin/studio confirm*)", "Bash(*/bin/studio confirm*)", "Bash(studio  confirm*)", "Bash(studio confirm**)",
+    "Bash(studio config*)", "Bash(studio confirm* && rm -rf *)", "Bash(STUDIO CONFIRM*)", "Bash(studio:confirm*)", "Bash(bin/studio confirm*) ", "Bash(~/bin/studio confirm*)",
+    "Bash(git commit -m *studio confirm*)", "Read(**/studio confirm*)",
   ];
   const repo = home();
   mkdirSync(join(repo, "config"));
@@ -97,11 +107,16 @@ const matches = (rule, cmd) => {
   return new RegExp(`^${body.split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s").test(cmd);
 };
 
-test("no managed rule matches a harness command; each upstream runner form is matched", () => {
+test("no managed rule matches a harness command; each upstream runner form and each studio confirm spelling is matched", () => {
   const harness = [
     "studio web-guidance search x", "bin/studio web-guidance retrieve a,b", "bin/studio link", "studio doctor", 'git commit -m "modern-web-guidance"',
     "grep -r modern-web-guidance .", "rg modern-web-guidance", "gh pr view 61", "npm test", "npm ci --ignore-scripts", "ls ~/.claude/skills/modern-web-guidance",
     "node lib/web-guidance.js", "node lib/web-guidance.js check", "cat docs/web-guidance.md", "npm run architecture:check", "npx --version",
+    // studio confirm is denied as a command, never as text another command mentions
+    "studio config list", "studio config get STUDIO_REPOS", "studio console", "studio console open", "studio doctor --json", "studio repo check",
+    "studio repo check example-org/example-repo --json", "bin/studio repo check", "studio answer get Q-1 --wait 600", "studio help", 'git commit -m "studio confirm"',
+    'git commit -m "Add bin/studio confirm and /usr/local/bin/studio confirm"', 'grep -r "studio confirm" .', "rg 'bin/studio confirm' docs", 'gh pr create --title "studio confirm"',
+    "cat lib/confirm-cli.js", "node --test test/confirm-cli.test.js", "node lib/confirmations.js", 'echo "studio confirm repo a/b c"', "less docs/repo-health.md",
   ];
   for (const cmd of harness) for (const r of MANAGED) assert.ok(!matches(r, cmd), `${r} would refuse: ${cmd}`);
   const upstream = [
@@ -111,6 +126,20 @@ test("no managed rule matches a harness command; each upstream runner form is ma
     "modern-web-guidance search x", "modern-web-guidance",
   ];
   for (const cmd of upstream) assert.ok(MANAGED.some((r) => matches(r, cmd)), `not refused: ${cmd}`);
+  // The match table for studio confirm: each spelling an agent could type is refused, --list included.
+  const table = [
+    ["studio confirm repo example-org/example-repo ruleset-bypass", "Bash(studio confirm*)"],
+    ["studio confirm --list --json", "Bash(studio confirm*)"],
+    ["studio confirm", "Bash(studio confirm*)"],
+    ["bin/studio confirm --clear r1-ruleset-bypass", "Bash(bin/studio confirm*)"],
+    ["./bin/studio confirm --prune", "Bash(./bin/studio confirm*)"],
+    ["/home/someone/work/studio/bin/studio confirm repo a/b secret-scanning --days 180", "Bash(/*/bin/studio confirm*)"],
+    ["/opt/homebrew/bin/studio confirm --list", "Bash(/*/bin/studio confirm*)"],
+    ["~/work/studio/bin/studio confirm --list", "Bash(~/*/bin/studio confirm*)"],
+    ["../studio/bin/studio confirm --list", "Bash(../*/bin/studio confirm*)"],
+  ];
+  for (const [cmd, rule] of table) assert.deepEqual(CONFIRM.filter((r) => matches(r, cmd)), [rule], cmd);
+  for (const cmd of upstream) assert.ok(!CONFIRM.some((r) => matches(r, cmd)), cmd);
 });
 
 test("link: creates a missing settings.json (0600) holding only the managed deny rules, and prints what it added", () => {
@@ -125,7 +154,7 @@ test("link: creates a missing settings.json (0600) holding only the managed deny
   assert.deepEqual(lines, [
     `create  ${path} (mode 600)`,
     ...MANAGED.map((m) => `deny    ${m} (added to ${path})`),
-    `added   ${MANAGED.length} harness deny rules to ${path} (config/claude-permissions.json; see docs/web-guidance.md)`,
+    `added   ${MANAGED.length} harness deny rules to ${path} (config/claude-permissions.json; see docs/web-guidance.md and docs/repo-health.md)`,
   ]);
   assert.deepEqual(files(dir), ["settings.json"], "no lock, temporary file or backup left behind");
   rmSync(dir, { recursive: true, force: true });

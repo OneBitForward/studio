@@ -226,6 +226,7 @@ Stays on the machine:
 | Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | Live |
 | Passkey-signed approvals | You | Studio Console, with your passkey | Enforced in code | Planned |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
+| Confirming a repository setting GitHub hides from the automation account | You | The Studio machine's terminal | Enforced in code and by working agreement | Live |
 | Adding a harness dependency | You, on an agent's proposal | The pull request that adds the package | By working agreement and enforced in code | Live |
 | Install scripts and new releases in product repos | You, on an agent's proposal | The pull request that changes the product's lockfile or .studio/dependencies.json | Enforced in code and by working agreement | Live |
 
