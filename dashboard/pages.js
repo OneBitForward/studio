@@ -342,17 +342,38 @@ function questionItem(q, ctx) {
 <p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
 ${options}
 ${how}
+<details class="studio-withdraw"><summary>Withdraw</summary>
+<p>Run it in your terminal. It asks for a confirmation code.</p>
+${codeBlock(cliCommand(ctx, `questions withdraw ${ref}`), { label: "Withdraw" })}
+</details>
 </div>
 </li>`;
 }
 
+// History: answered and withdrawn questions, newest settled first (when answered or withdrawn). Status as
+// a word and icon, never colour alone. The route asks the CLI for at most HISTORY_MAX of them.
+export const HISTORY_MAX = 50;
+const settledAt = (q) => Date.parse((q.answer && q.answer.ts) || (q.withdrawn && q.withdrawn.ts) || "") || 0;
+const HISTORY_STATUS = { answered: ["pass", "Answered"], withdrawn: ["info", "Withdrawn"] };
+
+function historyItem(q) {
+  const [status, label] = HISTORY_STATUS[q.status];
+  const reason = q.status === "withdrawn" && q.withdrawn && typeof q.withdrawn.reason === "string" && q.withdrawn.reason ? ` &middot; reason: ${esc(q.withdrawn.reason)}` : "";
+  return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${esc(q.summary)}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span></li>`;
+}
+
 export function questionsPage(list, ctx = {}) {
   const open = list.filter((q) => q && q.status === "open");
+  const past = list.filter((q) => q && Object.hasOwn(HISTORY_STATUS, q.status)).sort((a, b) => settledAt(b) - settledAt(a)).slice(0, HISTORY_MAX);
   const content = open.length === 0
     ? emptyState("No open questions", "When an agent needs a decision from you, it appears here and in Telegram.", "", "pass")
     : `<p class="ob-text-secondary" role="status">${open.length} open.</p><ul class="studio-questions">${open.map((q) => questionItem(q, ctx)).join("\n")}</ul>`;
+  const history = past.length
+    ? `<section class="studio-section" aria-labelledby="history-h"><h2 id="history-h">History</h2><ul class="studio-history">${past.map(historyItem).join("\n")}</ul></section>`
+    : "";
   const body = `${titlebar("Questions", "", "Open questions from agents for the Product Director. Routine ones can be answered in Telegram; high-stakes ones only at the machine.")}
-${content}`;
+${content}
+${history}`;
   return layout({ title: "Questions", current: "questions", body, ctx });
 }
 

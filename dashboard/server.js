@@ -33,7 +33,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
+import { HISTORY_MAX, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -682,9 +682,10 @@ export function createServer({
     return null;
   }
 
-  // questions: read-only list of open questions. Answering comes with remote identity (separate PR).
+  // questions: read-only list of open questions and the history (answered, withdrawn). Answering and
+  // withdrawing happen at the terminal; the Console only shows the commands.
   async function questions(html, ctx) {
-    const r = await studio(["questions", "--open", "--json"], QUESTIONS_TIMEOUT_MS);
+    const r = await studio(["questions", "--json", "--history", String(HISTORY_MAX)], QUESTIONS_TIMEOUT_MS);
     let list = null;
     try {
       const parsed = JSON.parse(r.stdout);

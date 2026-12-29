@@ -321,7 +321,7 @@ Between the planner and you, in every stage. The planner never guesses about som
 2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
 3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
 4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
-5. The planner picks up your answer with studio answer get and continues. _(planner session)_
+5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
 6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
 ## Where you answer

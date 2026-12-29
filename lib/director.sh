@@ -178,7 +178,8 @@ cmd_ask() {
 
 cmd_answer() { DIRECTOR_CLEAN_NODE=1 director_exec answer "$@"; }
 
-cmd_questions() { director_exec questions "$@"; }
+# questions withdraw: the Director's terminal confirmation, so no NODE_OPTIONS from the caller (as for answer).
+cmd_questions() { DIRECTOR_CLEAN_NODE=1 director_exec questions "$@"; }
 
 # notify --retry: after fixing the cause of a rejected bot (see doctor), clear the channel-broken mark,
 # give parked messages a fresh start and send what is due.
