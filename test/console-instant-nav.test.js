@@ -162,3 +162,23 @@ test("a speculative request never changes state: POST and every non-GET stay as 
   assert.ok([403, 405].includes(r.status), String(r.status));
   assert.ok(!calls().some((l) => JSON.parse(l)[1] === "set"));
 });
+
+test("stale prefetch: only an old (or future-dated) prefetched navigation reloads, once", async () => {
+  const { prefetchIsStale, STALE_PREFETCH_MS } = await import("../dashboard/console-client.js");
+  assert.equal(STALE_PREFETCH_MS, 20_000);
+  const base = { type: "navigate", delivery: "navigational-prefetch", renderedAt: "1000000", now: 1_005_000 };
+  assert.equal(prefetchIsStale(base), false, "fresh prefetch");
+  assert.equal(prefetchIsStale({ ...base, now: 1_020_000 }), false, "exactly the bound");
+  assert.equal(prefetchIsStale({ ...base, now: 1_020_001 }), true, "older than the bound");
+  assert.equal(prefetchIsStale({ ...base, now: 999_000 }), true, "negative age is stale");
+  assert.equal(prefetchIsStale({ ...base, now: 1_060_000, delivery: "" }), false, "a normal navigation never reloads");
+  assert.equal(prefetchIsStale({ ...base, now: 1_060_000, type: "back_forward" }), false, "nor back and forward");
+  assert.equal(prefetchIsStale({ ...base, now: 1_060_000, type: "reload" }), false);
+  assert.equal(prefetchIsStale({ ...base, now: 1_060_000, reloaded: true }), false, "one-shot guard");
+  assert.equal(prefetchIsStale({ ...base, now: 1_060_000, maxAgeMs: 120_000 }), false, "injectable bound");
+  for (const renderedAt of [undefined, "", "x", "0", "-5"]) assert.equal(prefetchIsStale({ ...base, now: 1_060_000, renderedAt }), false, String(renderedAt));
+  // Every page carries when it was rendered, and the page script (external, so the CSP is unchanged) uses it.
+  const html = (await request("/health")).body;
+  assert.match(html, /<main [^>]*id="main"[^>]*data-rendered-at="\d{13}"/);
+  assert.match(readFileSync(join(ROOT, "dashboard", "app.js"), "utf8"), /prefetchIsStale/);
+});

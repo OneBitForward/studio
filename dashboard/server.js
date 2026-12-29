@@ -98,9 +98,11 @@ const HEADERS = {
 // a same-origin JSON file named by the Speculation-Rules response header on signed-in pages, so the CSP needs
 // no inline script. Only these pages are ever prefetched: each is a plain GET that renders from memory or a
 // file (the shared, cached harness read every page makes aside) and starts no check and no other process.
-// Home, Questions, Settings and Product lifecycle each run a read (sessions, questions, settings, products),
-// and This machine and the repository pages may start a first check, so they are neither listed nor served
-// to a prefetch (a prefetched Questions page could also show a question that was answered meanwhile).
+// Every page reads the open questions for the menu's badge, so a prefetched page can be a little behind;
+// app.js renders a prefetched page again once when it is more than 20 seconds old (data-rendered-at on
+// <main>). Home, Questions, Settings and Product lifecycle are not listed and are refused to a prefetch
+// because they run a subprocess (sessions, questions, settings, products) or show live decisions; This
+// machine and the repository pages may also start a first check.
 const SPECULATION_PATH = "/speculation-rules.json";
 const SPECULATIVE_PAGES = ["/health", "/architecture", "/design-system"];
 const SPECULATION_RULES = JSON.stringify({

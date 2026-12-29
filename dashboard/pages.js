@@ -184,7 +184,7 @@ ${SPRITE_HTML}
 <div class="ob-shell studio-shell">
 <div class="ob-shell__layout">
 ${sidebar}
-<main class="ob-shell__main studio-main${fill ? " studio-main--fill" : ""}" id="main" tabindex="-1">
+<main class="ob-shell__main studio-main${fill ? " studio-main--fill" : ""}" id="main" tabindex="-1" data-rendered-at="${Date.now()}">
 ${nav ? checkoutBanner(ctx.harness, ctx) : ""}
 ${body}
 </main>

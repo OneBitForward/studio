@@ -111,3 +111,15 @@ export function pendingPart(attr) {
 
 // pendingDone: every kind the page waits for has finished a run (with a result or not).
 export const pendingDone = (status, kinds) => Boolean(status) && kinds.length > 0 && kinds.every((k) => status[k] && !status[k].running && status[k].state !== "waiting");
+
+// A page the browser prefetched may have been rendered a while ago (up to about five minutes in Chrome). One
+// reload brings it up to date when it is older than this. The server's clock and the browser's are the same
+// machine's; a page that claims to be from the future counts as stale too.
+export const STALE_PREFETCH_MS = 20_000;
+export function prefetchIsStale({ type, delivery, renderedAt, now, maxAgeMs = STALE_PREFETCH_MS, reloaded = false }) {
+  if (reloaded || type !== "navigate" || delivery !== "navigational-prefetch") return false;
+  const at = Number(renderedAt);
+  if (!Number.isFinite(at) || at <= 0 || !Number.isFinite(now)) return false;
+  const age = now - at;
+  return age < 0 || age > maxAgeMs;
+}
