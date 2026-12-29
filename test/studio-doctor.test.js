@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -24,7 +24,7 @@ function sandbox({ stubs = {}, store = { "studio-op-service-account": TOKEN }, e
   const dir = mkdtempSync(join(tmpdir(), "studio-doctor-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq"]) {
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq", "node"]) {
     const p = which(t);
     if (p) symlinkSync(p, join(bin, t));
   }
@@ -45,7 +45,7 @@ esac`);
   for (const [name, body] of Object.entries(stubs)) script(join(bin, name), body);
   const cfg = join(dir, "machine.local.env");
   writeFileSync(cfg, env);
-  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos", STUDIO_BIN_DIRS: "" };
+  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos", STUDIO_BIN_DIRS: "", STUDIO_SKIP_NETWORK_CHECK: "1" };
   const run = (extra, ...args) => spawnSync(studio, args, { env: { ...base, ...extra }, encoding: "utf8" });
   const json = (extra = {}) => {
     const r = run(extra, "doctor", "--json");
@@ -227,6 +227,183 @@ test("machine: automatic login is reported on macOS only", { skip: !hasJq }, () 
   assert.ok(!r.stdout.includes("someuser"));
   const linux = sandbox({ stubs: { defaults: "exit 1" } }).json({ STUDIO_OS: "linux" });
   assert.equal(byId(linux, "auto-login"), undefined);
+});
+
+const PMSET = (sleep, disk, extra = "") => `cat <<'EOT'
+System-wide power settings:
+ autorestart          ${extra || "1"}
+ sleep                ${sleep}
+ disksleep            ${disk}
+ displaysleep         10
+EOT`;
+
+test("machine-sleep: macOS reads pmset and never runs sudo", { skip: !hasJq }, () => {
+  const ok = sandbox({ stubs: { pmset: PMSET("0", "0") } }).json();
+  assert.equal(byId(ok, "machine-sleep").status, "pass");
+  const sleeps = sandbox({ stubs: { pmset: PMSET("10", "10") } }).json();
+  const c = byId(sleeps, "machine-sleep");
+  assert.equal(c.status, "warn");
+  assert.equal(c.fix, "sudo pmset -a sleep 0 disksleep 0");
+  assert.equal(c.manual, true);
+  const disk = sandbox({ stubs: { pmset: PMSET("0", "10") } }).json();
+  assert.equal(byId(disk, "machine-sleep").status, "warn");
+  // a suffix is dropped; a value held only by a temporary assertion is still a warning
+  const caf = sandbox({ stubs: { pmset: PMSET("10 (sleep prevented by caffeinate, powerd)", "0") } }).json();
+  assert.equal(byId(caf, "machine-sleep").status, "warn");
+  const cafZero = sandbox({ stubs: { pmset: PMSET("0 (sleep prevented by caffeinate)", "0") } }).json();
+  assert.equal(byId(cafZero, "machine-sleep").status, "pass");
+  const none = sandbox().json();
+  assert.equal(byId(none, "machine-sleep").status, "info");
+});
+
+test("machine-sleep: Linux uses systemctl masks, WSL2 is not checked", { skip: !hasJq }, () => {
+  const L = { STUDIO_OS: "linux", WSL_DISTRO_NAME: "" };
+  const masked = sandbox({ stubs: { systemctl: "echo masked" } }).json(L);
+  assert.equal(byId(masked, "machine-sleep").status, "pass");
+  const on = sandbox({ stubs: { systemctl: 'case "$2" in sleep.target) echo masked;; *) echo static; exit 1;; esac' } }).json(L);
+  const c = byId(on, "machine-sleep");
+  assert.equal(c.status, "info");
+  assert.match(c.fix, /systemctl mask sleep\.target suspend\.target/);
+  const oneOnly = sandbox({ stubs: { systemctl: 'case "$2" in suspend.target) echo masked;; *) exit 1;; esac' } }).json(L);
+  assert.equal(byId(oneOnly, "machine-sleep").status, "info");
+  const doubled = sandbox({ stubs: { systemctl: "printf 'masked\\nmasked\\n'" } }).json(L);
+  assert.equal(byId(doubled, "machine-sleep").status, "info");
+  const nosys = sandbox().json(L);
+  assert.match(byId(nosys, "machine-sleep").title, /not checked/);
+  const wsl = sandbox({ stubs: { systemctl: "printf 'static\\n'" } }).json({ STUDIO_OS: "linux", WSL_DISTRO_NAME: "Ubuntu" });
+  assert.match(byId(wsl, "machine-sleep").title, /not checked/);
+});
+
+test("machine-power: autorestart on macOS only", { skip: !hasJq }, () => {
+  assert.equal(byId(sandbox({ stubs: { pmset: PMSET("0", "0", "1") } }).json(), "machine-power").status, "pass");
+  const off = byId(sandbox({ stubs: { pmset: PMSET("0", "0", "0") } }).json(), "machine-power");
+  assert.equal(off.status, "warn");
+  assert.equal(off.fix, "sudo pmset -a autorestart 1");
+  const absent = sandbox({ stubs: { pmset: "echo ' sleep 0'" } }).json();
+  assert.equal(byId(absent, "machine-power").status, "info");
+  const linux = sandbox({ stubs: { pmset: PMSET("0", "0") } }).json({ STUDIO_OS: "linux" });
+  assert.match(byId(linux, "machine-power").title, /not checked/);
+});
+
+test("network-online: fixed HTTPS URLs, warns and names the failing host", { skip: !hasJq }, () => {
+  const N = { STUDIO_SKIP_NETWORK_CHECK: "" };
+  const calls = join(tmpdir(), `studio-curl-${process.pid}-${Date.now()}`);
+  const ok = sandbox({ stubs: { curl: `echo "$@" >> ${calls}` } }).json(N);
+  assert.equal(byId(ok, "network-online").status, "pass");
+  const log = readFileSync(calls, "utf8");
+  assert.match(log, /^-q --proto =https --connect-timeout 3 --max-time 5 --silent --output \/dev\/null https:\/\/api\.github\.com\/zen/);
+  rmSync(calls, { force: true });
+  const bad = sandbox({ stubs: { curl: 'case "$*" in *github*) exit 6;; esac' } }).json(N);
+  const c = byId(bad, "network-online");
+  assert.equal(c.status, "warn");
+  assert.match(c.title, /api\.github\.com/);
+  assert.doesNotMatch(c.title, /telegram/);
+  const none = sandbox().json(N);
+  assert.match(byId(none, "network-online").title, /curl is not installed/);
+  assert.match(byId(sandbox().json(), "network-online").title, /skipped \(STUDIO_SKIP_NETWORK_CHECK=1\)/);
+  // only the exact value 1 skips
+  const yes = sandbox({ stubs: { curl: "exit 6" } }).json({ STUDIO_SKIP_NETWORK_CHECK: "yes" });
+  assert.equal(byId(yes, "network-online").status, "warn");
+});
+
+test("agent-web-tools: duckduckgo and fetch must be configured and pinned", { skip: !hasJq }, () => {
+  const servers = (o) => JSON.stringify({ mcpServers: o, other: "TOKEN-SECRET-9" });
+  const sbWith = (files, home = "") => {
+    const sb = sandbox();
+    for (const [name, body] of Object.entries(files)) {
+      mkdirSync(join(sb.dir, home, name, ".."), { recursive: true });
+      writeFileSync(join(sb.dir, home, name), body);
+    }
+    return sb;
+  };
+  const DDG = { command: "uvx", args: ["duckduckgo-mcp==1.2.3"], env: { K: "TOKEN-SECRET-9" } };
+  const FETCH = { command: "npx", args: ["-y", "@scope/fetch-mcp@2.0.1"] };
+  const check = (o) => byId(sbWith({ ".claude.json": servers(o) }).json(), "agent-web-tools");
+  const none = sandbox().json();
+  assert.equal(byId(none, "agent-web-tools").status, "info");
+  const good = sbWith({ ".claude.json": servers({ duckduckgo: DDG }), ".claude/settings.json": servers({ fetch: FETCH }) }).run({}, "doctor");
+  assert.match(good.stdout, /PASS {2}duckduckgo and fetch/);
+  assert.ok(!good.stdout.includes("TOKEN-SECRET-9"));
+  const missing = check({ duckduckgo: { command: "node", args: ["x.js"] } });
+  assert.equal(missing.status, "warn");
+  assert.match(missing.title, /missing.*: fetch$/);
+  // exact shape without an exact version
+  const unpinned = check({ duckduckgo: { command: "uvx", args: ["duckduckgo-mcp"] }, fetch: { command: "npx", args: ["-y", "fetch-mcp@latest"] } });
+  assert.equal(unpinned.status, "warn");
+  assert.match(unpinned.title, /unpinned package: duckduckgo, fetch/);
+  // anything else cannot be verified: never PASS, never "pinned"
+  for (const bad of [
+    { command: "docker", args: ["run", "-i", "img:1.0"] },
+    { command: "sh", args: ["-c", "uvx duckduckgo-mcp==1.0.0"] },
+    { command: "uv", args: ["tool", "run", "duckduckgo-mcp==1.0.0"] },
+    { command: "pnpm", args: ["dlx", "fetch-mcp@1.0.0"] },
+    { command: "npm", args: ["exec", "fetch-mcp@1.0.0"] },
+    { command: "/usr/bin/npx", args: ["fetch-mcp@1.0.0"] },
+    { command: "npx.cmd", args: ["fetch-mcp@1.0.0"] },
+    { command: "npx", args: ["-y", "fetch-mcp@1.0.0", "--flag"] },
+    { command: "npx", args: ["-y", "-y", "fetch-mcp@1.0.0"] },
+    { command: "npx", args: ["-p", "other", "fetch-mcp@1.0.0"] },
+    { command: "npx", args: ["https://example.com/pkg.tgz"] },
+    { command: "npx", args: ["git+https://example.com/pkg.git"] },
+    { command: "npx", args: ["fetch-mcp@1.0.0", "extra"] },
+    { command: "npx", args: [] },
+    { command: "npx" },
+    { command: "uvx", args: ["--from", "duckduckgo-mcp==1.0.0", "tool"] },
+    { command: "uvx", args: ["--with", "x", "duckduckgo-mcp==1.0.0"] },
+    { command: "uvx", args: [5] },
+    { command: "uvx", args: "duckduckgo-mcp==1.0.0" },
+    { type: "http", url: "https://example.com/mcp" },
+    { type: "sse", url: "https://example.com/sse" },
+  ]) {
+    const c = check({ duckduckgo: DDG, fetch: bad });
+    assert.equal(c.status, "warn", JSON.stringify(bad));
+    assert.match(c.title, /could not verify how fetch is started/, JSON.stringify(bad));
+    assert.doesNotMatch(c.title, /pinned/);
+  }
+  // empty or command-less entries are not configured
+  for (const empty of [{}, { args: ["x"] }, { command: "" }, { command: 5 }, null, "x"]) {
+    const c = check({ duckduckgo: DDG, fetch: empty });
+    assert.equal(c.status, "warn");
+    assert.match(c.title, /missing.*: fetch$/);
+  }
+  // project-scoped servers count; every definition must be pinned
+  const proj = (p) => JSON.stringify({ projects: p });
+  const inProject = sbWith({ ".claude.json": proj({ "/work/a": { mcpServers: { duckduckgo: DDG, fetch: FETCH } } }) }).json();
+  assert.equal(byId(inProject, "agent-web-tools").status, "pass");
+  const mixed = sbWith({ ".claude.json": JSON.stringify({ mcpServers: { duckduckgo: DDG, fetch: FETCH }, projects: { "/work/b": { mcpServers: { fetch: { command: "sh", args: ["-c", "x"] } } }, "/work/c": null } }) }).json();
+  assert.match(byId(mixed, "agent-web-tools").title, /could not verify how fetch/);
+  const projUnpinned = sbWith({ ".claude.json": JSON.stringify({ mcpServers: { duckduckgo: DDG, fetch: FETCH }, projects: { "/w": { mcpServers: { duckduckgo: { command: "uvx", args: ["duckduckgo-mcp"] } } } } }) }).json();
+  assert.match(byId(projUnpinned, "agent-web-tools").title, /unpinned package: duckduckgo/);
+  const broken = sbWith({ ".claude.json": "{not json" }).json();
+  assert.equal(byId(broken, "agent-web-tools").status, "info");
+});
+
+test("agent-web-tools: settings paths with a space are passed as separate arguments", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  const home = join(sb.dir, "home with space");
+  mkdirSync(home);
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { duckduckgo: { command: "uvx", args: ["duckduckgo-mcp==1.2.3"] }, fetch: { command: "npx", args: ["fetch-mcp@2.0.1"] } } }));
+  const r = sb.json({ HOME: home });
+  assert.equal(byId(r, "agent-web-tools").status, "pass");
+});
+
+test("agent-web-tools.js classifies exact shapes only", async () => {
+  const { classify, isUnpinned, inspect } = await import("../lib/agent-web-tools.js");
+  assert.equal(classify(null), "none");
+  assert.equal(classify([]), "none");
+  assert.equal(classify({ command: "node" }), "unverified");
+  assert.equal(classify({ command: "npx" }), "unverified");
+  assert.equal(classify({ command: "uvx", args: ["pkg==1.0"] }), "pinned");
+  assert.equal(classify({ command: "bunx", args: ["--yes", "@a/b@1.2.3"] }), "pinned");
+  assert.equal(classify({ command: "npx", args: ["pkg@1.2.3-beta.1"] }), "unpinned");
+  assert.equal(classify({ command: "uvx", args: ["pkg==1"] }), "unpinned");
+  assert.equal(classify({ command: "npx", args: ["pkg@https://x.example/y"] }), "unverified");
+  assert.equal(classify({ command: "npx", args: ["pkg@^1.2.3"] }), "unpinned");
+  assert.equal(isUnpinned({ command: "uvx", args: ["pkg"] }), true);
+  const dir = mkdtempSync(join(tmpdir(), "studio-awt-"));
+  writeFileSync(join(dir, "a.json"), JSON.stringify({ mcpServers: { duckduckgo: 5, fetch: { command: "npx", args: ["f"] } } }));
+  writeFileSync(join(dir, "b.json"), "[]");
+  assert.deepEqual(inspect([join(dir, "a.json"), join(dir, "b.json"), join(dir, "missing.json")]), ["files 2", "has fetch", "state fetch unpinned"]);
 });
 
 test("doctor removes its temp file when it is terminated", { skip: !hasJq }, () => {
