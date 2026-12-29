@@ -254,6 +254,22 @@ ${codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" })}`;
   return layout({ title: "Sign in needed", current: "", body, nav: false, ctx });
 }
 
+// remoteRefusedPage: a ts.net request that is not the Director's Tailscale login on an allowlisted device.
+// Fixed text only: nothing from the request, no menu, no paths of this machine.
+export function remoteRefusedPage() {
+  const body = `${titlebar("Not allowed from here")}
+${callout("danger", "This device may not use Studio Console", "Studio Console over Tailscale answers only your own Tailscale account, on the devices you chose at the Studio machine with studio console remote on. Change that list there.", { role: "alert" })}`;
+  return layout({ title: "Not allowed", current: "", body, nav: false });
+}
+
+// remoteSignInPage: an allowlisted device without a session. Its session starts on the home page.
+export function remoteSignInPage() {
+  const body = `${titlebar("Open Studio Console")}
+${callout("info", "This page needs a session", "Open the Console's home page on this device to start one.", { role: "alert" })}
+<p><a class="ob-link" href="${HOME}">Open Needs you</a></p>`;
+  return layout({ title: "Sign in needed", current: "", body, nav: false });
+}
+
 // signedInPage: the hop after signing in (see server.js): moves on to `to` (a fixed path) at once.
 export function signedInPage(to) {
   if (![HOME, "/health", "/settings", "/questions"].includes(to)) to = HOME;
@@ -317,7 +333,30 @@ ${how}
 </li>`;
 }
 
-export function settingsPage(rows, ctx = {}, result = null, { models = null } = {}) {
+// remoteSetting VIEW: the read-only Remote access row (state from the stored settings). It is changed only
+// at the terminal, with studio console remote; there is no web control for it.
+const REMOTE_STATE = { on: ["pass", "On"], off: ["info", "Off"], invalid: ["fail", "Refused"], unknown: ["info", "Unknown"] };
+function remoteSetting(view, ctx) {
+  const v = view && Object.hasOwn(REMOTE_STATE, view.state) ? view : { state: "unknown" };
+  const [status, label] = REMOTE_STATE[v.state];
+  const name = v.state === "on" && typeof v.name === "string" && /^[a-z0-9.-]{1,253}$/.test(v.name) ? v.name : "";
+  const devices = v.state === "on" && Array.isArray(v.devices) ? v.devices : [];
+  const values = v.state === "on"
+    ? `<dl class="studio-values"><div><dt>Address</dt><dd>${name ? `<a class="ob-link" href="https://${esc(name)}/">https://${esc(name)}/</a>` : "(unknown)"}</dd></div><div><dt>Allowed devices</dt><dd>${devices.map((d) => `<code>${esc(d)}</code>`).join(", ") || "(none)"}</dd></div></dl>`
+    : `<p class="ob-text-secondary">${v.state === "invalid" ? "The stored remote access settings are not usable, so the Console refuses its Tailscale address. Turn it off and on again." : v.state === "off" ? "The Console answers on this machine only." : "This Console was started without its state folder."}</p>`;
+  return `<li class="ob-card studio-locked">
+<header class="ob-card__header"><h3 class="ob-card__title">Remote access</h3>${badge(status, label)}</header>
+<div class="ob-card__body ob-stack">
+<p>Studio Console from your own devices over Tailscale: your Tailscale login and a fixed device list, checked on every request (docs/console-remote.md).</p>
+${values}
+<p class="ob-text-secondary">Not editable here. Change it at this machine's terminal:</p>
+${codeBlock(cliCommand(ctx, v.state === "on" ? "console remote off" : "console remote on"), { label: v.state === "on" ? "Turn remote access off" : "Turn remote access on" })}
+${codeBlock(cliCommand(ctx, "console remote status"), { label: "Show remote access and its checks" })}
+</div>
+</li>`;
+}
+
+export function settingsPage(rows, ctx = {}, result = null, { models = null, remote = null } = {}) {
   const editable = rows.filter((r) => r.cliOnly === false);
   const locked = rows.filter((r) => r.cliOnly !== false);
   const banner = result && !result.ok ? callout("danger", "Not saved", result.message, { role: "alert" }) : "";
@@ -330,7 +369,7 @@ ${editable.length ? `<ul class="studio-settings">${editable.map((r) => editableS
 <section class="studio-section" aria-labelledby="locked-h">
 <h2 id="locked-h">Set from the terminal</h2>
 <p class="ob-text-secondary">These settings are security-relevant, so they are changed only at this machine's terminal until the Console can verify who you are.</p>
-<ul class="studio-locked-list">${locked.map((r) => terminalSetting(r, ctx)).join("\n")}</ul>
+<ul class="studio-locked-list">${remote ? `${remoteSetting(remote, ctx)}\n` : ""}${locked.map((r) => terminalSetting(r, ctx)).join("\n")}</ul>
 </section>`;
   return layout({ title: "Settings", current: "settings", body, ctx: { ...ctx, toast: result && result.ok ? result.message : ctx.toast }, dialog: true });
 }

@@ -1,0 +1,519 @@
+// Remote access over Tailscale, the pure parts and the commands (lib/console-remote.js): the stored settings,
+// what a request must carry, `tailscale status --json` and `tailscale serve status --json` (fixtures with
+// anonymised values), the doctor findings, and `studio console remote on|off|status` against a stub tailscale
+// binary. No test runs the real tailscale or touches the real state folder.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  NAME_RE, REMOTE_FILE, SEP, TAILSCALE_PATHS, consoleHandlers, createRemoteReader, doctorFindings, doctorLine, findTailscale, isRemoteHost, liveCheck, main, normIp,
+  ourHandler, parseStatus, readRemote, remoteFile, remoteIdentity, removeRemote, serveEmpty, serveProblems, sourceAddress, validRemote, writeRemote,
+} from "../lib/console-remote.js";
+import { LOGIN, NAME, PHONE, PORT, SERVER, TABLET, ours, peer, settings, status, stubTailscale } from "./console-remote-fixtures.js";
+
+const STUDIO = resolve("bin/studio");
+let base;
+before(() => {
+  base = mkdtempSync(join(tmpdir(), "studio-remote-cli-"));
+  chmodSync(base, 0o700);
+});
+after(() => rmSync(base, { recursive: true, force: true }));
+let n = 0;
+const freshState = () => {
+  const d = join(base, `s${++n}`);
+  mkdirSync(d, { mode: 0o700 });
+  return d;
+};
+const mode = (p) => statSync(p).mode & 0o777;
+
+// ---------- the stored settings ----------
+
+test("validRemote: the fixed shape only; names, logins, IDs and addresses are checked", () => {
+  assert.deepEqual(validRemote(settings()), settings());
+  for (const bad of [
+    null, [], {}, settings({ v: 2 }), settings({ name: "studio-mac.example.com" }), settings({ name: "Studio-Mac.example-tailnet.ts.net" }), settings({ name: `x.${"a".repeat(64)}.ts.net` }),
+    settings({ login: "" }), settings({ login: "a b@example.com" }), settings({ login: "a,b@example.com" }), settings({ login: "dírector@example.com" }), settings({ port: 0 }), settings({ port: "4317" }),
+    settings({ at: "yesterday" }), settings({ devices: [] }), settings({ devices: Array.from({ length: 17 }, (_, i) => ({ ...PHONE, id: `n${i}`, name: `d${i}`, ips: [`100.64.1.${i}`] })) }),
+    settings({ devices: [{ ...PHONE, id: "n-1" }] }), settings({ devices: [{ ...PHONE, name: "My Phone" }] }), settings({ devices: [{ ...PHONE, name: "<b>" }] }),
+    settings({ devices: [{ ...PHONE, ips: [] }] }), settings({ devices: [{ ...PHONE, ips: ["100.64.0.300"] }] }), settings({ devices: [{ ...PHONE, ips: ["FD7A:115C:A1E0::A"] }] }),
+    settings({ devices: [PHONE, PHONE] }), settings({ devices: [PHONE, { ...TABLET, ips: PHONE.ips }] }), settings({ devices: [PHONE, { ...TABLET, name: "phone" }] }),
+  ]) assert.equal(validRemote(bad), null, JSON.stringify(bad));
+  assert.ok(NAME_RE.test(NAME));
+});
+
+test("stored settings: 0600 in a 0700 folder, atomically; unsafe files are refused, never trusted", () => {
+  const d = freshState();
+  assert.deepEqual(readRemote(d), { missing: true });
+  writeRemote(d, settings());
+  assert.equal(mode(remoteFile(d)), 0o600);
+  assert.equal(mode(join(d, "console")), 0o700);
+  assert.deepEqual(readRemote(d), { settings: settings() });
+  assert.throws(() => writeRemote(d, { ...settings(), port: -1 }), /invalid remote settings/);
+  writeFileSync(remoteFile(d), "{ not json");
+  assert.match(readRemote(d).invalid, /expected shape/);
+  writeFileSync(remoteFile(d), JSON.stringify(settings()));
+  chmodSync(remoteFile(d), 0o644);
+  assert.match(readRemote(d).invalid, /other users can read it/);
+  rmSync(remoteFile(d));
+  symlinkSync(join(d, "elsewhere.json"), remoteFile(d));
+  assert.match(readRemote(d).invalid, /symbolic link/);
+  rmSync(remoteFile(d));
+  mkdirSync(remoteFile(d));
+  assert.match(readRemote(d).invalid, /regular file|cannot be read/);
+  rmSync(remoteFile(d), { recursive: true });
+  writeFileSync(remoteFile(d), "x".repeat(20_000), { mode: 0o600 });
+  assert.match(readRemote(d).invalid, /too large/);
+  assert.equal(removeRemote(d), true);
+  assert.equal(removeRemote(d), false);
+  const open = join(base, `open${++n}`);
+  mkdirSync(join(open, "console"), { recursive: true });
+  chmodSync(open, 0o755);
+  assert.match(readRemote(open).invalid, /expected mode 700/);
+  assert.match(readRemote("relative").invalid, /absolute/);
+  assert.equal(createRemoteReader(null)(), null);
+});
+
+test("createRemoteReader: re-reads after at most two seconds, so off and a shorter list apply at once", () => {
+  const d = freshState();
+  let t = 1000;
+  const read = createRemoteReader(d, { cacheMs: 60_000, now: () => t });
+  assert.equal(read(), null);
+  writeRemote(d, settings());
+  assert.equal(read(), null, "cached");
+  t += 2000;
+  assert.deepEqual(read(), settings(), "a cache longer than two seconds is cut to two");
+  removeRemote(d);
+  t += 2000;
+  assert.equal(read(), null);
+  t -= 10_000;
+  writeRemote(d, settings());
+  assert.deepEqual(read(), settings(), "a clock that went back reads again");
+});
+
+// ---------- what a request carries ----------
+
+test("isRemoteHost: the stored name with or without :443, nothing else", () => {
+  assert.ok(isRemoteHost(NAME, NAME));
+  assert.ok(isRemoteHost(`${NAME}:443`, NAME));
+  assert.ok(isRemoteHost(NAME.toUpperCase(), NAME), "Host names are case-insensitive");
+  for (const h of [`${NAME}:8443`, `${NAME}.`, `evil.${NAME}`, `other.example-tailnet.ts.net`, "studio-mac", "127.0.0.1:4317", "", undefined, `${NAME} `]) assert.ok(!isRemoteHost(h, NAME), String(h));
+  assert.ok(!isRemoteHost(NAME, "not a name"));
+});
+
+test("sourceAddress: the LAST X-Forwarded-For entry (Serve's own), never the first", () => {
+  assert.equal(sourceAddress("100.64.0.10"), "100.64.0.10");
+  assert.equal(sourceAddress("203.0.113.9, 100.64.0.10"), "100.64.0.10");
+  assert.equal(sourceAddress("100.64.0.10, 203.0.113.9"), "203.0.113.9");
+  assert.equal(sourceAddress("FD7A:115C:A1E0::A"), "fd7a:115c:a1e0::a");
+  assert.equal(sourceAddress("::ffff:100.64.0.10"), "100.64.0.10");
+  for (const x of [undefined, "", "unknown", "100.64.0.10, ", "100.64.0.10:5000", ["100.64.0.10"], "1".repeat(2000)]) assert.equal(sourceAddress(x), null, String(x));
+  assert.equal(normIp(42), null);
+});
+
+test("remoteIdentity: the exact login AND an allowlisted device's address; the live check can veto", () => {
+  const s = settings({ devices: [PHONE, TABLET] });
+  const h = (login, xff) => ({ "tailscale-user-login": login, "x-forwarded-for": xff });
+  assert.deepEqual(remoteIdentity(h(LOGIN, PHONE.ips[0]), s), { login: LOGIN, device: { id: PHONE.id, name: "phone" }, ip: PHONE.ips[0] });
+  assert.equal(remoteIdentity(h(LOGIN, TABLET.ips[1]), s).device.name, "tablet", "IPv6 too");
+  assert.equal(remoteIdentity(h(LOGIN.toUpperCase(), PHONE.ips[0]), s), null, "case-sensitive");
+  assert.equal(remoteIdentity(h(`${LOGIN}, ${LOGIN}`, PHONE.ips[0]), s), null, "a repeated header");
+  assert.equal(remoteIdentity(h(undefined, PHONE.ips[0]), s), null);
+  assert.equal(remoteIdentity(h(LOGIN, SERVER.ips[0]), s), null, "not on the list");
+  assert.equal(remoteIdentity(h(LOGIN, `${PHONE.ips[0]}, ${SERVER.ips[0]}`), s), null, "a forged first entry is ignored");
+  assert.equal(remoteIdentity(h(LOGIN, undefined), s), null);
+  assert.equal(remoteIdentity(h(LOGIN, PHONE.ips[0]), null), null);
+  assert.equal(remoteIdentity(null, s), null);
+  assert.equal(remoteIdentity(h(LOGIN, PHONE.ips[0]), s, { allowed: () => false }), null);
+});
+
+// ---------- tailscale status --json ----------
+
+test("parseStatus: the Director's untagged devices only; tagged nodes and other users are not candidates", () => {
+  const st = parseStatus(status());
+  assert.equal(st.running, true);
+  assert.equal(st.name, NAME);
+  assert.equal(st.login, LOGIN);
+  assert.equal(st.selfTagged, false);
+  assert.deepEqual(st.devices.map((d) => d.name), ["phone", "tablet", "build-server"]);
+  assert.deepEqual(st.devices[0], { id: PHONE.id, name: "phone", os: "iOS", online: true, ips: PHONE.ips, tagged: false, mine: true });
+  assert.ok(st.peers.find((p) => p.name === "ci-runner").tagged);
+  assert.equal(st.peers.find((p) => p.name === "guest-laptop").mine, false);
+  assert.equal(parseStatus(status({ backend: "Stopped" })).running, false);
+  assert.equal(parseStatus(status({ selfTags: ["tag:server"] })).selfTagged, true);
+  assert.equal(parseStatus(null), null);
+  assert.equal(parseStatus({}), null);
+  const odd = parseStatus({ Self: { DNSName: "x.example.com." }, Peer: { a: null, b: { ID: "bad id!", DNSName: 3, TailscaleIPs: ["nope"] } } });
+  assert.equal(odd.name, null);
+  assert.equal(odd.login, null);
+  assert.deepEqual(odd.devices, []);
+});
+
+test("liveCheck: a stored device is let in only while it exists, is still the Director's and keeps its addresses", () => {
+  const s = settings({ devices: [PHONE, TABLET] });
+  const ok = liveCheck(s, parseStatus(status()));
+  assert.equal(ok({ id: PHONE.id }, PHONE.ips[0]), true);
+  const gone = liveCheck(s, parseStatus(status({ peers: [peer(TABLET)] })));
+  assert.equal(gone({ id: PHONE.id }, PHONE.ips[0]), false, "removed from the tailnet");
+  const reused = liveCheck(s, parseStatus(status({ peers: [peer({ ...SERVER, ips: [PHONE.ips[0], "fd7a:115c:a1e0::f"] })] })));
+  assert.equal(reused({ id: PHONE.id }, PHONE.ips[0]), false, "its address now belongs to another node");
+  const moved = liveCheck(s, parseStatus(status({ peers: [peer({ ...PHONE, ips: [PHONE.ips[0], "fd7a:115c:a1e0::99"] })] })));
+  assert.equal(moved({ id: PHONE.id }, PHONE.ips[0]), false, "changed addresses");
+  const someoneElse = liveCheck(s, parseStatus(status({ peers: [peer(PHONE, { userId: 3003 })] })));
+  assert.equal(someoneElse({ id: PHONE.id }, PHONE.ips[0]), false, "now another user's");
+  assert.equal(liveCheck(null, {}), null);
+});
+
+// ---------- tailscale serve status --json ----------
+
+test("serveProblems: exactly one handler <name>:443 / -> the Console on 127.0.0.1; everything else is named", () => {
+  assert.deepEqual(serveProblems(ours(), { name: NAME, port: PORT }), []);
+  assert.deepEqual(serveProblems({ ...ours(), AllowFunnel: {}, Services: {}, Foreground: {} }, { name: NAME, port: PORT }), [], "empty sections are fine");
+  const cases = [
+    [{ ...ours(), TCP: { 443: { HTTPS: true }, 22: { TCPForward: "127.0.0.1:22" } } }, /a listener on port 22/],
+    [{ ...ours(), TCP: { 443: { HTTPS: true, TCPForward: "127.0.0.1:4317" } } }, /port 443 also has TCPForward set/],
+    [{ ...ours(), TCP: { 443: { HTTPS: true, TerminateTLS: NAME } } }, /TerminateTLS/],
+    [{ ...ours(), TCP: { 443: { HTTP: true } } }, /not an HTTPS listener/],
+    [{ ...ours(), TCP: { 443: { HTTPS: true }, 80: { HTTP: true } } }, /a listener on port 80/],
+    [{ ...ours(), Web: { ...ours().Web, [`${NAME}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }, /a web handler for .*:8443/],
+    [{ ...ours(), Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${PORT}` }, "/files": { Path: "/tmp" } } } } }, /a handler at path \/files/],
+    [{ ...ours(), Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }, /does not forward to http:\/\/127\.0\.0\.1:49999/],
+    [{ ...ours(), Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${PORT}`, AcceptAppCaps: ["example.com/cap/x"] } } } } }, /AcceptAppCaps set \(app capabilities\)/],
+    [{ ...ours(), Web: { [`${NAME}:443`]: { Handlers: { "/": { Text: "hi" } } } } }, /does not forward/],
+    [{ ...ours(), Web: { [`${NAME}:443`]: { Handlers: {} } } }, /no handler at \//],
+    [{ ...ours(), AllowFunnel: { [`${NAME}:443`]: true } }, /Funnel \(public internet access\) is on/],
+    [{ ...ours(), Services: { "svc:web": { TCP: {} } } }, /Tailscale Services are configured \(svc:web\)/],
+    [{ ...ours(), Foreground: { abc: ours() } }, /a foreground serve session/],
+    [{ ...ours(), Future: { x: 1 } }, /an unknown serve setting \(Future\)/],
+    [{}, /no HTTPS listener on port 443/],
+    [{ TCP: "x", Web: 3 }, /unreadable TCP section/],
+    [null, /could not be read/],
+    [ours(PORT, "other.example-tailnet.ts.net"), /a web handler for other\.example-tailnet\.ts\.net:443/],
+  ];
+  for (const [cfg, want] of cases) assert.match(serveProblems(cfg, { name: NAME, port: PORT }).join("; "), want, JSON.stringify(cfg));
+  assert.ok(serveEmpty({}));
+  assert.ok(serveEmpty({ TCP: {}, Web: null }));
+  assert.ok(!serveEmpty(ours()));
+  assert.ok(ourHandler(ours(), NAME, PORT));
+  assert.ok(!ourHandler(ours(3000), NAME, PORT));
+  assert.ok(!ourHandler({}, NAME, PORT));
+});
+
+test("consoleHandlers: anything anywhere that forwards to the Console's port", () => {
+  assert.deepEqual(consoleHandlers(ours(), PORT), [`Web ${NAME}:443 Handlers /`]);
+  assert.deepEqual(consoleHandlers(ours(3000), PORT), []);
+  assert.deepEqual(consoleHandlers({ TCP: { 9000: { TCPForward: `localhost:${PORT}` } } }, PORT), ["TCP 9000"]);
+  assert.deepEqual(consoleHandlers({ Services: { "svc:x": { Web: { "x:443": { Handlers: { "/": { Proxy: String(PORT) } } } } } } }, PORT), ["Services svc:x Web x:443 Handlers /"]);
+  assert.deepEqual(consoleHandlers({ Foreground: { s: { Web: { [`${NAME}:8443`]: { Handlers: { "/a": { Proxy: `https+insecure://127.0.0.1:${PORT}/a` } } } } } } }, PORT).length, 1);
+  assert.deepEqual(consoleHandlers({ Web: { "x:443": { Handlers: { "/": { Proxy: `http://example.com:${PORT}` } } } } }, PORT), [], "another host is not the Console");
+  assert.deepEqual(consoleHandlers(null, PORT), []);
+});
+
+// ---------- doctor ----------
+
+const find = (fs, kind) => fs.filter((f) => f.kind === kind);
+test("doctor: remote on needs exactly the Console's handler, Tailscale running and the same name; devices are warned about", () => {
+  const st = parseStatus(status());
+  const on = { stored: { settings: settings() }, port: PORT, bin: "/x/tailscale", status: st, serve: ours() };
+  let f = doctorFindings(on);
+  assert.deepEqual(find(f, "main").map((x) => [x.status, x.title]), [["pass", `remote access is on: https://${NAME}/ for phone`]]);
+  assert.deepEqual(find(f, "unlisted").map((x) => [x.status, x.name]), [["warn", "tablet"], ["warn", "build-server"]], "each untagged device of the Director that is not listed; tagged and other users' nodes are not");
+  assert.equal(find(f, "unlisted")[0].fix, "tag servers so they carry no user identity, or leave as is: they get 403");
+  assert.deepEqual(find(f, "stale"), []);
+  f = doctorFindings({ ...on, serve: { ...ours(), AllowFunnel: { [`${NAME}:443`]: true } } });
+  assert.equal(find(f, "main")[0].status, "fail");
+  assert.match(find(f, "main")[0].title, /not exactly the Console's one handler: Funnel/);
+  assert.match(doctorFindings({ ...on, serve: null })[0].title, /could not be read/);
+  assert.match(doctorFindings({ ...on, status: parseStatus(status({ selfName: "renamed.example-tailnet.ts.net" })) })[0].title, /name is now renamed\.example-tailnet\.ts\.net, not the stored/);
+  assert.match(doctorFindings({ ...on, port: 4999 })[0].title, /set up for port 49999, but the Console's port is 4999/);
+  assert.deepEqual(doctorFindings({ ...on, status: parseStatus(status({ backend: "Stopped" })) }).map((x) => [x.status, x.title]), [["fail", "remote access is on, but Tailscale is not running"]]);
+  assert.deepEqual(doctorFindings({ ...on, status: null }).map((x) => x.status), ["fail"]);
+  assert.deepEqual(doctorFindings({ ...on, bin: null }).map((x) => x.title), ["remote access is on, but Tailscale is not installed"]);
+  // A listed device that is gone, or changed its addresses: a warning (and the Console refuses it).
+  const two = { ...on, stored: { settings: settings({ devices: [PHONE, TABLET] }) } };
+  f = doctorFindings({ ...two, status: parseStatus(status({ peers: [peer({ ...PHONE, ips: ["100.64.0.99", PHONE.ips[1]] })] })) });
+  assert.deepEqual(find(f, "stale").map((x) => [x.name, x.title]), [
+    ["phone", "the allowed device phone has other tailnet addresses than when it was chosen"],
+    ["tablet", "the allowed device tablet no longer exists as your device on this tailnet"],
+  ]);
+});
+
+test("doctor: remote off fails when any serve handler points at the Console's port; an unusable file fails", () => {
+  const off = { stored: { missing: true }, port: PORT, bin: "/x/tailscale", status: parseStatus(status()), serve: {} };
+  assert.deepEqual(doctorFindings(off).map((x) => [x.kind, x.status]), [["main", "pass"]]);
+  assert.match(doctorFindings({ ...off, serve: ours() })[0].title, /remote access is off, but Tailscale serve forwards to the Console's port 49999/);
+  assert.equal(doctorFindings({ ...off, serve: ours() })[0].status, "fail");
+  assert.equal(doctorFindings({ ...off, serve: ours(3000) })[0].status, "pass", "another port is not the Console");
+  assert.equal(doctorFindings({ ...off, bin: null })[0].status, "info");
+  assert.equal(doctorFindings({ ...off, serve: null })[0].status, "info");
+  assert.deepEqual(doctorFindings({ ...off, stored: { invalid: "it is a symbolic link" } }).map((x) => [x.status, x.fix]), [["fail", "bin/studio console remote off"]]);
+  const line = doctorLine({ kind: "main", status: "pass", name: "", title: `a\tb${SEP}c\nd`, fix: "", detail: "" });
+  assert.deepEqual(line.split(SEP), ["main", "pass", "", "a b c d", "", ""], "one line, separator and control characters in values become spaces");
+});
+
+// ---------- the tailscale binary ----------
+
+test("findTailscale: tailscale on an absolute PATH entry first, then the fixed app and package paths; never a setting", () => {
+  const seen = [];
+  const isExec = (p) => (seen.push(p), p === "/b/tailscale" || p === TAILSCALE_PATHS[1]);
+  assert.equal(findTailscale({ env: { PATH: "rel:/a:/b", STUDIO_TAILSCALE: "/evil" }, isExec }), "/b/tailscale");
+  assert.deepEqual(seen, ["/a/tailscale", "/b/tailscale"], "relative PATH entries are skipped");
+  assert.equal(findTailscale({ env: { PATH: "/a" }, isExec }), "/usr/bin/tailscale");
+  assert.equal(findTailscale({ env: {}, isExec: () => false }), null);
+  assert.deepEqual(TAILSCALE_PATHS, ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/bin/tailscale"]);
+  const d = freshState();
+  const bin = stubTailscale(d);
+  assert.equal(findTailscale({ env: { PATH: d } }), bin, "a real executable on PATH");
+  assert.equal(findTailscale({ env: { PATH: join(d, "nothing") }, isExec: (p) => p === bin }), null, "only PATH and the fixed paths are looked at");
+});
+
+// ---------- the commands, against a stub tailscale ----------
+
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|CODEX_|AI_AGENT|STUDIO_AGENT|CI$|GITHUB_ACTIONS)/.test(k)));
+function world({ st = status(), serve = {}, extra = {} } = {}) {
+  const dir = freshState();
+  const stateDir = join(dir, "state");
+  mkdirSync(stateDir, { mode: 0o700 });
+  writeFileSync(join(dir, "ts.json"), JSON.stringify({ status: st, serve, ...extra }));
+  const bin = stubTailscale(dir);
+  const out = [];
+  const err = [];
+  const run = (argv, { env, ...opts } = {}) => main(argv, { env: { ...CLEAN_ENV, STUDIO_STATE_DIR: stateDir, STUDIO_DASHBOARD_PORT: String(PORT), ...env }, out: (s) => out.push(s), err: (s) => err.push(s), tailscale: bin, now: () => Date.parse("2026-12-29T10:00:00Z"), isTTY: false, ...opts });
+  const ts = () => JSON.parse(readFileSync(join(dir, "ts.json"), "utf8"));
+  const calls = () => (existsSync(join(dir, "ts-calls.log")) ? readFileSync(join(dir, "ts-calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  return { dir, stateDir, bin, run, ts, calls, out: () => out.join(""), err: () => err.join("") };
+}
+const writes = (calls) => calls.filter((c) => !(c[0] === "status" || (c[0] === "serve" && c[1] === "status")));
+
+test("remote on/off refuse in an agent or CI session before anything is read", async () => {
+  for (const marker of ["CLAUDECODE", "CODEX_SANDBOX", "CI", "STUDIO_AGENT"]) {
+    for (const cmd of [["on", "--device", "phone"], ["off"]]) {
+      const w = world();
+      assert.equal(await w.run(cmd, { env: { [marker]: "1" } }), 2, `${marker} ${cmd[0]}`);
+      assert.match(w.err(), /refused: this looks like an agent or CI session/);
+      assert.deepEqual(w.calls(), [], "tailscale was not even read");
+      assert.ok(!existsSync(remoteFile(w.stateDir)));
+    }
+  }
+});
+
+test("remote on --device: stores the Director's login, the machine's name and each chosen device; then exactly one serve handler", async () => {
+  const w = world();
+  assert.equal(await w.run(["on", "--device", "phone", "--device", "build-server", "--device", "phone"]), 0, w.err());
+  assert.deepEqual(readRemote(w.stateDir).settings, settings({ devices: [PHONE, SERVER] }));
+  assert.deepEqual(writes(w.calls()), [["serve", "--bg", "--https=443", `http://127.0.0.1:${PORT}`]], "--https on 443 only, never funnel, never --http");
+  assert.deepEqual(serveProblems(w.ts().serve, { name: NAME, port: PORT }), []);
+  assert.match(w.out(), new RegExp(`Remote access is on: https://${NAME.replace(/\./g, "\\.")}/\\nAllowed devices: phone, build-server`));
+  // Again with another list: the handler is already exactly ours, so only the list changes.
+  assert.equal(await w.run(["on", "--device", "tablet"]), 0, w.err());
+  assert.deepEqual(readRemote(w.stateDir).settings.devices, [TABLET]);
+  assert.equal(writes(w.calls()).length, 1, "serve was not run again");
+});
+
+test("remote on: the device pick is required; on a terminal it is a numbered list, with no default", async () => {
+  const w = world();
+  assert.equal(await w.run(["on"]), 2);
+  assert.match(w.err(), /choose the devices that may use the Console with --device NAME .* phone, tablet, build-server/);
+  assert.equal(await w.run(["on", "--device", "ci-runner"]), 2, "a tagged node is not a choice");
+  assert.equal(await w.run(["on", "--device", "guest-laptop"]), 2, "another user's device is not a choice");
+  assert.match(w.err(), /guest-laptop is not one of your untagged devices/);
+  assert.equal(await w.run(["on", "--device"]), 2);
+  assert.equal(await w.run(["on", "phone"]), 2);
+  const prompts = [];
+  for (const [answer, code] of [["", 2], ["all", 2], ["9", 2], ["0", 2]]) {
+    assert.equal(await w.run(["on"], { isTTY: true, ask: async (p) => (prompts.push(p), answer) }), code, answer);
+  }
+  assert.ok(!existsSync(remoteFile(w.stateDir)), "nothing stored for a cancel or a bad answer");
+  assert.deepEqual(writes(w.calls()), []);
+  assert.equal(await w.run(["on"], { isTTY: true, ask: async () => "1, 2" }), 0, w.err());
+  assert.match(w.out(), /1\. phone {2}\(iOS, online\)\n {2}2\. tablet {2}\(iOS, offline\)\n {2}3\. build-server {2}\(linux, online\)/);
+  assert.match(prompts[0], /Type their numbers/);
+  assert.deepEqual(readRemote(w.stateDir).settings.devices.map((d) => d.name), ["phone", "tablet"]);
+});
+
+test("remote on: refuses when the node has any other serve or funnel config, and says what to remove", async () => {
+  for (const [serve, what] of [
+    [{ TCP: { 8443: { HTTPS: true } }, Web: { [`${NAME}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }, /a listener on port 8443; a web handler for .*:8443/],
+    [{ ...ours(), AllowFunnel: { [`${NAME}:443`]: true } }, /Funnel/],
+    [{ ...ours(3000) }, /does not forward to/],
+    [{ TCP: { 22: { TCPForward: "127.0.0.1:22" } } }, /a listener on port 22/],
+  ]) {
+    const w = world({ serve });
+    assert.equal(await w.run(["on", "--device", "phone"]), 2);
+    assert.match(w.err(), what);
+    assert.match(w.err(), /Remove them \(for example tailscale serve --https=<port> off, or tailscale serve reset/);
+    assert.ok(!existsSync(remoteFile(w.stateDir)));
+    assert.deepEqual(writes(w.calls()), [], "nothing was changed");
+  }
+});
+
+test("remote on: Tailscale not running, tagged, unreadable or without other devices refuses; a failed apply rolls back", async () => {
+  for (const [opts, want] of [
+    [{ st: status({ backend: "NeedsLogin" }) }, /not running or not signed in/],
+    [{ st: status({ selfTags: ["tag:server"] }) }, /this machine is tagged/],
+    [{ st: status({ peers: [peer({ id: "nTAGGED1CNTRL", name: "ci", ips: ["100.64.0.20"] }, { tags: ["tag:ci"] })] }) }, /no other untagged device/],
+    [{ extra: { statusFails: true } }, /status --json could not be read/],
+    [{ extra: { serveFails: true } }, /serve status --json could not be read/],
+    [{ st: { ...status(), User: {} } }, /login could not be read/],
+    [{ st: status({ selfName: "studio-mac.example.com" }) }, /no ts\.net name/],
+  ]) {
+    const w = world(opts);
+    assert.notEqual(await w.run(["on", "--device", "phone"]), 0);
+    assert.match(w.err(), want);
+    assert.ok(!existsSync(remoteFile(w.stateDir)));
+  }
+  const failed = world({ extra: { applyFails: true } });
+  assert.equal(await failed.run(["on", "--device", "phone"]), 1);
+  assert.match(failed.err(), /remote access stays off/);
+  assert.ok(!existsSync(remoteFile(failed.stateDir)), "the stored settings were removed again");
+  // serve applied something other than exactly the Console's handler: stored settings and the handler go.
+  const odd = world({ extra: { applyShape: { TCP: { 443: { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${PORT}`, AcceptAppCaps: ["x"] } } } } } } });
+  assert.equal(await odd.run(["on", "--device", "phone"]), 1);
+  assert.match(odd.err(), /AcceptAppCaps/);
+  assert.ok(!existsSync(remoteFile(odd.stateDir)));
+  assert.deepEqual(writes(odd.calls()).at(-1), ["serve", "--https=443", "off"]);
+  const noBin = world();
+  assert.equal(await noBin.run(["on", "--device", "phone"], { find: () => null }), 1);
+  assert.match(noBin.err(), /Tailscale is not installed/);
+  const badPort = world();
+  assert.equal(await badPort.run(["on", "--device", "phone"], { env: { STUDIO_DASHBOARD_PORT: "4317x" } }), 2);
+  assert.equal(await badPort.run(["sideways"]), 2);
+  assert.match(badPort.err(), /usage: studio console remote on/);
+});
+
+test("remote off: removes the stored settings first and exactly its own handler; other serve settings stay", async () => {
+  const other = { [`${NAME}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } };
+  const w = world();
+  assert.equal(await w.run(["on", "--device", "phone"]), 0, w.err());
+  // Something else is added later (doctor fails on it); off must not take it away.
+  const s = w.ts();
+  s.serve.TCP["8443"] = { HTTPS: true };
+  s.serve.Web = { ...s.serve.Web, ...other };
+  writeFileSync(join(w.dir, "ts.json"), JSON.stringify(s));
+  assert.equal(await w.run(["off"]), 0, w.err());
+  assert.ok(!existsSync(remoteFile(w.stateDir)));
+  assert.deepEqual(w.ts().serve, { TCP: { 8443: { HTTPS: true } }, Web: other }, "only the Console's handler was removed");
+  assert.deepEqual(writes(w.calls()).at(-1), ["serve", "--https=443", "off"]);
+  assert.match(w.out(), /no longer answers its ts\.net address/);
+  // Again: nothing on, nothing to remove.
+  const before = writes(w.calls()).length;
+  assert.equal(await w.run(["off"]), 0);
+  assert.match(w.out(), /Remote access was not on/);
+  assert.equal(writes(w.calls()).length, before);
+  // A 443 handler that is not the Console's is left as is.
+  const foreign = world({ serve: ours(3000) });
+  writeRemote(foreign.stateDir, settings());
+  assert.equal(await foreign.run(["off"]), 0);
+  assert.deepEqual(foreign.ts().serve, ours(3000));
+  // A handler to the Console's port elsewhere (another port): off says so and fails.
+  const elsewhere = world({ serve: { TCP: { 9000: { TCPForward: `127.0.0.1:${PORT}` } } } });
+  assert.equal(await elsewhere.run(["off"]), 1);
+  assert.match(elsewhere.err(), /still forwards to the Console's port: TCP 9000/);
+  const unreadable = world({ extra: { serveFails: true } });
+  writeRemote(unreadable.stateDir, settings());
+  assert.equal(await unreadable.run(["off"]), 1);
+  assert.ok(!existsSync(remoteFile(unreadable.stateDir)), "the stored settings are removed even then");
+  assert.equal(await unreadable.run(["off", "now"]), 2);
+  const noBin = world();
+  writeRemote(noBin.stateDir, settings());
+  assert.equal(await noBin.run(["off"], { find: () => null }), 0);
+  assert.ok(!existsSync(remoteFile(noBin.stateDir)));
+});
+
+test("remote status and doctor: read-only, the state and the findings", async () => {
+  const w = world();
+  assert.equal(await w.run(["status"]), 0);
+  assert.match(w.out(), /Remote access: off\nChecks:\n {2}PASS {2}remote access is off and nothing forwards to the Console/);
+  await w.run(["on", "--device", "phone"]);
+  const calls = writes(w.calls()).length;
+  const code = await w.run(["status"], { env: { CLAUDECODE: "1" } });
+  assert.equal(code, 0, w.out() + w.err());
+  assert.match(w.out(), new RegExp(`Remote access: on\\nAddress: https://${NAME.replace(/\./g, "\\.")}/\\nTailscale login: ${LOGIN}\\nAllowed devices: phone`));
+  assert.match(w.out(), /WARN {2}your device tablet is not on the Console's device list {2}-> tag servers/);
+  assert.equal(await w.run(["doctor"]), 0);
+  const lines = w.out().split("\n").filter((l) => l.includes(SEP)).map((l) => l.split(SEP));
+  assert.deepEqual(lines.map((l) => [l[0], l[1], l[2]]), [["main", "pass", ""], ["unlisted", "warn", "tablet"], ["unlisted", "warn", "build-server"]]);
+  assert.equal(writes(w.calls()).length, calls, "status and doctor change nothing");
+  writeFileSync(join(w.dir, "ts.json"), JSON.stringify({ ...w.ts(), serve: { ...w.ts().serve, AllowFunnel: { [`${NAME}:443`]: true } } }));
+  assert.equal(await w.run(["status"]), 1, "a failing check fails status");
+  assert.equal(await w.run(["status", "x"]), 2);
+  assert.equal(await w.run(["doctor", "x"]), 2);
+});
+
+test("bin/studio console remote: refuses in an agent session, has no dry run, and passes the state folder and port", () => {
+  const d = freshState();
+  const cfg = join(d, "machine.local.env");
+  writeFileSync(cfg, `STUDIO_STATE_DIR=${join(d, "state")}\nSTUDIO_DASHBOARD_PORT=${PORT}\n`);
+  const env = { ...CLEAN_ENV, STUDIO_CONFIG_FILE: cfg, PATH: `${join(d, "none")}:${process.env.PATH}` };
+  const agent = spawnSync(STUDIO, ["console", "remote", "on", "--device", "phone"], { env: { ...env, CLAUDECODE: "1" }, encoding: "utf8" });
+  assert.equal(agent.status, 2);
+  assert.match(agent.stderr, /Turning on remote access refused: this looks like an agent or CI session \(CLAUDECODE set\)/);
+  const alias = spawnSync(STUDIO, ["dashboard", "remote", "off"], { env: { ...env, STUDIO_AGENT: "1" }, encoding: "utf8" });
+  assert.equal(alias.status, 2);
+  assert.match(alias.stderr, /refused/);
+  const dry = spawnSync(STUDIO, ["console", "remote", "on", "--dry-run"], { env, encoding: "utf8" });
+  assert.equal(dry.status, 2);
+  assert.match(dry.stdout + dry.stderr, /has no --dry-run/);
+  // status with a stub tailscale first on PATH: the settings file's state folder and port reach the command.
+  const tsDir = join(d, "ts");
+  mkdirSync(tsDir);
+  writeFileSync(join(tsDir, "ts.json"), JSON.stringify({ status: status(), serve: ours() }));
+  stubTailscale(tsDir);
+  const st = spawnSync(STUDIO, ["console", "remote", "status"], { env: { ...env, PATH: `${tsDir}:${process.env.PATH}` }, encoding: "utf8" });
+  assert.match(st.stdout, /Remote access: off/);
+  assert.match(st.stdout, /FAIL {2}remote access is off, but Tailscale serve forwards to the Console's port 49999/);
+  assert.equal(st.status, 1);
+  assert.ok(existsSync(join(d, "state")) === false || !existsSync(join(d, "state", "console", REMOTE_FILE)));
+  const help = spawnSync(STUDIO, ["help"], { env, encoding: "utf8" });
+  assert.match(help.stdout, /The Director only: console remote on \[--device NAME\]\.\.\. \| off \| status/);
+});
+
+test("studio doctor: the console-remote records, from a stub tailscale on PATH (read-only calls only)", { skip: spawnSync("sh", ["-c", "command -v jq"]).status !== 0 ? "jq is not installed" : false }, () => {
+  const d = freshState();
+  const bin = join(d, "bin");
+  mkdirSync(bin);
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "jq", "node", "ln"]) {
+    const p = spawnSync("sh", ["-c", `command -v ${t}`], { encoding: "utf8" }).stdout.trim();
+    if (p) symlinkSync(p, join(bin, t));
+  }
+  const st = join(d, "state");
+  mkdirSync(st, { mode: 0o700 });
+  writeFileSync(join(d, "ts.json"), JSON.stringify({ status: status(), serve: ours() }));
+  symlinkSync(stubTailscale(d), join(bin, "tailscale"));
+  const cfg = join(d, "machine.local.env");
+  writeFileSync(cfg, `STUDIO_STATE_DIR=${st}\nSTUDIO_DASHBOARD_PORT=${PORT}\nSTUDIO_CHANNEL=none\n`);
+  const env = { PATH: bin, HOME: d, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(d, "claude"), STUDIO_OS: "linux", STUDIO_BIN_DIRS: "", STUDIO_SKIP_NETWORK_CHECK: "1" };
+  const doctor = () => JSON.parse(spawnSync(STUDIO, ["doctor", "--json"], { env, encoding: "utf8" }).stdout).checks.filter((c) => c.id.startsWith("console-remote"));
+  assert.deepEqual(doctor().map((c) => [c.id, c.status]), [["console-remote", "fail"]], "off, but serve forwards to the Console's port");
+  writeRemote(st, settings());
+  const on = doctor();
+  assert.deepEqual(on.map((c) => [c.id, c.status, c.manual]), [
+    ["console-remote", "pass", false],
+    ["console-remote-unlisted-tablet", "warn", true],
+    ["console-remote-unlisted-build-server", "warn", true],
+  ]);
+  assert.equal(on[1].fix, "tag servers so they carry no user identity, or leave as is: they get 403");
+  assert.match(on[1].detail, /The Console refuses it \(403\)/);
+  writeFileSync(join(d, "ts.json"), JSON.stringify({ status: status({ peers: [peer(TABLET)] }), serve: { ...ours(), Services: { "svc:x": {} } } }));
+  const broken = doctor();
+  assert.deepEqual(broken.map((c) => [c.id, c.status]), [["console-remote", "fail"], ["console-remote-unlisted-tablet", "warn"], ["console-remote-stale-phone", "warn"]]);
+  assert.match(broken[0].title, /Tailscale Services are configured/);
+  assert.deepEqual(readFileSync(join(d, "ts-calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => !(c[0] === "status" || (c[0] === "serve" && c[1] === "status"))), [], "doctor only reads");
+});
+
+test("director provenance: console-remote counts exactly like console, for Console answers only; nothing else is new", async () => {
+  const { CONFIRM_METHODS, directorConfirmed, rejectReason } = await import("../lib/director.js");
+  assert.deepEqual(CONFIRM_METHODS, ["tty", "cli", "console", "console-remote"]);
+  const at = "2026-12-29T10:00:00.000Z";
+  assert.ok(directorConfirmed({ method: "console-remote", at }));
+  assert.ok(directorConfirmed({ method: "console-remote", device: "phone", at }));
+  assert.ok(!directorConfirmed({ method: "console-remote" }), "needs its time like console");
+  assert.ok(!directorConfirmed({ method: "remote", at }));
+  assert.ok(!directorConfirmed({ method: "telegram", at }));
+  const q = { ref: "Q-1", tier: "dashboard" };
+  assert.equal(rejectReason(q, { source: "console", answer: "yes", confirm: { method: "console-remote", device: "phone", at } }), null);
+  assert.match(rejectReason(q, { source: "cli", answer: "yes", confirm: { method: "console-remote", at } }), /dashboard-tier/, "a terminal answer never claims the Console");
+  assert.match(rejectReason(q, { source: "telegram", answer: "yes", confirm: { method: "console-remote", at } }), /cannot be answered from Telegram/, "Telegram rules unchanged");
+});

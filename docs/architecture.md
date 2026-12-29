@@ -25,6 +25,7 @@ flowchart TB
       telegram["Telegram"]
       onepassword["1Password vault"]
       ai_services["Claude and Codex"]
+      remote_access["Remote access"]
     end
   end
   subgraph zone_machine["The Studio machine (stays local)"]
@@ -64,7 +65,6 @@ flowchart TB
   subgraph zone_next["Coming next"]
     subgraph layer_planned["Planned"]
       setup_wizard["Setup wizard (Planned)"]
-      remote_access["Remote access (Planned)"]
       costs["Costs (Planned)"]
       learning_loop["The Loop (Planned)"]
     end
@@ -96,9 +96,10 @@ flowchart TB
   product_repos -->|"call the shared gates"| shared_workflows
   repo_health -->|"reports on"| product_repos
   brain -->|"follows the planner's stages"| product_kickoff
+  remote_access -->|"forwards only your login, from the devices you chose"| dashboard
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class setup_wizard,remote_access,costs,learning_loop planned
+  class setup_wizard,costs,learning_loop planned
 ```
 
 ## Parts, layer by layer
@@ -121,6 +122,7 @@ Services on the internet that the studio uses.
 | Telegram | The chat app that carries short messages between you and the studio. | Live |
 | 1Password vault | Holds the secrets the agents need, such as bot tokens. | Live |
 | Claude and Codex subscriptions | The AI services the agents think with, paid by subscription only. | Live |
+| Remote access (Tailscale) | Open Studio Console from your own phone over Tailscale, with no sign-in step. | Live |
 
 ### Ways in
 
@@ -179,7 +181,6 @@ Agreed pieces that are not built yet.
 | Part | What it does | Status |
 | --- | --- | --- |
 | Setup wizard | A guided first-time setup in Studio Console, starting with this tour. | Planned |
-| Remote access (Tailscale) | Open Studio Console from your phone or laptop over a private network. | Planned |
 | Costs | A view of subscription usage, so spend stays visible. | Planned |
 | The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
 
@@ -187,7 +188,7 @@ Agreed pieces that are not built yet.
 
 ### The machine boundary
 
-Studio Console, settings, local models, the vault key and the record of your questions stay on the machine. The Console answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements. _Enforced in code and by working agreement._
+Studio Console, settings, local models, the vault key and the record of your questions stay on the machine. The Console listens on the machine only, with a one-time link and a session cookie (code); when you turn remote access on, Tailscale forwards your own chosen devices to it, and nothing else (code). What agents put in messages and pull requests is governed by working agreements. _Enforced in code and by working agreement._
 
 Stays on the machine:
 

@@ -24,8 +24,17 @@
 // - ticket: those, or "cross-site" only for a top-level page load (Sec-Fetch-Mode navigate and
 //   Sec-Fetch-Dest document), which is what a navigation from a file: page carries;
 // - "same-site" (another port on this machine) never; anything else is refused with 403.
+//
+// Remote access (docs/console-remote.md): when the Director turned it on (studio console remote on), a
+// request whose Host is this machine's stored ts.net name comes through Tailscale Serve. Every such
+// request must carry the Director's Tailscale login and come from an allowlisted device (lib/console-remote.js
+// remoteIdentity), checked against the stored settings each time (re-read at most every second). Its
+// session is separate: minted only on GET / for that login and device, kept in a __Host- cookie, and
+// never accepted on the local address (nor a local one there). No key, ticket or identify challenge works
+// on the ts.net address. A POST there needs Origin https://<name>, Sec-Fetch-Site same-origin and the
+// CSRF token. On 127.0.0.1 and localhost every Tailscale-* and X-Forwarded-* header is ignored.
 import { createServer as createHttpServer } from "node:http";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -39,7 +48,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -55,6 +64,7 @@ import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError } from "../lib/confirmations.js";
 import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
+import { createRemoteReader, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, createTicketCheck, identifyProof, isNonce, pruneLaunchFiles, removeBootstrap, removeLaunchFile, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -78,7 +88,15 @@ const FIRST_MACHINE_MS = 1_000;
 const FIRST_REPOS_MS = 5_000;
 export const STATUS_PATH = "/health/status";
 const COOKIE = "studio_session";
+// The session cookie on the ts.net address: __Host- (Secure, Path=/, no Domain), so a sibling *.ts.net
+// node, which is same-site, cannot set or overwrite it.
+export const REMOTE_COOKIE = "__Host-studio_session";
 const MAX_SESSION_COOKIES = 8;
+// Remote access: how often the Console reads `tailscale status --json` (read-only) to see that each
+// allowlisted device still exists with its stored addresses, and how long one read counts.
+const LIVE_STATUS_MS = 30_000;
+const LIVE_FRESH_MS = 5 * 60_000;
+const LIVE_TIMEOUT_MS = 10_000;
 // Where a sign-in may land (the `to` of /console/signed-in): fixed pages only. The launch link (/?k=, /?t=)
 // lands on the home page, "Needs you".
 const SIGNED_IN = { home: HOME, health: "/health", settings: "/settings", questions: "/questions" };
@@ -220,11 +238,36 @@ export function createServer({
   repoConfirm = confirmRepoCheck,
   // How long one planner-sessions read is reused by the home and Product lifecycle pages.
   sessionsCacheMs = SESSIONS_CACHE_MS,
+  // Remote access: how long the stored settings are reused (at most 2 s; tests use 0), and the read-only
+  // `tailscale status --json` reader (tests give a fake; null when Tailscale is missing).
+  remoteCacheMs = 1000,
+  liveStatus = readLiveStatus,
 } = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
   const ticketOk = createTicketCheck(launchKey);
   const sessions = [];
+  // Remote sessions, each bound to the Tailscale login and the device (stable node ID) it was minted for.
+  const remoteSessions = [];
+  // The stored remote settings (null: remote access is off), read again at most every remoteCacheMs.
+  const remoteSettings = createRemoteReader(stateDir, { cacheMs: remoteCacheMs, now: Date.now });
+  // The last readable `tailscale status --json`, for the live device check (defence in depth: a device that
+  // was removed, or whose address now belongs to another node, is refused). Unknown or older than
+  // LIVE_FRESH_MS: only the stored list applies (doctor reports a device that changed).
+  let live = null;
+  const refreshLive = async () => {
+    if (!remoteSettings()) return (live = null);
+    let status = null;
+    try {
+      status = parseStatus(await liveStatus());
+    } catch {
+      status = null;
+    }
+    if (status) live = { at: Date.now(), status };
+    return live;
+  };
+  const liveAllowed = (settings) => (live && Date.now() - live.at < LIVE_FRESH_MS ? liveCheck(settings, live.status) : undefined);
+  let liveTimer = null;
   // Director confirmations, through the verified reader only (lib/confirmations.js loadValid).
   const verify = createConfirmationReader({ stateDir });
   // The menu's status summary: written only when a check finishes, read by every page (never runs anything).
@@ -392,14 +435,14 @@ export function createServer({
     return { questions: list ? openQuestions(list).length : null, planners: plannersWaiting };
   };
 
-  // cookieValues: every studio_session value in the Cookie header (at most MAX_SESSION_COOKIES). A page on
+  // cookieValues: every NAME value in the Cookie header (at most MAX_SESSION_COOKIES). A page on
   // another loopback port can set a second, shadow studio_session cookie (cookies ignore the port) that the
   // browser may send first; trying each value keeps that from signing the Director out.
-  function cookieValues(req) {
+  function cookieValues(req, name = COOKIE) {
     const out = [];
     for (const part of String(req.headers.cookie ?? "").split(";")) {
       const i = part.indexOf("=");
-      if (i > 0 && part.slice(0, i).trim() === COOKIE) {
+      if (i > 0 && part.slice(0, i).trim() === name) {
         const v = part.slice(i + 1).trim();
         if (v) out.push(v);
         if (out.length >= MAX_SESSION_COOKIES) break;
@@ -414,9 +457,20 @@ export function createServer({
     return ok;
   }
 
+  // remoteAuthenticated REQ WHO: a __Host- session cookie minted for this same login and device.
+  function remoteAuthenticated(req, who) {
+    let ok = false;
+    for (const given of cookieValues(req, REMOTE_COOKIE)) {
+      for (const s of remoteSessions) if (safeEqual(given, s.sid) && s.login === who.login && s.id === who.device.id) ok = true; // no early exit
+    }
+    return ok;
+  }
+
   const server = createHttpServer(async (req, res) => {
+    // A remote session minted by this request (GET / only) goes out with whatever it answers.
+    let mintedCookie = "";
     const send = (status, type, body, extra = {}) => {
-      res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
+      res.writeHead(status, { ...HEADERS, "Content-Type": type, ...(mintedCookie ? { "Set-Cookie": mintedCookie } : {}), ...extra });
       res.end(body);
     };
     const text = (status, msg, extra) => send(status, "text/plain; charset=utf-8", `${msg}\n`, extra);
@@ -426,8 +480,21 @@ export function createServer({
     try {
       const port = server.address().port;
       const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
-      if (!hosts.includes(req.headers.host ?? "")) return text(421, "Misdirected request");
+      const host = req.headers.host ?? "";
+      // remote: who this ts.net request is ({name, login, device}), or null for the local address.
+      let remote = null;
+      if (!hosts.includes(host)) {
+        const settings = remoteSettings();
+        if (!settings || settings.port !== port || !isRemoteHost(host, settings.name)) return text(421, "Misdirected request");
+        const who = remoteIdentity(req.headers, settings, { allowed: liveAllowed(settings) });
+        if (!who) return html(403, remoteRefusedPage());
+        remote = { name: settings.name, login: who.login, device: who.device };
+      }
+      // The Origin a POST from this Console's own pages carries: the request's own address, nothing else.
+      const ownOrigin = remote ? `https://${remote.name}` : `http://${host}`;
       const url = new URL(req.url, `http://${hosts[0]}`);
+      // The launch key, tickets and the identify challenge are for this machine only.
+      if (remote && (url.pathname === "/console/identify" || url.searchParams.has("k") || url.searchParams.has("t"))) return text(403, "Forbidden");
 
       if (req.method === "GET" && Object.hasOwn(STATIC, url.pathname)) {
         const [file, type] = STATIC[url.pathname];
@@ -473,13 +540,22 @@ export function createServer({
         const to = url.searchParams.get("to");
         return html(200, signedInPage(SIGNED_IN[Object.hasOwn(SIGNED_IN, to ?? "") ? to : "home"]));
       }
-      if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
+      if (remote) {
+        if (!remoteAuthenticated(req, remote)) {
+          if (!mayMintRemote(req, url)) return html(401, remoteSignInPage());
+          const sid = randomBytes(32).toString("hex");
+          remoteSessions.push({ sid, login: remote.login, id: remote.device.id });
+          if (remoteSessions.length > MAX_SESSIONS) remoteSessions.shift();
+          mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
+        }
+      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
+      const fromConsole = () => sameOrigin(req, ownOrigin, Boolean(remote));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
-      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP) return plannerAction(req, res, url, { send, text, page, hosts, forbidden: FORBIDDEN });
+      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP) return plannerAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
-        if (req.method === "POST" ? !sameOrigin(req, hosts) : !navigationSite(req)) return await page(403, ...FORBIDDEN);
+        if (req.method === "POST" ? !fromConsole() : !navigationSite(req)) return await page(403, ...FORBIDDEN);
         return send(308, "text/plain; charset=utf-8", "", { Location: MOVED[url.pathname] });
       }
       if (managedLoad) await managedLoad;
@@ -525,7 +601,7 @@ export function createServer({
       }
 
       // POST: same-origin, bounded body, CSRF token.
-      if (!sameOrigin(req, hosts)) return await page(403, ...FORBIDDEN);
+      if (!fromConsole()) return await page(403, ...FORBIDDEN);
       const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : MAX_BODY);
       if (!form) return;
       if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...FORBIDDEN);
@@ -533,9 +609,9 @@ export function createServer({
       // A re-check started by app.js asks for JSON and updates the page in place; a plain form gets a redirect.
       const json = req.headers.accept === "application/json";
       const fromOverview = form.get("from") === "overview";
-      if (url.pathname === "/questions/answer") return await answerQuestion(html, send, form);
-      if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form);
-      if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form);
+      if (url.pathname === "/questions/answer") return await answerQuestion(html, send, form, remote);
+      if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form, remote);
+      if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form, remote);
       if (url.pathname === MACHINE_RECHECK) {
         const filter = parseFilter(form.get("status"));
         const [snap] = await Promise.all([machineCheck.refresh({ manual: true }), board.known() ? null : refreshManaged()]);
@@ -570,11 +646,20 @@ export function createServer({
   server.startBackground = () => {
     machineCheck.start();
     repoCheck.start();
+    if (!liveTimer) {
+      refreshLive();
+      liveTimer = setInterval(refreshLive, LIVE_STATUS_MS);
+      liveTimer.unref();
+    }
   };
   server.on("close", () => {
     machineCheck.stop();
     repoCheck.stop();
+    if (liveTimer) clearInterval(liveTimer);
+    liveTimer = null;
   });
+  // The live device check, run now (tests; the background runs it every LIVE_STATUS_MS).
+  server.remoteLive = { refresh: refreshLive };
   // warmup: one doctor run now (single flight with the background run).
   server.warmup = () => machineCheck.refresh();
   server.health = { machine: machineCheck, repos: repoCheck };
@@ -595,11 +680,21 @@ export function createServer({
     return site === undefined || site === "same-origin" || site === "none";
   }
 
-  function sameOrigin(req, hosts) {
+  // sameOrigin REQ ORIGIN REMOTE: a POST from one of this Console's own pages at the request's own address:
+  // Origin exactly ORIGIN (http://<Host> locally, https://<stored name> remotely; a page on the other local
+  // spelling, 127.0.0.1 or localhost, does not count) and Sec-Fetch-Site same-origin (locally it may be
+  // missing, for older browsers; remotely it must be there).
+  function sameOrigin(req, origin, remote) {
     const site = req.headers["sec-fetch-site"];
-    if (site !== undefined && site !== "same-origin") return false;
-    const origin = req.headers.origin;
-    return typeof origin === "string" && hosts.some((h) => origin === `http://${h}`);
+    if (remote ? site !== "same-origin" : site !== undefined && site !== "same-origin") return false;
+    return req.headers.origin === origin;
+  }
+
+  // mayMintRemote: a remote session starts only on a top-level GET / that is typed, bookmarked or from this
+  // Console (Sec-Fetch-Site none, same-origin or missing), never on a prefetch or prerender.
+  function mayMintRemote(req, url) {
+    if (req.method !== "GET" || url.pathname !== HOME || !navigationSite(req)) return false;
+    return req.headers["sec-purpose"] === undefined && req.headers.purpose === undefined;
   }
 
   // ---------- New product (brief-form.js) ----------
@@ -745,9 +840,9 @@ export function createServer({
   // plannerAction: Start planning and Stop on the Product lifecycle page. POST only, same origin, CSRF token,
   // a product name of the strict form. It runs `studio product start <name> --detach --json` or
   // `studio product stop <name>` (argument lists, never a shell) and answers 303 back with a fixed toast.
-  async function plannerAction(req, res, url, { send, text, page, hosts, forbidden }) {
+  async function plannerAction(req, res, url, { send, text, page, fromConsole, forbidden }) {
     if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
-    if (!sameOrigin(req, hosts)) return await page(403, ...forbidden);
+    if (!fromConsole()) return await page(403, ...forbidden);
     const form = await readForm(req, res, send);
     if (!form) return;
     if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...forbidden);
@@ -918,8 +1013,10 @@ export function createServer({
 
   const redirect = (send, location) => send(303, "text/plain; charset=utf-8", "", { Location: location });
   const stamp = () => new Date(now());
-  // consoleProvenance: what a Console answer or withdrawal records (director.js directorConfirmed).
-  const consoleProvenance = () => ({ method: "console", at: stamp().toISOString() });
+  // consoleProvenance REMOTE: what a Console answer or withdrawal records (director.js directorConfirmed):
+  // method "console", or "console-remote" with the allowlisted device's name over Tailscale.
+  const consoleProvenance = (remote) => (remote ? { method: "console-remote", device: remote.device.name, at: stamp().toISOString() } : { method: "console", at: stamp().toISOString() });
+  const consoleBy = (remote) => (remote ? "console-remote" : "console");
 
   // openQuestion FORM: the open question the form names, or {refused: [status, title, message]}.
   function openQuestion(form) {
@@ -935,7 +1032,7 @@ export function createServer({
   // 1 to 1000 characters. Dashboard-tier questions (needsConfirmStep, on the effective tier
   // that findQuestion returns) first show the confirm page; only its second POST (step=confirm) records, so a
   // direct POST without it never records a dashboard-tier answer. Recorded with source "console" and the Console's provenance.
-  async function answerQuestion(html, send, form) {
+  async function answerQuestion(html, send, form, remote) {
     const ctx = await context();
     const from = returnFrom(form.get("from"));
     const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx, from));
@@ -954,7 +1051,7 @@ export function createServer({
     if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, ctx, from));
     let r;
     try {
-      r = record(stateDir, { ref, answer, source: "console", by: "console", confirm: consoleProvenance() }, stamp());
+      r = record(stateDir, { ref, answer, source: "console", by: consoleBy(remote), confirm: consoleProvenance(remote) }, stamp());
     } catch (e) {
       if (e instanceof DirectorError) return refuse(e.code === WITHDRAWN ? 409 : 400, "Not recorded", e.message);
       throw e;
@@ -973,7 +1070,7 @@ export function createServer({
   // withdrawQuestion: the Director retires an open question (any tier), with an optional reason; then the
   // Telegram notice step, as `studio questions withdraw` does. A withdrawn question whose notice step did not
   // finish only gets that step.
-  async function withdrawQuestion(html, send, form) {
+  async function withdrawQuestion(html, send, form, remote) {
     const ctx = await context();
     const from = returnFrom(form.get("from"));
     const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx, from));
@@ -986,7 +1083,7 @@ export function createServer({
     let question = q;
     try {
       const reason = cleanReason(raw);
-      if (q.status === "open") question = withdraw(stateDir, { ref, reason, by: "console", confirm: consoleProvenance() }, stamp()).question;
+      if (q.status === "open") question = withdraw(stateDir, { ref, reason, by: consoleBy(remote), confirm: consoleProvenance(remote) }, stamp()).question;
     } catch (e) {
       if (e instanceof DirectorError) return refuse(400, "Not withdrawn", e.message);
       throw e;
@@ -1002,7 +1099,7 @@ export function createServer({
   // confirmCheck: the Director confirms a repository check by hand (POST repo, check, days 1-180, default
   // 90). The same function as `studio confirm repo`: a live re-check, then the record only when the check
   // is "needs you" for an allowlisted reason. The Repositories page wires its button to this route.
-  async function confirmCheck(html, send, form) {
+  async function confirmCheck(html, send, form, remote) {
     const ctx = await context();
     const refuse = (status, message) => html(status, statusPage("Not confirmed", message, ctx));
     if (!stateDir) return refuse(503, "This Console was started without its state folder. Start it with studio console.");
@@ -1011,7 +1108,7 @@ export function createServer({
     let rec;
     try {
       const days = parseDays(form.get("days") || undefined);
-      ({ rec } = await repoConfirm({ repo, checkId: form.get("check") ?? "", days, stateDir, managed: [repo], via: "console", env: process.env, now }));
+      ({ rec } = await repoConfirm({ repo, checkId: form.get("check") ?? "", days, stateDir, managed: [repo], via: remote ? "console-remote" : "console", ...(remote ? { device: remote.device.name } : {}), env: process.env, now }));
     } catch (e) {
       if (e instanceof ConfirmError) return refuse(e.code === 3 ? 409 : 400, e.message);
       throw e;
@@ -1020,7 +1117,7 @@ export function createServer({
     // limit for manual re-checks never makes it look stale), and the verified reader reads the records again.
     verify.reset();
     repoCheck.patch((report) => withConfirmation(report, rec));
-    studio(["notify", "--project", "studio", "--kind", "info", `${repo}: ${rec.checkId} confirmed by the Director in the Console until ${rec.expiresAt.slice(0, 10)}`], CONFIG_TIMEOUT_MS);
+    studio(["notify", "--project", "studio", "--kind", "info", `${repo}: ${rec.checkId} confirmed by the Director in the Console${remote ? ` (remote, from ${remote.device.name})` : ""} until ${rec.expiresAt.slice(0, 10)}`], CONFIG_TIMEOUT_MS);
     return redirect(send, `${repoHref(repo)}?done=confirmed`);
   }
 
@@ -1044,12 +1141,20 @@ export function createServer({
   const unavailable = (html, ctx) =>
     html(502, errorPage("Settings unavailable", "Could not read the settings.", ctx, { command: cliCommand(ctx, "config list"), retry: "/settings", current: "settings" }));
   const models = () => codexModels(codexHome);
+  // remoteView: the Remote access row on Settings (read-only), straight from the stored settings.
+  const remoteView = () => {
+    if (!stateDir) return { state: "unknown" };
+    const r = readRemote(stateDir);
+    if (r.invalid) return { state: "invalid" };
+    if (!r.settings) return { state: "off" };
+    return { state: "on", name: r.settings.name, devices: r.settings.devices.map((d) => d.name) };
+  };
 
   async function settings(html, ctx) {
     const rows = await loadSettings();
     if (!rows) return unavailable(html, ctx);
     applyRows(rows);
-    return html(200, settingsPage(rows, ctx, null, { models: models() }));
+    return html(200, settingsPage(rows, ctx, null, { models: models(), remote: remoteView() }));
   }
 
   // errorText: first line of studio's output, only when it has the expected shape.
@@ -1065,22 +1170,41 @@ export function createServer({
     const list = models();
     // Only keys from the schema reach studio, never free text.
     const row = rows.find((r) => r.key === key);
-    if (!row) return html(400, settingsPage(rows, ctx, { ok: false, message: "Unknown setting." }, { models: list }));
+    if (!row) return html(400, settingsPage(rows, ctx, { ok: false, message: "Unknown setting." }, { models: list, remote: remoteView() }));
     // Security-relevant keys stay on the command line until remote identity exists.
     if (row.cliOnly !== false) {
       return html(403, statusPage("Set from the terminal", `${key} is security-relevant, so it is changed only at this machine's terminal:`, ctx, codeBlock(cliCommand(ctx, `config set ${key} VALUE`), { label: "Change this setting" })));
     }
     // Typed controls are validated here too (stricter than, and in addition to, studio's own check).
     const checked = readValue(row, form, { models: list });
-    if (checked.error) return html(422, settingsPage(rows, ctx, { ok: false, message: checked.error }, { models: list }));
+    if (checked.error) return html(422, settingsPage(rows, ctx, { ok: false, message: checked.error }, { models: list, remote: remoteView() }));
     const r = await studio(["config", "set", key, checked.value], CONFIG_TIMEOUT_MS);
     const fresh = (await loadSettings()) ?? rows;
     applyRows(fresh); // a new check interval applies at once
-    if (r.code === 0) return html(200, settingsPage(fresh, ctx, { ok: true, message: `Saved ${key}.` }, { models: list }));
-    return html(422, settingsPage(fresh, ctx, { ok: false, message: errorText(r) }, { models: list }));
+    if (r.code === 0) return html(200, settingsPage(fresh, ctx, { ok: true, message: `Saved ${key}.` }, { models: list, remote: remoteView() }));
+    return html(422, settingsPage(fresh, ctx, { ok: false, message: errorText(r) }, { models: list, remote: remoteView() }));
   }
 
   return server;
+}
+
+// readLiveStatus: `tailscale status --json` (read-only), parsed, or null. The binary comes from the fixed
+// list in lib/console-remote.js (findTailscale), never from a setting.
+function readLiveStatus() {
+  const bin = findTailscale();
+  if (!bin) return Promise.resolve(null);
+  const env = { ...process.env };
+  delete env.NODE_OPTIONS;
+  return new Promise((done) => {
+    execFile(bin, ["status", "--json"], { timeout: LIVE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, env }, (err, stdout) => {
+      if (err) return done(null);
+      try {
+        done(JSON.parse(stdout));
+      } catch {
+        done(null);
+      }
+    });
+  });
 }
 
 // Run directly: studio console (or studio dashboard). Loopback only.

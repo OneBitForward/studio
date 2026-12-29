@@ -80,7 +80,7 @@
       "name": "You, on your phone",
       "short": "You, on your phone",
       "purpose": "You get pings and answer routine questions in Telegram.",
-      "description": "Agents ask you when they need a choice or feedback. With the Director channel you get those pings in Telegram and can answer routine questions there; the harness refuses Telegram answers to high-stakes questions, and only your numeric Telegram user ID can reach the studio.",
+      "description": "Agents ask you when they need a choice or feedback. With the Director channel you get those pings in Telegram and can answer routine questions there; the harness refuses Telegram answers to high-stakes questions, and only your numeric Telegram user ID can reach the studio. When you turn remote access on, you can also open Studio Console on your phone over Tailscale.",
       "status": "live",
       "evidence": [
         {
@@ -1048,19 +1048,26 @@
     },
     {
       "id": "remote-access",
-      "layer": "planned",
+      "layer": "services",
       "name": "Remote access (Tailscale)",
       "short": "Remote access",
-      "purpose": "Open Studio Console from your phone or laptop over a private network.",
-      "description": "Tailscale is a private network between your own devices. The Console will be reachable over it, and only after you prove who you are. Until then the Console answers only on the machine itself. The health check already reports whether Tailscale is installed and connected.",
-      "status": "planned",
-      "evidence": [],
-      "groundwork": [
+      "purpose": "Open Studio Console from your own phone over Tailscale, with no sign-in step.",
+      "description": "Tailscale is a private network between your own devices. With studio console remote on you choose which of your devices may use the Console; the Console keeps listening on the machine only, and Tailscale Serve forwards https://<machine>.ts.net to it (never Funnel, so never the public internet). Every request must carry your own Tailscale login and come from one of the devices you chose, checked again on every request, so studio console remote off or a shorter list ends access at once. The session is separate from the one on the machine and starts only on the home page. High-stakes approvals from a listed device take the same extra confirm step as at the machine, and the record says which device it came from. Only you can turn it on or off, at the terminal; agents are refused. The health check fails when anything else is served on this machine, and warns about your devices that are not on the list.",
+      "status": "live",
+      "evidence": [
         {
           "type": "file",
-          "value": "lib/os.sh"
+          "value": "lib/console-remote.js"
+        },
+        {
+          "type": "file",
+          "value": "docs/console-remote.md"
         }
-      ]
+      ],
+      "try": [
+        "bin/studio console remote status"
+      ],
+      "col": 2
     },
     {
       "id": "repo-health",
@@ -1298,6 +1305,11 @@
       "from": "brain",
       "to": "product-kickoff",
       "label": "follows the planner's stages"
+    },
+    {
+      "from": "remote-access",
+      "to": "dashboard",
+      "label": "forwards only your login, from the devices you chose"
     }
   ],
   "boundaries": [
@@ -1305,7 +1317,7 @@
       "id": "machine-boundary",
       "name": "The machine boundary",
       "purpose": "The dashed box on the map: what stays on the Studio machine.",
-      "description": "Studio Console, settings, local models, the vault key and the record of your questions stay on the machine. The Console answers only on the machine itself, with a one-time link and a session cookie (code). What agents put in messages and pull requests is governed by working agreements.",
+      "description": "Studio Console, settings, local models, the vault key and the record of your questions stay on the machine. The Console listens on the machine only, with a one-time link and a session cookie (code); when you turn remote access on, Tailscale forwards your own chosen devices to it, and nothing else (code). What agents put in messages and pull requests is governed by working agreements.",
       "status": "live",
       "evidence": [
         {
@@ -1948,10 +1960,9 @@
     },
     {
       "title": "What comes next",
-      "text": "Pieces with a dotted outline are planned: remote access, a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
+      "text": "Pieces with a dotted outline are planned: a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
       "nodes": [
         "setup-wizard",
-        "remote-access",
         "costs",
         "learning-loop"
       ]
