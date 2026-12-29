@@ -30,6 +30,7 @@ function fails(edit, re, label = String(re)) {
   return r;
 }
 const lockOf = (f) => f["package-lock.json"].packages;
+const escapeRe = (t) => t.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 
 test("a healthy workspace repository passes, with notes for bundled and aliased packages", () => {
   const r = policy();
@@ -407,8 +408,9 @@ test("the product repo templates satisfy the policy", () => {
 
 test("other package managers and packageManager are refused, at the root and in workspaces", () => {
   for (const f of ["yarn.lock", ".yarnrc", ".yarnrc.yml", ".yarn/releases/x.cjs", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.cjs", "bun.lock", "bun.lockb"]) {
-    fails((files) => (files[f] = "x"), new RegExp(`${f.split("/")[0].replace(/\./g, "\\.")}: belongs to another package manager`), f);
-    fails((files) => (files[`packages/ui/${f}`] = "x"), new RegExp(`packages/ui/${f.split("/")[0].replace(/\./g, "\\.")}: belongs to another package manager`), `workspace ${f}`);
+    const top = escapeRe(f.split("/")[0]);
+    fails((files) => (files[f] = "x"), new RegExp(`${top}: belongs to another package manager`), f);
+    fails((files) => (files[`packages/ui/${f}`] = "x"), new RegExp(`packages/ui/${top}: belongs to another package manager`), `workspace ${f}`);
   }
   for (const v of ["yarn@4.0.0", "pnpm@9.0.0", "npm@^10", "npm@10", "npm@10.0.0+sha512.abc", 10, "npm@"]) {
     fails((f) => (f["package.json"].packageManager = v), /package\.json: packageManager must be npm@<exact version>/, String(v));
