@@ -377,22 +377,31 @@ cmd_update() {
 }
 
 cmd_dashboard() {
-  local port
+  local port open=1 usage="usage: studio console [--port N] [--no-open] | studio console open  (same as: studio dashboard)"
   port="$(config_effective STUDIO_DASHBOARD_PORT)"
+  if [ "${1:-}" = open ]; then
+    [ $# -eq 1 ] || { say "$usage"; return 2; }
+    have node || { say "node is required: brew install node"; return 1; }
+    state_dir_safe || return 1
+    STUDIO_STATE_DIR="$(state_dir)" exec node "$REPO/dashboard/console-session.js" open
+  fi
   while [ $# -gt 0 ]; do
     case "$1" in
       --port)
-        [ $# -ge 2 ] || { say "usage: studio console [--port N]  (same as: studio dashboard)"; return 2; }
+        [ $# -ge 2 ] || { say "$usage"; return 2; }
         port="$2"
         shift
         ;;
-      *) say "usage: studio console [--port N]  (same as: studio dashboard)"; return 2 ;;
+      --no-open) open=0 ;;
+      *) say "$usage"; return 2 ;;
     esac
     shift
   done
   case "$port" in "" | *[!0-9]*) say "port must be a number"; return 2 ;; esac
   have node || { say "node is required: brew install node"; return 1; }
-  STUDIO_DASHBOARD_PORT="$port" exec node "$REPO/dashboard/server.js"
+  state_dir_safe || return 1
+  [ "$open" = 1 ] || STUDIO_CONSOLE_OPEN=0
+  STUDIO_CONSOLE_OPEN="${STUDIO_CONSOLE_OPEN:-1}" STUDIO_STATE_DIR="$(state_dir)" STUDIO_DASHBOARD_PORT="$port" exec node "$REPO/dashboard/server.js"
 }
 
 cmd_bench() {
@@ -416,7 +425,8 @@ Commands:
   web-guidance  Chrome's Modern Web Guidance at the pinned version, offline:
                 web-guidance search "<query>" | retrieve <id>[,<id>...] | list [--categories | -c <category>] | fetch
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
-  console     Studio Console, the local web app (health, repositories, questions, settings): console [--port N]
+  console     Studio Console, the local web app (health, repositories, questions, settings): console [--port N] [--no-open]
+              Opens your browser signed in when run in a terminal. console open: sign a browser in to the running Console
   dashboard   Same as console (the original name)
   bench       Benchmark local models: bench embed|prose|concurrency MODEL... | list | compare [files] [--json]
   review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]

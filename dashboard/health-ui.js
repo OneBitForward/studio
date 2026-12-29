@@ -2,7 +2,7 @@
 // (studio repo check) use the same summary, filters, grouped check rows, details and fix commands.
 // Server-rendered on the design system; filtering works without JavaScript (app.js only enhances it).
 // Every dynamic value goes through esc().
-import { esc, plural, icon, badge, codeBlock, emptyState, externalLink, statusOf, STATUS } from "./ui.js";
+import { esc, plural, icon, badge, codeBlock, copyName, emptyState, externalLink, statusOf, STATUS, ds } from "./ui.js";
 export { plural, externalLink };
 
 export const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label]));
@@ -168,61 +168,103 @@ export function summarySentence(counts, total) {
 
 const WORST_LABEL = { pass: "All good", warn: "Needs attention", fail: "Failing", manual: "Needs you" };
 
-// healthSummary: one sentence and the four cards. The cards are buttons in a GET form, so a click
-// filters the list (?status=…) without JavaScript too; the pressed card clears the filter.
+// The design system's stat statuses for the four filters ("Needs you" has the user icon).
+const STAT_STATUS = { pass: "success", warn: "warning", fail: "danger", manual: "needs-you" };
+
+// filterTiles: the design system's stat grid (statGrid) with the four tiles as filter buttons
+// (aria-pressed). The renderer writes type="button"; the Console makes each a submit button of the GET
+// form, with its filter value, so a click filters without JavaScript too. Every other byte is the
+// renderer's. An upstream change to that markup fails here (and in the tests), not silently.
+// (`statGrid` is only replaced by tests.)
+export function filterTiles(counts, filter, statGrid = ds.statGrid) {
+  const grid = statGrid(FILTERS.map((s) => ({ label: FILTER_LABEL[s], value: counts[s] ?? 0, status: STAT_STATUS[s], pressed: filter === s })));
+  const parts = grid.split('<button type="button" class="ob-stat');
+  if (parts.length !== FILTERS.length + 1) throw new Error("design system stat grid markup changed");
+  return parts.reduce((out, part, i) => {
+    const s = FILTERS[i - 1];
+    return `${out}<button type="submit" name="status" value="${filter === s ? "" : s}" data-filter-value="${s}" data-filter-note="${esc(FILTER_NOTE[s])}" class="ob-stat${part}`;
+  });
+}
+
+// healthSummary: one sentence and the four tiles. The tiles are buttons in a GET form, so a click
+// filters the list (?status=…) without JavaScript too; the pressed tile clears the filter.
 export function healthSummary(list, { filter = "", action = "", checked = "" } = {}) {
   const counts = countChecks(list);
   const worst = counts.fail ? "fail" : counts.warn ? "warn" : counts.manual ? "manual" : "pass";
-  const tile = (status) => {
-    const pressed = filter === status;
-    return `<button type="submit" class="ob-card ob-card__body studio-stat" name="status" value="${pressed ? "" : status}" aria-pressed="${pressed}" data-filter-value="${status}" data-filter-note="${esc(FILTER_NOTE[status])}" data-status="${status}">${badge(status, FILTER_LABEL[status])}<span class="studio-stat__number">${counts[status]}</span></button>`;
-  };
   return `<section class="studio-summary" aria-labelledby="summary-h" data-health-summary>
 <h2 class="ob-visually-hidden" id="summary-h">Summary</h2>
 <div class="ob-card ob-card__body studio-overall" data-status="${worst}">${badge(worst, WORST_LABEL[worst])}<p class="studio-overall__sentence">${esc(summarySentence(counts, list.length))}</p>${checked ? `<p class="ob-text-tertiary studio-overall__when">${checked}</p>` : ""}</div>
-<form class="studio-stats" method="get" action="${esc(action)}" id="health-filter" aria-label="Show only checks with this status" data-filter>${FILTERS.map(tile).join("")}</form>
+<form class="studio-stats" method="get" action="${esc(action)}" id="health-filter" aria-label="Show only checks with this status" data-filter>${filterTiles(counts, filter)}</form>
 </section>`;
 }
 
 // ---------- one check ----------
 
-const h3 = (text) => `<h3 class="studio-check__h">${esc(text)}</h3>`;
-
-function fixSection(c, entry, ctx) {
+// fixSections: what to do about a check, as [heading, trusted HTML] sections of the check's body.
+function fixSections(c, entry, ctx) {
   const attention = c.status === "fail" || c.status === "warn" || c.needsYou;
+  const how = entry.how ? `<p>${esc(entry.how)}</p>` : "";
   if (typeof c.fix === "string" || c.fix === undefined || c.fix === null) {
     // doctor: one hint, split into commands with Copy and advice
     const fix = c.fix ? renderFix(c.fix, ctx) : "";
-    if (attention && (entry.how || fix)) return `<div class="ob-stack">${h3("How to fix it")}${entry.how ? `<p>${esc(entry.how)}</p>` : ""}${fix}</div>`;
-    if (fix && c.status === "info") return `<div class="ob-stack">${h3("What you can do")}${fix}</div>`;
-    return "";
+    if (attention && (entry.how || fix)) return [["How to fix it", `${how}${fix}`]];
+    if (fix && c.status === "info") return [["What you can do", fix]];
+    return [];
   }
   // repository: numbered steps, exact names and a command, each with Copy, and GitHub links
   const fix = typeof c.fix === "object" ? c.fix : {};
   const out = [];
   const steps = Array.isArray(fix.steps) ? fix.steps : [];
   if (attention && steps.length) {
-    const copy = Array.isArray(fix.copy) && fix.copy.length ? `<p>Exact names to add:</p>${fix.copy.map((n) => codeBlock(n, { label: "Name" })).join("")}` : "";
+    const copy = Array.isArray(fix.copy) && fix.copy.length ? `<p>Exact names to add:</p><ul class="studio-names">${fix.copy.map(copyName).join("")}</ul>` : "";
     const cmd = fix.command ? codeBlock(fix.command, { label: "Command" }) : "";
-    out.push(`<div class="ob-stack">${h3("How to fix it")}${entry.how ? `<p>${esc(entry.how)}</p>` : ""}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}</div>`);
+    out.push(["How to fix it", `${how}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}`]);
   }
   const links = [externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
-  if (links.length) out.push(`<p class="ob-cluster">${links.join("")}</p>`);
-  return out.join("\n");
+  if (links.length) out.push(["", `<p class="ob-cluster">${links.join("")}</p>`]);
+  return out;
 }
 
+// The design system's check statuses.
+const CHECK_STATUS = { pass: "pass", warn: "warn", fail: "fail", manual: "needs-you", info: "info" };
+const NO_DETAILS = '\n    <p class="ob-text-secondary">No further details.</p>';
+const BODY_END = "\n  </div>\n</details>";
+
+// insertOnce: put trusted HTML right after (or in place of) an anchor that occurs exactly once in the
+// renderer's output. Escaped text can never contain "<", so a user-supplied title cannot forge an anchor.
+function insertOnce(html, anchor, insert, { replace = false } = {}) {
+  const at = html.indexOf(anchor);
+  if (at < 0 || html.indexOf(anchor, at + 1) >= 0) throw new Error("design system check markup changed");
+  return `${html.slice(0, replace ? at : at + anchor.length)}${insert}${html.slice(at + anchor.length)}`;
+}
+
+// checkHtml: one check, rendered by the design system's check() (badge, title, trailing "Needs you",
+// what and why, native <details>). The Console adds two things the renderer has no slot for: the
+// check's own result line under the title, and fix sections that hold commands with Copy, steps and links.
+// (`render` is only replaced by tests, to prove a changed upstream markup is noticed.)
+export function checkHtml(c, entry = {}, ctx = {}, render = ds.check) {
+  const title = c.title === undefined || c.title === null || c.title === "" ? "Unnamed check" : String(c.title);
+  let html = render({
+    status: CHECK_STATUS[c.status] ?? "info",
+    title,
+    trailing: c.needsYou && c.status !== "manual" ? { status: "needs-you" } : undefined,
+    what: typeof entry.what === "string" ? entry.what : undefined,
+    why: typeof entry.why === "string" ? entry.why : undefined,
+    headingLevel: 3,
+  });
+  if (c.detail) html = insertOnce(html, `<span class="ob-check__title">${ds.escape(title)}</span>`, `<span class="studio-check__detail">${esc(c.detail)}</span>`);
+  const sections = fixSections(c, entry, ctx)
+    .map(([h, body]) => `\n    <div class="ob-check__section">${h ? `<h3 class="ob-check__heading">${esc(h)}</h3>` : ""}${body}</div>`)
+    .join("");
+  if (!sections) return html;
+  if (html.includes(NO_DETAILS)) return insertOnce(html, NO_DETAILS, sections, { replace: true });
+  if (!html.endsWith(BODY_END)) throw new Error("design system check markup changed");
+  return `${html.slice(0, -BODY_END.length)}${sections}${BODY_END}`;
+}
+
+// checkRow: the row in the list. The <li> carries what the filter needs (status, needs-you, hidden).
 export function checkRow(c, entry = {}, ctx = {}, { hidden = false } = {}) {
-  const parts = [];
-  if (entry.what) parts.push(`<div>${h3("What this checks")}<p>${esc(entry.what)}</p></div>`);
-  if (entry.why) parts.push(`<div>${h3("Why it matters")}<p>${esc(entry.why)}</p></div>`);
-  const fix = fixSection(c, entry, ctx);
-  if (fix) parts.push(fix);
-  if (!parts.length) parts.push(`<p class="ob-text-secondary">No further details for this check.</p>`);
-  const extraBadge = c.needsYou && c.status !== "manual" ? badge("manual") : "";
-  return `<li class="studio-check" data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""} data-key="${esc(c.id)}"${hidden ? " hidden" : ""}><details>
-<summary class="studio-check__summary">${badge(c.status)}<span class="studio-check__title">${esc(c.title)}</span>${extraBadge}${icon("chevron", "sm")}${c.detail ? `<span class="studio-check__detail">${esc(c.detail)}</span>` : ""}</summary>
-<div class="studio-check__body">${parts.join("\n")}</div>
-</details></li>`;
+  return `<li data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""} data-key="${esc(c.id)}"${hidden ? " hidden" : ""}>${checkHtml(c, entry, ctx)}</li>`;
 }
 
 // ---------- the grouped list ----------
@@ -250,9 +292,11 @@ export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx
       shown += visible;
       const bad = items.filter((c) => c.status === "fail" || c.status === "warn").length;
       const gid = `g-${String(id).replace(/[^A-Za-z0-9_-]/g, "-")}`;
-      return `<section class="studio-group" aria-labelledby="${esc(gid)}" data-group${visible ? "" : " hidden"}>
-<div class="studio-group__head"><h2 id="${esc(gid)}">${esc(label)}</h2><span class="ob-count">${items.length}</span>${bad ? `<span class="ob-text-secondary">${plural(bad, "needs attention", "need attention")}</span>` : ""}</div>
-<ul class="studio-checks">${items.map((c) => checkRow(c, catalogueEntry(catalogue, c.id), ctx, { hidden: !matches(c, filter) })).join("\n")}</ul>
+      // The design system's check group markup (ob-check-group). Its checkGroup() renderer cannot carry
+      // the filter state on each row or the "need attention" note, so the wrapper is written here.
+      return `<section class="ob-check-group" aria-labelledby="${esc(gid)}" data-group${visible ? "" : " hidden"}>
+<div class="ob-check-group__header"><h2 class="ob-check-group__title" id="${esc(gid)}">${esc(label)}</h2><span class="ob-count">${items.length}<span class="ob-visually-hidden"> ${items.length === 1 ? "check" : "checks"}</span></span>${bad ? `<span class="ob-text-secondary">${plural(bad, "needs attention", "need attention")}</span>` : ""}</div>
+<ul class="ob-check-list">${items.map((c) => checkRow(c, catalogueEntry(catalogue, c.id), ctx, { hidden: !matches(c, filter) })).join("\n")}</ul>
 </section>`;
     })
     .filter(Boolean)

@@ -1,6 +1,6 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
-import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR } from "./ui.js";
+import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
@@ -25,16 +25,11 @@ export function shellQuote(s) {
 // cliCommand ARGS: a studio command that works when pasted into any terminal on this machine.
 export const cliCommand = (ctx, args) => `${(ctx && ctx.cli) || "bin/studio"} ${args}`;
 
-// The light / dark / system choice (the design system's segmented control), in the sidebar only.
-// Shown once app.js runs. On narrow screens the words are hidden and the icons stay (labels remain for screen readers).
-export function themeControl(name) {
-  const opt = (value, label, ic) =>
-    `<label class="ob-segmented__option"><input type="radio" name="${name}" value="${value}"${value === "system" ? " checked" : ""}><span>${icon(ic, "sm")}<span class="studio-theme__label">${label}</span></span></label>`;
-  return `<fieldset class="ob-segmented studio-theme" data-theme-control hidden>
-<legend>Colour mode</legend>
-${opt("light", "Light", "sun")}${opt("dark", "Dark", "moon")}${opt("system", "System", "monitor")}
-</fieldset>`;
-}
+// The light / dark / system choice: the design system's theme switch (compact), in the sidebar only, wired
+// by its theme-switch.js. The id is unique on the page and names the radio group. On narrow screens only
+// the icons show (the words stay for screen readers). Without script the radios show but change nothing.
+export const THEME_SWITCH_ID = "studio-theme";
+export const themeControl = () => ds.themeSwitch({ id: THEME_SWITCH_ID });
 
 // checkoutBanner: a warning on every page while the harness checkout is not a clean main.
 export function checkoutBanner(harness, ctx = {}) {
@@ -57,16 +52,17 @@ export function versionText(harness) {
 
 // ---------- the menu's status indicators ----------
 
-// Icon shape and hidden words carry the status, not colour alone. "Needs you" is amber (warn).
+// The design system's navigation status (ob-nav__status): an icon in the status colour with the status in
+// words as its text alternative, never colour alone. "Needs you" is amber (warn).
 const IND = {
-  pass: ["pass", "all good"],
+  pass: ["ok", "all good"],
   warn: ["warn", "needs attention"],
   fail: ["fail", "failing"],
-  unknown: ["info", "status unknown"],
+  unknown: ["unknown", "status unknown"],
 };
 const indStatus = (s) => (Object.hasOwn(IND, s) ? s : "unknown");
 
-// areaTitle: the status in words with the age of the result, for the indicator's title text.
+// areaTitle: the status in words with the age of the result (the indicator's text alternative).
 export function areaTitle(area, now = Date.now()) {
   if (!area || area.state === "missing") return "Not checked yet";
   const ago = agoText(area.at, now);
@@ -75,32 +71,42 @@ export function areaTitle(area, now = Date.now()) {
   return `${IND[indStatus(area.status)][1].replace(/^./, (c) => c.toUpperCase())}, checked ${ago}`;
 }
 
-export function indicator(status, title) {
-  const s = indStatus(status);
-  return `<span class="studio-ind" data-status="${s}" title="${esc(title)}">${icon(IND[s][0], "sm")}<span class="ob-visually-hidden">, ${IND[s][1]}</span></span>`;
-}
+export const indicator = (status, title) => ds.navStatus(IND[indStatus(status)][0], title);
 
 const DEFAULT_VIEW = { areas: [{ key: "machine", label: "This machine", href: "/health/machine", state: "missing", status: "unknown", at: null }], overall: "unknown", now: 0 };
 
-// navInner: the menu inside <nav>. app.js swaps it after a re-check, so the indicators update in place.
-export function navInner(current = "", view = DEFAULT_VIEW) {
+// A same-origin menu link, or null when the design system refuses it (an area is then left out of the
+// menu rather than breaking every page; repository names are validated long before they get here).
+function menuHref(href) {
+  try {
+    return ds.safeHref(String(href), { external: false });
+  } catch {
+    return null;
+  }
+}
+
+// navMenu: the whole <nav>, from the design system's nav() renderer. app.js replaces it after a re-check,
+// so the indicators update in place.
+export function navMenu(current = "", view = DEFAULT_VIEW) {
   const v = view && Array.isArray(view.areas) ? view : DEFAULT_VIEW;
   const now = v.now || Date.now();
-  const cur = (key) => (current === key ? ' aria-current="page"' : "");
   const known = v.areas.filter((a) => a.state !== "missing" && a.state !== "error");
-  const overallTitle = known.length ? `Whole system: ${IND[indStatus(v.overall)][1]}` : "Not checked yet";
-  const subs = v.areas
-    .map((a) => `<li><a class="ob-nav__link studio-subnav__link" href="${esc(a.href)}"${cur(`health:${a.key}`)} data-slow>${esc(a.label)}${indicator(a.status, areaTitle(a, now))}</a></li>`)
-    .join("\n");
-  const rest = NAV.map(([href, key, label, ic]) => `<li><a class="ob-nav__link" href="${href}"${cur(key)}>${icon(ic)}${label}</a></li>`).join("\n");
-  return `<p class="ob-nav__heading">Studio</p>
-<ul class="ob-nav">
-<li class="studio-nav-health"><a class="ob-nav__link" href="/health"${cur("health")}>${icon("check")}Health${indicator(v.overall, overallTitle)}</a>
-<ul class="ob-nav studio-subnav" aria-label="Health areas">
-${subs}
-</ul></li>
-${rest}
-</ul>`;
+  const children = v.areas
+    .map((a) => ({ a, href: menuHref(a.href) }))
+    .filter((x) => x.href !== null)
+    .map(({ a, href }) => ({ href, label: String(a.label ?? ""), current: current === `health:${a.key}`, status: IND[indStatus(a.status)][0], statusLabel: areaTitle(a, now) }))
+    .filter((c) => c.label !== "");
+  const health = {
+    href: "/health",
+    label: "Health",
+    icon: "check",
+    current: current === "health",
+    status: known.length ? IND[indStatus(v.overall)][0] : "unknown",
+    statusLabel: known.length ? `Whole system: ${IND[indStatus(v.overall)][1]}` : "Not checked yet",
+    ...(children.length ? { children } : {}),
+  };
+  const rest = NAV.map(([href, key, label, ic]) => ({ href, label, icon: ic, current: current === key }));
+  return ds.nav({ label: "Console", heading: "Studio", items: [health, ...rest] });
 }
 
 const LOADING = `<template id="studio-loading"><div class="studio-loading" aria-hidden="true">
@@ -117,14 +123,12 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 </dialog>`;
 
 // layout: the app shell with the sidebar navigation. `css` adds page stylesheets (served files only).
-export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false }) {
+export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "" }) {
   const sidebar = nav
     ? `<aside class="ob-sidebar">
 <a class="ob-brand" href="/health"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
-<nav aria-label="Console" data-studio-nav>
-${navInner(current, ctx.status)}
-</nav>
-${themeControl("theme")}
+${navMenu(current, ctx.status)}
+${themeControl()}
 <p class="ob-sidebar__footer">${esc(versionText(ctx.harness))}</p>
 </aside>`
     : `<header class="ob-sidebar studio-bare"><span class="ob-brand"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</span></header>`;
@@ -134,16 +138,18 @@ ${themeControl("theme")}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>${esc(title)} - ${APP}</title>
+${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
 <script src="${VENDOR}/theme-init.js"></script>
 <link rel="stylesheet" href="${VENDOR}/design-system.css">
-<link rel="stylesheet" href="${VENDOR}/csp-masks.css">
 <link rel="stylesheet" href="/console.css">
 ${css.map((c) => `<link rel="stylesheet" href="${esc(c)}">`).join("\n")}
+<script src="${VENDOR}/copy.js" defer></script>
+<script src="${VENDOR}/theme-switch.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
+${SPRITE_HTML}
 <a class="studio-skip" href="#main">Skip to content</a>
 <div class="ob-shell studio-shell">
 <div class="ob-shell__layout">
@@ -209,10 +215,22 @@ export function versionUpdate(harness, ctx = {}) {
 
 // ---------- status and error pages ----------
 
+// unauthorizedPage: no session. The one thing to do is a command: `studio console open` opens this
+// browser signed in to the Console that is running (and says how to start it when none is).
 export function unauthorizedPage(ctx = {}) {
-  const body = `${titlebar("Open the Console link")}
-${callout("info", "This page needs a session", "Open the link printed in the terminal where the Console is running. To start the Console, run:", { role: "alert", extra: codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" }) })}`;
+  const body = `${titlebar("Sign in to Studio Console")}
+${callout("info", "This page needs a session", "In a terminal on this machine, run studio console open. It opens this page signed in.", { role: "alert", extra: codeBlock(cliCommand(ctx, "console open"), { label: "Open Studio Console" }) })}
+<p class="ob-text-secondary">The Console is not running? Start it, and it opens your browser signed in:</p>
+${codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" })}`;
   return layout({ title: "Sign in needed", current: "", body, nav: false, ctx });
+}
+
+// signedInPage: the hop after signing in (see server.js): moves on to `to` (a fixed path) at once.
+export function signedInPage(to) {
+  if (!["/health", "/settings", "/questions"].includes(to)) to = "/health";
+  const body = `${titlebar("Signed in")}
+<p>Opening Studio Console. <a class="ob-link" href="${to}">Continue</a></p>`;
+  return layout({ title: "Signed in", current: "", body, nav: false, refresh: to });
 }
 
 // statusPage: a small page for refused or unknown requests, with a way back to Health.
@@ -248,7 +266,7 @@ function editableSetting(row, ctx, models) {
 <input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="key" value="${esc(row.key)}">
 <div class="ob-field"${kind === "timerange" ? ` role="group" aria-labelledby="l-${esc(row.key)}"` : ""}>
 ${label}
-<div class="studio-setting__row">${control(row, { models, hint })}<button type="submit" class="ob-button ob-button--secondary">Save</button></div>
+<div class="ob-field__row studio-setting__row">${control(row, { models, hint })}<button type="submit" class="ob-button ob-button--secondary">Save</button></div>
 <p class="ob-field__hint" id="${esc(hint)}"><code>${esc(row.key)}</code> &middot; default ${row.default === "" ? "not set" : `<code>${esc(row.default)}</code>`}${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>
 </div>
 </form>
@@ -307,7 +325,7 @@ function questionItem(q, ctx) {
   const dashboardTier = q.tier === "dashboard";
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "REF";
   const options = Array.isArray(q.options) && q.options.length
-    ? `<div><h3 class="studio-check__h">Options</h3><ol class="studio-options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol></div>`
+    ? `<div><h3 class="studio-subhead">Options</h3><ol class="studio-options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol></div>`
     : "";
   const how = dashboardTier
     ? `${callout("warning", "Approve at the Studio machine's terminal for now", "Type the reference again when asked, to confirm. Approving in the Console comes later. Telegram answers are not accepted for this question.", { extra: codeBlock(cliCommand(ctx, `answer set ${ref} ANSWER --source cli`), { label: "Approve or answer" }) })}`

@@ -97,24 +97,24 @@ test("a repository page has the same layout as This machine: summary cards, grou
   const r = await request(PAGE);
   assert.equal(r.status, 200);
   const b = r.body;
-  assert.match(b, /<a class="ob-nav__link studio-subnav__link" href="\/health\/repos\/example-org\/example-repo" aria-current="page" data-slow>example-repo<span class="studio-ind"/);
+  assert.match(b, /<ul class="ob-nav__sub">[^]*<a class="ob-nav__link" href="\/health\/repos\/example-org\/example-repo" aria-current="page">example-repo<span class="ob-nav__status ob-nav__status--/);
   assert.match(b, /<h1 class="studio-title">example-org\/example-repo<\/h1>/);
   assert.match(b, /<nav class="ob-breadcrumb" aria-label="Breadcrumb">[^]*?<a href="\/health">Health<\/a>/);
   assert.match(b, /<section class="studio-summary" aria-labelledby="summary-h" data-health-summary>/);
   assert.match(b, /1 failing and 1 warning\. 1 needs you\. 1 passed, 1 for information\./);
   assert.match(b, /Checked <time datetime="[^"]+" title="[^"]+">just now<\/time>/);
   for (const [s, n] of [["pass", 1], ["warn", 1], ["fail", 1], ["manual", 1]]) {
-    assert.match(b, new RegExp(`<button type="submit" class="ob-card ob-card__body studio-stat" name="status" value="${s}" aria-pressed="false"[^>]*data-status="${s}">[^]*?<span class="studio-stat__number">${n}</span></button>`));
+    assert.match(b, new RegExp(`<button type="submit" name="status" value="${s}" data-filter-value="${s}"[^>]* aria-pressed="false">[^]*?<span class="ob-stat__value">${n}</span></button>`));
   }
   assert.match(b, /<form class="studio-stats" method="get" action="\/health\/repos\/example-org\/example-repo" id="health-filter"/);
   // groups in a fixed order, problems first inside a group
   assert.ok(b.indexOf('id="g-access"') < b.indexOf('id="g-rules"') && b.indexOf('id="g-rules"') < b.indexOf('id="g-workflows"') && b.indexOf('id="g-workflows"') < b.indexOf('id="g-security"'));
   const rules = b.slice(b.indexOf('id="g-rules"'), b.indexOf('id="g-workflows"'));
   assert.ok(rules.indexOf("T rules-required-checks") < rules.indexOf("T rules-no-deletion"));
-  assert.match(b, /<h3 class="studio-check__h">What this checks<\/h3>/);
+  assert.match(b, /<h3 class="ob-check__heading">What this checks<\/h3>/);
   assert.match(b, /<ol class="studio-steps"><li>Do this<\/li>/);
-  assert.match(b, /<code id="cmd-\d+">quality \/ test<\/code>/);
-  assert.match(b, /<code id="cmd-\d+">gh auth status<\/code>/);
+  assert.match(b, /<li class="studio-name"><code>quality \/ test<\/code><span class="ob-copy ob-copy--tip-start"><button type="button" class="ob-copy__button ob-copy__button--icon ob-copy__button--sm" id="name-\d+" data-ob-copy-text="quality \/ test" aria-label="Copy quality \/ test"/);
+  assert.match(b, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>gh auth status<\/code>/);
   assert.match(b, /target="_blank" rel="noopener noreferrer"/);
   assert.ok(!b.includes("javascript:alert"), "only github links are rendered");
   for (const label of ["Pass", "Warning", "Fail", "Needs you", "Info"]) assert.ok(b.includes(`</svg>${label}</span>`), label);
@@ -174,7 +174,7 @@ test("empty, broken and missing results", async () => {
   let r = await request(PAGE);
   assert.equal(r.status, 200, "a managed repository missing from the report is 'not checked yet', not an error");
   assert.match(r.body, /Not checked yet/);
-  assert.match(r.body, /<code id="cmd-\d+">[^<]*bin\/studio repo check example-org\/example-repo<\/code>/);
+  assert.match(r.body, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>[^<]*bin\/studio repo check example-org\/example-repo<\/code>/);
   setScenario({ raw: "not json", code: 3 });
   await postRecheck({ csrf: t });
   r = await request(PAGE);
@@ -212,7 +212,7 @@ test("helpers: timeout, catalogue, links, relative times, groups for every repos
   assert.equal(repoGroup("brand-new"), "other");
   assert.equal(REPO_GROUPS.at(-1)[0], "other");
   const [c] = normaliseChecks([{ id: "x", status: "fail", title: "t", fix: null }], "repo");
-  assert.match(checkRow(c), /class="studio-check" data-status="fail" data-key="x"/);
+  assert.match(checkRow(c), /^<li data-status="fail" data-key="x"><details class="ob-check">/);
   assert.match(checkRow(normaliseChecks([{ id: "y", status: "info", title: "t", fix: 5 }], "repo")[0]), /No further details/);
   const page = repoPage("a/b", { repo: "a/b", kind: "harness", checks: [] }, {}, {});
   assert.match(page, /Harness repository\./);
@@ -259,7 +259,7 @@ test("with default timings the server answers a quick second re-check with a not
   });
   try {
     const login = await req2(`/?k=${s2.launchKey}`);
-    assert.equal(login.headers.location, "/health");
+    assert.equal(login.headers.location, "/console/signed-in?to=health");
     const ck = login.headers["set-cookie"][0].split(";")[0];
     const before = checkCalls().length;
     const page = await req2(PAGE, { cookie: ck });
@@ -282,8 +282,8 @@ test("Settings shows STUDIO_REPOS read-only with copyable repo commands", () => 
   const row = { key: "STUDIO_REPOS", kind: "repos", value: "a/b,c/d", default: "", allowed: null, description: "Managed repos", cliOnly: true };
   const html = settingsPage([row], { csrf: "t" });
   assert.ok(!html.includes('name="value"'), "no input");
-  assert.match(html, /data-copy="(cmd-\d+)"[^]*?<code id="\1">bin\/studio repo add owner\/name<\/code>/);
-  assert.match(html, /data-copy="(cmd-\d+)"[^]*?<code id="\1">bin\/studio repo remove owner\/name<\/code>/);
+  assert.match(html, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>bin\/studio repo add owner\/name<\/code>/);
+  assert.match(html, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>bin\/studio repo remove owner\/name<\/code>/);
   assert.match(html, /<code>a\/b,c\/d<\/code>/);
 });
 
@@ -299,14 +299,24 @@ test("one plural helper: 1 warning everywhere, never 1 warnings", () => {
   assert.doesNotMatch(layout({ title: "x", current: "", body: "" }), /1 warnings/);
 });
 
-test("the navigation is the design system's sidebar, which becomes a scrolling row on narrow screens; Health's areas stay in that row", () => {
+test("the navigation is the design system's sidebar (nav, nav item with sub-items, status), a scrolling row on narrow screens, fixed while the page scrolls on wide ones", () => {
   const html = layout({ title: "x", current: "architecture", body: "" });
   assert.match(html, /<aside class="ob-sidebar">/);
-  assert.match(html, /<nav aria-label="Console" data-studio-nav>[^]*<ul class="ob-nav">/);
-  for (const label of ["Health", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}(<span class="studio-ind"|</a>)`));
+  assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li class="ob-nav__item">[^]*<ul class="ob-nav__sub">/);
+  for (const label of ["Health", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}(<span class="ob-nav__status|</a>)`));
   assert.ok(!html.includes(">Repositories<"), "Repositories is now part of Health");
   const css = readFileSync(new URL("../dashboard/vendor/design-system/design-system.css", import.meta.url), "utf8");
   assert.match(css, /@container \(width < 760px\) \{[^@]*\.ob-sidebar \.ob-nav \{ display: flex;[^}]*overflow-x: auto/);
+  assert.match(css, /\.ob-sidebar \.ob-nav__item:has\(\[aria-current="page"\]\) > \.ob-nav__sub \{ display: contents; \}/, "on narrow screens the current section's sub-items join the row");
+  // Director: the menu stays put while the page scrolls (wide screens only; the narrow top row scrolls away).
   const own = readFileSync(new URL("../dashboard/console.css", import.meta.url), "utf8");
-  assert.match(own, /@container \(width < 760px\) \{\n {4}\.studio-nav-health, \.ob-sidebar \.studio-subnav \{ display: contents; \}/);
+  const sticky = /@container \(width >= 760px\) \{\n {4}\.studio-shell \.ob-sidebar \{([^}]*)\}\n {2}\}/.exec(own);
+  assert.ok(sticky, "a sticky sidebar rule inside the wide container query");
+  for (const decl of ["position: sticky;", "inset-block-start: 0;", "align-self: start;", "block-size: 100dvh;", "overflow-y: auto;"]) assert.ok(sticky[1].includes(decl), decl);
+  assert.doesNotMatch(own.replace(sticky[0], ""), /position: (sticky|fixed)/, "nothing else is pinned (the narrow top row scrolls with the page)");
+  // A check's detail line starts on the title's line: title-start exists only because the design
+  // system's check row names a "title" area in both its wide and its narrow grid.
+  assert.match(own, /\.studio-check__detail \{ grid-column: title-start \/ -1;/);
+  assert.match(css, /\.ob-check__summary \{[^}]*grid-template-areas: "status title meta chevron";/);
+  assert.match(css, /@container \(width < 30rem\) \{\n\s*\.ob-check__summary \{[^}]*grid-template-areas: "status meta chevron" "title title title";/);
 });

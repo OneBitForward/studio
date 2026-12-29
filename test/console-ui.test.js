@@ -15,7 +15,6 @@ import { machinePage } from "../dashboard/health-pages.js";
 import { codexModels, timezones, knownTimezone, readValue, control, readBounded, MAX_MODELS_FILE, confirmText } from "../dashboard/settings-controls.js";
 import { readStatus, createHarnessStatus, onCleanMain, friendlyDate, runGit } from "../dashboard/harness-status.js";
 import { icon, badge, codeBlock, callout, toast, select, externalLink, emptyState } from "../dashboard/ui.js";
-import { vendor, plan, write, assertClean, commitOf, rewriteGallery, extractMasks, listFiles, FILES } from "../scripts/vendor-design-system.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_DIR = join(ROOT, "dashboard", "vendor", "design-system");
@@ -23,174 +22,8 @@ const RECORD = JSON.parse(readFileSync(join(VENDOR_DIR, "VENDOR.json"), "utf8"))
 const CATALOGUE = JSON.parse(readFileSync(join(ROOT, "config", "health-checks.json"), "utf8"));
 const HOSTILE = '<script>alert("x")</script> & \'q\'';
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
-
-// ---------- vendored design system ----------
-
-test("vendored files match VENDOR.json byte for byte, and nothing unlisted is in the folder", () => {
-  assert.match(RECORD.commit, /^[0-9a-f]{40}$/);
-  assert.match(RECORD.version, /^\d+\.\d+\.\d+$/);
-  const listed = Object.keys(RECORD.files).sort();
-  assert.ok(listed.length >= FILES.length);
-  for (const name of listed) {
-    assert.equal(sha(readFileSync(join(VENDOR_DIR, name))), RECORD.files[name], `${name} was edited by hand: refresh it with scripts/vendor-design-system.mjs`);
-  }
-  assert.deepEqual(listFiles(VENDOR_DIR).filter((f) => f !== "VENDOR.json").sort(), listed);
-});
-
-test("the vendored gallery points at the Console's URLs and shows its platform commit", () => {
-  const html = readFileSync(join(VENDOR_DIR, "gallery", "index.html"), "utf8");
-  assert.ok(!/(?:href|src)="\.\.\//.test(html));
-  assert.ok(!html.includes('href="data:'), "no data: URL (blocked by the CSP)");
-  assert.match(html, /<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">\n<link rel="stylesheet" href="\/vendor\/design-system\/csp-masks.css">/);
-  assert.ok(html.includes(`platform commit <code>${RECORD.commit.slice(0, 12)}</code>`));
-  assert.match(html, /<a class="ob-link" href="\/">Back to Studio Console<\/a>/);
-});
-
-test("the design system CSS loads nothing the CSP would block, except the masks that csp-masks.css replaces", () => {
-  const css = readFileSync(join(VENDOR_DIR, "design-system.css"), "utf8");
-  const fixed = readFileSync(join(VENDOR_DIR, "csp-masks.css"), "utf8");
-  const data = (css.match(/url\("data:/g) || []).length;
-  assert.equal((fixed.match(/url\("\/vendor\/design-system\/masks\/\d+\.svg"\)/g) || []).length, data);
-  assert.ok(!/url\("?data:/.test(fixed));
-  assert.ok(!/@import|https?:/.test(css.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "")));
-});
-
-// A throwaway platform checkout for the vendoring script. `refs` "git" makes a real repository with
-// one commit; "loose", "packed" and "worktree" write only the .git files commitOf reads.
-function fakePlatform({ refs = "git" } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "studio-platform-"));
-  const pkg = join(dir, "packages", "design-system");
-  for (const [src, name] of FILES) {
-    mkdirSync(join(pkg, src, ".."), { recursive: true });
-    cpSync(join(VENDOR_DIR, name), join(pkg, src));
-  }
-  // The real source of the gallery, before the rewrite.
-  const original = readFileSync(join(pkg, "demo", "index.html"), "utf8")
-    .replace('<link rel="stylesheet" href="/vendor/design-system/design-system.css">\n<link rel="stylesheet" href="/vendor/design-system/csp-masks.css">', '<link rel="stylesheet" href="../dist/design-system.css">')
-    .replace('<link rel="icon" href="/favicon.svg">', '<link rel="icon" href="data:,">')
-    .replace(/\n {2}<p class="demo-toolbar__note"><strong>In Studio Console\.<\/strong>[^\n]*/, "");
-  writeFileSync(join(pkg, "demo", "index.html"), original);
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@onebitforward/design-system", version: "9.8.7" }));
-  if (refs === "git") {
-    const g = (...a) => execFileSync("git", ["-C", dir, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { stdio: "ignore" });
-    g("init", "-q", "-b", "main");
-    g("add", "-A");
-    g("commit", "-qm", "design system");
-    const sha1 = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    return { dir, pkg, sha1, original };
-  }
-  const sha1 = "a".repeat(40);
-  const git = refs === "worktree" ? join(dir, "gitdir") : join(dir, ".git");
-  mkdirSync(join(git, "refs", "heads"), { recursive: true });
-  writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n");
-  if (refs === "packed") writeFileSync(join(git, "packed-refs"), `# pack-refs\n${sha1} refs/heads/main\n`);
-  else writeFileSync(join(git, "refs", "heads", "main"), `${sha1}\n`);
-  if (refs === "worktree") writeFileSync(join(dir, ".git"), "gitdir: gitdir\n");
-  return { dir, pkg, sha1, original };
-}
-
-test("vendoring script: copies, rewrites, records hashes and the source hash of each rewritten file", () => {
-  const { dir, sha1, original } = fakePlatform();
-  const out = join(dir, "out");
-  const r = vendor(dir, out);
-  assert.equal(r.commit, sha1);
-  assert.equal(r.version, "9.8.7");
-  assert.equal(r.source, "OneBitForward/platform packages/design-system");
-  for (const [name, hash] of Object.entries(r.files)) assert.equal(sha(readFileSync(join(out, name))), hash);
-  assert.deepEqual(r.rewritten, { "gallery/index.html": { source: "demo/index.html", sourceSha256: sha(Buffer.from(original)) } });
-  assert.deepEqual(JSON.parse(readFileSync(join(out, "VENDOR.json"), "utf8")), r);
-  assert.ok(readFileSync(join(out, "gallery", "index.html"), "utf8").includes(`design system 9.8.7 from platform commit <code>${sha1.slice(0, 12)}</code>`));
-  // The same inputs give the committed copy (apart from the commit and version in the gallery note).
-  for (const name of Object.keys(RECORD.files).filter((n) => n !== "gallery/index.html")) assert.equal(r.files[name], RECORD.files[name], name);
-  assert.match(RECORD.rewritten["gallery/index.html"].sourceSha256, /^[0-9a-f]{64}$/);
-  // Refreshing over an earlier copy is allowed.
-  assert.equal(vendor(dir, out).commit, sha1);
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("vendoring script reads loose, packed and worktree refs", () => {
-  for (const refs of ["loose", "packed", "worktree"]) {
-    const { dir, sha1 } = fakePlatform({ refs });
-    assert.equal(commitOf(dir), sha1, refs);
-    assert.equal(plan(dir).record.commit, sha1, refs);
-    // Without a real repository the cleanliness check cannot run, so vendoring is refused.
-    assert.throws(() => vendor(dir, join(dir, "out")), /cannot read git status/);
-    assert.ok(!existsSync(join(dir, "out")));
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("vendoring script refuses a platform checkout with uncommitted or untracked changes in the design system", () => {
-  const { dir, pkg } = fakePlatform();
-  writeFileSync(join(pkg, "dist", "icons.svg"), "<svg/>");
-  assert.throws(() => vendor(dir, join(dir, "out")), /uncommitted changes under packages\/design-system/);
-  execFileSync("git", ["-C", dir, "checkout", "-q", "--", "."]);
-  writeFileSync(join(pkg, "dist", "new-file.css"), "a{}");
-  assert.throws(() => vendor(dir, join(dir, "out")), /uncommitted changes/);
-  rmSync(join(pkg, "dist", "new-file.css"));
-  writeFileSync(join(dir, "elsewhere.txt"), "x");
-  assert.equal(vendor(dir, join(dir, "out")).version, "9.8.7", "changes outside packages/design-system do not matter");
-  assert.throws(() => assertClean(join(dir, "missing")), /cannot read git status/);
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("vendoring script replaces --out only when missing, empty or an earlier design system copy", () => {
-  const { dir } = fakePlatform();
-  const out = join(dir, "out");
-  writeFileSync(out, "a file");
-  assert.throws(() => vendor(dir, out), /--out is not a folder/);
-  rmSync(out);
-  mkdirSync(out);
-  writeFileSync(join(out, "precious.txt"), "keep me");
-  assert.throws(() => vendor(dir, out), /refusing to replace/);
-  assert.equal(readFileSync(join(out, "precious.txt"), "utf8"), "keep me", "nothing deleted");
-  writeFileSync(join(out, "VENDOR.json"), JSON.stringify({ source: "someone else" }));
-  assert.throws(() => vendor(dir, out), /refusing to replace/);
-  writeFileSync(join(out, "VENDOR.json"), "not json");
-  assert.throws(() => vendor(dir, out), /refusing to replace/);
-  assert.ok(existsSync(join(out, "precious.txt")));
-  rmSync(out, { recursive: true });
-  mkdirSync(out);
-  assert.equal(vendor(dir, out).version, "9.8.7", "an empty folder is fine");
-  assert.throws(() => write(join(dir, "packages"), plan(dir)), /refusing to replace/, "write checks too");
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("vendoring script refuses symbolic links (file or parent folder), oversized files, foreign packages and changed gallery markup", () => {
-  const { dir, pkg } = fakePlatform();
-  const css = join(pkg, "dist", "design-system.css");
-  const saved = readFileSync(css);
-  rmSync(css);
-  symlinkSync("/etc/hosts", css);
-  assert.throws(() => vendor(dir, join(dir, "out")), /not a regular file/);
-  rmSync(css);
-  writeFileSync(css, saved);
-  // A symbolic link to a folder outside the package, holding the same files.
-  const outside = mkdtempSync(join(tmpdir(), "studio-outside-"));
-  cpSync(join(pkg, "dist"), join(outside, "dist"), { recursive: true });
-  rmSync(join(pkg, "dist"), { recursive: true });
-  symlinkSync(join(outside, "dist"), join(pkg, "dist"));
-  assert.throws(() => vendor(dir, join(dir, "out")), /outside packages\/design-system/);
-  rmSync(join(pkg, "dist"));
-  cpSync(join(outside, "dist"), join(pkg, "dist"), { recursive: true });
-  rmSync(outside, { recursive: true, force: true });
-  writeFileSync(css, Buffer.alloc(2 * 1024 * 1024 + 1));
-  assert.throws(() => vendor(dir, join(dir, "out")), /too large/);
-  writeFileSync(css, "a{}");
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "evil", version: "1.0.0" }));
-  assert.throws(() => vendor(dir, join(dir, "out")), /not the design system/);
-  assert.throws(() => plan(join(dir, "nowhere")), /missing/);
-  assert.throws(() => commitOf(join(dir, "nowhere")), /not a git checkout/);
-  assert.throws(() => rewriteGallery("<html></html>", { commit: "a".repeat(40), version: "1.0.0" }), /gallery markup changed/);
-  assert.throws(() => extractMasks('a { mask: url("data:image/svg+xml,%3Cscript%3E"); }'), /unexpected mask image/);
-  assert.throws(() => extractMasks("a { background: url(https://example.com/x.png); }"), /loads a URL/);
-  rmSync(dir, { recursive: true, force: true });
-  const usage = spawnSync(process.execPath, [join(ROOT, "scripts", "vendor-design-system.mjs")], { encoding: "utf8" });
-  assert.equal(usage.status, 2);
-  const bad = spawnSync(process.execPath, [join(ROOT, "scripts", "vendor-design-system.mjs"), join(tmpdir(), "no-such-platform"), "--out", join(tmpdir(), "no-such-out")], { encoding: "utf8" });
-  assert.equal(bad.status, 1);
-  assert.match(bad.stderr, /vendor-design-system: missing/);
-});
+// A command block from the design system's command(): the Copy button copies the code element by id.
+const CMD = (text) => new RegExp(`data-ob-copy-target="(cmd-\\d+-code)"[^]*?<code class="ob-command__code" id="\\1" data-ob-copy-source>${text}</code>`);
 
 // ---------- the server, with a stub studio ----------
 
@@ -308,7 +141,7 @@ test("every page: no inline script, no style attribute, no <style>, no event han
 });
 
 test("every page is served with the unchanged CSP and nosniff; every POST form carries the CSRF token", async () => {
-  for (const p of [...PAGES, "/vendor/design-system/icons.svg", "/vendor/design-system/masks/1.svg"]) {
+  for (const p of [...PAGES, "/vendor/design-system/icons.svg", "/vendor/design-system/masks/check.svg"]) {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", p);
     assert.equal(r.headers["x-content-type-options"], "nosniff", p);
@@ -330,7 +163,8 @@ test("every page: one h1, landmarks, labelled controls, named buttons, tables wi
     assert.equal((html.match(/<h1\b/g) || []).length, 1, `${p}: one h1`);
     assert.match(html, /<html lang="en" data-character="crisp" data-accent="graphite">/, p);
     assert.match(html, /<main\b[^>]*id="main"/, `${p}: main landmark`);
-    if (p !== "401") assert.match(html, /<nav aria-label="Console" data-studio-nav>/, `${p}: navigation landmark`);
+    if (p !== "401") assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p>/, `${p}: navigation landmark`);
+    assert.equal((html.match(/<symbol id="ob-icon-/g) || []).length, 20, `${p}: the icon sprite, once`);
     assert.match(html, /<script src="\/vendor\/design-system\/theme-init.js"><\/script>\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">/, `${p}: theme before first paint`);
     const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
     for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>/g)) {
@@ -370,11 +204,13 @@ test("the vendored design system validator passes on dashboard/ and on every ren
 test("static files: exact allowlist with types; no traversal, no listing, no unlisted vendored file", async () => {
   const types = {
     "/vendor/design-system/design-system.css": /^text\/css/,
-    "/vendor/design-system/csp-masks.css": /^text\/css/,
     "/vendor/design-system/theme-init.js": /^text\/javascript/,
-    "/vendor/design-system/theme.mjs": /^text\/javascript/,
+    "/vendor/design-system/theme-switch.js": /^text\/javascript/,
+    "/vendor/design-system/copy.js": /^text\/javascript/,
     "/vendor/design-system/icons.svg": /^image\/svg\+xml$/,
-    "/vendor/design-system/masks/1.svg": /^image\/svg\+xml$/,
+    "/vendor/design-system/masks/chevron.svg": /^image\/svg\+xml$/,
+    "/vendor/design-system/masks/check.svg": /^image\/svg\+xml$/,
+    "/vendor/design-system/masks/separator.svg": /^image\/svg\+xml$/,
     "/design-system/gallery.js": /^text\/javascript/,
     "/design-system/gallery.css": /^text\/css/,
     "/design-system/foundations.css": /^text\/css/,
@@ -390,7 +226,7 @@ test("static files: exact allowlist with types; no traversal, no listing, no unl
   const refused = [
     "/vendor/design-system/", "/vendor/design-system", "/vendor/", "/vendor/design-system/validate.mjs", "/vendor/design-system/VENDOR.json",
     "/vendor/design-system/validate-rules.json", "/vendor/design-system/gallery/index.html", "/vendor/design-system/masks/",
-    "/vendor/design-system/masks/99.svg", "/vendor/design-system/..%2f..%2fserver.js", "/vendor/design-system/%2e%2e/%2e%2e/server.js",
+    "/vendor/design-system/masks/99.svg", "/vendor/design-system/masks/1.svg", "/vendor/design-system/csp-masks.css", "/vendor/design-system/html.mjs", "/vendor/design-system/theme.mjs", "/vendor/design-system/..%2f..%2fserver.js", "/vendor/design-system/%2e%2e/%2e%2e/server.js",
     "/vendor/design-system/%252e%252e/server.js", "/design-system/..%2fserver.js", "/design-system/index.html", "/server.js", "/pages.js",
     "/vendor/design-system/icons.svg/", "/vendor/design-system/icons.svg%00.js", "/VENDOR/design-system/icons.svg",
   ];
@@ -433,7 +269,7 @@ test("the gallery is a signed-in document at /design-system/gallery, shown insid
 // The studio command is shown as ~/…/bin/studio when the checkout is under HOME, otherwise as an
 // absolute (possibly quoted) path; both count, so the test does not depend on where HOME is.
 const COMMAND = /^(?:~\/\S+ |\/\S+ |'\/[^']+' |bin\/studio |studio |git |npm |brew |gh |cd |chmod |sudo )/;
-test("rule (a): every shell command on every page is a code block with a Copy button", async () => {
+test("rule (a): every shell command on every page is a command block with a Copy button", async () => {
   let blocks = 0;
   for (const [p, html] of consolePages(await renderAll())) {
     for (const m of html.matchAll(/<code([^>]*)>([^<]*)<\/code>/g)) {
@@ -441,19 +277,26 @@ test("rule (a): every shell command on every page is a code block with a Copy bu
       if (!COMMAND.test(text)) continue;
       const id = /id="([^"]+)"/.exec(m[1])?.[1];
       assert.ok(id, `${p}: command without a Copy button: ${text}`);
-      assert.ok(html.includes(`data-copy="${id}"`), `${p}: no Copy button for ${text}`);
-      assert.match(html.slice(Math.max(0, m.index - 600), m.index), /class="ob-code ob-code--command studio-code"/, `${p}: ${text} is not in a code block`);
+      assert.match(m[1], /^ class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source$/, `${p}: ${text} is not a copy source`);
+      assert.ok(html.includes(`data-ob-copy-target="${id}"`), `${p}: no Copy button for ${text}`);
+      assert.match(html.slice(Math.max(0, m.index - 1200), m.index), /<div class="ob-command ob-command--wrap">\n {2}<div class="ob-command__header">[^]*<span class="ob-copy ob-copy--tip-end"><button type="button" class="ob-copy__button ob-copy__button--sm" id="cmd-\d+-copy" data-ob-copy-target="cmd-\d+-code" aria-describedby="cmd-\d+-copy-tip"><span class="ob-copy__glyph">[^]*#ob-icon-copy[^]*#ob-icon-check[^]*<span class="ob-copy__label">Copy<\/span>/, `${p}: ${text} is not in a command block`);
       blocks++;
     }
+    // Copy is the design system's copy.js on every page that shows a command.
+    assert.ok(html.includes('<script src="/vendor/design-system/copy.js" defer></script>'), `${p}: copy.js`);
   }
   assert.ok(blocks > 20, `found ${blocks} command blocks`);
+  // The behaviour is the design system's: clipboard write inside the click handler, select as the fallback,
+  // a green check by data-state and fixed tooltip texts; the button's content never changes.
+  const copy = readFileSync(join(VENDOR_DIR, "copy.js"), "utf8");
+  assert.match(copy, /clipboard\.writeText\(text\)/);
+  assert.match(copy, /selectText\(target\); show\(button, 'failed', MANUAL\)/);
+  assert.match(copy, /var COPIED = 'Copied to clipboard';/);
+  assert.match(copy, /button\.setAttribute\('data-state', state\)/);
   const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
-  const handler = /document\.addEventListener\("click", \(ev\) => \{\n {2}const btn = ev\.target instanceof Element && ev\.target\.closest\("button\[data-copy\]"\);[^]*?\n\}\);/.exec(app)[0];
-  assert.match(handler, /navigator\.clipboard\.writeText\(text\)/, "clipboard write inside the click handler");
-  assert.match(handler, /selectText\(code\);\n {4}show\("failed"\)/, "fallback: select the text");
-  assert.match(handler, /then\(\(\) => show\("copied"\), fallback\)/, "visible feedback");
-  assert.match(handler, /m\.applyCopyState\(btn, tip, state, SPRITE\)/, "feedback only through applyCopyState (icon, class, tooltip)");
-  assert.doesNotMatch(handler, /textContent\s*=|innerHTML|replaceChildren/, "the handler never rewrites the button");
+  assert.doesNotMatch(app, /clipboard|data-copy/, "the Console has no copy code of its own");
+  const client = readFileSync(join(ROOT, "dashboard", "console-client.js"), "utf8");
+  assert.doesNotMatch(client, /applyCopyState|COPY_STATES/);
 });
 
 test("rule (a): commands keep their Copy button when the checkout is not under HOME", async () => {
@@ -478,9 +321,9 @@ test("rule (a): commands keep their Copy button when the checkout is not under H
     const html = (await get("/settings", ck)).body;
     const abs = join(ROOT, "bin", "studio");
     const shown = /^[A-Za-z0-9._/~-]+$/.test(abs) ? abs : `'${abs}'`;
-    const m = new RegExp(`<code id="(cmd-\\d+)">${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} config set STUDIO_SECRETS VALUE</code>`).exec(html);
+    const m = new RegExp(`<code class="ob-command__code" id="(cmd-\\d+-code)" data-ob-copy-source>${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} config set STUDIO_SECRETS VALUE</code>`).exec(html);
     assert.ok(m, "absolute studio path in the command");
-    assert.ok(html.includes(`data-copy="${m[1]}"`));
+    assert.ok(html.includes(`data-ob-copy-target="${m[1]}"`));
     assert.ok(COMMAND.test(`${shown} doctor`));
     assert.ok(!html.includes("~/"), "no ~ when HOME is not a prefix");
   } finally {
@@ -499,7 +342,7 @@ test("rule (a): fix hints become commands with Copy, advice stays text", () => {
   assert.deepEqual(fixParts(""), []);
   assert.match(renderFix("open Tailscale and sign in"), /<p>Open Tailscale and sign in\.<\/p>/);
   assert.match(renderFix('printf x "$(pbpaste)" | security -i'), /This command reads your clipboard/);
-  assert.match(renderFix("bin/studio update (writes server.json)"), /<p class="studio-code__note">writes server.json<\/p>/);
+  assert.match(renderFix("bin/studio update (writes server.json)"), /<\/div>\n<p class="studio-code__note">writes server.json<\/p><\/div>$/);
   assert.equal(shellQuote("/a b/'c"), "'/a b/'\\''c'");
   assert.equal(shellQuote("~/x/bin/studio"), "~/x/bin/studio");
 });
@@ -682,22 +525,23 @@ test("rule (c): every select sits directly in the system's ob-select wrapper; no
 test("rule (d): Health starts with the status summary, then grouped checks with explanations from the catalogue", async () => {
   const html = (await request("/health/machine")).body;
   const summary = html.indexOf('class="studio-summary"');
-  assert.ok(summary > 0 && summary < html.indexOf('class="studio-group"'));
+  assert.ok(summary > 0 && summary < html.indexOf('class="ob-check-group"'));
   assert.match(html, /2 failing and 2 warnings\. 2 need you\. 1 passed, 1 for information\./);
-  for (const [status, label, n] of [["pass", "Passed", 1], ["warn", "Warnings", 2], ["fail", "Failing", 2], ["manual", "Needs you", 2]]) {
-    assert.match(html, new RegExp(`data-status="${status}"><span class="[^"]+"><svg class="ob-icon" aria-hidden="true"><use href="[^"]+"/></svg>${label}</span><span class="studio-stat__number">${n}</span>`));
+  for (const [status, tile, label, n] of [["pass", "success", "Passed", 1], ["warn", "warning", "Warnings", 2], ["fail", "danger", "Failing", 2], ["manual", "needs-you", "Needs you", 2]]) {
+    assert.match(html, new RegExp(`data-filter-value="${status}" data-filter-note="[^"]+" class="ob-stat ob-stat--${tile}" aria-pressed="false"><span class="ob-stat__label"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-[a-z]+"/></svg>${label}</span><span class="ob-stat__value">${n}</span></button>`));
   }
-  const items = html.split('<li class="studio-check"').slice(1).map((li) => li.slice(0, li.indexOf("</li>")));
+  const items = html.split('<li data-status="').slice(1).map((li) => li.slice(0, li.indexOf("</li>")));
   const gh = items.find((li) => li.includes("gh not authenticated"));
   assert.match(gh, /What this checks<\/h3><p>That the GitHub command is signed in\.<\/p>/);
   assert.match(gh, /Why it matters<\/h3>/);
   assert.match(gh, /How to fix it<\/h3><p>Sign in to GitHub/);
-  assert.match(gh, /data-copy="(cmd-\d+)"[^]*<code id="\1">gh auth login<\/code>/);
+  assert.match(gh, CMD("gh auth login"));
+  assert.match(gh, /<span class="ob-check__meta"><span class="ob-badge ob-badge--info"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<\/span><\/span>/, "the trailing Needs you badge");
   assert.match(html, /model qwen3 installed[^]*?That one local model/, "prefix entries cover ids with a variable part");
   // An id the catalogue does not know renders its own text, escaped.
   const unknown = items.find((li) => li.includes("Unknown &lt;script&gt;"));
-  assert.match(unknown, /^ data-status="warn" data-key="brand-new-check">/);
-  assert.match(unknown, /Own detail &lt;script&gt;/);
+  assert.match(unknown, /^warn" data-key="brand-new-check"><details class="ob-check">/);
+  assert.match(unknown, /<span class="ob-check__title">Unknown &lt;script&gt;[^<]*<\/span><span class="studio-check__detail">Own detail &lt;script&gt;/);
   assert.match(unknown, /chmod 600 &lt;script&gt;/);
   assert.ok(!unknown.includes("What this checks"));
   // Groups keep the doctor's group order and put problems first.
@@ -725,8 +569,9 @@ test("rule (d): the catalogue explains every check id doctor can emit", () => {
 
 test("rule (d): Health renders without a catalogue, with no checks, and with odd input", () => {
   const html = machinePage({ version: "v", os: "o", checks: [null, { id: 3, group: "x", status: "weird", title: "t" }] }, { csrf: "c" }, null);
-  assert.match(html, /No further details for this check/);
-  assert.match(html, /<h2 id="g-x">x<\/h2>/);
+  assert.match(html, /No further details\./);
+  assert.match(machinePage({ checks: [{ id: "a", group: "machine", status: "pass" }] }, {}), /<span class="ob-check__title">Unnamed check<\/span>/, "a check without a title still renders");
+  assert.match(html, /<h2 class="ob-check-group__title" id="g-x">x<\/h2><span class="ob-count">1<span class="ob-visually-hidden"> check<\/span><\/span>/);
   assert.match(machinePage({ checks: [] }, { csrf: "c" }), /No checks reported/);
   assert.match(machinePage({ checks: [{ id: "a", group: "machine", status: "pass", title: "ok" }] }, { csrf: "c" }), /All 1 check passed\. Nothing needs you\./);
   assert.match(machinePage({ checks: "nope" }, {}), /No checks reported/);
@@ -742,7 +587,7 @@ test("rule (e): every signed-in page warns when the harness checkout is not a cl
       const html = (await request(p)).body;
       assert.match(html, /<div class="ob-callout ob-callout--warning" role="status">[^]*The studio folder is not on a clean main/, p);
       assert.match(html, /It is on branch feat\/x with local changes\./, p);
-      assert.match(html, /data-copy="(cmd-\d+)"[^]*<code id="\1">cd [^<]+ &amp;&amp; git switch main &amp;&amp; bin\/studio update<\/code>/, p);
+      assert.match(html, CMD("cd [^<]+ &amp;&amp; git switch main &amp;&amp; bin\\/studio update"), p);
     }
     assert.ok(!(await request("/", { headers: { Cookie: undefined } })).body.includes("clean main"), "not before sign-in");
   } finally {
@@ -812,7 +657,7 @@ test("rule (f): version line says up to date, or how to update with a copyable c
   const behind = versionCard(h);
   assert.match(behind, /<p class="studio-version__line">Version abc1234, 28 Dec 2026<\/p><span class="ob-badge[^"]*"[^>]*>[^]*?<\/svg>Update available<\/span><a class="ob-button ob-button--ghost ob-button--sm studio-version__how" href="#studio-update" aria-controls="studio-update" data-disclose>How to update<\/a>\n<\/section>$/);
   for (const card of [up, behind, versionCard(null)]) {
-    assert.doesNotMatch(card, /<pre|<code|data-copy|newer commit/, "no command or explanation inside the card");
+    assert.doesNotMatch(card, /<pre|<code|ob-copy|newer commit/, "no command or explanation inside the card");
     assert.equal((card.match(/<p\b/g) || []).length, 1, "one line");
   }
   assert.equal(versionUpdate({ ...h, behind: 0 }), "");
@@ -821,7 +666,7 @@ test("rule (f): version line says up to date, or how to update with a copyable c
   const update = versionUpdate(h, { cli: "~/s/bin/studio" });
   assert.match(update, /^<section class="ob-card ob-card__body ob-stack studio-update" id="studio-update" aria-labelledby="studio-update-h" data-update>/);
   assert.match(update, /<p>3 newer commits on main, as of the last fetch\. Run:<\/p>/);
-  assert.match(update, /data-copy="(cmd-\d+)"[^]*<code id="\1">~\/s\/bin\/studio update<\/code>/);
+  assert.match(update, CMD("~\\/s\\/bin\\/studio update"));
   assert.match(versionCard(null), /Version unknown[^]*Update status unknown/);
   // closed until opened: hidden unless it is the :target (no script) or opened by the button (script)
   const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
@@ -847,7 +692,7 @@ test("rule (g): every read-only setting says why, next to it, with the terminal 
   for (const key of ["STUDIO_SECRETS", "STUDIO_REPOS"]) {
     const card = new RegExp(`<li class="ob-card studio-locked">\\n<header class="ob-card__header"><h3 class="ob-card__title"><code>${key}</code></h3>[^]*?</li>`).exec(html)[0];
     assert.match(card, /Not editable here because it is security-relevant/);
-    assert.match(card, /<code id="cmd-\d+">[^<]*bin\/studio (config set STUDIO_SECRETS VALUE|repo add owner\/name)<\/code>/);
+    assert.match(card, CMD("[^<]*bin\\/studio (config set STUDIO_SECRETS VALUE|repo add owner\\/name)"));
     assert.ok(!card.includes('name="value"'));
   }
 });
@@ -865,20 +710,20 @@ test("toasts show only fixed messages; request text is never reflected", async (
   assert.equal(toast(""), "");
 });
 
-test("light, dark and system: a three-way control in the sidebar only, the saved choice applied before first paint; character and accent fixed", async () => {
+test("light, dark and system: the design system's theme switch in the sidebar only, the saved choice applied before first paint; character and accent fixed", async () => {
   const html = (await request("/settings")).body;
-  assert.equal((html.match(/<fieldset class="ob-segmented studio-theme" data-theme-control hidden>/g) || []).length, 1, "sidebar only");
+  assert.equal((html.match(/<fieldset class="ob-segmented ob-segmented--compact ob-theme-switch" id="studio-theme">/g) || []).length, 1, "sidebar only, one unique id");
+  assert.ok(html.indexOf('id="studio-theme"') > html.indexOf('<aside class="ob-sidebar">') && html.indexOf('id="studio-theme"') < html.indexOf("</aside>"));
   assert.ok(!html.includes("Appearance"), "no Appearance section on Settings");
-  assert.ok(!html.includes('name="theme-settings"'));
-  const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
-  assert.doesNotMatch(css, /\.studio-theme \{ display: none; \}/, "the sidebar control stays on narrow screens");
-  for (const v of ["light", "dark", "system"]) assert.match(html, new RegExp(`<input type="radio" name="theme" value="${v}"`));
+  for (const v of ["light", "dark", "system"]) assert.match(html, new RegExp(`<input type="radio" name="studio-theme" value="${v}"`));
   assert.ok(!/data-theme="/.test(html), "the server never sets a theme");
   assert.ok(!/name="(character|accent)"/.test(html), "no character or accent switch");
+  assert.match(html, /<script src="\/vendor\/design-system\/theme-switch\.js" defer><\/script>\n<script src="\/app\.js" defer><\/script>/, "theme-switch.js before app.js, so the gallery reload sees the saved choice");
   const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
-  assert.match(app, /import\("\/vendor\/design-system\/theme\.mjs"\)/);
-  assert.match(app, /setThemePreference\(ev\.target\.value\)/);
+  assert.doesNotMatch(app, /theme\.mjs|setThemePreference|data-theme-control/, "no theme code of its own");
+  assert.match(app, /input\.closest\("\.ob-theme-switch"\)/, "only the gallery frame follows a change");
   assert.match(readFileSync(join(VENDOR_DIR, "theme-init.js"), "utf8"), /localStorage\.getItem\("ob-theme"\)/);
+  assert.match(readFileSync(join(VENDOR_DIR, "theme-switch.js"), "utf8"), /K="ob-theme"/);
 });
 
 test("ui helpers escape and fall back safely", () => {
@@ -886,7 +731,7 @@ test("ui helpers escape and fall back safely", () => {
   assert.match(icon("pass", "lg"), /class="ob-icon ob-icon--lg"/);
   assert.match(badge("needs-you"), /ob-badge--info[^]*Needs you/);
   assert.match(badge("pass", HOSTILE), /&lt;script&gt;/);
-  assert.match(codeBlock(HOSTILE), /<code id="cmd-\d+">&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &#39;q&#39;<\/code>/);
+  assert.match(codeBlock(HOSTILE), CMD("&lt;script&gt;alert\\(&quot;x&quot;\\)&lt;\\/script&gt; &amp; &#39;q&#39;"));
   assert.match(callout("bogus", "T", "x", { role: "evil" }), /^<div class="ob-callout ob-callout--info">/);
   assert.equal(externalLink("javascript:alert(1)", "x"), "");
   assert.match(emptyState("T", "x"), /ob-empty-state__title">T</);

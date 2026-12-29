@@ -13,7 +13,9 @@
 // with uncommitted changes under packages/design-system (one fixed `git status` call), copies only
 // regular files of bounded size that really live inside packages/design-system (no symbolic links,
 // also not in a parent folder), and fails when an expected file or an expected piece of the gallery
-// markup is missing, so an upstream change is noticed, not papered over. It replaces --out only when
+// markup is missing, so an upstream change is noticed, not papered over. It also refuses a stylesheet
+// that loads anything but its mask files, a mask that is not a plain shape, a gallery with inline code
+// or data: URLs, and renderers (html.mjs) that are not self-contained. It replaces --out only when
 // that folder is missing, empty or an earlier copy of the design system (its VENDOR.json says so).
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -26,14 +28,22 @@ const DEFAULT_OUT = resolve(HERE, "..", "dashboard", "vendor", "design-system");
 const MAX_FILE = 2 * 1024 * 1024;
 export const SOURCE = "OneBitForward/platform packages/design-system";
 
+// The shapes the stylesheet draws as CSS masks (see checkCss).
+export const MASKS = ["chevron", "check", "separator"];
+
 // [source path inside packages/design-system, name inside the vendored folder]
 export const FILES = [
   ["dist/design-system.css", "design-system.css"],
+  ...MASKS.map((m) => [`dist/masks/${m}.svg`, `masks/${m}.svg`]),
   ["dist/icons.svg", "icons.svg"],
   ["dist/theme-init.js", "theme-init.js"],
+  ["dist/theme-switch.js", "theme-switch.js"],
+  ["dist/copy.js", "copy.js"],
   ["dist/validate.mjs", "validate.mjs"],
   ["dist/validate-rules.json", "validate-rules.json"],
   ["theme.mjs", "theme.mjs"],
+  // Server-side renderers, used by the Console's pages as code (hash-pinned like every other file).
+  ["html.mjs", "html.mjs"],
   ["demo/index.html", "gallery/index.html"],
   ["demo/gallery.js", "gallery/gallery.js"],
   ["demo/gallery.css", "gallery/gallery.css"],
@@ -98,83 +108,48 @@ function existsText(path) {
   return Boolean(st && st.isFile());
 }
 
-// The design system draws a few shapes (select arrow, checkbox tick, breadcrumb separator) as CSS masks
-// with data: URLs. The Console's CSP (default-src 'self') blocks data: images, so the script writes each
-// mask to a file (decoded verbatim; only the stroke colour becomes currentColor, which is the same for a
-// mask) and generates csp-masks.css: the same selectors in the same layer with only the URL changed.
-// Position, size and spacing still come from the system. Loaded right after design-system.css.
-export function extractMasks(css) {
-  const masks = [];
-  const byUrl = new Map();
-  const rules = [];
-  const stack = [];
-  let i = 0;
-  let start = 0;
-  while (i < css.length) {
-    const ch = css[i];
-    if (css.startsWith("/*", i)) {
-      i = css.indexOf("*/", i + 2) + 2;
-      if (i < 2) break;
-      start = i;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const end = css.indexOf(ch, i + 1);
-      i = end < 0 ? css.length : end + 1;
-      continue;
-    }
-    if (ch === "{") {
-      stack.push(css.slice(start, i).trim());
-      start = i + 1;
-    } else if (ch === "}") {
-      stack.pop();
-      start = i + 1;
-    } else if (ch === ";") {
-      const decl = css.slice(start, i).trim();
-      start = i + 1;
-      if (decl.includes('url("data:')) {
-        const replaced = decl.replace(/url\("(data:image\/svg\+xml,[^"]+)"\)/g, (_, data) => {
-          if (!byUrl.has(data)) {
-            const svg = decodeURIComponent(data.slice("data:image/svg+xml,".length)).replace(/stroke='black'/g, "stroke='currentColor'").replace(/fill='black'/g, "fill='currentColor'");
-            if (!/^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg'[^<>]*>(<(path|circle|rect|polyline|line)( [a-z-]+='[^'<>]*')*\/>)+<\/svg>$/.test(svg)) {
-              throw new VendorError(`unexpected mask image in design-system.css: ${svg.slice(0, 80)}`);
-            }
-            masks.push(svg);
-            byUrl.set(data, `masks/${masks.length}.svg`);
-          }
-          return `url("/vendor/design-system/${byUrl.get(data)}")`;
-        });
-        if (/data:/.test(replaced)) throw new VendorError("design-system.css has a data: URL this script does not understand");
-        rules.push({ path: [...stack], decl: replaced });
-      }
-    }
-    i++;
+// Masks (select arrow, checkbox tick, breadcrumb separator): since 0.2.0 the design system ships them as files next to the stylesheet
+// (url("masks/<name>.svg")), which the Console's CSP (default-src 'self') allows, so they are copied
+// as they are. checkCss refuses a stylesheet that loads anything else; checkMask refuses a mask that is
+// not a plain shape (no script, no styles, no external reference).
+export function checkCss(source) {
+  const css = source.replace(/\/\*[^]*?\*\//g, ""); // comments may mention data: URLs
+  if (/data:/i.test(css)) throw new VendorError("design-system.css has a data: URL, which the Console's CSP blocks");
+  if (/@import/i.test(css)) throw new VendorError("design-system.css has an @import; check it works under the Console's CSP");
+  const urls = [...css.matchAll(/url\(\s*(["']?)([^"')]*)\1\s*\)/gi)].map((m) => m[2]);
+  for (const u of urls) {
+    const m = /^masks\/([a-z-]+)\.svg$/.exec(u);
+    if (!m || !MASKS.includes(m[1])) throw new VendorError(`design-system.css loads ${JSON.stringify(u.slice(0, 80))}; only masks/{${MASKS.join(",")}}.svg are vendored`);
   }
-  if (/url\((?!"data:image\/svg\+xml,)/.test(css)) throw new VendorError("design-system.css loads a URL; check it works under the Console's CSP");
-  // Group declarations by their block path, in source order.
-  const groups = [];
-  for (const r of rules) {
-    const key = r.path.join("\u0000");
-    const g = groups.find((x) => x.key === key);
-    if (g) g.decls.push(r.decl);
-    else groups.push({ key, path: r.path, decls: [r.decl] });
+  return source;
+}
+
+export function checkMask(svg) {
+  const text = svg.trim();
+  const attr = '( [A-Za-z-]+="[^"<>&]*")*';
+  const shape = new RegExp(`^<svg xmlns="http://www\\.w3\\.org/2000/svg"${attr}>(<(?:path|circle|rect|polyline|line)${attr}/>)+</svg>$`);
+  if (!shape.test(text) || /url\(|href|javascript:|style|on[a-z]+=/i.test(text)) throw new VendorError(`unexpected mask image: ${text.slice(0, 80)}`);
+  return svg;
+}
+
+// The renderers (html.mjs) run inside the Console's server, so they must be self-contained: no import
+// of any module (built-in or not), no dynamic import, no require, no eval or Function constructor.
+export function checkRenderers(js) {
+  if (/^\s*import\b|\bimport\s*\(|\brequire\s*\(|\beval\s*\(|\bnew\s+Function\b|\bprocess\.|\bglobalThis\b/m.test(js)) {
+    throw new VendorError("html.mjs is not self-contained (it imports, requires, evaluates code or reads process); review it before vendoring");
   }
-  const out = groups.map((g) => {
-    let body = `${g.path[g.path.length - 1]} {\n${g.decls.map((d) => `  ${d};`).join("\n")}\n}`;
-    for (const header of g.path.slice(0, -1).reverse()) body = `${header} {\n${body.replace(/^/gm, "  ")}\n}`;
-    return body;
-  });
-  const cssOut = `/* Generated by scripts/vendor-design-system.mjs from design-system.css. Do not edit.\n   The same mask shapes as files, because the Console's CSP blocks data: images. */\n${out.join("\n")}\n`;
-  return { css: cssOut, masks };
+  return js;
 }
 
 // The gallery is written for packages/design-system/demo/. Inside the Console it is served at
 // /design-system/ and the stylesheet at /vendor/design-system/. Each rewrite must match exactly once.
 export function rewriteGallery(html, { commit, version }) {
   const rewrites = [
-    ['<link rel="stylesheet" href="../dist/design-system.css">', '<link rel="stylesheet" href="/vendor/design-system/design-system.css">\n<link rel="stylesheet" href="/vendor/design-system/csp-masks.css">'],
-    // A data: icon breaks the Console's CSP (default-src 'self'); use the Console's own icon.
-    ['<link rel="icon" href="data:,">', '<link rel="icon" href="/favicon.svg">'],
+    ['<link rel="stylesheet" href="../dist/design-system.css">', '<link rel="stylesheet" href="/vendor/design-system/design-system.css">'],
+    ['<script src="../dist/copy.js" defer></script>', '<script src="/vendor/design-system/copy.js" defer></script>'],
+    ['<script src="../dist/theme-switch.js" defer></script>', '<script src="/vendor/design-system/theme-switch.js" defer></script>'],
+    // The gallery's own icon is not served; use the Console's.
+    ['<link rel="icon" href="favicon.svg">', '<link rel="icon" href="/favicon.svg">'],
     [
       '<header class="demo-toolbar" aria-label="Review tool">',
       `<header class="demo-toolbar" aria-label="Review tool">\n  <p class="demo-toolbar__note"><strong>In Studio Console.</strong> This gallery shows design system ${version} from platform commit <code>${commit.slice(0, 12)}</code>. <a class="ob-link" href="/">Back to Studio Console</a></p>`,
@@ -187,6 +162,7 @@ export function rewriteGallery(html, { commit, version }) {
     out = out.replace(from, () => to);
   }
   if (/(?:href|src)="\.\.\//.test(out)) throw new VendorError("gallery still has a ../ path");
+  if (/data:|\sstyle\s*=|<style\b|<script\b(?![^>]*\ssrc=)/i.test(out)) throw new VendorError("gallery has a data: URL, inline style or inline script, which the Console's CSP blocks");
   return out;
 }
 
@@ -247,16 +223,11 @@ export function plan(platformDir) {
       rewritten[name] = { source: src, sourceSha256: sha256(buf) };
       buf = Buffer.from(rewriteGallery(buf.toString("utf8"), { commit, version: pkg.version }), "utf8");
     }
+    if (name === "design-system.css") checkCss(buf.toString("utf8"));
+    if (name.startsWith("masks/")) checkMask(buf.toString("utf8"));
+    if (name === "html.mjs") checkRenderers(buf.toString("utf8"));
     contents.push([name, buf]);
     written[name] = sha256(buf);
-    if (name === "design-system.css") {
-      const { css, masks } = extractMasks(buf.toString("utf8"));
-      const extra = [["csp-masks.css", Buffer.from(css, "utf8")], ...masks.map((svg, n) => [`masks/${n + 1}.svg`, Buffer.from(`${svg}\n`, "utf8")])];
-      for (const [n, b] of extra) {
-        contents.push([n, b]);
-        written[n] = sha256(b);
-      }
-    }
   }
   const record = {
     source: SOURCE,
@@ -264,7 +235,6 @@ export function plan(platformDir) {
     version: pkg.version,
     refreshedWith: "node scripts/vendor-design-system.mjs <platform-dir>",
     rewritten,
-    generated: ["csp-masks.css", "masks/*.svg"],
     files: written,
   };
   return { record, contents };

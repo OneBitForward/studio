@@ -16,7 +16,7 @@ test("page: headings, landmarks, map, panel, flows, trust and every part", () =>
   const html = architecturePage(MODEL);
   assert.match(html, /<title>Architecture - Studio Console<\/title>/);
   assert.match(html, /<a class="ob-nav__link" href="\/architecture" aria-current="page">[^]*?Architecture<\/a>/);
-  assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<script src="\/app.js" defer><\/script>\n<\/head>/, "stylesheet in the head");
+  assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<script src="\/vendor\/design-system\/copy.js" defer><\/script>\n<script src="\/vendor\/design-system\/theme-switch.js" defer><\/script>\n<script src="\/app.js" defer><\/script>\n<\/head>/, "stylesheet in the head");
   assert.match(html, /<h1>How the studio is built<\/h1>/);
   assert.match(html, /<a class="ob-button ob-button--primary ob-button--lg" id="tour-start" href="\/architecture\?tour=1#tour">/);
   assert.match(html, /<details class="tour" id="tour"><summary>Start here: the studio in 7 steps<\/summary>/);
@@ -37,7 +37,7 @@ test("page: headings, landmarks, map, panel, flows, trust and every part", () =>
 
 test("page: commands are code with a Copy button, the select sits in the system's wrapper", () => {
   const html = architecturePage(MODEL, {}, { cli: "~/studio/bin/studio" });
-  assert.match(html, /data-copy="(cmd-\d+)"[^]*?<code id="\1">~\/studio\/bin\/studio doctor<\/code>/);
+  assert.match(html, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>~\/studio\/bin\/studio doctor<\/code>/);
   assert.match(html, /<span class="ob-select"><select id="flow-pick">/);
   const css = readFileSync(new URL("../dashboard/architecture.css", import.meta.url), "utf8");
   assert.doesNotMatch(css, /appearance/, "no hand-made select styling");
@@ -49,7 +49,7 @@ test("page: no inline script, style or event handler (the CSP forbids them)", ()
   const html = architecturePage(MODEL, { tour: true });
   assert.ok(!/ style=| on[a-z]+=["']/i.test(html));
   const scripts = html.match(/<script\b[^>]*>/gi);
-  assert.deepEqual(scripts, ['<script src="/vendor/design-system/theme-init.js">', '<script src="/app.js" defer>']);
+  assert.deepEqual(scripts, ['<script src="/vendor/design-system/theme-init.js">', '<script src="/vendor/design-system/copy.js" defer>', '<script src="/vendor/design-system/theme-switch.js" defer>', '<script src="/app.js" defer>']);
 });
 
 test("page: ?tour=1 opens the tour and asks the script to start it", () => {
@@ -151,8 +151,8 @@ test("route: renders the page from the model file with the security headers", as
   // Every page links to it.
   const settingsNav = (await request("/architecture")).body;
   const links = [...settingsNav.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/health", "/questions", "/settings", "/architecture", "/design-system"]);
-  assert.match(settingsNav, /<a class="ob-nav__link studio-subnav__link" href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="unknown"/);
+  assert.deepEqual(links, ["/health", "/health/machine", "/questions", "/settings", "/architecture", "/design-system"]);
+  assert.match(settingsNav, /<ul class="ob-nav__sub"><li><a class="ob-nav__link" href="\/health\/machine">This machine<span class="ob-nav__status ob-nav__status--unknown" role="img" aria-label="Not checked yet">/);
 });
 
 test("route: only GET, only same-origin page loads", async () => {

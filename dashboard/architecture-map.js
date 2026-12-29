@@ -1,7 +1,7 @@
 // System map for the Architecture page: layout, orthogonal edge routing and rendering.
 // Pure functions of the model. The wide map is inline SVG; narrow screens get the same
 // parts as a stacked HTML list (see renderStackMap). Icons come from the design system's sprite; no inline styles.
-import { esc, icon, SPRITE } from "./ui.js";
+import { esc, icon } from "./ui.js";
 
 export const GEOMETRY = {
   width: 1120,
@@ -429,7 +429,7 @@ function nodeSvg(n, g) {
   return `<a class="node s-${s}" href="#c-${esc(p.id)}" data-id="${esc(p.id)}" aria-label="${esc(p.name)}, ${label}">
 <rect class="box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10"/>
 <text class="name" x="${cx}" y="${nameY}" text-anchor="middle">${tspans}</text>
-<g class="st" transform="translate(${Math.round(iconX)} ${statusY - 11})"><svg class="map-icon" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="${SPRITE}#ob-icon-${STATUS_ICON[s]}"/></svg><text x="18" y="10.5">${label}</text></g>
+<g class="st" transform="translate(${Math.round(iconX)} ${statusY - 11})"><svg class="map-icon" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#ob-icon-${STATUS_ICON[s]}"/></svg><text x="18" y="10.5">${label}</text></g>
 <g class="badge" aria-hidden="true"><circle cx="${n.x + n.w - 4}" cy="${n.y + 4}" r="11"/><text x="${n.x + n.w - 4}" y="${n.y + 8}" text-anchor="middle"></text></g>
 </a>`;
 }

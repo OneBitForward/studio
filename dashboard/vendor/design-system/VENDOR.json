@@ -1,32 +1,30 @@
 {
   "source": "OneBitForward/platform packages/design-system",
-  "commit": "07baeb78b4bbb320a5ce0a2f95aa5247cdc52f82",
-  "version": "0.1.0",
+  "commit": "196d6e80e1b15b4d4658f1b3c27524d545cb11e8",
+  "version": "0.2.0",
   "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
   "rewritten": {
     "gallery/index.html": {
       "source": "demo/index.html",
-      "sourceSha256": "02807504357023b3ae0a124a869c8f8e177ac73bebceebf61f816e3d0ab3e4e1"
+      "sourceSha256": "f56d9606971e0e0a7287265087f66c1d20f263f6c25297a8bc665caac170e2f0"
     }
   },
-  "generated": [
-    "csp-masks.css",
-    "masks/*.svg"
-  ],
   "files": {
-    "design-system.css": "3ce55aa73b2def37e1bc13a03d7f3328837bc8e51f65997a24cbc3942e85ea51",
-    "csp-masks.css": "45b996053b81d3893500fc0b86c0955833ea721167224fc0ac0c162acfb2ae6c",
-    "masks/1.svg": "0cd415f2fbba44474cd9cbcf3429a226689079e63645225836939c2f1d7e80db",
-    "masks/2.svg": "4cf1709144e02f5665a28e8cf70f1d53b68180497382699962e638cf796970e5",
-    "masks/3.svg": "99190c8a6bbfdb26ea01a45cd351dafbbfea5fb40b60012619daa7de2c8f35fe",
-    "icons.svg": "b2eb3b994c6639425bde7d94d3c62665a89a62850e917bd3e1724d9abe3e3439",
+    "design-system.css": "b8f2bfa7a65939318d4b98f514642f0ffed403fcaad86a4d6d918812fa05ce6c",
+    "masks/chevron.svg": "fbff5f99141fec550cf3a6466f8cb329610ab7bbbbb7662147dfe78d4fcfef44",
+    "masks/check.svg": "62152659529661946c2e173dfe20ceb568dea667500378a98bfb15a94a91b9b3",
+    "masks/separator.svg": "cf25eaa76b559615a229f6c7a64ea9c9e8416b92b7103eab542929289e095a2f",
+    "icons.svg": "6bdb304c052cd808e9d6498a90287742fc6ec65baf0f0ad97795984159def873",
     "theme-init.js": "19bffa6d52e175f87ff5bdfb947a3956fc78f184e3768ff9040f17ffcb7b23b6",
-    "validate.mjs": "c53ce47da15c5f19a4f99c99b3f9d20e9601fb1041b3f6f6054e0e4b8a2581af",
-    "validate-rules.json": "fa2f575ff094a8a4ec2dc3e27f119dea966cc3f089e61c9919fc414d58353e1d",
-    "theme.mjs": "fb42f4237a571130e8ce893183beeddfaf10c7dd51f3562080ea1793c3ddbf55",
-    "gallery/index.html": "51b3ba00355621a33169f28e9730b7510db95db91075441ecc34906a4ee1a4be",
-    "gallery/gallery.js": "5f4d6299d5415c888c0a55a57a5a49caadc5786102fb9316b7d0042519af0aea",
-    "gallery/gallery.css": "84b42eb1b005d479062cd6b8f394c31599ab5d01165540cc6cf4fb293f5482c5",
-    "gallery/foundations.css": "2af8cc1933a7964df13b34f73159df9ee39b4ffafd3c316c0376b8956f8fd57b"
+    "theme-switch.js": "eb5949c18abd2f5d3f3a059bf633d11e28ead1f6e25986b61edbf2b60afce4b2",
+    "copy.js": "50fab5a7b432e75b1321c569291883bd451001c532ee460fc41f768c6708cf22",
+    "validate.mjs": "8ea4cb4f17427f29f2c916f6f899a9117303dd5d5dbfd6c7322677ee1f9efe0b",
+    "validate-rules.json": "07c439653f75b61efc6eca28cd4708c436fb43ddabbc064336764a26db4a570b",
+    "theme.mjs": "58daca8d436f0c97baf0c12203e0b57ac9c0e100e39e71d4d0b320b0af1639a1",
+    "html.mjs": "d262f012a89b6688d665866ec49268135aa676e696a508a0121188671f2d8f55",
+    "gallery/index.html": "971813651ca8be4c3a3a48d6fa18e435f211396d29d48b12ad8f8c67102d1fdc",
+    "gallery/gallery.js": "da800939544b4e71eac1b9f047a648398190103a82f7230ff8e89306bc474807",
+    "gallery/gallery.css": "224605365d2b61c8623fb1d81624118820c5248cf57fd1420254cdbd440ef643",
+    "gallery/foundations.css": "0647009ec7ee3a87496b3240f50894527d2a5d5676b32d341b80bb3da351146d"
   }
 }

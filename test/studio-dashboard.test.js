@@ -106,7 +106,7 @@ test("health page shows groups, statuses, summary and Needs you labels", async (
   assert.equal(r.body.match(/<\/svg>Needs you<\/span>/g).length, 2);
   assert.match(r.body, /abc1234/);
   assert.match(r.body, /<\/svg>Fail<\/span>/);
-  assert.match(r.body, /<code id="cmd-\d+">gh auth login<\/code>/);
+  assert.match(r.body, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>gh auth login<\/code>/);
   assert.match(r.body, /Re-check/);
   assert.ok(calls().some((c) => c[0] === "doctor" && c[1] === "--json"));
 });
@@ -245,10 +245,27 @@ test("launch key: wrong key is refused, valid key sets a hardened cookie and red
   assert.equal((await request(`/?k=${"0".repeat(48)}`, { headers: anon })).status, 401);
   const ok = await request(`/settings?k=${server.launchKey}`, { headers: anon });
   assert.equal(ok.status, 303);
-  assert.equal(ok.headers.location, "/settings");
+  assert.equal(ok.headers.location, "/console/signed-in?to=settings");
   const c = ok.headers["set-cookie"][0];
   assert.match(c, /^studio_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/);
   assert.equal((await request("/settings", { headers: { Cookie: c.split(";")[0] } })).status, 200);
+  // The hop: no session needed, no credential in its address, moves on to a fixed page only.
+  const hop = await request("/console/signed-in?to=settings", { headers: anon });
+  assert.equal(hop.status, 200);
+  assert.match(hop.body, /<meta http-equiv="refresh" content="0;url=\/settings">/);
+  assert.match(hop.body, /<a class="ob-link" href="\/settings">Continue<\/a>/);
+  assert.doesNotMatch(hop.body, /<nav aria-label="Console"/);
+  for (const to of ["https://evil.example", "//evil.example", "/health/../x", "", "constructor", "__proto__"]) {
+    const r = await request(`/console/signed-in?to=${encodeURIComponent(to)}`, { headers: anon });
+    assert.match(r.body, /content="0;url=\/health">/, to);
+  }
+  assert.equal((await request("/console/signed-in", { method: "POST", headers: anon })).status, 405);
+  // Who may use the key: typed, pasted or opened from the terminal; never another site or another port.
+  for (const [site, status] of [["none", 303], ["same-origin", 303], ["cross-site", 403], ["same-site", 403], ["bogus", 403]]) {
+    const r = await request(`/?k=${server.launchKey}`, { headers: { ...anon, "Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" } });
+    assert.equal(r.status, status, site);
+    if (status === 403) assert.equal(r.headers["set-cookie"], undefined);
+  }
 });
 
 test("POST without a session cookie is 401 and calls nothing", async () => {
@@ -326,8 +343,8 @@ test("fix hints that use the clipboard keep Copy and warn that copying replaces 
   setScenario({ doctor: { ...DOCTOR, checks: [{ id: "t", group: "secrets", status: "fail", title: "t", detail: "", fix: 'printf x "$(pbpaste)" | security -i', manual: true }, DOCTOR.checks[3]] }, config: CONFIG });
   await recheck(await csrfToken());
   const r = await request("/health/machine");
-  assert.match(r.body, /<code id="cmd-\d+">printf x &quot;\$\(pbpaste\)&quot; \| security -i<\/code><\/pre>\n<p class="studio-code__note">This command reads your clipboard/);
-  assert.match(r.body, /data-copy="cmd-\d+"[^]*?<code id="cmd-\d+">gh auth login/);
+  assert.match(r.body, /<code class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source>printf x &quot;\$\(pbpaste\)&quot; \| security -i<\/code><\/pre>\n<\/div>\n<p class="studio-code__note">This command reads your clipboard/);
+  assert.match(r.body, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>gh auth login/);
   setScenario({ doctor: DOCTOR, config: CONFIG });
   await recheck(await csrfToken());
 });
@@ -377,7 +394,7 @@ test("questions page: empty list, broken output, auth and launch-link redirect",
   assert.equal((await request("/questions", { headers: { Cookie: undefined } })).status, 401);
   const l = await request(`/questions?k=${server.launchKey}`, { headers: { Cookie: undefined } });
   assert.equal(l.status, 303);
-  assert.equal(l.headers.location, "/questions");
+  assert.equal(l.headers.location, "/console/signed-in?to=questions");
 });
 
 test("age labels", async () => {

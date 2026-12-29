@@ -1,0 +1,485 @@
+// Opening Studio Console signed in, without copying its link out of the terminal.
+//
+//   node dashboard/console-session.js open     (studio console open)
+//
+// The running Console writes a session-bootstrap file in the private state directory
+// (STUDIO_STATE_DIR/console/session.json: port, launch key, pid). `studio console open`, run by the
+// same user, reads it, checks that the process is alive and that the port answers as that Console
+// (a challenge only the holder of the key can answer, so the key is never sent to another listener),
+// then opens the default browser on a one-time sign-in link to 127.0.0.1.
+//
+// The link holds a one-time ticket, a bearer credential until it is used, so it never goes into a
+// program's arguments or environment (other local users can read those with ps or /proc). Instead it
+// goes into a launch file: a tiny HTML page (0600, random name, in the same private folder) whose only
+// action is a meta refresh to the link. The opener gets that file's path. The Console deletes the file
+// when the ticket is used, after a minute, when it starts and when it exits.
+//
+// Safety:
+// - The directory is 0700 and the file 0600, both owned by this user and never symbolic links. The file
+//   is written to a fresh temporary name (O_EXCL | O_NOFOLLOW) and renamed into place, read with
+//   O_NOFOLLOW, and removed when the Console exits (only by the Console that wrote it).
+// - The browser gets a one-time ticket (valid for a minute, accepted once), not the launch key.
+// - The opener runs without a shell, with one argument: the launch file's path, which must be inside the
+//   private folder and match the generated name (on WSL, a Windows path of a fixed character set).
+// Residual: any process running as this user can read these files (as it could read the terminal's
+// output).
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const SESSION_FILE = "session.json";
+export const TICKET_MS = 60_000;
+const MAX_FILE = 1024;
+const KEY = /^[0-9a-f]{48}$/;
+const NONCE = /^[0-9a-f]{32}$/;
+const TICKET = /^(\d{13})\.([0-9a-f]{32})\.([0-9a-f]{64})$/;
+// Every link handed to a browser: loopback, a port, and a key or ticket of digits, hex and dots only.
+const LINK = /^http:\/\/127\.0\.0\.1:\d{1,5}\/\?[kt]=[0-9a-f.]{1,200}$/;
+// Launch files: open-<the ticket's nonce>.html, so the Console can delete the one whose ticket was used.
+const LAUNCH_NAME = /^open-([0-9a-f]{32})\.html$/;
+// A Windows path from `wslpath -w` that cmd.exe cannot misread: \\wsl$\ or \\wsl.localhost\, then
+// letters, digits, dot, dash and underscore only (no spaces, quotes, &, |, ^, % or < >).
+const WIN_PATH = /^\\\\wsl(?:\.localhost|\$)\\[A-Za-z0-9._-]{1,64}(?:\\[A-Za-z0-9._-]{1,255}){1,64}$/;
+const OPENER_WAIT_MS = 5_000;
+
+export class SessionError extends Error {}
+
+const uid = () => (typeof process.getuid === "function" ? process.getuid() : null);
+
+// stateDirOf: STUDIO_STATE_DIR (absolute; bin/studio expands ~/), or the schema default.
+export function stateDirOf(env = process.env, home = homedir()) {
+  const d = env.STUDIO_STATE_DIR || join(home, ".local", "state", "studio");
+  if (typeof d !== "string" || !d.startsWith("/")) throw new SessionError("STUDIO_STATE_DIR must be an absolute path");
+  return d;
+}
+
+// privateDir: a directory that is ours alone (not a symbolic link, owned by this user, 0700).
+function privateDir(dir, { create }) {
+  if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new SessionError(`${dir} is not a directory (a symbolic link is refused)`);
+  if (uid() !== null && st.uid !== uid()) throw new SessionError(`${dir} is not owned by this user`);
+  if ((st.mode & 0o077) !== 0) {
+    if (!create) throw new SessionError(`${dir} can be read by other users; expected mode 700`);
+    chmodSync(dir, 0o700);
+  }
+  return dir;
+}
+
+const sessionDir = (stateDir, create) => {
+  if (!privateDir(stateDir, { create })) return null;
+  return privateDir(join(stateDir, "console"), { create });
+};
+
+// validRecord: the file's fixed shape, or null.
+export function validRecord(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+  const ok = r.v === 1 && Number.isInteger(r.port) && r.port >= 1 && r.port <= 65535 && typeof r.key === "string" && KEY.test(r.key) && Number.isInteger(r.pid) && r.pid > 1;
+  return ok ? { v: 1, port: r.port, key: r.key, pid: r.pid } : null;
+}
+
+// writeBootstrap: write the file atomically (fresh temporary file, then rename over the old one).
+export function writeBootstrap(stateDir, { port, key, pid = process.pid }) {
+  const record = validRecord({ v: 1, port, key, pid });
+  if (!record) throw new SessionError("refusing to write an invalid session record");
+  const dir = sessionDir(stateDir, true);
+  const file = join(dir, SESSION_FILE);
+  const tmp = join(dir, `.session-${randomBytes(8).toString("hex")}.tmp`);
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, `${JSON.stringify(record)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameSync(tmp, file);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* already gone */ }
+    throw e;
+  }
+  return file;
+}
+
+// readBootstrap: { record } or { missing: true }; throws SessionError for anything unsafe or malformed.
+export function readBootstrap(stateDir) {
+  const dir = sessionDir(stateDir, false);
+  if (!dir) return { missing: true };
+  const file = join(dir, SESSION_FILE);
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (e) {
+    if (e.code === "ENOENT") return { missing: true };
+    if (e.code === "ELOOP" || e.code === "EMLINK") throw new SessionError(`${file} is a symbolic link; refusing it`);
+    throw new SessionError(`cannot read ${file}`);
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new SessionError(`${file} is not a regular file`);
+    if (uid() !== null && st.uid !== uid()) throw new SessionError(`${file} is not owned by this user`);
+    if ((st.mode & 0o077) !== 0) throw new SessionError(`${file} can be read by other users; expected mode 600`);
+    if (st.size > MAX_FILE) throw new SessionError(`${file} is too large`);
+    const buf = Buffer.alloc(MAX_FILE + 1);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(buf.subarray(0, n).toString("utf8"));
+    } catch {
+      parsed = null;
+    }
+    const record = validRecord(parsed);
+    if (!record) throw new SessionError(`${file} is not a Studio Console session file`);
+    return { record };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// removeBootstrap: remove the file, but only when it is still the one this Console wrote (same key).
+export function removeBootstrap(stateDir, key) {
+  try {
+    const { record } = readBootstrap(stateDir);
+    if (record && record.key === key) unlinkSync(join(stateDir, "console", SESSION_FILE));
+    return Boolean(record && record.key === key);
+  } catch {
+    return false;
+  }
+}
+
+// launchHtml: the launch file's page. Its only action is a meta refresh to the sign-in link (no script);
+// it sends no referrer, and has a plain link for a browser that ignores the refresh.
+export function launchHtml(link) {
+  if (!LINK.test(link) || !link.includes("/?t=")) throw new SessionError("refusing to write an unexpected link");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${link}">
+<title>Opening Studio Console</title>
+</head>
+<body>
+<p><a href="${link}" rel="noreferrer">Open Studio Console</a></p>
+</body>
+</html>
+`;
+}
+
+// writeLaunchFile: the launch file for a sign-in link, 0600 in the private folder, created exclusively
+// (O_EXCL | O_NOFOLLOW: never through a link, never over another file). Returns its path.
+export function writeLaunchFile(stateDir, link) {
+  const body = launchHtml(link);
+  const nonce = TICKET.exec(link.slice(link.indexOf("?t=") + 3))?.[2];
+  if (!nonce) throw new SessionError("refusing to write an unexpected link");
+  const dir = sessionDir(stateDir, true);
+  const file = join(dir, `open-${nonce}.html`);
+  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, body);
+  } finally {
+    closeSync(fd);
+  }
+  return file;
+}
+
+// launchPathOk: a path the opener may be given: exactly <stateDir>/console/open-<32 hex>.html.
+export function launchPathOk(stateDir, file) {
+  if (typeof stateDir !== "string" || typeof file !== "string" || !stateDir.startsWith("/")) return false;
+  return LAUNCH_NAME.test(basename(file)) && file === join(stateDir, "console", basename(file)) && file.startsWith("/");
+}
+
+// removeLaunchFile: delete the launch file of a used ticket (by its nonce). Never throws.
+export function removeLaunchFile(stateDir, nonce) {
+  if (!isNonce(nonce)) return false;
+  try {
+    unlinkSync(join(stateDir, "console", `open-${nonce}.html`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// pruneLaunchFiles: delete launch files older than maxAgeMs (0: all of them). Only in a safe private
+// folder; never throws. Returns how many were removed.
+export function pruneLaunchFiles(stateDir, { maxAgeMs = TICKET_MS, now = Date.now() } = {}) {
+  let removed = 0;
+  try {
+    const dir = sessionDir(stateDir, false);
+    if (!dir) return 0;
+    for (const name of readdirSync(dir)) {
+      if (!LAUNCH_NAME.test(name)) continue;
+      const file = join(dir, name);
+      const st = lstatSync(file, { throwIfNoEntry: false });
+      if (!st || !(st.isFile() || st.isSymbolicLink())) continue;
+      if (maxAgeMs > 0 && now - st.mtimeMs <= maxAgeMs) continue;
+      try {
+        unlinkSync(file);
+        removed++;
+      } catch { /* gone already */ }
+    }
+  } catch { /* an unsafe or unreadable folder is left alone */ }
+  return removed;
+}
+
+const hmac = (key, label, text) => createHmac("sha256", key).update(`${label}\n${text}`).digest("hex");
+const sameHex = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+// identifyProof: what the Console answers to a challenge; only the holder of the key can compute it.
+export const identifyProof = (key, nonce) => hmac(key, "studio-console-identify", nonce);
+
+// ticket: a one-time sign-in token for the browser, derived from the key (the key itself is not in it).
+export function makeTicket(key, now = Date.now(), nonce = randomBytes(16).toString("hex")) {
+  return `${now}.${nonce}.${hmac(key, "studio-console-ticket", `${now}.${nonce}`)}`;
+}
+
+// createTicketCheck: the server's side. A ticket is accepted once, within TICKET_MS of being made.
+export function createTicketCheck(key, { now = Date.now, max = 1000 } = {}) {
+  const used = new Map(); // nonce -> expiry
+  return (ticket) => {
+    const m = TICKET.exec(typeof ticket === "string" ? ticket : "");
+    if (!m) return false;
+    const t = Number(m[1]);
+    const at = now();
+    for (const [n, exp] of used) if (exp < at) used.delete(n);
+    if (t > at + 5_000 || at - t > TICKET_MS || used.has(m[2]) || used.size >= max) return false;
+    if (!sameHex(m[3], hmac(key, "studio-console-ticket", `${m[1]}.${m[2]}`))) return false;
+    used.set(m[2], t + TICKET_MS);
+    return true;
+  };
+}
+
+// checkIdentity: does 127.0.0.1:port answer the challenge as the Console that holds `key`? The key
+// never leaves this process: only a random nonce goes out, and the answer is compared here.
+export function checkIdentity(port, key, { timeoutMs = 2000, nonce = randomBytes(16).toString("hex") } = {}) {
+  return new Promise((done) => {
+    let settled = false;
+    const finish = (v) => {
+      if (!settled) {
+        settled = true;
+        done(v);
+      }
+    };
+    const req = httpRequest({ host: "127.0.0.1", port, path: `/console/identify?nonce=${nonce}`, method: "GET", headers: { Host: `127.0.0.1:${port}`, Accept: "application/json" }, timeout: timeoutMs }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => {
+        body += c;
+        if (body.length > MAX_FILE) {
+          req.destroy();
+          finish(false);
+        }
+      });
+      res.on("end", () => {
+        if (res.statusCode !== 200 || !String(res.headers["content-type"] ?? "").startsWith("application/json")) return finish(false);
+        try {
+          finish(sameHex(JSON.parse(body).proof, identifyProof(key, nonce)));
+        } catch {
+          finish(false);
+        }
+      });
+      res.on("error", () => finish(false));
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      finish(false);
+    });
+    req.on("error", () => finish(false));
+    req.end();
+  });
+}
+
+export const isNonce = (n) => typeof n === "string" && NONCE.test(n);
+
+// signInLink: the one-time link the browser opens. Throws for anything but the fixed shape.
+export function signInLink(port, ticket) {
+  const link = `http://127.0.0.1:${port}/?t=${ticket}`;
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !TICKET.test(ticket) || !LINK.test(link)) throw new SessionError("refusing to open an unexpected link");
+  return link;
+}
+
+// isWsl: Linux under Windows Subsystem for Linux.
+export function isWsl(env = process.env, read = (p) => readFileSync(p, "utf8")) {
+  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
+  try {
+    return /microsoft/i.test(read("/proc/version"));
+  } catch {
+    return false;
+  }
+}
+
+// windowsPath: `wslpath -w <file>` (no shell), or null when it fails.
+function windowsPath(file) {
+  try {
+    return execFileSync("wslpath", ["-w", file], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// openers: the commands that open the launch file in the default browser, in order of preference. Each
+// is a program and an argument list, run without a shell; the only argument that varies is the launch
+// file's path (checked by launchPathOk; it starts with "/", so it is never read as an option). Neither
+// the ticket nor the key is in any argument. cmd.exe parses its command line itself, so on WSL it only
+// gets a Windows path that matches WIN_PATH; wslview takes the Linux path.
+export function openers(file, { stateDir, platform = process.platform, env = process.env, read, winPath = windowsPath } = {}) {
+  if (!launchPathOk(stateDir, file)) throw new SessionError("refusing to open an unexpected file");
+  if (platform === "darwin") return [["open", [file]]];
+  if (platform === "linux") {
+    if (!isWsl(env, read)) return [["xdg-open", [file]]];
+    const list = [["wslview", [file]]];
+    const w = winPath(file);
+    if (typeof w === "string" && WIN_PATH.test(w)) list.push(["cmd.exe", ["/c", "start", "", w]]);
+    return list;
+  }
+  return [];
+}
+
+// runOpener: start one opener and wait for its exit status (open, xdg-open, wslview and start return
+// quickly). Exit 0: opened. A failure to start or another status: not opened. Still running after
+// waitMs: it is the browser itself in the foreground (some xdg-open fallbacks), so it counts as opened.
+function runOpener(spawnFn, cmd, args, waitMs) {
+  return new Promise((done) => {
+    let child;
+    try {
+      child = spawnFn(cmd, args, { stdio: "ignore", detached: true, shell: false });
+    } catch {
+      return done(false);
+    }
+    const timer = setTimeout(() => {
+      child.unref?.();
+      done(true);
+    }, waitMs);
+    timer.unref?.();
+    child.once("error", () => {
+      clearTimeout(timer);
+      done(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      done(code === 0);
+    });
+  });
+}
+
+// openBrowser: try each opener until one succeeds. Never throws; resolves { ok, command }.
+export async function openBrowser(file, { stateDir, platform, env, read, winPath, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
+  let list;
+  try {
+    list = openers(file, { stateDir, platform, env, read, winPath });
+  } catch {
+    return { ok: false, command: null };
+  }
+  for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs)) return { ok: true, command: cmd };
+  return { ok: false, command: null };
+}
+
+// shouldAutoOpen: `studio console` opens the browser only in an interactive terminal, unless turned off
+// (--no-open or STUDIO_CONSOLE_OPEN=0), and never in CI or under the test runner.
+export function shouldAutoOpen({ argv = process.argv.slice(2), env = process.env, isTTY = Boolean(process.stdout.isTTY) } = {}) {
+  if (argv.includes("--no-open") || env.STUDIO_CONSOLE_OPEN === "0") return false;
+  if (env.CI || env.NODE_TEST_CONTEXT || env.STUDIO_TEST_MODE) return false;
+  return isTTY;
+}
+
+export function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+const START = "studio console";
+
+// signInFile: a fresh ticket for the Console on `port`, written to a launch file. Returns { file, link, nonce }.
+export function signInFile(stateDir, port, key, now = Date.now()) {
+  const ticket = makeTicket(key, now);
+  const link = signInLink(port, ticket);
+  return { file: writeLaunchFile(stateDir, link), link, nonce: ticket.split(".")[1] };
+}
+
+// autoOpen: `studio console` opening the browser on start. True when a browser opened; without a state
+// directory (no launch file possible) or when no opener works, false (and no launch file is left).
+export async function autoOpen({ stateDir, port, key, open = (file) => openBrowser(file, { stateDir }) }) {
+  if (!stateDir) return false;
+  let launch;
+  try {
+    launch = signInFile(stateDir, port, key);
+  } catch {
+    return false;
+  }
+  if ((await open(launch.file)).ok) return true;
+  removeLaunchFile(stateDir, launch.nonce);
+  return false;
+}
+
+// openRunning: `studio console open`. Returns the exit code; writes plain lines through out/err.
+// When no browser opens, the one-time link is printed only to an interactive terminal (never into a
+// log or a pipe).
+export async function openRunning({ stateDir, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), alive = pidAlive, identify = checkIdentity, open = (file) => openBrowser(file, { stateDir }), now = Date.now, isTTY = Boolean(process.stdout.isTTY) } = {}) {
+  let found;
+  try {
+    found = readBootstrap(stateDir);
+  } catch (e) {
+    err(`studio console open: ${e instanceof SessionError ? e.message : "cannot read the session file"}\n`);
+    return 1;
+  }
+  if (found.missing) {
+    err(`No Studio Console is running for this user. Start it with: ${START}\n`);
+    return 1;
+  }
+  const { port, key, pid } = found.record;
+  if (!alive(pid)) {
+    removeBootstrap(stateDir, key);
+    err(`The Studio Console that was running has stopped. Start it again with: ${START}\n`);
+    return 1;
+  }
+  if (!(await identify(port, key))) {
+    err(`Port ${port} does not answer as the running Studio Console, so nothing was opened. Restart it with: ${START}\n`);
+    return 1;
+  }
+  let launch;
+  try {
+    launch = signInFile(stateDir, port, key, now());
+  } catch (e) {
+    err(`studio console open: ${e instanceof SessionError ? e.message : "cannot write the launch file"}\n`);
+    return 1;
+  }
+  const opened = await open(launch.file);
+  if (opened.ok) {
+    out(`Opened Studio Console in your browser (http://127.0.0.1:${port}).\n`);
+    return 0;
+  }
+  removeLaunchFile(stateDir, launch.nonce);
+  if (isTTY) {
+    // This user's terminal only: the link works once, within a minute.
+    out(`Could not open a browser. Open this one-time link within a minute:\n${launch.link}\n`);
+    return 0;
+  }
+  err(`Could not open a browser. Run studio console open in an interactive terminal, or open the link printed where the Console is running.\n`);
+  return 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  if (cmd !== "open" || rest.length) {
+    console.error("usage: studio console open");
+    process.exit(2);
+  }
+  let stateDir;
+  try {
+    stateDir = stateDirOf();
+  } catch (e) {
+    console.error(`studio console open: ${e.message}`);
+    process.exit(1);
+  }
+  process.exitCode = await openRunning({ stateDir });
+}

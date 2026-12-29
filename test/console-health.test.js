@@ -11,12 +11,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "../dashboard/server.js";
 import { createStatusBoard, countsOf, statusOfCounts, overallStatus, shortNames, cleanCounts } from "../dashboard/health-status.js";
-import { navInner, areaTitle, indicator } from "../dashboard/pages.js";
+import { navMenu, areaTitle, indicator } from "../dashboard/pages.js";
 import { machinePage, overviewPage, overviewSentence } from "../dashboard/health-pages.js";
 import { parseFilter as serverFilter, normaliseChecks, countChecks, summarySentence, catalogueEntry } from "../dashboard/health-ui.js";
 import * as client from "../dashboard/console-client.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+// A menu entry with its status (the design system's ob-nav__status: an icon with the status in words).
+const NAV = (href, label, status, title, current = false) =>
+  new RegExp(`<a class="ob-nav__link" href="${reEsc(href)}"${current ? ' aria-current="page"' : ""}>${label}<span class="ob-nav__status ob-nav__status--${status}" role="img" aria-label="${title}">`);
 const REPO = "example-org/example-repo";
 const DOCTOR = {
   version: "studio abc1234 (2026-01-01)",
@@ -147,7 +151,7 @@ test("the status filter accepts only its fixed values; anything else shows every
     const r = await request(`/health/machine?status=${v}`);
     assert.equal(r.status, 200, v);
     assert.ok(!r.body.includes('aria-pressed="true"'), v);
-    assert.ok(!/<li class="studio-check"[^>]* hidden>/.test(r.body), `${v}: nothing hidden`);
+    assert.ok(!/<li data-status="[^>]* hidden>/.test(r.body), `${v}: nothing hidden`);
     assert.ok(!r.body.includes("<b>x") && !r.body.includes("onclick"), v);
   }
   assert.equal(serverFilter(["fail"]), "");
@@ -158,19 +162,19 @@ test("server-side filter per status: matching rows shown, the rest hidden, empty
   const expected = { pass: ["model installed"], warn: ["Tailscale not connected"], fail: ["gh not authenticated", "brew bundle not satisfied"], manual: ["gh not authenticated", "Tailscale not connected"] };
   for (const [status, titles] of Object.entries(expected)) {
     const b = (await request(`/health/machine?status=${status}`)).body;
-    const rows = [...b.matchAll(/<li class="studio-check"[^>]*?( hidden)?><details>\n<summary[^]*?<span class="studio-check__title">([^<]*)</g)];
+    const rows = [...b.matchAll(/<li data-status="[^>]*?( hidden)?><details class="ob-check">\n {2}<summary[^]*?<span class="ob-check__title">([^<]*)</g)];
     assert.deepEqual(rows.filter((m) => !m[1]).map((m) => m[2]).sort(), [...titles].sort(), status);
     assert.equal(rows.length, 5, "every row is there, hidden or not, so the filter can change in place");
-    assert.match(b, new RegExp(`name="status" value="" aria-pressed="true" data-filter-value="${status}"`));
+    assert.match(b, new RegExp(`name="status" value="" data-filter-value="${status}"[^>]* aria-pressed="true"`));
     assert.equal((b.match(/aria-pressed="true"/g) || []).length, 1);
     assert.match(b, /<div class="studio-filter-note" data-filter-note><p data-filter-text>Showing [^<]+ only\.<\/p><button type="submit" form="health-filter" name="status" value=""/);
     assert.match(b, new RegExp(`<input type="hidden" name="status" value="${status}">`), "re-check keeps the filter");
-    if (status === "pass") assert.match(b, /<section class="studio-group" aria-labelledby="g-github" data-group hidden>/);
+    if (status === "pass") assert.match(b, /<section class="ob-check-group" aria-labelledby="g-github" data-group hidden>/);
     assert.match(b, /<div data-filter-empty hidden>/);
   }
   const all = (await request("/health/machine")).body;
   assert.match(all, /<div class="studio-filter-note" data-filter-note hidden>/);
-  for (const s of ["pass", "warn", "fail", "manual"]) assert.match(all, new RegExp(`name="status" value="${s}" aria-pressed="false" data-filter-value="${s}"`));
+  for (const s of ["pass", "warn", "fail", "manual"]) assert.match(all, new RegExp(`name="status" value="${s}" data-filter-value="${s}"[^>]* aria-pressed="false"`));
   // No match: a short empty state.
   const none = machinePage({ checks: [{ id: "a", group: "machine", status: "fail", title: "f" }] }, { csrf: "c" }, {}, { filter: "pass" });
   assert.match(none, /<div data-filter-empty>[^]*No checks match/);
@@ -235,7 +239,7 @@ test("status board: fresh, stale, missing and failed results; needs you is amber
   assert.deepEqual(cleanCounts({ pass: -3, warn: "x", fail: 2.7 }), { pass: 0, warn: 0, fail: 2, manual: 0, info: 0 });
 });
 
-test("menu indicators: icon shape and hidden words, the age in the title, aria-current on the area", () => {
+test("menu indicators: the design system's nav status (icon and words with the age), sub-items, aria-current on the area", () => {
   const now = Date.parse("2026-12-29T12:00:00Z");
   const view = {
     now,
@@ -245,19 +249,24 @@ test("menu indicators: icon shape and hidden words, the age in the title, aria-c
       { key: "repo:a/b", repo: "a/b", label: "b", href: "/health/repos/a/b", state: "stale", status: "unknown", at: now - 7_200_000 },
       { key: "repo:a/c", repo: "a/c", label: "c", href: "/health/repos/a/c", state: "missing", status: "unknown", at: null },
       { key: "repo:a/d", repo: "a/d", label: "<d>", href: "/health/repos/a/d", state: "error", status: "unknown", at: now - 60_000 },
+      // refused by the design system's safeHref: left out of the menu, never a broken page
+      { key: "repo:x/y", repo: "x/y", label: "y", href: "javascript:alert(1)", state: "missing", status: "unknown", at: null },
+      { key: "repo:x/z", repo: "x/z", label: "z", href: "/health/repos/x/../z", state: "missing", status: "unknown", at: null },
     ],
   };
-  const html = navInner("health:repo:a/b", view);
-  assert.match(html, /<a class="ob-nav__link" href="\/health"><svg[^>]*><use href="[^"]*#ob-icon-check"\/><\/svg>Health<span class="studio-ind" data-status="warn" title="Whole system: needs attention"><svg class="ob-icon ob-icon--sm" aria-hidden="true"><use href="[^"]*#ob-icon-warn"\/><\/svg><span class="ob-visually-hidden">, needs attention<\/span><\/span><\/a>/);
-  assert.match(html, /href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="fail" title="Failing, checked 2 minutes ago">[^]*?#ob-icon-fail"[^]*?, failing</);
-  assert.match(html, /href="\/health\/repos\/a\/b" aria-current="page" data-slow>b<span class="studio-ind" data-status="unknown" title="Out of date: last checked 2 hours ago">[^]*?#ob-icon-info"[^]*?, status unknown</);
-  assert.match(html, /href="\/health\/repos\/a\/c" data-slow>c<span class="studio-ind" data-status="unknown" title="Not checked yet">/);
-  assert.match(html, /&lt;d&gt;<span class="studio-ind" data-status="unknown" title="The last check did not finish \(1 minute ago\)">/);
+  const html = navMenu("health:repo:a/b", view);
+  assert.match(html, /^<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li class="ob-nav__item"><a class="ob-nav__link" href="\/health"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-check"\/><\/svg>Health<span class="ob-nav__status ob-nav__status--warn" role="img" aria-label="Whole system: needs attention"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-warn"\/><\/svg><\/span><\/a><ul class="ob-nav__sub">/);
+  assert.match(html, NAV("/health/machine", "This machine", "fail", "Failing, checked 2 minutes ago"));
+  assert.match(html, NAV("/health/repos/a/b", "b", "unknown", "Out of date: last checked 2 hours ago", true));
+  assert.match(html, NAV("/health/repos/a/c", "c", "unknown", "Not checked yet"));
+  assert.match(html, NAV("/health/repos/a/d", "&lt;d&gt;", "unknown", "The last check did not finish \\(1 minute ago\\)"));
+  assert.ok(!html.includes("javascript:") && !html.includes("x/../z") && !html.includes(">y<") && !html.includes(">z<"), "unsafe links are left out");
   assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
-  assert.match(navInner("health"), /href="\/health" aria-current="page">[^]*title="Not checked yet"/);
-  assert.match(navInner("", { areas: "nope" }), /This machine/);
+  assert.match(navMenu("health"), /href="\/health" aria-current="page">[^]*aria-label="Not checked yet"/);
+  assert.match(navMenu("", { areas: "nope" }), /This machine/);
+  assert.match(navMenu("", { areas: [] }), /<li><a class="ob-nav__link" href="\/health"><svg[^]*?<\/svg>Health<span class="ob-nav__status ob-nav__status--unknown"/, "no areas: Health without sub-items");
   assert.equal(areaTitle(null), "Not checked yet");
-  assert.match(indicator("bogus", "t"), /data-status="unknown"/);
+  assert.match(indicator("bogus", "t"), /class="ob-nav__status ob-nav__status--unknown" role="img" aria-label="t"/);
 });
 
 test("rendering pages never starts a process: the menu and the overview read the cached summary only", async () => {
@@ -272,8 +281,8 @@ test("rendering pages never starts a process: the menu and the overview read the
     }
     assert.deepEqual(spawns.slice(before), [], "no process was spawned while rendering pages");
     const b = (await req("/architecture")).body;
-    assert.match(b, /href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="fail" title="Failing, checked just now">/, "the menu shows the cached doctor result on every page");
-    assert.match(b, /href="\/health\/repos\/example-org\/example-repo" data-slow>example-repo<span class="studio-ind" data-status="unknown" title="Not checked yet">/);
+    assert.match(b, NAV("/health/machine", "This machine", "fail", "Failing, checked just now"), "the menu shows the cached doctor result on every page");
+    assert.match(b, NAV("/health/repos/example-org/example-repo", "example-repo", "unknown", "Not checked yet"));
     // The overview offers the check for areas never checked; it does not run one.
     const o = (await req("/health")).body;
     assert.match(o, /<form method="post" action="\/health\/repos\/recheck" data-busy="Checking"><input type="hidden" name="csrf" value="[0-9a-f]{64}"><input type="hidden" name="from" value="overview"><button type="submit" class="ob-button ob-button--secondary">Check now<\/button><\/form>/);
@@ -290,7 +299,7 @@ test("stale results show grey with their age; the start-up warmup runs doctor on
     await s.warmup();
     await new Promise((r) => setTimeout(r, 5));
     const b = (await req("/health")).body;
-    assert.match(b, /href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="unknown" title="Out of date: last checked just now">/);
+    assert.match(b, NAV("/health/machine", "This machine", "unknown", "Out of date: last checked just now"));
     assert.match(b, /<\/svg>Out of date<\/span>/);
     assert.match(b, /Nothing has a recent result yet/);
   } finally {
@@ -327,9 +336,10 @@ test("re-check JSON: same CSRF and origin rules, a fixed shape, the filter kept,
   assert.deepEqual(Object.keys(data).sort(), JSON_KEYS);
   assert.equal(data.ok, true);
   assert.equal(data.message, "Checked again just now.");
-  assert.match(data.summary, /name="status" value="" aria-pressed="true" data-filter-value="fail"/);
+  assert.match(data.summary, /name="status" value="" data-filter-value="fail"[^>]* aria-pressed="true"/);
   assert.match(data.list, /^<div class="studio-checklist" data-health-list>/);
-  assert.match(data.nav, /href="\/health\/machine" aria-current="page" data-slow>This machine<span class="studio-ind" data-status="fail"/);
+  assert.match(data.nav, /^<nav aria-label="Console">/, "the whole menu, swapped in place");
+  assert.match(data.nav, NAV("/health/machine", "This machine", "fail", "Failing, checked just now", true));
   assert.ok(!r.body.includes(token), "the answer never carries the CSRF token");
   assert.ok(client.readRecheck(data), "the client accepts the shape");
   // refused exactly like the form
@@ -365,8 +375,8 @@ test("re-check JSON: errors are a short message, never a blank page; concurrent 
   assert.equal(r.status, 200);
   const data = JSON.parse(r.body);
   assert.deepEqual(Object.keys(data).sort(), JSON_KEYS);
-  assert.match(data.summary, /aria-pressed="true" data-filter-value="warn"/);
-  assert.match(data.nav, /aria-current="page" data-slow>example-repo<span class="studio-ind" data-status="warn"/);
+  assert.match(data.summary, /data-filter-value="warn"[^>]* aria-pressed="true"/);
+  assert.match(data.nav, NAV(`/health/repos/${REPO}`, "example-repo", "warn", "Needs attention, checked just now", true));
   scenario({ repos: { at: new Date().toISOString(), repos: [] } });
   r = await json("/health/repos/recheck", { csrf: token, repo: REPO });
   assert.equal(r.status, 409);
@@ -463,7 +473,7 @@ test("Health pages: one h1, the active entry marked, pressed state on filters, l
     assert.equal((b.match(/aria-current="page"/g) || []).length, p === "/health" ? 1 : 2, `${p}: the menu entry (and the breadcrumb on subpages)`);
     assert.match(b, new RegExp(`<a class="ob-nav__link[^"]*" href="${p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}" aria-current="page"`), p);
     assert.match(b, /<p class="ob-visually-hidden" aria-live="polite" data-announce><\/p>/, p);
-    assert.match(b, /<ul class="ob-nav studio-subnav" aria-label="Health areas">/, p);
+    assert.match(b, /<li class="ob-nav__item"><a class="ob-nav__link" href="\/health"[^]*?<ul class="ob-nav__sub">/, p);
     if (p !== "/health") {
       assert.match(b, /<form class="studio-stats" method="get" action="[^"]+" id="health-filter" aria-label="Show only checks with this status" data-filter>/, p);
       assert.equal((b.match(/aria-pressed="(true|false)"/g) || []).length, 4, p);
@@ -498,50 +508,6 @@ test("client: the re-check answer must have its fixed shape", () => {
   assert.equal(client.readRecheck({ ...good, extra: "<script>" }).extra, undefined, "unknown fields are dropped");
 });
 
-// A fake element that records every write; the button's own text must never be written.
-function fakeCopyButton() {
-  const writes = [];
-  const use = { href: "", setAttribute: (k, v) => (use[k] = v) };
-  const classes = new Set();
-  const wrapper = { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } };
-  const button = {
-    querySelector: (sel) => (sel === "use" ? use : null),
-    classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) },
-    set textContent(v) { writes.push(["button.textContent", v]); },
-    set innerHTML(v) { writes.push(["button.innerHTML", v]); },
-  };
-  const tip = { parentElement: wrapper, textContent: "Copy to clipboard" };
-  return { button, tip, use, classes, writes };
-}
-
-test("client: Copy feedback swaps only the icon, a class and the tooltip; the button's text never changes", () => {
-  const f = fakeCopyButton();
-  const sprite = "/vendor/design-system/icons.svg";
-  let s = client.applyCopyState(f.button, f.tip, "copied", sprite);
-  assert.equal(f.use.href, `${sprite}#ob-icon-check`);
-  assert.ok(f.classes.has("studio-copied") && f.classes.has("studio-tip-show"));
-  assert.equal(f.tip.textContent, "Copied to clipboard");
-  assert.equal(s.announce, "Copied to clipboard");
-  s = client.applyCopyState(f.button, f.tip, "failed", sprite);
-  assert.equal(f.use.href, `${sprite}#ob-icon-copy`);
-  assert.equal(f.tip.textContent, "Select and copy manually");
-  assert.ok(!f.classes.has("studio-copied") && f.classes.has("studio-tip-show"));
-  client.applyCopyState(f.button, f.tip, "idle", sprite);
-  assert.equal(f.tip.textContent, "Copy to clipboard");
-  assert.ok(!f.classes.has("studio-tip-show"));
-  client.applyCopyState(f.button, null, "__proto__", sprite);
-  assert.equal(f.use.href, `${sprite}#ob-icon-copy`, "unknown states fall back to idle");
-  assert.deepEqual(f.writes, [], "the button's text and markup are never written");
-  assert.equal(client.COPY_RESET_MS, 2000);
-  const noIcon = { querySelector: () => null, classList: { toggle() {} } };
-  assert.equal(client.applyCopyState(noIcon, { textContent: "" }, "copied", sprite).icon, "check");
-  // The markup: a constant "Copy" label, the icon in a <use>, the tooltip bubble outside the layout.
-  const ui = readFileSync(join(ROOT, "dashboard", "ui.js"), "utf8");
-  assert.match(ui, /\$\{icon\("copy"\)\}<span>Copy<\/span><\/button><span class="ob-tooltip__bubble" role="tooltip" id="tip-\$\{id\}" data-copy-tip>Copy to clipboard<\/span>/);
-  const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
-  assert.match(css, /\.studio-copied > \.ob-icon \{ color: var\(--ob-color-success\); \}/, "design system token for success");
-  assert.match(css, /\.studio-copy > \.ob-tooltip__bubble \{ inset-block: 50% auto; inset-inline: auto calc\(100% \+ 6px\);/, "absolutely positioned beside the button");
-});
 
 test("client: the in-place re-check is a protected same-origin POST that asks for JSON, one run at a time, with progress", () => {
   const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
@@ -634,7 +600,7 @@ test("a forged status file never defines the managed list; a failed start-up rea
     // settings readable again: the next re-check of any kind recovers the list (the forged entry stays out)
     scenario();
     r = await postForm(req, "/health/machine/recheck", { csrf: token }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
-    assert.match(JSON.parse(r.body).nav, /href="\/health\/repos\/example-org\/example-repo" data-slow>example-repo<span class="studio-ind" data-status="warn"/, "the seeded result shows for the managed repository");
+    assert.match(JSON.parse(r.body).nav, NAV("/health/repos/example-org/example-repo", "example-repo", "warn", "Needs attention, checked [^\"]+"), "the seeded result shows for the managed repository");
     assert.equal((await req(`/health/repos/${REPO}`)).status, 200);
     assert.equal((await req("/health/repos/evil-org/evil-repo")).status, 404);
     assert.ok(!(await req("/health")).body.includes("evil-repo"));
@@ -677,13 +643,14 @@ test("client: after a Console colour change the gallery frame drops its own ?mod
   assert.doesNotMatch(app, /contentWindow\.location\.reload/, "a plain reload would keep the gallery's own ?mode=");
 });
 
-test("filter cards: card padding, badge above a compact count, a clear pressed state and a focus ring", async () => {
+test("filter tiles: the design system's stat grid as filter buttons, with its pressed state and needs-you tile", async () => {
   const b = (await request("/health/machine?status=fail")).body;
-  assert.match(b, /<button type="submit" class="ob-card ob-card__body studio-stat" name="status" value="" aria-pressed="true" data-filter-value="fail"[^>]*><span class="ob-badge[^>]*>[^]*?<\/span><span class="studio-stat__number">2<\/span><\/button>/);
+  assert.match(b, /<form class="studio-stats" method="get" action="\/health\/machine" id="health-filter" aria-label="Show only checks with this status" data-filter><ul class="ob-stat-grid"><li><button type="submit" name="status" value="pass" data-filter-value="pass" data-filter-note="passed checks" class="ob-stat ob-stat--success" aria-pressed="false">/);
+  assert.match(b, /<button type="submit" name="status" value="" data-filter-value="fail" data-filter-note="failing checks" class="ob-stat ob-stat--danger" aria-pressed="true"><span class="ob-stat__label"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-fail"\/><\/svg>Failing<\/span><span class="ob-stat__value">2<\/span><\/button>/);
+  assert.match(b, /class="ob-stat ob-stat--needs-you" aria-pressed="false"><span class="ob-stat__label"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<\/span>/);
+  // The look is the design system's own: no tile styling in the Console.
   const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
-  const rule = (sel) => new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
-  assert.match(rule(".studio-stat"), /gap: var\(--ob-space-1\);\s*align-content: center;/);
-  assert.match(rule('.studio-stat[aria-pressed="true"]'), /border-color: var\(--ob-color-accent\); background: color-mix\(in oklch, var\(--ob-color-accent\) 5%, var\(--ob-color-surface\)\);/);
-  assert.match(rule(".studio-stat:focus-visible"), /outline: var\(--ob-size-focus-ring\) solid var\(--ob-color-focus\)/);
-  assert.match(rule(".studio-stat__number"), /font-size: var\(--ob-font-size-2xl\)/);
+  assert.doesNotMatch(css, /studio-stat\b|\.ob-stat/);
+  const ds = readFileSync(join(ROOT, "dashboard", "vendor", "design-system", "design-system.css"), "utf8");
+  assert.match(ds, /\.ob-stat\[aria-pressed="true"\], \.ob-stat\[aria-current="true"\]/);
 });
