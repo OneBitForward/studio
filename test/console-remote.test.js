@@ -195,8 +195,18 @@ test("every later request is checked again: a shorter list, another port, a brok
   assert.equal((await remote("/settings")).status, 421, "an unusable file is off");
   removeRemote(stateDir);
   for (const path of ["/", "/console.css", "/console/identify"]) assert.equal((await remote(path)).status, 421, `off: ${path}, the same as any unknown Host`);
-  store();
-  assert.equal((await remote("/settings")).status, 200, "on again: the session still holds (it is checked with the identity each time)");
+  // On again (a new `remote on`, so a new stored time): every earlier remote session is over.
+  const later = new Date(T0 + 60_000).toISOString();
+  store([PHONE, TABLET], { at: later });
+  for (const path of ["/settings", "/questions", "/health/status"]) assert.equal((await remote(path)).status, 401, `a session from before off: ${path}`);
+  const fresh = await remote("/", { headers: { Cookie: undefined, "Sec-Fetch-Site": "none" } });
+  assert.equal(fresh.status, 200);
+  const freshCookie = cookieOf(fresh).split(";")[0];
+  assert.equal((await remote("/settings", { headers: { Cookie: freshCookie } })).status, 200, "a session minted after on");
+  store([PHONE, TABLET], { at: new Date(T0 + 120_000).toISOString() });
+  assert.equal((await remote("/settings", { headers: { Cookie: freshCookie } })).status, 401, "and that one ends with the next on");
+  store(); // the settings the other tests use (the stored time their session was minted under)
+  assert.equal((await remote("/settings")).status, 200);
   assert.equal((await remote("/settings", { headers: { Host: "evil.example-tailnet.ts.net" } })).status, 421, "a sibling node's name");
 });
 
@@ -269,13 +279,43 @@ test("the ts.net Host refuses the launch key, tickets, /console/identify and the
   assert.equal((await request(`/?t=${ticket}`, { headers: { Host: `127.0.0.1:${port}`, "Sec-Fetch-Site": "none" } })).status, 303);
 });
 
-test("127.0.0.1 ignores Tailscale-* and X-Forwarded-*: no access without its cookie, and local provenance with it", async () => {
-  const spoof = { "Tailscale-User-Login": LOGIN, "Tailscale-User-Name": "Director", "X-Forwarded-For": PHONE.ips[0], "X-Forwarded-Host": NAME, "X-Forwarded-Proto": "https" };
-  assert.equal((await local("/settings", { headers: { ...spoof, Cookie: undefined } })).status, 401);
-  assert.equal((await local("/", { headers: { ...spoof, Cookie: undefined, "Sec-Fetch-Site": "none" } })).headers["set-cookie"], undefined, "no session from the headers");
-  const r = askOne({ summary: "Local one", options: ["yes", "no"] });
-  assert.equal((await localPost("/questions/answer", { ref: r, answer: "yes" }, spoof)).status, 303);
-  const a = readLines(paths(stateDir).answers).find((x) => x.ref === r);
+test("a local Host with any forwarding or Tailscale header came through a proxy: 421 on every path, cookie or not", async () => {
+  const ticket = makeTicket(server.launchKey, Date.now());
+  const targets = ["/", "/settings", "/console.css", "/vendor/design-system/icons.svg", `/?k=${server.launchKey}`, `/?t=${ticket}`, "/console/identify?nonce=" + "a".repeat(32), "/no-such-page"];
+  const proxied = [
+    { "X-Forwarded-For": PHONE.ips[0] },
+    { "x-forwarded-for": "127.0.0.1" },
+    { "X-Forwarded-Host": NAME },
+    { "X-Forwarded-Proto": "https" },
+    { Forwarded: "for=100.64.0.10" },
+    { "Tailscale-User-Login": LOGIN },
+    { "Tailscale-User-Name": "Director" },
+    { "Tailscale-Headers-Info": "x" },
+  ];
+  for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) {
+    for (const headers of proxied) {
+      for (const path of targets) {
+        for (const cookie of [undefined, localCookie]) {
+          const r = await local(path, { headers: { Host: host, Cookie: cookie, "Sec-Fetch-Site": "none", ...headers } });
+          assert.equal(r.status, 421, `${host} ${path} ${JSON.stringify(headers)} cookie=${Boolean(cookie)}`);
+          assert.match(r.body, /^Misdirected request/);
+          assert.ok(!r.headers["set-cookie"], "no session");
+          assert.ok(!r.body.includes(server.launchKey), "nothing local on the page");
+        }
+      }
+    }
+  }
+  // A POST through a proxy changes nothing, even with the local cookie, Origin and token.
+  const q = askOne({ summary: "Through a proxy", options: ["yes", "no"] });
+  assert.equal((await localPost("/questions/answer", { ref: q, answer: "yes" }, { "X-Forwarded-For": PHONE.ips[0] })).status, 421);
+  assert.equal(findQuestion(stateDir, q).status, "open");
+  // The ticket was not used up, and the same requests without those headers work as before.
+  assert.equal((await request(`/?t=${ticket}`, { headers: { Host: `127.0.0.1:${port}`, "Sec-Fetch-Site": "none" } })).status, 303);
+  assert.equal((await local("/settings", { headers: { Cookie: undefined } })).status, 401);
+  assert.equal((await local("/settings")).status, 200);
+  assert.equal((await local("/console.css", { headers: { Cookie: undefined } })).status, 200);
+  assert.equal((await localPost("/questions/answer", { ref: q, answer: "yes" })).status, 303);
+  const a = readLines(paths(stateDir).answers).find((x) => x.ref === q);
   assert.deepEqual([a.by, a.confirm.method, a.confirm.device], ["console", "console", undefined]);
   // A remote Origin is not the local one.
   const r2 = askOne({ summary: "Local two", options: ["yes", "no"] });

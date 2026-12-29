@@ -888,6 +888,7 @@ doctor_console_remote() {
       main:pass) pass console-remote machine "$title" "$detail" ;;
       main:info) info console-remote machine "$title" "$detail" ;;
       main:fail) fail console-remote machine "$title" "$fix" true "$detail" ;;
+      main:warn) warn console-remote machine "$title" "$fix" true "$detail" ;;
       unlisted:warn) warn "console-remote-unlisted-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
       stale:warn) warn "console-remote-stale-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
       *) ;;

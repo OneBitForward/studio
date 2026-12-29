@@ -84,6 +84,7 @@ if (a.length === 4 && a[0] === "serve" && a[1] === "--bg" && a[2] === "--https=4
   save(); process.exit(0);
 }
 if (is("serve", "--https=443", "off")) {
+  if (s.offFails) process.exit(1);
   if (s.serve.Web) delete s.serve.Web[name + ":443"];
   if (s.serve.TCP) delete s.serve.TCP["443"];
   save(); process.exit(0);

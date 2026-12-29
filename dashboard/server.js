@@ -32,7 +32,8 @@
 // session is separate: minted only on GET / for that login and device, kept in a __Host- cookie, and
 // never accepted on the local address (nor a local one there). No key, ticket or identify challenge works
 // on the ts.net address. A POST there needs Origin https://<name>, Sec-Fetch-Site same-origin and the
-// CSRF token. On 127.0.0.1 and localhost every Tailscale-* and X-Forwarded-* header is ignored.
+// CSRF token. A request with the 127.0.0.1 or localhost Host that carries any X-Forwarded-*, Forwarded or
+// Tailscale-* header came through a proxy with a forged Host and gets 421.
 import { createServer as createHttpServer } from "node:http";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -457,11 +458,12 @@ export function createServer({
     return ok;
   }
 
-  // remoteAuthenticated REQ WHO: a __Host- session cookie minted for this same login and device.
+  // remoteAuthenticated REQ WHO: a __Host- session cookie minted for this same login and device, under the same
+  // `remote on` (its stored time): turning remote access off and on again ends every earlier remote session.
   function remoteAuthenticated(req, who) {
     let ok = false;
     for (const given of cookieValues(req, REMOTE_COOKIE)) {
-      for (const s of remoteSessions) if (safeEqual(given, s.sid) && s.login === who.login && s.id === who.device.id) ok = true; // no early exit
+      for (const s of remoteSessions) if (safeEqual(given, s.sid) && s.login === who.login && s.id === who.device.id && s.at === who.at) ok = true; // no early exit
     }
     return ok;
   }
@@ -483,12 +485,17 @@ export function createServer({
       const host = req.headers.host ?? "";
       // remote: who this ts.net request is ({name, login, device}), or null for the local address.
       let remote = null;
-      if (!hosts.includes(host)) {
+      if (hosts.includes(host)) {
+        // A real local browser never sends forwarding or Tailscale headers. A request that has one came through a
+        // proxy such as Tailscale Serve with a forged local Host (Serve picks its handler by TLS name and passes
+        // Host through): it is not local, so it gets the same 421 as any unknown Host.
+        if (Object.keys(req.headers).some((h) => h.startsWith("x-forwarded-") || h.startsWith("tailscale-") || h === "forwarded")) return text(421, "Misdirected request");
+      } else {
         const settings = remoteSettings();
         if (!settings || settings.port !== port || !isRemoteHost(host, settings.name)) return text(421, "Misdirected request");
         const who = remoteIdentity(req.headers, settings, { allowed: liveAllowed(settings) });
         if (!who) return html(403, remoteRefusedPage());
-        remote = { name: settings.name, login: who.login, device: who.device };
+        remote = { name: settings.name, login: who.login, device: who.device, at: settings.at };
       }
       // The Origin a POST from this Console's own pages carries: the request's own address, nothing else.
       const ownOrigin = remote ? `https://${remote.name}` : `http://${host}`;
@@ -544,7 +551,7 @@ export function createServer({
         if (!remoteAuthenticated(req, remote)) {
           if (!mayMintRemote(req, url)) return html(401, remoteSignInPage());
           const sid = randomBytes(32).toString("hex");
-          remoteSessions.push({ sid, login: remote.login, id: remote.device.id });
+          remoteSessions.push({ sid, login: remote.login, id: remote.device.id, at: remote.at });
           if (remoteSessions.length > MAX_SESSIONS) remoteSessions.shift();
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
         }

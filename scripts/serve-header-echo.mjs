@@ -23,7 +23,15 @@ export function echoServer(log = (s) => process.stdout.write(s)) {
   return createServer((req, res) => {
     const lines = [`--- request ${++n}: ${req.method} ${req.url}`];
     // rawHeaders keeps every header as sent, in order, including repeats (Node joins some of them in req.headers).
-    for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${JSON.stringify(req.rawHeaders[i + 1])}`);
+    // A name already printed for this request (in any case) is marked "(repeat)", so two Tailscale-User-Login
+    // lines cannot be mistaken for one.
+    const seen = new Set();
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i];
+      const again = seen.has(name.toLowerCase());
+      seen.add(name.toLowerCase());
+      lines.push(`${again ? "(repeat) " : ""}${name}: ${JSON.stringify(req.rawHeaders[i + 1])}`);
+    }
     log(`${lines.join("\n")}\n`);
     req.resume();
     req.on("end", () => {
@@ -52,9 +60,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const server = echoServer();
   const port = await listen(server);
   process.stdout.write(`Header echo on http://127.0.0.1:${port} (Ctrl-C to stop)
-Only after you approve a temporary serve config, in your own terminal (remote access must be off, so 443 is free):
+Only after you approve a temporary serve config, in your own terminal (remote access must be off, and
+tailscale serve status --json must print {} first):
   tailscale serve --bg --https=443 http://127.0.0.1:${port}
-and when you are done:
+and when you are done (this removes the whole port 443 listener):
   tailscale serve --https=443 off
 `);
 }
