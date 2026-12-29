@@ -82,7 +82,8 @@ cmd_confirm() {
   [ "$DRY_RUN" = 1 ] && { say "studio confirm has no --dry-run; use studio confirm --list to see the records" >&2; return 2; }
   have node || { say "node is required: brew install node" >&2; return 1; }
   state_dir_safe || return 1
-  STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/confirm-cli.js" "$@"
+  STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+    env -u NODE_OPTIONS node "$REPO/lib/confirm-cli.js" "$@"
 }
 
 # doctor_repos: one line per managed repository, from the last "studio repo check" (no network).

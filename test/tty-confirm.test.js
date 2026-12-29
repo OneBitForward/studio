@@ -20,6 +20,7 @@ test("agentMarkers: exact names and the CODEX_ prefix, set at all (even empty); 
   for (const m of AGENT_MARKERS) assert.deepEqual(agentMarkers({ [m]: "1" }), [m]);
   assert.deepEqual(agentMarkers(withoutAgentMarkers({ CI: "1", CODEX_HOME: "/c", KEEP: "1" })), []);
   assert.deepEqual(agentMarkers(null), []);
+  assert.deepEqual(agentMarkers({ AI_AGENT: "x", CLAUDE_CODE_SSE_PORT: "1", CMUX_SOCKET: "x", TERM_PROGRAM: "cmux", CLAUDE_CONFIG_DIR: "/c" }), ["AI_AGENT", "CLAUDE_CODE_SSE_PORT"]);
 });
 
 test("makeChallenge: six characters from the unambiguous alphabet, from the random source", () => {

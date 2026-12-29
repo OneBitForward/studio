@@ -14,15 +14,16 @@ import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS } fr
 const T0 = Date.parse("2026-12-01T12:00:00.000Z");
 const DAY = 86_400_000;
 const REPO_ID = 4242;
+const OWNER_ID = 77;
 const mode = (p) => statSync(p).mode & 0o777;
 const state = () => {
   const d = mkdtempSync(join(tmpdir(), "studio-confirm-"));
   chmodSync(d, 0o700);
   return d;
 };
-const info = (repo, over = {}) => ok({ id: REPO_ID, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
+const info = (repo, over = {}) => ok({ id: REPO_ID, owner: { id: OWNER_ID }, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
 const routes = (repo = PRODUCT, over = {}, kind = "product") => healthyRoutes(repo, kind, { [`repos/${repo}`]: info(repo), ...over });
-const rec = (over = {}) => C.buildRecord({ repo: PRODUCT, repoId: REPO_ID, checkId: "secret-scanning", reason: "admin-only", defaultBranch: "main", catalogue, confirmedAt: new Date(T0), days: 90, ...over });
+const rec = (over = {}) => C.buildRecord({ repo: PRODUCT, ownerId: OWNER_ID, repoId: REPO_ID, checkId: "secret-scanning", reason: "admin-only", defaultBranch: "main", catalogue, confirmedAt: new Date(T0), days: 90, ...over });
 const run = (repo, r, confirmations, now = T0, cat = catalogue) => R.checkRepo(repo, { gh: fakeGh(r), rules, catalogue: cat, harness: HARNESS, confirmations, now: () => now });
 const byId = (res, id) => res.checks.find((c) => c.id === id);
 
@@ -89,14 +90,14 @@ test("buildRecord: the documented shape; payload is the canonical JSON that was 
   assert.equal(r.id, "r4242-secret-scanning");
   assert.equal(r.expiresAt, new Date(T0 + 90 * DAY).toISOString());
   assert.equal(r.sig, null);
-  assert.deepEqual(JSON.parse(r.payload), ["studio-confirm/v1", "repo", "secret-scanning", "admin-only", REPO_ID, "main", C.catalogueHash(catalogue["secret-scanning"])]);
+  assert.deepEqual(JSON.parse(r.payload), ["studio-confirm/v2", "repo", "secret-scanning", "admin-only", OWNER_ID, REPO_ID, "main", C.catalogueHash(catalogue["secret-scanning"])]);
   assert.equal(r.fingerprint, C.sha256(r.payload));
   assert.deepEqual(C.validateRecord(r, `${r.id}.json`, T0), { ok: true });
   assert.equal(rec({ days: 1 }).expiresAt, new Date(T0 + DAY).toISOString());
   assert.equal(rec({ days: 180 }).expiresAt, new Date(T0 + 180 * DAY).toISOString());
   for (const [over, why] of [
     [{ days: 0 }, /--days takes 1 to 180/], [{ days: 181 }, /--days/], [{ days: 1.5 }, /--days/], [{ reason: "read-failed" }, /cannot be confirmed/],
-    [{ checkId: "auto-delete-branches", reason: "not-reported" }, /cannot be confirmed/], [{ repoId: 0 }, /numeric id/], [{ repoId: "4242" }, /numeric id/],
+    [{ checkId: "auto-delete-branches", reason: "not-reported" }, /cannot be confirmed/], [{ repoId: 0 }, /numeric ids/], [{ repoId: "4242" }, /numeric ids/], [{ ownerId: undefined }, /numeric ids/], [{ ownerId: -3 }, /numeric ids/],
     [{ defaultBranch: "" }, /default branch/], [{ defaultBranch: "ma\nin" }, /default branch/], [{ repo: "bad name" }, /repository name/], [{ checkId: "Bad" }, /check id/],
     [{ confirmedAt: "2026-01-01" }, /no confirmation time/], [{ confirmedAt: new Date(Number.NaN) }, /no confirmation time/],
   ]) assert.throws(() => rec(over), why, JSON.stringify(over));
@@ -118,7 +119,9 @@ test("validateRecord: strict and specific; every tampering is caught", () => {
     [{ ...r, fingerprint: "0".repeat(64) }, /fingerprint does not match its payload/], [{ ...r, payload: 5 }, /bad payload/], [{ ...r, payload: "x".repeat(2000) }, /bad payload/],
     [reFp({ ...r, payload: "[not json" }), /payload is not JSON/], [reFp({ ...r, payload: r.payload.replace(/,/g, ", ") }), /canonical form/],
     [reFp({ ...r, payload: '{"a":1}' }), /canonical form/], [reFp({ ...r, payload: r.payload.replace('"main"', '"other"') }), /payload does not match the record/],
-    [reFp({ ...r, payload: r.payload.replace("studio-confirm/v1", "studio-confirm/v0") }), /payload does not match/],
+    [reFp({ ...r, payload: r.payload.replace("studio-confirm/v2", "studio-confirm/v1") }), /payload does not match/],
+    [reFp({ ...r, payload: r.payload.replace(`,${OWNER_ID},`, ",0,") }), /payload does not match/],
+    [reFp({ ...r, payload: JSON.stringify(JSON.parse(r.payload).filter((_, i) => i !== 4)) }), /canonical form/],
     [reFp({ ...r, payload: r.payload.replace(/"[0-9a-f]{64}"/, '"short"') }), /payload does not match/],
   ];
   for (const [o, re] of cases) assert.match(String(why(o)), re, JSON.stringify(o)?.slice(0, 120));
@@ -261,6 +264,12 @@ test("producer: a rename keeps a confirmation (numeric id); a changed branch, re
   const otherBranch = await run(PRODUCT, routes(PRODUCT, { [`repos/${PRODUCT}`]: info(PRODUCT, { default_branch: "trunk" }), [`repos/${PRODUCT}/rules/branches/trunk`]: routes()[`repos/${PRODUCT}/rules/branches/main`] }), records);
   assert.equal(otherBranch.defaultBranch, "trunk");
   assert.equal(otherBranch.counts.confirmed, 0, "a changed default branch invalidates it");
+  const transferred = await run(PRODUCT, routes(PRODUCT, { [`repos/${PRODUCT}`]: info(PRODUCT, { owner: { id: 78 } }) }), records);
+  assert.equal(transferred.ownerId, 78);
+  assert.equal(transferred.counts.confirmed, 0, "a transfer to another owner invalidates it");
+  const noOwner = await run(PRODUCT, routes(PRODUCT, { [`repos/${PRODUCT}`]: info(PRODUCT, { owner: null }) }), records);
+  assert.equal(noOwner.ownerId, undefined);
+  assert.equal(noOwner.counts.confirmed, 0);
   const otherRepo = await run(PRODUCT, routes(PRODUCT, { [`repos/${PRODUCT}`]: info(PRODUCT, { id: 999 }) }), records);
   assert.equal(otherRepo.counts.confirmed, 0, "another repository (a new one under the old name) does not inherit it");
   const edited = structuredClone(catalogue);
@@ -328,6 +337,18 @@ test("producer: a changed reason breaks it, and only allowlisted reasons are eve
   for (const x of odd.checks.filter((y) => ["read-forbidden", "read-failed", "enforcement-unverified", "not-reported"].includes(y.reason))) assert.equal(x.confirmable, undefined, x.id);
 });
 
+test("security settings: security_and_analysis present without the key is not-reported, never confirmable", async () => {
+  const sa = { secret_scanning: { status: "enabled" } };
+  const res = await run(PRODUCT, routes(PRODUCT, { [`repos/${PRODUCT}`]: info(PRODUCT, { security_and_analysis: sa }) }), [rec({ checkId: "push-protection" })]);
+  const c = byId(res, "push-protection");
+  assert.equal(c.status, "manual");
+  assert.equal(c.reason, "not-reported");
+  assert.equal(c.confirmable, undefined);
+  assert.equal(c.confirmation, undefined);
+  assert.match(c.detail, /not reported by GitHub, although the other security settings were/);
+  assert.equal(byId(res, "secret-scanning").status, "pass");
+});
+
 test("applyConfirmations never throws into the health check", () => {
   const checks = [{ id: "secret-scanning", status: "manual", reason: "admin-only" }];
   const evil = new Proxy({}, { getOwnPropertyDescriptor: () => { throw new Error("boom"); } });
@@ -359,34 +380,61 @@ test("text output: confirmed items are shown apart, with the expiry; unconfirmed
   assert.match(one, /NEEDS YOU Push protection: .*\n {12}settings: .*\n {12}the Director can record a check by hand: studio confirm repo example-org\/example-repo push-protection/);
 });
 
-test("cache and doctor: a confirmation counts until it expires, then the status without it applies", async () => {
+test("cache and doctor: each confirmation counts until its own expiry", async () => {
   const dir = state();
   const file = join(dir, "c.json");
   const records = [rec({ days: 20 }), rec({ checkId: "push-protection", days: 100 })];
   const res = await run(PRODUCT, routes(), records, T0);
   R.writeCache(file, { at: new Date(T0).toISOString(), repos: [res] });
   const cache = R.readCache(file);
-  assert.deepEqual(cache.repos[0], { repo: PRODUCT, kind: "product", status: "pass", counts: { pass: 20, warn: 0, fail: 0, manual: 2, info: 1, confirmed: 2 }, rawStatus: "manual", confirmedUntil: records[0].expiresAt });
+  assert.deepEqual(cache.repos[0], {
+    repo: PRODUCT, kind: "product", status: "pass", counts: { pass: 20, warn: 0, fail: 0, manual: 2, info: 1, confirmed: 2 }, repoId: REPO_ID,
+    confirmations: [{ checkId: "secret-scanning", expiresAt: records[0].expiresAt }, { checkId: "push-protection", expiresAt: records[1].expiresAt }],
+  });
   const line = (now) => R.doctorLines([PRODUCT], cache, now)[0];
   assert.match(line(T0), /^pass\texample-org\/example-repo\t20 pass, 0 warn, 0 fail, 0 need you, 2 confirmed by you \(checked 0h ago\)/);
-  assert.match(line(T0 + 10 * DAY), /2 confirmed by you \(a confirmation expires in 10 days\)|2 confirmed by you \(confirmation expires in 10 days\)/);
-  assert.match(line(T0 + 20 * DAY), /^manual\t.*2 need you \(checked/, "expired: needs you again, nothing counted as confirmed");
-  // A plain repository keeps the old slim shape.
+  assert.match(line(T0 + 10 * DAY), /2 confirmed by you \(confirmation expires in 10 days\)/);
+  assert.match(line(T0 + 20 * DAY), /^manual\t.*1 need you, 1 confirmed by you \(checked/, "only the expired one needs you again");
+  assert.match(line(T0 + 95 * DAY), /confirmation expires in 5 days/);
+  assert.match(line(T0 + 100 * DAY), /^manual\t.*2 need you \(checked/);
+  // A plain repository keeps the old slim shape (plus its id).
   const plain = await run(PRODUCT, routes(), [], T0);
   R.writeCache(file, { at: new Date(T0).toISOString(), repos: [plain] });
-  assert.deepEqual(Object.keys(R.readCache(file).repos[0]), ["repo", "kind", "status", "counts"]);
-  // A cache that claims confirmations without what is needed to expire them counts none, and needs you.
-  for (const bad of [{ rawStatus: "evil", confirmedUntil: records[0].expiresAt }, { rawStatus: "warn" }, {}]) {
-    writeFileSync(file, JSON.stringify({ at: new Date(T0).toISOString(), repos: [{ repo: PRODUCT, status: "pass", counts: { pass: 1, manual: 1, confirmed: 1 }, ...bad }] }));
+  assert.deepEqual(Object.keys(R.readCache(file).repos[0]), ["repo", "kind", "status", "counts", "repoId"]);
+  // A cache that claims confirmations without their check ids and expiries counts only those it can expire.
+  const until = records[0].expiresAt;
+  for (const [bad, left] of [[{}, 0], [{ confirmations: "x" }, 0], [{ confirmations: [{ checkId: "BAD", expiresAt: until }, { checkId: "x", expiresAt: "never" }, null] }, 0], [{ confirmations: [{ checkId: "secret-scanning", expiresAt: until }] }, 1]]) {
+    writeFileSync(file, JSON.stringify({ at: new Date(T0).toISOString(), repos: [{ repo: PRODUCT, status: "pass", counts: { pass: 1, manual: 2, confirmed: 2 }, ...bad }] }));
     const c = R.readCache(file).repos[0];
-    assert.equal(c.counts.confirmed, 0, JSON.stringify(bad));
+    assert.equal(c.counts.confirmed, left, JSON.stringify(bad));
     assert.equal(c.status, "manual");
-    assert.match(R.doctorLines([PRODUCT], R.readCache(file), T0)[0], /^manual\t.*1 need you/);
   }
-  // confirmed is never more than manual; a fail stays a fail
-  writeFileSync(file, JSON.stringify({ at: new Date(T0).toISOString(), repos: [{ repo: PRODUCT, status: "fail", counts: { manual: 1, confirmed: 5 }, rawStatus: "fail", confirmedUntil: records[0].expiresAt }] }));
-  assert.equal(R.readCache(file).repos[0].counts.confirmed, 1);
+  // confirmed is never more than manual, nor than the listed confirmations; a fail stays a fail
+  writeFileSync(file, JSON.stringify({ at: new Date(T0).toISOString(), repos: [{ repo: PRODUCT, status: "fail", counts: { manual: 1, confirmed: 5 }, repoId: "x", confirmations: [{ checkId: "a", expiresAt: until }, { checkId: "b", expiresAt: until }] }] }));
+  const f = R.readCache(file).repos[0];
+  assert.equal(f.counts.confirmed, 1);
+  assert.equal(f.repoId, undefined);
   assert.match(R.doctorLines([PRODUCT], R.readCache(file), T0)[0], /^warn\t.*fails rules; .*0 need you, 1 confirmed by you/);
+});
+
+test("dropCachedConfirmations: only the removed checks of that repository id; best effort", () => {
+  const dir = state();
+  const file = join(dir, "c.json");
+  const until = new Date(T0 + DAY).toISOString();
+  const entry = (repo, repoId, ids, status = "pass") => ({ repo, kind: "product", status, counts: { pass: 1, manual: ids.length, confirmed: ids.length }, repoId, confirmations: ids.map((checkId) => ({ checkId, expiresAt: until })) });
+  writeFileSync(file, JSON.stringify({ at: new Date(T0).toISOString(), repos: [entry(PRODUCT, REPO_ID, ["secret-scanning", "push-protection"]), entry("example-org/other", 5, ["secret-scanning"], "warn"), { repo: "example-org/plain", status: "pass", counts: {} }] }));
+  assert.equal(R.dropCachedConfirmations(file, [{ repoId: REPO_ID, checkId: "secret-scanning" }, { repoId: 5, checkId: "push-protection" }]), 1);
+  const c = R.readCache(file);
+  assert.equal(c.repos[0].status, "manual");
+  assert.equal(c.repos[0].counts.confirmed, 1);
+  assert.equal(c.repos[1].status, "warn");
+  assert.equal(c.repos[1].counts.confirmed, 1);
+  assert.equal(R.dropCachedConfirmations(file, [{ repoId: 5, checkId: "secret-scanning" }]), 1);
+  assert.equal(R.readCache(file).repos[1].status, "warn", "warn stays warn");
+  assert.equal(R.readCache(file).repos[1].confirmations, undefined);
+  assert.equal(R.dropCachedConfirmations(file, []), 0);
+  assert.equal(R.dropCachedConfirmations(join(dir, "none.json"), [{ repoId: 1, checkId: "x" }]), 0);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
 test("main: repo check applies the records in STUDIO_STATE_DIR; exit codes unchanged", async () => {
@@ -409,6 +457,43 @@ test("main: repo check applies the records in STUDIO_STATE_DIR; exit codes uncha
   assert.equal(await R.main(["check", "--json", PRODUCT], { ...env, STUDIO_STATE_DIR: "" }, { ...io, gh: fakeGh(routes()) }), 0);
   assert.equal(JSON.parse(o.out).repos[0].counts.confirmed, 0);
   assert.ok(existsSync(join(dir, "cache.json")));
+});
+
+test("audit before effect: no audit line, no change; a failed change is audited as failed", () => {
+  const dir = state();
+  const cp = C.confirmationPaths(dir);
+  const r = rec();
+  C.writeRecord(dir, r, T0);
+  // The audit log cannot be appended to (a folder in its place): confirm, clear and prune change nothing.
+  const auditText = readFileSync(cp.audit, "utf8");
+  execFileSync("mv", [cp.audit, `${cp.audit}.keep`]);
+  mkdirSync(cp.audit);
+  const b = rec({ checkId: "push-protection" });
+  assert.throws(() => C.writeRecord(dir, b, T0));
+  assert.equal(existsSync(join(cp.dir, `${b.id}.json`)), false, "no record without its audit line");
+  assert.throws(() => C.clearRecord(dir, r.id, T0));
+  assert.ok(existsSync(join(cp.dir, `${r.id}.json`)), "not cleared without its audit line");
+  writeFileSync(join(cp.dir, "junk"), "x", { mode: 0o600 });
+  assert.throws(() => C.pruneRecords(dir, T0));
+  assert.ok(existsSync(join(cp.dir, "junk")), "not pruned without its audit line");
+  execFileSync("rmdir", [cp.audit]);
+  execFileSync("mv", [`${cp.audit}.keep`, cp.audit]);
+  assert.equal(readFileSync(cp.audit, "utf8"), auditText);
+  // The record cannot be put in place (a folder where it goes; then a read-only folder): the intent and the
+  // failure are both audited.
+  mkdirSync(join(cp.dir, `${b.id}.json`));
+  assert.throws(() => C.writeRecord(dir, b, T0), (e) => e.effectFailed === true);
+  execFileSync("rmdir", [join(cp.dir, `${b.id}.json`)]);
+  for (const f of readdirSync(cp.dir).filter((n) => n.endsWith(".tmp"))) execFileSync("rm", [join(cp.dir, f)]);
+  chmodSync(cp.dir, 0o500);
+  assert.throws(() => C.clearRecord(dir, r.id, T0), /EACCES/);
+  assert.deepEqual(C.pruneRecords(dir, T0), [], "a file that cannot be removed stays and is not reported as removed");
+  chmodSync(cp.dir, 0o700);
+  const lines = readFileSync(cp.audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((x) => x.action), ["confirm", "confirm", "confirm-failed", "clear", "clear-failed", "prune", "prune-failed"]);
+  assert.match(lines[2].error, /^E[A-Z]+$/);
+  assert.equal(lines[4].error, "EACCES");
+  assert.deepEqual(C.loadValid(dir, T0), [r], "nothing changed");
 });
 
 test("clearRecord and pruneRecords: under the lock, audited, files only", () => {

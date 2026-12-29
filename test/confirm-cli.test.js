@@ -14,13 +14,14 @@ import { withoutAgentMarkers } from "./tty-env.js";
 const T0 = Date.parse("2026-12-01T12:00:00.000Z");
 const DAY = 86_400_000;
 const REPO_ID = 4242;
+const OWNER_ID = 77;
 const ID = `r${REPO_ID}-secret-scanning`;
 const state = () => {
   const d = mkdtempSync(join(tmpdir(), "studio-confirm-cli-"));
   chmodSync(d, 0o700);
   return d;
 };
-const info = (over = {}) => ok({ id: REPO_ID, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
+const info = (over = {}) => ok({ id: REPO_ID, owner: { id: OWNER_ID }, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
 const routes = (over = {}) => healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info(), ...over });
 const term = (line) => {
   const t = { written: [], opened: 0 };
@@ -156,10 +157,10 @@ test("confirm repo: only a check that needs you now, for a reason GitHub hides, 
   await refuse(["ruleset-bypass"], fakeGh(routes({ [`repos/${PRODUCT}/rulesets/1`]: err("timeout") })), /needs you because it could not be read \(read-failed\)\. Only settings GitHub shows to admins only can be confirmed/);
   await refuse(["dependency-graph"], fakeGh(routes({ [`repos/${PRODUCT}/dependency-graph/sbom`]: err("forbidden", 403) })), /\(read-forbidden\)/);
   await refuse(["auto-delete-branches"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ delete_branch_on_merge: undefined }) })), /\(not-reported\)/);
-  await refuse(["secret-scanning"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ id: undefined }) })), /did not report the id and default branch/);
-  await refuse(["secret-scanning"], fakeGh({ [`repos/${PRODUCT}`]: err("notfound", 404) }), /did not report the id and default branch .*cannot read/);
-  await refuse(["secret-scanning"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ default_branch: "" }) })), /did not report the id and default branch/);
-  await refuse(["coverage"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ default_branch: 5 }) })), /did not report the id and default branch/);
+  await refuse(["secret-scanning"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ id: undefined }) })), /did not report the id, owner id and default branch/);
+  await refuse(["secret-scanning"], fakeGh({ [`repos/${PRODUCT}`]: err("notfound", 404) }), /did not report the id, owner id and default branch .*cannot read/);
+  await refuse(["secret-scanning"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ default_branch: "" }) })), /did not report the id, owner id and default branch/);
+  await refuse(["coverage"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ default_branch: 5 }) })), /did not report the id, owner id and default branch/);
   await refuse(["ruleset-bypass"], fakeGh(routes({ [`repos/${PRODUCT}/rules/branches/main`]: err("timeout") })), /did not produce ruleset-bypass/);
   // An admin-only reason is confirmable even when the record would be its first one for the repository.
   const ok1 = cli(dir, { gh: fakeGh(routes({ [`repos/${PRODUCT}/actions/permissions/workflow`]: err("forbidden", 403) })) });
@@ -244,6 +245,35 @@ test("--clear: needs the code; removes the record, audits and tells the Director
   assert.deepEqual(actions, ["confirm", "clear", "clear"]);
 });
 
+test("--clear and --prune drop the removed confirmations from the cached summary at once", async () => {
+  const dir = state();
+  const cacheFile = join(dir, "cache.json");
+  const cached = (counts, confirmations, status = "pass") => ({ at: new Date(T0).toISOString(), repos: [{ repo: PRODUCT, kind: "product", status, counts: { pass: 20, warn: 0, fail: 0, manual: 2, info: 1, ...counts }, repoId: REPO_ID, confirmations }] });
+  await cli(dir).run("repo", PRODUCT, "secret-scanning", "--days", "5");
+  await cli(dir).run("repo", PRODUCT, "push-protection");
+  writeFileSync(cacheFile, JSON.stringify(cached({ confirmed: 2 }, [{ checkId: "secret-scanning", expiresAt: new Date(T0 + 5 * DAY).toISOString() }, { checkId: "push-protection", expiresAt: new Date(T0 + 90 * DAY).toISOString() }])));
+  const env = { STUDIO_REPO_CACHE: cacheFile };
+  assert.equal(await cli(dir, { env }).run("--clear", "r4242-push-protection"), 0);
+  let c = JSON.parse(readFileSync(cacheFile, "utf8")).repos[0];
+  assert.equal(c.status, "manual", "the cleared check needs you again at once");
+  assert.equal(c.counts.confirmed, 1);
+  assert.deepEqual(c.confirmations.map((x) => x.checkId), ["secret-scanning"]);
+  assert.equal(await cli(dir, { env, now: T0 + 6 * DAY }).run("--prune"), 0);
+  c = JSON.parse(readFileSync(cacheFile, "utf8")).repos[0];
+  assert.equal(c.counts.confirmed, 0);
+  assert.equal(c.confirmations, undefined);
+  // Another repository id, a missing or broken cache: nothing changes, nothing fails.
+  writeFileSync(cacheFile, JSON.stringify({ ...cached({ confirmed: 1 }, [{ checkId: "secret-scanning", expiresAt: new Date(T0 + 5 * DAY).toISOString() }]), repos: [{ ...cached({ confirmed: 1 }, [{ checkId: "secret-scanning", expiresAt: new Date(T0 + 5 * DAY).toISOString() }]).repos[0], repoId: 1 }] }));
+  const before = readFileSync(cacheFile, "utf8");
+  await cli(dir).run("repo", PRODUCT, "secret-scanning");
+  assert.equal(await cli(dir, { env }).run("--clear", ID), 0);
+  assert.equal(readFileSync(cacheFile, "utf8"), before);
+  for (const f of [join(dir, "none.json"), join(dir, "nodir", "c.json")]) {
+    await cli(dir).run("repo", PRODUCT, "secret-scanning");
+    assert.equal(await cli(dir, { env: { STUDIO_REPO_CACHE: f } }).run("--clear", ID), 0);
+  }
+});
+
 test("--prune: removes what no longer counts, without a code; tells the Director only when something went", async () => {
   const dir = state();
   const none = cli(dir);
@@ -303,7 +333,7 @@ function sandbox() {
 [ "$1" = api ] && [ "$2" = --method ] && [ "$3" = GET ] || exit 9
 case "$4" in
   rate_limit) echo '{"resources":{"core":{"remaining":4000}}}' ;;
-  repos/${PRODUCT}) echo '{"id":${REPO_ID},"default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}' ;;
+  repos/${PRODUCT}) echo '{"id":${REPO_ID},"owner":{"id":${OWNER_ID}},"default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}' ;;
   *) echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
 `);
@@ -344,6 +374,22 @@ test("bin/studio confirm, production path: refused without a controlling termina
   const list = await runDetached(["confirm", "--list"], sb.env);
   assert.equal(list.code, 0, list.err);
   assert.equal(list.out, "no Director confirmations\n");
+});
+
+test("bin/studio answer and confirm start node without the caller's NODE_OPTIONS", async () => {
+  const sb = sandbox();
+  const marks = join(sb.dir, "marks.log");
+  const probe = join(sb.dir, "probe.cjs");
+  writeFileSync(probe, `require("fs").appendFileSync(${JSON.stringify(marks)}, "loaded\\n");`);
+  const env = { ...sb.env, NODE_OPTIONS: `--require ${probe}` };
+  const a = await runDetached(["answer", "get", "Q-1"], env);
+  assert.equal(a.code, 4, a.err);
+  const c = await runDetached(["confirm", "--list"], env);
+  assert.equal(c.code, 0, c.err);
+  assert.equal(existsSync(marks), false, "the probe never loaded");
+  const q = await runDetached(["questions"], env);
+  assert.equal(q.code, 0, q.err);
+  assert.ok(existsSync(marks), "the probe works where NODE_OPTIONS is kept");
 });
 
 test("bin/studio confirm on a real pseudo-terminal: the code shown on the terminal confirms; repo check and doctor show it", { skip: !python }, async () => {

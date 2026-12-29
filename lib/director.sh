@@ -49,6 +49,8 @@ director_exec() {
       # own option parsing.
       exec "$REPO/lib/clean-exec.sh" director "$REPO/bin/studio" _director_token -- "$@"
     else
+      # studio answer: no NODE_OPTIONS from the caller (a --require could stand in for the terminal confirmation).
+      if [ "${DIRECTOR_CLEAN_NODE:-0}" = 1 ]; then exec env -u NODE_OPTIONS node "$REPO/lib/director-cli.js" "$@"; fi
       exec node "$REPO/lib/director-cli.js" "$@"
     fi
   )
@@ -174,7 +176,7 @@ cmd_ask() {
   return 0
 }
 
-cmd_answer() { director_exec answer "$@"; }
+cmd_answer() { DIRECTOR_CLEAN_NODE=1 director_exec answer "$@"; }
 
 cmd_questions() { director_exec questions "$@"; }
 
