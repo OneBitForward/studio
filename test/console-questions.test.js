@@ -11,10 +11,11 @@ import { join, resolve } from "node:path";
 import { createServer } from "../dashboard/server.js";
 import { createStudioCommand } from "../dashboard/studio-command.js";
 import { ask, findQuestion, paths, readLines, record, withdraw } from "../lib/director.js";
+import { checkAll } from "../lib/repos.js";
 import { approvalProblems } from "../lib/product.js";
 import { confirmRepoCheck } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
-import { rules, catalogue, fakeGh, healthyRoutes, ok, PRODUCT, HARNESS } from "./repo-fixtures.js";
+import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS } from "./repo-fixtures.js";
 
 const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
 const HOSTILE = '<script>alert("x")</script> & \'q\'';
@@ -23,6 +24,7 @@ const DAY = 86_400_000;
 const DIRECTOR_CLI = resolve("lib/director-cli.js");
 
 let dir, stateDir, server, port, cookie, csrf;
+let confirmRoutes = null; // GitHub as the confirm route's live re-check sees it (null: healthy)
 const info = (over = {}) => ok({ id: 4242, owner: { id: 77 }, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
 
 function writeStub() {
@@ -37,6 +39,7 @@ if (a[0] === "questions") {
   const r = spawnSync(process.execPath, [${JSON.stringify(DIRECTOR_CLI)}, ...a], { env: { PATH: process.env.PATH, STUDIO_STATE_DIR: ${JSON.stringify(join(dir, "state"))} }, encoding: "utf8" });
   process.stdout.write(r.stdout); process.exit(r.status);
 }
+if (a[0] === "repo" && a[1] === "check") { process.stdout.write(fs.existsSync(here + "/report.json") ? fs.readFileSync(here + "/report.json", "utf8") : "x"); process.exit(0); }
 if (a[0] === "config" && a[1] === "list") {
   const channel = fs.existsSync(here + "/channel") ? fs.readFileSync(here + "/channel", "utf8") : "none";
   process.stdout.write(JSON.stringify([{ key: "STUDIO_REPOS", kind: "text", value: ${JSON.stringify(PRODUCT)}, default: "", description: "Repos", cliOnly: true }, { key: "STUDIO_CHANNEL", kind: "enum", value: channel, default: "telegram", description: "Channel", cliOnly: true }]));
@@ -79,7 +82,7 @@ before(async () => {
   server = createServer({
     studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS,
     stateDir, now: () => T0,
-    repoConfirm: (args) => confirmRepoCheck({ ...args, gh: fakeGh(healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info() })), rules, catalogue, harness: HARNESS }),
+    repoConfirm: (args) => confirmRepoCheck({ ...args, gh: fakeGh(confirmRoutes ?? healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info() })), rules, catalogue, harness: HARNESS }),
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
@@ -291,7 +294,19 @@ test("without a state folder the routes refuse; nothing falls back to a default 
   s.close();
 });
 
-test("POST /repos/confirm: the CLI's confirm function (live re-check, 90 days by default), then back to the repository", async () => {
+test("POST /repos/confirm: Mark as checked on the repository page; the CLI's confirm function; the page shows it at once", async () => {
+  // The kept repository result, as `studio repo check --json` gives it before anything is confirmed.
+  const gh = fakeGh(healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info() }));
+  writeFileSync(join(dir, "report.json"), JSON.stringify(await checkAll([PRODUCT], { gh, rules, catalogue, harness: HARNESS, now: () => new Date(T0) })));
+  await server.health.repos.refresh();
+  const pageUrl = `/health/repos/${PRODUCT}`;
+  const before = (await request(pageUrl)).body;
+  const row = (html, id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}">[^]*?</details></li>`).exec(html)[0];
+  assert.match(row(before, "secret-scanning"), /<button type="submit" class="ob-button ob-button--primary">Mark as checked<\/button><a class="ob-link" href="https:\/\/github.com\/example-org\/example-repo\/settings\/security_analysis"/);
+  assert.match(row(before, "secret-scanning"), /data-needs-you/);
+  assert.doesNotMatch(before, /confirmed by you/);
+  // A manual re-check just ran, so another one would be throttled: the confirmation must not depend on it.
+  assert.equal((await server.health.repos.refresh({ manual: true })).throttled, true);
   const r = await post("/repos/confirm", { repo: PRODUCT, check: "secret-scanning" });
   assert.equal(r.status, 303, r.body);
   assert.equal(r.headers.location, `/health/repos/${PRODUCT}?done=confirmed`);
@@ -300,6 +315,14 @@ test("POST /repos/confirm: the CLI's confirm function (live re-check, 90 days by
   assert.equal(rec.confirmedAt, new Date(T0).toISOString());
   assert.equal(rec.expiresAt, new Date(T0 + 90 * DAY).toISOString());
   assert.equal(JSON.parse(readFileSync(C.confirmationPaths(stateDir).audit, "utf8").trim().split("\n").at(-1)).action, "confirm");
+  // The page shows the mark at once, the counts change, and the fixed notice says what happened.
+  const after = (await request(`${pageUrl}?done=confirmed`)).body;
+  const done = row(after, "secret-scanning");
+  assert.match(done, /data-confirmed/);
+  assert.match(done, /Confirmed by the Director/);
+  assert.doesNotMatch(done, /Mark as checked/);
+  assert.match(after, /1 confirmed by you/);
+  assert.match(after, /Marked as checked\./);
   // The Director is told, as from the terminal.
   await new Promise((d) => setTimeout(d, 200));
   assert.ok(calls().some((x) => x[0] === "notify" && /secret-scanning confirmed by the Director in the Console until 2027-03-29/.test(x.at(-1))));
@@ -319,5 +342,11 @@ test("POST /repos/confirm: the CLI's confirm function (live re-check, 90 days by
     assert.match(x.body, re);
     assert.ok(!x.body.includes("<script>alert"));
   }
+  // A check that needs you for a reason the harness should be able to read is never confirmable.
+  confirmRoutes = healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info(), [`repos/${PRODUCT}/rulesets/1`]: err("timeout") });
+  const nc = await post("/repos/confirm", { repo: PRODUCT, check: "ruleset-bypass" });
+  confirmRoutes = null;
+  assert.equal(nc.status, 409);
+  assert.match(nc.body, /\(read-failed\)\. Only settings GitHub shows to admins only can be confirmed/);
   assert.equal(C.loadValid(stateDir, T0).length, 2);
 });

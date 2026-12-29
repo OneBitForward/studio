@@ -226,7 +226,7 @@ Stays on the machine:
 | Deploys, migrations, spending, publishing, security exceptions, harness rules | You | Wherever you answer the question | By working agreement | Live |
 | Telegram answers never count for high-stakes questions | You | Studio Console or the machine's terminal | Enforced in code | Live |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
-| Confirming a repository setting GitHub hides from the automation account | You | The Studio machine's terminal (the Console's Repositories page next) | Enforced in code and by working agreement | Live |
+| Confirming a repository setting GitHub hides from the automation account | You | Studio Console's repository pages, or the Studio machine's terminal | Enforced in code and by working agreement | Live |
 | Adding a harness dependency | You, on an agent's proposal | The pull request that adds the package | By working agreement and enforced in code | Live |
 | Install scripts and new releases in product repos | You, on an agent's proposal | The pull request that changes the product's lockfile or .studio/dependencies.json | Enforced in code and by working agreement | Live |
 
