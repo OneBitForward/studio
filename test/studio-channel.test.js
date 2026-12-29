@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, existsSync, statSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -48,7 +48,58 @@ exit 0`);
   const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude-home"), STUDIO_OS: os, STUDIO_BIN_DIRS: "", STUDIO_CHANNEL_DEV_CHECKOUT: "1" };
   const run = (extra, ...args) => spawnSync(studio, args, { env: { ...base, ...extra }, encoding: "utf8" });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
-  return { dir, bin, state, cfg, run, calls, log };
+  const supervise = (extra = {}, opts) => superviseRun({ ...base, ...extra }, opts);
+  return { dir, bin, state, cfg, run, calls, log, supervise };
+}
+
+// Every supervisor a test starts runs in its own process group, with a tick limit (its first guard),
+// a wall-clock timeout that kills the whole group, and a kill of every group still alive when the
+// file's tests end, so no `studio channel run` can outlive the test run.
+const supervisors = new Set();
+function killGroup(pid) {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // already gone
+  }
+}
+after(() => {
+  for (const pid of supervisors) killGroup(pid);
+  supervisors.clear();
+});
+function superviseRun(env, { timeoutMs = 30_000, requireTicks = true } = {}) {
+  if (requireTicks) assert.ok(env.STUDIO_TEST_MODE && /^[1-9][0-9]{0,2}$/.test(env.STUDIO_CHANNEL_MAX_TICKS ?? ""), "a test supervisor needs STUDIO_TEST_MODE and a tick limit");
+  return new Promise((done) => {
+    const child = spawn(studio, ["channel", "run"], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    supervisors.add(child.pid);
+    let out = "";
+    let timedOut = false;
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup(child.pid);
+    }, timeoutMs);
+    child.on("close", (status, signal) => {
+      clearTimeout(timer);
+      killGroup(child.pid); // background sleeps and stubs left in the group
+      supervisors.delete(child.pid);
+      done({ status, signal, out, timedOut });
+    });
+  });
+}
+async function supervised(sb, extra = {}, opts) {
+  const r = await sb.supervise({ STUDIO_TEST_MODE: "1", STUDIO_CHANNEL_MAX_TICKS: "2", ...extra }, opts);
+  assert.equal(r.timedOut, false, `the supervisor did not stop by itself: ${r.out}`);
+  return r;
+}
+
+// onboard: what the Director's answers in `channel login` leave in the concierge's .claude.json.
+function onboard(sb, { done = true, trust = true, path } = {}) {
+  const f = join(sb.state, "claude", ".claude.json");
+  const doc = { hasCompletedOnboarding: done, projects: { [path ?? join(sb.state, "concierge")]: { hasTrustDialogAccepted: trust, mcpServers: {} } } };
+  writeFileSync(f, JSON.stringify(doc));
+  return f;
 }
 
 // Pull one "[dry-run] write PATH (mode M):" block out of the install output.
@@ -71,8 +122,13 @@ function expectedSettings(state, bin) {
     permissions: {
       defaultMode: "dontAsk",
       disableBypassPermissionsMode: "disable",
-      allow: [`Read(/${c}/open-questions.json)`, `Read(/${c}/CLAUDE.md)`, `Write(/${c}/replies/*.json)`, `${t}reply`, `${t}react`],
-      deny: ["Bash", "WebFetch", "WebSearch", `Read(/${state}/telegram/**)`, `Read(/${state}/director/**)`, `Read(/${state}/claude/**)`, `Edit(/${c}/CLAUDE.md)`, `Edit(/${c}/open-questions.json)`, `${t}download_attachment`, `${t}edit_message`],
+      // Edit(...) is the rule form Claude Code applies to the Write tool; "//" starts an absolute path.
+      allow: [`Read(/${c}/open-questions.json)`, `Read(/${c}/CLAUDE.md)`, `Edit(/${c}/replies/*.json)`, `${t}reply`, `${t}react`],
+      deny: [
+        "Bash", "WebFetch", "WebSearch", `Read(/${state}/telegram/**)`, `Read(/${state}/director/**)`, `Read(/${state}/claude/**)`,
+        `Edit(/${c}/CLAUDE.md)`, `Edit(/${c}/open-questions.json)`, `Edit(/${state}/telegram/**)`, `Edit(/${state}/director/**)`, `Edit(/${state}/claude/**)`,
+        `${t}download_attachment`, `${t}edit_message`,
+      ],
     },
   };
 }
@@ -246,6 +302,7 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
     },
   });
   sb.run({}, "channel", "install");
+  onboard(sb);
   const envOut = join(sb.dir, "claude-env.txt");
   script(join(sb.bin, "claude"), `if [ "$1 $2" = "auth status" ]; then printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}'; exit 0; fi
 printf '%s\\n' "$@" > "${sb.dir}/claude-argv.txt"; pwd > "${sb.dir}/claude-cwd.txt"; env > "${envOut}"; exit 0`);
@@ -283,12 +340,12 @@ printf '%s\\n' "$@" > "${sb.dir}/claude-argv.txt"; pwd > "${sb.dir}/claude-cwd.t
   assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN));
 });
 
-test("channel run never starts the concierge when a plaintext token file exists", () => {
+test("channel run never starts the concierge when a plaintext token file exists", async () => {
   const sb = sandbox({ stubs: { sleep: "exit 0", tmux: `printf '%s\\n' "tmux $*" >> "$HOME/calls.log"; exit 1` } });
   sb.run({}, "channel", "install");
   writeFileSync(join(sb.state, "telegram", ".env"), "x");
-  const r = sb.run({ STUDIO_CHANNEL_MAX_TICKS: "3", STUDIO_TEST_MODE: "1" }, "channel", "run");
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const r = await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "3" });
+  assert.equal(r.status, 0, r.out);
   const log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
   assert.match(log, /concierge stopped: a plaintext bot token file exists/);
   assert.equal(log.match(/concierge stopped/g).length, 1, "logged once, not every tick");
@@ -300,10 +357,11 @@ const TMUX_REC = (alive) => `printf '%s\\n' "tmux $*" >> "$HOME/calls.log"
 case "$*" in *new-session*) env > "$HOME/tmux-env.txt"; touch "$HOME/alive"; exit 0 ;; *kill-session*) rm -f "$HOME/alive"; exit 0 ;;
   *has-session*) ${alive ? "[ -f \"$HOME/alive\" ]; exit $?" : "exit 1"} ;; esac; exit 0`;
 
-test("channel run: starts the session with a clean env; stops it when access.json or the hook stops matching", () => {
+test("channel run: starts the session with a clean env; stops it when access.json or the hook stops matching", async () => {
   const sb = sandbox({ stubs: { sleep: "exit 0", tmux: TMUX_REC(true) } });
   sb.run({}, "channel", "install");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1", GH_TOKEN: "gh-should-not-pass", SOME_RANDOM_VAR: "nope" }, "channel", "run");
+  onboard(sb);
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2", GH_TOKEN: "gh-should-not-pass", SOME_RANDOM_VAR: "nope" });
   assert.match(sb.calls(), /tmux -L studio new-session -d -s studio-concierge/, readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"));
   const tenv = readFileSync(join(sb.dir, "tmux-env.txt"), "utf8");
   assert.ok(!/GH_TOKEN|SOME_RANDOM_VAR/.test(tenv), "the tmux server gets an allowlisted environment");
@@ -311,7 +369,7 @@ test("channel run: starts the session with a clean env; stops it when access.jso
   // The Director ID changes: access.json no longer matches; the running session is killed.
   writeFileSync(sb.cfg, readFileSync(sb.cfg, "utf8").replace(`STUDIO_DIRECTOR_TELEGRAM_ID=${ID}`, "STUDIO_DIRECTOR_TELEGRAM_ID=222222222"));
   writeFileSync(join(sb.dir, "calls.log"), "");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2" });
   let log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
   assert.match(log, /concierge stopped: access.json is not exactly the allowlist with the current STUDIO_DIRECTOR_TELEGRAM_ID/);
   assert.match(sb.calls(), /kill-session/);
@@ -322,7 +380,7 @@ test("channel run: starts the session with a clean env; stops it when access.jso
   const original = readFileSync(settings, "utf8");
   writeFileSync(settings, original.replace('"defaultMode": "dontAsk"', '"defaultMode": "bypassPermissions"'));
   writeFileSync(join(sb.dir, "calls.log"), "");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2" });
   log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
   assert.match(log, /concierge stopped: the concierge settings differ from what install generated/);
   assert.ok(!sb.calls().includes("new-session"));
@@ -331,12 +389,12 @@ test("channel run: starts the session with a clean env; stops it when access.jso
   writeFileSync(record, readFileSync(record, "utf8").replace(/^node=.*$/m, "node=/nonexistent/bin/node"));
   writeFileSync(settings, original.replace(`'${sb.bin}/node'`, "'/nonexistent/bin/node'"));
   writeFileSync(join(sb.state, "channel", "supervisor.log"), "");
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2" });
   log = readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
   assert.match(log, /concierge stopped: the concierge tool hook does not block/);
   assert.ok(!sb.calls().includes("new-session"));
   // Test mode without a tick limit: the supervisor refuses to run at all.
-  assert.equal(sb.run({ STUDIO_TEST_MODE: "1" }, "channel", "run").status, 1);
+  assert.equal((await sb.supervise({ STUDIO_TEST_MODE: "1" }, { requireTicks: false })).status, 1);
   assert.match(readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"), /refusing to run: STUDIO_TEST_MODE is set/);
 });
 
@@ -350,7 +408,8 @@ test("channel _session and channel start refuse before any secret is read when a
     original.replace('"enabledPlugins"', '"disableAllHooks": true,\n  "enabledPlugins"'),
     original.replace('"matcher": "*"', '"matcher": "Read"'),
     original.replace('"defaultMode": "dontAsk"', '"defaultMode": "bypassPermissions"'),
-    original.replace('"Write(/', '"Bash(*)",\n      "Write(/'),
+    original.replace('"Edit(/', '"Bash(*)",\n      "Edit(/'),
+    original.replace(/"Edit\(\/\/[^"]*\/replies\/\*\.json\)"/, `"Edit(/${sb.state}/concierge/**)"`),
     original.replace("|| exit 2", "|| exit 0"),
     `${original}\n`,
   ];
@@ -377,13 +436,14 @@ test("channel _session and channel start refuse before any secret is read when a
   // Not signed in with the subscription: refused before any secret is read. (doctor itself
   // checks the secret store, so the marker is reset first.)
   rmSync(join(sb.dir, "secret-read"), { force: true });
+  onboard(sb);
   const nl = sb.run({}, "channel", "_session");
   assert.equal(nl.status, 1);
   assert.match(nl.stdout, /not signed in with a Claude subscription/);
   assert.ok(!existsSync(join(sb.dir, "secret-read")));
 });
 
-test("preflight: a changed or symlinked concierge CLAUDE.md, or any MCP server config, refuses the concierge", { skip: !hasJq }, () => {
+test("preflight: a changed or symlinked concierge CLAUDE.md, or any MCP server config, refuses the concierge", { skip: !hasJq }, async () => {
   const sb = sandbox({ stubs: { sleep: "exit 0", security: `printf x >> "$HOME/secret-read"; exit 1`, op: "exit 1", launchctl: "exit 1", tmux: TMUX_REC(true) } });
   sb.run({}, "channel", "install");
   const md = join(sb.state, "concierge", "CLAUDE.md");
@@ -441,11 +501,11 @@ test("preflight: a changed or symlinked concierge CLAUDE.md, or any MCP server c
   assert.equal(byId(doctorJson(sb), "channel-mcp").status, "pass");
   // The supervisor stops a running concierge on the same checks.
   writeFileSync(cfg, JSON.stringify({ mcpServers: server }));
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2" });
   assert.match(readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"), /concierge stopped: the concierge would load MCP servers/);
   writeFileSync(cfg, "{}");
   writeFileSync(md, `${reviewed}x`);
-  sb.run({ STUDIO_CHANNEL_MAX_TICKS: "2", STUDIO_TEST_MODE: "1" }, "channel", "run");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2" });
   assert.match(readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"), /concierge stopped: the concierge CLAUDE.md differs/);
   assert.ok(!sb.calls().includes("new-session"));
 });
@@ -483,10 +543,11 @@ test("doctor channel: a good install passes; session, service and open questions
     stubs: { tmux: TMUX_UP, launchctl: `[ "$1" = print ] && exit 0; exit 1`, bun: "exit 0" },
   });
   sb.run({}, "channel", "install");
+  onboard(sb);
   writeFileSync(join(sb.dir, "auth.json"), '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}');
   sb.run({ STUDIO_CHANNEL: "none" }, "ask", "--project", "p", "--action", "question", "Proceed?");
   const c = doctorJson(sb);
-  for (const id of ["channel-plugin", "channel-login", "channel-hook", "channel-no-env-file", "channel-state", "channel-access", "channel-service", "channel-session"]) {
+  for (const id of ["channel-plugin", "channel-login", "channel-first-run", "channel-hook", "channel-no-env-file", "channel-state", "channel-access", "channel-service", "channel-session"]) {
     assert.equal(byId(c, id)?.status, "pass", `${id}: ${JSON.stringify(byId(c, id))}`);
   }
   assert.equal(byId(c, "director-open-questions").status, "info");
@@ -632,7 +693,8 @@ test("doctor channel: a hook that cannot run fails; parked messages warn; channe
   assert.equal(byId(c, "channel-urgent-stale").status, "warn");
   const l = sb.run({}, "channel", "login", "--dry-run");
   assert.equal(l.status, 0);
-  assert.ok(l.stdout.includes(`[dry-run] CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`));
+  assert.ok(l.stdout.includes(`[dry-run] PATH=/usr/bin:/bin:/usr/sbin:/sbin:${sb.bin} CLAUDE_CONFIG_DIR=${sb.state}/claude claude auth login --claudeai`), l.stdout);
+  assert.ok(l.stdout.includes(`[dry-run] then once, in ${sb.state}/concierge: claude --restricted --tools Read,Write --permission-mode dontAsk --settings ${sb.state}/channel/concierge-settings.json --model sonnet`), l.stdout);
   assert.equal(sandbox().run({}, "channel", "login").status, 1, "not installed");
 });
 
@@ -682,4 +744,290 @@ test("doctor flags test-only switches in the settings file; time zones must be k
   assert.equal(sb.run({}, "config", "set", "STUDIO_TIMEZONE", "Europe/Bucharest").status, 0);
   const ok = sandbox();
   assert.equal(JSON.parse(ok.run({}, "doctor", "--json").stdout).checks.some((c) => c.id === "test-overrides"), false);
+});
+
+// ---------- live-install findings ----------
+
+test("settings: replies are allowed by an Edit(//...) rule, no Write(...) rule; the edit tools stay out", () => {
+  const sb = sandbox();
+  sb.run({}, "channel", "install");
+  const doc = JSON.parse(readFileSync(join(sb.state, "channel", "concierge-settings.json"), "utf8"));
+  const allow = doc.permissions.allow;
+  assert.ok(allow.includes(`Edit(/${sb.state}/concierge/replies/*.json)`));
+  assert.ok(allow.every((r) => !r.startsWith("Write(")), "a Write(path) allow rule is not applied to the Write tool");
+  // Exactly one file-writing grant, and only for reply files.
+  assert.deepEqual(allow.filter((r) => /^(Edit|Write|MultiEdit|NotebookEdit)\(/.test(r)), [`Edit(/${sb.state}/concierge/replies/*.json)`]);
+  // Deny rules keep every other state folder out of reach of any file tool.
+  for (const d of ["telegram", "director", "claude"]) assert.ok(doc.permissions.deny.includes(`Edit(/${sb.state}/${d}/**)`), d);
+});
+
+test("first run: preflight refuses until the Director has answered the onboarding and folder-trust prompts", { skip: !hasJq }, async () => {
+  const sb = sandbox({ stubs: { sleep: "exit 0", security: `printf x >> "$HOME/secret-read"; exit 1`, op: "exit 1", launchctl: "exit 0", tmux: TMUX_REC(true) } });
+  sb.run({}, "channel", "install");
+  const refused = (re) => {
+    const r = sb.run({}, "channel", "_session");
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, re);
+    const st = sb.run({}, "channel", "start");
+    assert.equal(st.status, 1);
+    assert.match(st.stdout, re);
+  };
+  refused(/first run is not done \(first-run screens and folder trust\).*run bin\/studio channel login/);
+  assert.ok(!existsSync(join(sb.dir, "secret-read")), "no secret read while refusing");
+  let c = byId(doctorJson(sb), "channel-first-run");
+  assert.equal(c.status, "fail");
+  assert.equal(c.manual, true);
+  assert.equal(c.fix, "bin/studio channel login");
+  onboard(sb, { done: false });
+  refused(/first run is not done \(first-run screens and folder trust\)/);
+  onboard(sb, { trust: false });
+  refused(/first run is not done \(folder trust\)/);
+  onboard(sb, { path: "/elsewhere/concierge" });
+  refused(/\(folder trust\)/);
+  // A symlinked config, or one that is not an object, is refused.
+  const f = onboard(sb);
+  const copy = join(sb.dir, "copy.json");
+  writeFileSync(copy, readFileSync(f));
+  rmSync(f);
+  symlinkSync(copy, f);
+  refused(/first run is not done|would load MCP servers/);
+  rmSync(f);
+  writeFileSync(f, JSON.stringify({ hasCompletedOnboarding: "true", projects: { [join(sb.state, "concierge")]: { hasTrustDialogAccepted: 1 } } }));
+  refused(/first run is not done/);
+  // Trust recorded for a parent folder counts (Claude Code applies it to folders below).
+  onboard(sb, { path: sb.state });
+  assert.equal(sb.run({}, "channel", "start").status, 0);
+  onboard(sb);
+  assert.equal(byId(doctorJson(sb), "channel-first-run").status, "pass");
+  // The supervisor never starts a session that would sit on a prompt.
+  writeFileSync(f, JSON.stringify({ hasCompletedOnboarding: true }));
+  await supervised(sb);
+  assert.match(readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"), /concierge stopped: the concierge's first run is not done \(folder trust\)/);
+  assert.ok(!sb.calls().includes("new-session"));
+});
+
+// A claude stub for channel login: records argv, cwd and environment per call; `auth login` signs in,
+// the first-run session (it has --restricted) records what the Director's answers would.
+function loginSandbox({ answers = true } = {}) {
+  const sb = sandbox({ stubs: { security: `printf x >> "$HOME/secret-read"; exit 1`, op: "exit 1" } });
+  sb.run({}, "channel", "install");
+  script(join(sb.bin, "claude"), `n=$(ls "$HOME"/call-*.argv 2>/dev/null | wc -l | tr -d ' ')
+printf '%s\\n' "$@" > "$HOME/call-$n.argv"; env > "$HOME/call-$n.env"; pwd -P > "$HOME/call-$n.cwd"
+case "$1 $2" in
+  "auth status") if [ -f "$HOME/auth.json" ]; then cat "$HOME/auth.json"; exit 0; fi; printf '{"loggedIn":false}'; exit 1 ;;
+  "auth login") printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}' > "$HOME/auth.json"; exit 0 ;;
+esac
+case " $* " in *" --restricted "*) ${answers ? `printf '{"hasCompletedOnboarding":true,"projects":{"%s":{"hasTrustDialogAccepted":true}}}' "$PWD" > "$CLAUDE_CONFIG_DIR/.claude.json"` : ":"}; exit 0 ;; esac
+exit 0`);
+  const callsOf = (word) => readdirSync(sb.dir).filter((f) => f.endsWith(".argv")).map((f) => f.replace(".argv", "")).filter((k) => readFileSync(join(sb.dir, `${k}.argv`), "utf8").split("\n").includes(word));
+  return { sb, callsOf };
+}
+
+test("channel login: browser sign-in with system openers first, then the one first-run session, both with a clean environment", { skip: !hasJq }, () => {
+  const { sb, callsOf } = loginSandbox();
+  const hostile = { BROWSER: "/tmp/evil-browser", ANTHROPIC_API_KEY: "sk-should-not-pass", GH_TOKEN: "gh-x", TMUX: "/tmp/t,1,0", STUDIO_TEST_MODE: "" };
+  const r = sb.run(hostile, "channel", "login");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const [login] = callsOf("login");
+  assert.ok(login, "claude auth login ran");
+  assert.deepEqual(readFileSync(join(sb.dir, `${login}.argv`), "utf8").trim().split("\n"), ["auth", "login", "--claudeai"]);
+  const [first] = callsOf("--restricted");
+  assert.ok(first, "the first-run session ran");
+  const argv = readFileSync(join(sb.dir, `${first}.argv`), "utf8").trim().split("\n");
+  assert.ok(!argv.includes("--channels"), "no Telegram connection in the first run");
+  assert.deepEqual(argv.slice(0, 9), ["--restricted", "--tools", "Read,Write", "--permission-mode", "dontAsk", "--settings", `${sb.state}/channel/concierge-settings.json`, "--model", "sonnet"]);
+  assert.equal(readFileSync(join(sb.dir, `${first}.cwd`), "utf8").trim(), realpathSync(join(sb.state, "concierge")));
+  for (const k of [login, first]) {
+    const env = readFileSync(join(sb.dir, `${k}.env`), "utf8");
+    assert.match(env, /^PATH=\/usr\/bin:\/bin:\/usr\/sbin:\/sbin:/m, "system directories first: /usr/bin/open, not a shim");
+    assert.ok(env.includes(`CLAUDE_CONFIG_DIR=${sb.state}/claude\n`));
+    assert.ok(!/^(BROWSER|ANTHROPIC_API_KEY|GH_TOKEN|TMUX|STUDIO_[A-Z_]*|TELEGRAM_BOT_TOKEN)=/m.test(env), env);
+  }
+  assert.ok(readFileSync(join(sb.dir, `${first}.env`), "utf8").includes(`TELEGRAM_STATE_DIR=${sb.state}/telegram\n`));
+  assert.match(r.stdout, /Quick safety check: is this a project you created or one you trust\?/);
+  assert.match(r.stdout, /Choose "Yes, I trust this folder"/);
+  assert.match(r.stdout, /first run done/);
+  assert.ok(!existsSync(join(sb.dir, "secret-read")), "the bot token is never read by login");
+  // Again: nothing left to do, no claude session started.
+  const before = callsOf("--restricted").length + callsOf("login").length;
+  const again = sb.run({}, "channel", "login");
+  assert.equal(again.status, 0);
+  assert.match(again.stdout, /ok {6}the concierge is signed in/);
+  assert.match(again.stdout, /ok {6}first-run screens and folder trust are done/);
+  assert.equal(callsOf("--restricted").length + callsOf("login").length, before);
+});
+
+test("channel login: an unanswered first run fails; a broken guard refuses the first-run session", { skip: !hasJq }, () => {
+  const { sb, callsOf } = loginSandbox({ answers: false });
+  const r = sb.run({}, "channel", "login");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /the first run is not complete yet \(first-run screens and folder trust\)/);
+  const t = loginSandbox();
+  const settings = join(t.sb.state, "channel", "concierge-settings.json");
+  writeFileSync(settings, readFileSync(settings, "utf8").replace('"defaultMode": "dontAsk"', '"defaultMode": "bypassPermissions"'));
+  const g = t.sb.run({}, "channel", "login");
+  assert.equal(g.status, 1);
+  assert.match(g.stdout, /not starting the first-run session: the concierge settings differ/);
+  assert.deepEqual(t.callsOf("--restricted"), []);
+});
+
+// A tmux stub whose session is alive, with a screen, a pane process and a process table from files.
+const TMUX_SCREEN = `printf '%s\\n' "tmux $*" >> "$HOME/calls.log"; env > "$HOME/tmux-env-last.txt"
+case "$*" in *new-session*) : > "$HOME/alive"; exit 0 ;; *kill-session*) rm -f "$HOME/alive"; exit 0 ;;
+  *has-session*) [ -f "$HOME/alive" ]; exit $? ;;
+  *capture-pane*) cat "$HOME/screen.txt" 2>/dev/null; exit 0 ;;
+  *display-message*) printf '100\\n'; exit 0 ;; esac; exit 0`;
+
+test("supervisor: a session waiting at a prompt, denied tool calls and a missing plugin are logged and shown by status", { skip: !hasJq }, async () => {
+  const sb = sandbox({ stubs: { sleep: "exit 0", tmux: TMUX_SCREEN, ps: `cat "$HOME/ps.txt"`, launchctl: "exit 0" } });
+  sb.run({}, "channel", "install");
+  onboard(sb);
+  const log = () => readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8");
+  const health = () => readFileSync(join(sb.state, "channel", "health"), "utf8").trim();
+  // A trust prompt on screen: not listening.
+  writeFileSync(join(sb.dir, "screen.txt"), "Quick safety check: is this a project you created or one you trust?\n> 1. Yes, I trust this folder\n");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "3" });
+  assert.match(log(), /concierge is waiting at a first-run or folder-trust screen and is NOT listening: run bin\/studio channel login/);
+  assert.equal(log().match(/NOT listening/g).length, 1, "logged once, not every tick");
+  assert.equal(health(), "prompt");
+  let c = byId(doctorJson(sb), "channel-listening");
+  assert.equal(c.status, "warn");
+  assert.match(c.fix, /channel login/);
+  // A denied Write (the first live run): logged, and status warns even after it scrolled away.
+  writeFileSync(join(sb.dir, "screen.txt"), "⏺ Write(replies/Q-1-ab12.json)\n  ⎿  Permission to use Write has been denied because Claude Code is running in don't ask mode.\n");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "2" });
+  assert.match(log(), /concierge tool call denied by its permission rules: Write \(the answer was not recorded/);
+  c = byId(doctorJson(sb), "channel-denied");
+  assert.equal(c.status, "warn");
+  assert.match(c.title, /refused: Write$/);
+  writeFileSync(join(sb.dir, "screen.txt"), "");
+  assert.equal(byId(doctorJson(sb), "channel-denied").status, "warn", "from the log since the session started");
+  const st = sb.run({}, "channel", "status");
+  assert.match(st.stdout, /WARN {2}the concierge's permission rules refused: Write/);
+  writeFileSync(join(sb.state, "channel", "supervisor.log"), `${log()}2026-12-29T00:00:00Z starting concierge session\n`);
+  assert.equal(byId(doctorJson(sb), "channel-denied"), undefined, "a new session starts clean");
+  // Running a minute without the plugin's process: not listening. With it: listening.
+  writeFileSync(join(sb.dir, "ps.txt"), "  100     1 bash studio channel _session\n  101   100 claude --channels plugin:telegram@claude-plugins-official\n");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "8" });
+  assert.match(log(), /running but the telegram plugin's process is not, so it is NOT listening/);
+  assert.equal(byId(doctorJson(sb), "channel-listening").status, "warn");
+  writeFileSync(join(sb.dir, "ps.txt"), "  100     1 bash studio channel _session\n  101   100 claude --channels plugin:telegram@claude-plugins-official\n  102   101 /opt/homebrew/bin/bun run --cwd /p/telegram start\n  200     1 bun unrelated\n");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "8" });
+  assert.match(log(), /concierge is listening \(telegram plugin running\)/);
+  assert.equal(byId(doctorJson(sb), "channel-listening").status, "pass");
+  // A bun process that is not under the session does not count.
+  writeFileSync(join(sb.dir, "ps.txt"), "  100     1 bash studio channel _session\n  200     1 /opt/homebrew/bin/bun run --cwd /p/telegram start\n");
+  await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "8" });
+  assert.equal(health(), "not-listening");
+});
+
+test("tick limit guard: any test mode needs a tick limit of 1 to 1000; a test supervisor always stops", async () => {
+  const sb = sandbox({ stubs: { sleep: "exit 0", tmux: "exit 1" } });
+  sb.run({}, "channel", "install");
+  for (const ticks of [undefined, "", "abc", "0", "007", "1001", "5000"]) {
+    const env = { STUDIO_TEST_MODE: "true", ...(ticks === undefined ? {} : { STUDIO_CHANNEL_MAX_TICKS: ticks }) };
+    const r = await sb.supervise(env, { requireTicks: false, timeoutMs: 10_000 });
+    assert.equal(r.timedOut, false, String(ticks));
+    assert.equal(r.status, 1, String(ticks));
+  }
+  assert.match(readFileSync(join(sb.state, "channel", "supervisor.log"), "utf8"), /refusing to run: STUDIO_TEST_MODE is set/);
+  // Any non-empty test mode honours the limit (it used to need exactly 1, so "true" ran forever).
+  const r = await sb.supervise({ STUDIO_TEST_MODE: "yes", STUDIO_CHANNEL_MAX_TICKS: "2" }, { requireTicks: false, timeoutMs: 10_000 });
+  assert.equal(r.timedOut, false);
+  assert.equal(r.status, 0);
+  // The helper itself refuses to start one without a limit.
+  assert.throws(() => sb.supervise({ STUDIO_TEST_MODE: "1" }), /needs STUDIO_TEST_MODE and a tick limit/);
+});
+
+test("checkout-location: on macOS install refuses and doctor warns when the checkout is in Documents, Desktop, Downloads or iCloud Drive", { skip: !hasJq }, () => {
+  const parent = realpathSync(join(REPO, ".."));
+  for (const folder of ["Documents", "Desktop", "Downloads", "Library/Mobile Documents"]) {
+    const sb = sandbox();
+    mkdirSync(join(sb.dir, folder, ".."), { recursive: true });
+    symlinkSync(parent, join(sb.dir, folder));
+    for (const args of [["channel", "install", "--dry-run"], ["channel", "install"]]) {
+      const r = sb.run({}, ...args);
+      assert.equal(r.status, 1, r.stdout);
+      assert.match(r.stdout, new RegExp(`FAIL {2}checkout-location: the studio checkout is inside ~/${folder}`));
+      assert.match(r.stdout, /Operation not permitted/);
+      assert.match(r.stdout, /move the checkout out of .* \(for example to ~\/work\), then run bin\/studio channel install/);
+    }
+    assert.ok(!existsSync(sb.state), "nothing installed");
+    const c = byId(doctorJson(sb), "checkout-location");
+    assert.equal(c.status, "warn", folder);
+    assert.equal(c.manual, true);
+  }
+  // Elsewhere: passes on macOS; not checked on Linux.
+  assert.equal(byId(doctorJson(sandbox()), "checkout-location").status, "pass");
+  const lin = sandbox({ os: "linux" });
+  mkdirSync(join(lin.dir, "x"));
+  symlinkSync(parent, join(lin.dir, "Documents"));
+  assert.equal(lin.run({}, "channel", "install", "--dry-run").status, 0);
+  assert.equal(byId(doctorJson(lin), "checkout-location"), undefined);
+});
+
+test("channel status: a loaded service that keeps exiting shows its exit status and the end of service.log", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { tmux: "exit 1", launchctl: `case "$1" in print) exit 0 ;; list) cat "$HOME/launchctl-list.txt" ;; esac; exit 0` } });
+  sb.run({}, "channel", "install");
+  writeFileSync(join(sb.state, "channel", "service.log"), "bash: /somewhere/bin/studio: Operation not permitted\n".repeat(3));
+  writeFileSync(join(sb.dir, "launchctl-list.txt"), "PID\tStatus\tLabel\n-\t0\tcom.example.other\n-\t126\tcom.onebitstudio.channel\n");
+  const c = byId(doctorJson(sb), "channel-service");
+  assert.equal(c.status, "warn");
+  assert.match(c.title, /keeps failing \(last exit status 126\)/);
+  assert.match(c.detail, /Operation not permitted.*move it out of Documents/);
+  const st = sb.run({}, "channel", "status");
+  assert.match(st.stdout, /== service log \(.*service\.log, last 20 lines\)\nbash: \/somewhere\/bin\/studio: Operation not permitted/);
+  assert.match(sb.run({}, "channel", "logs").stdout, /== service log/);
+  // Running now (a PID), or a clean last exit: loaded and fine.
+  for (const line of ["4242\t126\tcom.onebitstudio.channel", "-\t0\tcom.onebitstudio.channel"]) {
+    writeFileSync(join(sb.dir, "launchctl-list.txt"), `PID\tStatus\tLabel\n${line}\n`);
+    assert.equal(byId(doctorJson(sb), "channel-service").status, "pass", line);
+    assert.doesNotMatch(sb.run({}, "channel", "status").stdout, /== service log/);
+  }
+  // Linux: an inactive unit whose main process exited non-zero.
+  const lin = sandbox({ os: "linux", stubs: { loginctl: "echo yes", systemctl: `case "$*" in *is-active*) exit 3 ;; *show*) echo 126 ;; esac; exit 0` } });
+  lin.run({}, "channel", "install");
+  assert.match(byId(doctorJson(lin, { USER: "someone" }), "channel-service").title, /last exit status 126/);
+});
+
+test("tmux: the channel ignores the caller's TMUX, TMUX_TMPDIR and terminal shims, also behind a symlinked directory", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { tmux: TMUX_SCREEN, launchctl: "exit 0" } });
+  sb.run({}, "channel", "install");
+  writeFileSync(join(sb.dir, "alive"), "");
+  // A terminal app's shim directory reached through a symlink whose own name does not say cmux.
+  const shims = join(sb.dir, "cmux-cli-shims");
+  mkdirSync(shims);
+  script(join(shims, "tmux"), `touch "$HOME/shim-used"; echo "Unsupported tmux compatibility command" >&2; exit 1`);
+  symlinkSync(shims, join(sb.dir, "term-shims"));
+  const r = sb.run({ PATH: `${join(sb.dir, "term-shims")}:${sb.bin}`, TMUX: "/tmp/other,1,0", TMUX_PANE: "%1", TMUX_TMPDIR: "/tmp/elsewhere", CMUX_CLAUDE_TEAMS_CMUX_BIN: "/x/cmux" }, "channel", "status");
+  assert.match(r.stdout, /PASS {2}concierge session running/);
+  assert.ok(!existsSync(join(sb.dir, "shim-used")), "the shim is never run");
+  const env = readFileSync(join(sb.dir, "tmux-env-last.txt"), "utf8");
+  assert.ok(!/^(TMUX|TMUX_PANE|TMUX_TMPDIR|CMUX_CLAUDE_TEAMS_CMUX_BIN)=/m.test(env), env);
+});
+
+test("printed commands say studio only when the studio on PATH is this checkout", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { tmux: "exit 1", launchctl: "exit 1" } });
+  const full = `${REPO}/bin/studio`;
+  let r = sb.run({}, "channel", "install");
+  assert.ok(r.stdout.includes(`  1. ${full} channel login`), r.stdout);
+  assert.match(sb.run({}, "channel", "status").stdout, new RegExp(`-> ${full.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} channel start`));
+  // Linked: a symlink on PATH to this checkout (through a relative link).
+  symlinkSync(join(REPO, "bin", "studio"), join(sb.bin, "studio-real"));
+  symlinkSync("studio-real", join(sb.bin, "studio"));
+  r = sb.run({}, "channel", "install");
+  assert.ok(r.stdout.includes("  1. studio channel login"), r.stdout);
+  const st = sb.run({}, "channel", "status").stdout;
+  assert.match(st, /-> studio channel start/);
+  assert.match(st, /cd \S+ && git switch main && studio update|channel start/);
+  // --json keeps fixes as recorded; the Console rewrites them itself.
+  assert.equal(byId(doctorJson(sb), "channel-service").fix, "bin/studio channel start");
+  // Another checkout first on PATH: never the short form.
+  rmSync(join(sb.bin, "studio"));
+  const other = join(sb.dir, "other", "bin");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "studio"), readFileSync(join(REPO, "bin", "studio")));
+  chmodSync(join(other, "studio"), 0o755);
+  symlinkSync(join(other, "studio"), join(sb.bin, "studio"));
+  assert.ok(sb.run({}, "channel", "install").stdout.includes(`  1. ${full} channel login`));
 });

@@ -1,20 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const studio = resolve("bin/studio");
 
+const tmp = () => mkdtempSync(join(tmpdir(), "studio-test-"));
+
+// cliSandbox: a temp HOME and a fake Homebrew whose prefix is a temp directory, first on PATH, so
+// `studio link` never writes to the real Homebrew bin or the real ~/.local/bin.
+function cliSandbox({ brewOnPath = true, brew = true } = {}) {
+  const dir = tmp();
+  const prefix = join(dir, "brew");
+  const fake = join(dir, "fakebin");
+  mkdirSync(join(prefix, "bin"), { recursive: true });
+  mkdirSync(fake);
+  if (brew) {
+    writeFileSync(join(fake, "brew"), `#!/bin/sh\n[ "$1" = --prefix ] && printf '%s\\n' '${prefix}'\nexit 0\n`);
+    chmodSync(join(fake, "brew"), 0o755);
+  }
+  const home = join(dir, "home");
+  mkdirSync(home);
+  const PATH = [fake, ...(brewOnPath ? [join(prefix, "bin")] : []), ...(process.env.PATH ?? "").split(":").filter((d) => d && !d.includes("homebrew") && !d.includes(".local/bin"))].join(":");
+  return { dir, prefix, home, env: { HOME: home, PATH } };
+}
+const SANDBOX = cliSandbox();
+
 function run(home, ...args) {
   return execFileSync(studio, args, {
-    env: { ...process.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "no-such-machine.local.env") },
+    env: { ...process.env, ...SANDBOX.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "no-such-machine.local.env") },
     encoding: "utf8",
   });
 }
-
-const tmp = () => mkdtempSync(join(tmpdir(), "studio-test-"));
 
 test("help lists all subcommands", () => {
   const out = run(tmp(), "help");
@@ -59,9 +78,12 @@ test("CLAUDE.md import line is appended once and content is kept", () => {
 
 test("dry-run link changes nothing", () => {
   const home = tmp();
-  const out = run(home, "link", "--dry-run");
+  const sb = cliSandbox();
+  const out = execFileSync(studio, ["link", "--dry-run"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: home }, encoding: "utf8" });
   assert.match(out, /\[dry-run\]/);
+  assert.match(out, new RegExp(`\\[dry-run\\] ln -s ${REPO}/bin/studio ${sb.prefix}/bin/studio`));
   assert.deepEqual(readdirSync(home), []);
+  assert.deepEqual(readdirSync(join(sb.prefix, "bin")), []);
 });
 
 test("settings.json: link adds only the harness deny rules, keeps everything else, and is idempotent", () => {
@@ -135,4 +157,117 @@ test("manifest lines that are not plain model tags are skipped with a warning", 
   assert.equal(r.stdout, "good:1.0_a-b\nqwen3-embedding:4b\n");
   assert.match(r.stderr, /skipping invalid model name in manifest: --insecure/);
   assert.match(r.stderr, /: \*/);
+});
+
+// ---------- studio on PATH (studio link) ----------
+
+const REPO = realpathSync(resolve("."));
+function linkIn(sb, extra = {}) {
+  return spawnSync(join(REPO, "bin", "studio"), ["link"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), ...extra }, encoding: "utf8" });
+}
+// A copy of bin/studio in another folder stands in for another checkout (its first lines are the real ones).
+function otherCheckout(sb, name) {
+  const bin = join(sb.dir, name, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "studio"), readFileSync(join(REPO, "bin", "studio"), "utf8"));
+  chmodSync(join(bin, "studio"), 0o755);
+  return join(bin, "studio");
+}
+
+test("studio link: puts studio in Homebrew's bin, idempotent; through the link REPO is the real checkout", () => {
+  const sb = cliSandbox();
+  const r = linkIn(sb);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const dest = join(sb.prefix, "bin", "studio");
+  assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
+  assert.match(r.stdout, /^link {4}.*\/brew\/bin\/studio -> /m);
+  assert.doesNotMatch(r.stdout, /not on PATH/);
+  const again = linkIn(sb);
+  assert.match(again.stdout, /^ok {6}.*\/brew\/bin\/studio/m);
+  // Run through a chain of links (one relative): the script finds its real checkout.
+  const chain = join(sb.dir, "chain");
+  mkdirSync(chain);
+  symlinkSync(dest, join(chain, "first"));
+  symlinkSync("first", join(chain, "studio"));
+  const v = spawnSync(join(chain, "studio"), ["version"], { env: { ...process.env, ...sb.env }, encoding: "utf8" });
+  assert.equal(v.status, 0, v.stderr);
+  assert.match(v.stdout, /^studio [0-9a-f]+/);
+  // A link loop is refused instead of spinning.
+  symlinkSync(join(chain, "loop-b"), join(chain, "loop-a"));
+  symlinkSync(join(chain, "loop-a"), join(chain, "loop-b"));
+  const loop = spawnSync("/bin/bash", [join(chain, "loop-a")], { encoding: "utf8" });
+  assert.notEqual(loop.status, 0);
+});
+
+test("studio link: ~/.local/bin when Homebrew's bin is not usable, with the PATH line to add; never edits a profile", () => {
+  for (const sb of [cliSandbox({ brew: false }), cliSandbox({ brewOnPath: false })]) {
+    const r = linkIn(sb);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const dest = join(sb.home, ".local", "bin", "studio");
+    assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
+    assert.equal((statSync(join(sb.home, ".local", "bin")).mode & 0o777).toString(8), "755");
+    assert.match(r.stdout, /is not on PATH/);
+    assert.ok(r.stdout.includes(`export PATH="${sb.home}/.local/bin:$PATH"`), r.stdout);
+    assert.deepEqual(readdirSync(sb.home).filter((f) => f !== ".local"), [], "no shell profile written");
+    assert.deepEqual(readdirSync(join(sb.prefix, "bin")), []);
+  }
+});
+
+test("studio link: re-points a link to a moved or another studio checkout; never replaces anything else", () => {
+  const sb = cliSandbox();
+  const dest = join(sb.prefix, "bin", "studio");
+  // Moved checkout: a dangling link to .../bin/studio heals.
+  symlinkSync(join(sb.dir, "gone", "bin", "studio"), dest);
+  let r = linkIn(sb);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^relink /m);
+  assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
+  // Another checkout that exists.
+  rmSync(dest);
+  symlinkSync(otherCheckout(sb, "old-checkout"), dest);
+  r = linkIn(sb);
+  assert.match(r.stdout, /^relink /m);
+  assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
+  // A link to some other program, a dangling link to something else, a regular file: left alone.
+  for (const make of [
+    () => { writeFileSync(join(sb.dir, "other-tool"), "#!/bin/sh\n"); symlinkSync(join(sb.dir, "other-tool"), dest); },
+    () => symlinkSync(join(sb.dir, "nowhere", "tool"), dest),
+    () => writeFileSync(dest, "#!/bin/sh\necho mine\n"),
+  ]) {
+    rmSync(dest, { force: true });
+    make();
+    const before = lstatSync(dest).isSymbolicLink() ? readlinkSync(dest) : readFileSync(dest, "utf8");
+    r = linkIn(sb);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /not modified/);
+    assert.equal(lstatSync(dest).isSymbolicLink() ? readlinkSync(dest) : readFileSync(dest, "utf8"), before);
+  }
+});
+
+test("doctor studio-on-path: this checkout passes; missing, broken, another checkout and another program warn", { skip: spawnSync("jq", ["--version"]).error !== undefined }, () => {
+  const sb = cliSandbox();
+  const check = () => {
+    const r = spawnSync(join(REPO, "bin", "studio"), ["doctor", "--json"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), STUDIO_SKIP_NETWORK_CHECK: "1", STUDIO_SKIP_MODELS: "1" }, encoding: "utf8" });
+    return JSON.parse(r.stdout).checks.find((c) => c.id === "studio-on-path");
+  };
+  const dest = join(sb.prefix, "bin", "studio");
+  let c = check();
+  assert.equal(c.status, "warn");
+  assert.match(c.title, /not on PATH/);
+  assert.equal(c.fix, "bin/studio link");
+  linkIn(sb);
+  assert.equal(check().status, "pass");
+  rmSync(dest);
+  symlinkSync(otherCheckout(sb, "elsewhere"), dest);
+  c = check();
+  assert.equal(c.status, "warn");
+  assert.match(c.title, /runs another checkout/);
+  rmSync(dest);
+  symlinkSync(join(sb.dir, "gone", "bin", "studio"), dest);
+  assert.match(check().title, /broken link/);
+  rmSync(dest);
+  writeFileSync(dest, "#!/bin/sh\n");
+  chmodSync(dest, 0o755);
+  assert.match(check().title, /is not OneBit Studio/);
+  assert.ok(!existsSync(join(sb.home, ".local")));
 });

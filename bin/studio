@@ -3,7 +3,26 @@
 # Runs on macOS stock bash 3.2.
 set -u
 
-SELF="${BASH_SOURCE[0]}"
+# resolve_link FILE: FILE with every symbolic link followed (bash 3.2 and macOS have no readlink -f):
+# relative targets are taken from the link's own directory, at most 40 hops, then the directory is
+# resolved with pwd -P. Fails on a loop or a dangling link.
+resolve_link() {
+  local f="$1" t n=0 d
+  while [ -L "$f" ]; do
+    [ "$n" -lt 40 ] || return 1
+    t="$(readlink "$f")" || return 1
+    case "$t" in /*) f="$t" ;; *) f="$(dirname "$f")/$t" ;; esac
+    n=$((n + 1))
+  done
+  [ -e "$f" ] || return 1
+  d="$(cd "$(dirname "$f")" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s' "$d" "$(basename "$f")"
+}
+
+# REPO is the real checkout, also when studio runs through a symlink on PATH (studio link), so
+# everything generated from it (service files, the concierge hook, printed commands) names the
+# checkout itself, never the link.
+SELF="$(resolve_link "${BASH_SOURCE[0]}")" || { printf 'error: cannot resolve %s\n' "${BASH_SOURCE[0]}" >&2; exit 1; }
 REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
 # Per-machine overrides (gitignored). STUDIO_CONFIG_FILE selects another file (tests, wizards).
 CONFIG_FILE="${STUDIO_CONFIG_FILE:-$REPO/machine.local.env}"
@@ -188,6 +207,90 @@ link_permissions() {
   fi
 }
 
+# ---------- studio on PATH ----------
+
+on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; esac; return 1; }
+
+# studio_on_path: the first studio on PATH, a dangling link included (command -v skips those).
+studio_on_path() {
+  local d IFS=:
+  for d in $PATH; do
+    case "$d" in /*) ;; *) continue ;; esac
+    if [ -L "$d/studio" ] || { [ -f "$d/studio" ] && [ -x "$d/studio" ]; }; then
+      printf '%s' "$d/studio"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# studio_cmd: the studio command to print for the Director: "studio" when the studio on PATH is
+# this checkout's bin/studio (real paths), else the path to it (home folder as ~). Never "studio"
+# when that would run another checkout or nothing.
+studio_cmd() {
+  local p real
+  if p="$(studio_on_path)" && real="$(resolve_link "$p")" && [ "$real" = "$REPO/bin/studio" ]; then
+    printf 'studio'
+    return 0
+  fi
+  case "$REPO" in
+    "$HOME"/*) printf '~%s/bin/studio' "${REPO#"$HOME"}" ;;
+    *) printf '%s/bin/studio' "$REPO" ;;
+  esac
+}
+
+# studio_cli_dir: where `studio link` puts the command: Homebrew's bin when brew exists and that
+# directory is on PATH and writable by this user, else ~/.local/bin.
+studio_cli_dir() {
+  local prefix
+  if have brew && prefix="$(brew --prefix 2>/dev/null)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin"; then
+    printf '%s' "$prefix/bin"
+  else
+    printf '%s' "$HOME/.local/bin"
+  fi
+}
+
+# is_studio_script FILE: FILE is the bin/studio of a OneBit Studio checkout.
+is_studio_script() {
+  [ -f "$1" ] && [ "$(basename "$1")" = studio ] && [ "$(basename "$(dirname "$1")")" = bin ] &&
+    sed -n 2p "$1" 2>/dev/null | grep -q '^# OneBit Studio: '
+}
+
+# link_cli: the command `studio` on PATH, a symlink to this checkout's bin/studio. A link to another
+# or a moved (dangling) studio checkout is re-pointed, so moving the checkout heals by running
+# `studio link` from the new place. A regular file, or a link to anything else, is never replaced.
+link_cli() {
+  local dir dest want t real
+  dir="$(studio_cli_dir)"
+  dest="$dir/studio"
+  want="$REPO/bin/studio"
+  if [ -L "$dest" ]; then
+    t="$(readlink "$dest")"
+    if real="$(resolve_link "$dest")" && [ "$real" = "$want" ]; then
+      say "ok      $dest -> $t"
+    elif { [ -n "$real" ] && is_studio_script "$real"; } || { [ -z "$real" ] && case "$t" in */bin/studio) true ;; *) false ;; esac; }; then
+      say "relink  $dest -> $want (was $t)"
+      run ln -sfn "$want" "$dest"
+    else
+      say "WARN    $dest is a link to $t, not a studio checkout; not modified. Remove it, then run bin/studio link again."
+      return 1
+    fi
+  elif [ -e "$dest" ]; then
+    say "WARN    $dest exists and is not a link; not modified. Remove it, then run bin/studio link again."
+    return 1
+  else
+    if [ ! -d "$dir" ]; then run mkdir -p -m 755 "$dir" || return 1; fi
+    say "link    $dest -> $want"
+    run ln -s "$want" "$dest" || return 1
+  fi
+  if ! on_path "$dir"; then
+    say "note    $dir is not on PATH. Add this line to your shell profile (~/.zprofile or ~/.bashrc), then open a new terminal:"
+    # shellcheck disable=SC2016 # printed for the user, not expanded
+    say "        export PATH=\"$dir:\$PATH\""
+  fi
+  return 0
+}
+
 cmd_link() {
   local sub f rc=0
   run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME/skills"
@@ -204,6 +307,7 @@ cmd_link() {
   link_file "$REPO/claude/STUDIO.md" "$CLAUDE_HOME/STUDIO.md"
   ensure_import || rc=1
   link_permissions || rc=1
+  link_cli || rc=1
   return "$rc"
 }
 
@@ -453,7 +557,8 @@ Commands:
   update      Pull the latest repo, re-apply the steps above, run doctor
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL; --json for machines
   link        Link Claude config (STUDIO.md, agents, output styles, skills) into STUDIO_CLAUDE_HOME (default ~/.claude),
-              and add the harness deny rules (config/claude-permissions.json) to its settings.json; --dry-run shows the change
+              add the harness deny rules (config/claude-permissions.json) to its settings.json, and put the studio
+              command on PATH (Homebrew's bin, else ~/.local/bin); --dry-run shows the change
   web-guidance  Chrome's Modern Web Guidance at the pinned version, offline:
                 web-guidance search "<query>" | retrieve <id>[,<id>...] | list [--categories | -c <category>] | fetch
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)

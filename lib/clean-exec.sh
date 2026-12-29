@@ -8,10 +8,14 @@
 #            plus the telegram and Claude settings for the concierge
 #   director `studio _director_token`: the token-holding sender of ask and notify (its Director
 #            settings come from the settings file, not from the caller)
+#   login    `studio channel login`: claude auth login and the one interactive first-run session.
+#            The caller sets PATH with the system directories first, so the browser opens with
+#            /usr/bin/open (or the desktop's opener), never a terminal app's shim; BROWSER, API keys
+#            and studio settings do not pass.
 # Bash 3.2 compatible.
 set -u
 mode="${1:-}"
-[ $# -ge 2 ] || { printf 'usage: clean-exec.sh tmux|session|director CMD...\n' >&2; exit 2; }
+[ $# -ge 2 ] || { printf 'usage: clean-exec.sh tmux|session|director|login CMD...\n' >&2; exit 2; }
 shift
 
 BASE="PATH HOME USER LOGNAME SHELL TMPDIR"
@@ -23,10 +27,13 @@ CONCIERGE="TELEGRAM_STATE_DIR TELEGRAM_ACCESS_MODE CLAUDE_CONFIG_DIR CLAUDE_CODE
 # The Director chat, channel and quiet hours are NOT passed: the token step reads them from the settings
 # file itself (lib/director.sh director_token_step), so a caller cannot choose where a message goes.
 DIRECTOR="STUDIO_TELEGRAM_API_BASE"
+# The names that locate the desktop session (the same list as the Console's opener environment).
+DESKTOP="DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CONFIG_HOME XDG_DATA_HOME DESKTOP_SESSION KDE_FULL_SESSION GNOME_DESKTOP_SESSION_ID WSL_DISTRO_NAME WSL_INTEROP"
 case "$mode" in
   tmux) NAMES="$BASE $STUDIO $KEYRING" ;;
   director) NAMES="$BASE $STUDIO $KEYRING $DIRECTOR" ;;
   session) NAMES="$BASE $STUDIO $KEYRING $CONCIERGE" ;;
+  login) NAMES="$BASE $KEYRING $CONCIERGE $DESKTOP" ;;
   *) printf 'clean-exec.sh: unknown mode %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -50,4 +57,5 @@ add_word() {
 }
 for n in $NAMES; do add "$n"; done
 for n in $LOCALE TERM; do add_word "$n"; done
+[ "$mode" = login ] && add_word COLORTERM
 exec /usr/bin/env -i ${pairs[@]+"${pairs[@]}"} "$@"

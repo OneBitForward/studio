@@ -123,7 +123,7 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 </dialog>`;
 
 // layout: the app shell with the sidebar navigation. `css` adds page stylesheets (served files only).
-export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "" }) {
+export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "", fill = false }) {
   const sidebar = nav
     ? `<aside class="ob-sidebar">
 <a class="ob-brand" href="/health"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
@@ -156,7 +156,7 @@ ${SPRITE_HTML}
 <div class="ob-shell studio-shell">
 <div class="ob-shell__layout">
 ${sidebar}
-<main class="ob-shell__main studio-main" id="main" tabindex="-1">
+<main class="ob-shell__main studio-main${fill ? " studio-main--fill" : ""}" id="main" tabindex="-1">
 ${nav ? checkoutBanner(ctx.harness, ctx) : ""}
 ${body}
 </main>
@@ -372,9 +372,7 @@ export function designSystemPage(ctx = {}, vendor = {}) {
   const version = /^\d+\.\d+\.\d+$/.test(vendor.version ?? "") ? vendor.version : "unknown";
   const body = `${titlebar("Design system", `<a class="ob-button ob-button--secondary" href="${GALLERY_URL}">Open full page</a>`)}
 <p class="ob-text-secondary">The Console uses design system ${esc(version)}, which shows platform commit <code>${esc(commit)}</code>. Every token and component, in every character, accent and colour mode.</p>
-<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>
-<footer class="studio-licences">
-<p class="ob-text-secondary">Typefaces, served from this Console: ${TYPEFACES.map(([name, file]) => `${esc(name)} (<a class="ob-link" href="${VENDOR}/fonts/${file}">licence</a>)`).join(", ")}. Each is under the SIL Open Font License 1.1. The Console itself uses Inter; the gallery shows every character.</p>
-</footer>`;
-  return layout({ title: "Design system", current: "design-system", body, ctx });
+<p class="ob-text-secondary studio-licences">Typefaces, served from this Console: ${TYPEFACES.map(([name, file]) => `${esc(name)} (<a class="ob-link" href="${VENDOR}/fonts/${file}">licence</a>)`).join(", ")}. Each is under the SIL Open Font License 1.1. The Console itself uses Inter; the gallery shows every character.</p>
+<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>`;
+  return layout({ title: "Design system", current: "design-system", body, ctx, fill: true });
 }

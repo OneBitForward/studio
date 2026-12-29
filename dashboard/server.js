@@ -38,6 +38,7 @@ import { readCache, parseRepoList } from "../lib/repos.js";
 import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
+import { createStudioCommand } from "./studio-command.js";
 import { autoOpen, createTicketCheck, identifyProof, isNonce, pruneLaunchFiles, removeBootstrap, removeLaunchFile, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -153,6 +154,7 @@ export function createServer({
   spawnProcess = spawn,
   statusFreshMs,
   repoStatusFile = null,
+  studioCommand = null,
 } = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
@@ -233,7 +235,8 @@ export function createServer({
 
   const repoHealth = createRepoHealth({ studio, cacheMs: repoCacheMs, recheckMs: repoRecheckMs, onResult: (report) => board.recordRepos(report) });
   const harness = harnessStatus ?? createHarnessStatus({ cwd });
-  const cli = tildeCommand(join(cwd, "bin", "studio"));
+  // cli(): `studio` once `studio link` points at this checkout, else the path to its bin/studio.
+  const cli = studioCommand ?? createStudioCommand({ cwd });
   const repoCommand = tildeCommand(cwd);
 
   // The managed repositories: read once when the server starts listening (studio config list), then
@@ -261,7 +264,7 @@ export function createServer({
   // ctx: what every signed-in page needs. Only fixed toast codes are honoured.
   async function context(url) {
     const code = url ? url.searchParams.get("done") : null;
-    return { csrf, harness: await harness(), cli, repoCommand, status: board.view(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
+    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
   }
 
   function cookieValue(req) {
@@ -318,11 +321,11 @@ export function createServer({
       if (req.method === "GET" && (url.searchParams.has("k") || url.searchParams.has("t"))) {
         const byKey = url.searchParams.has("k");
         // A prefetch or prerender must not spend the one-time ticket: refuse before it is checked.
-        if (req.headers["sec-purpose"] !== undefined || req.headers.purpose !== undefined) return html(403, unauthorizedPage({ cli }));
-        if (!signInSite(req, byKey)) return html(403, unauthorizedPage({ cli }));
+        if (req.headers["sec-purpose"] !== undefined || req.headers.purpose !== undefined) return html(403, unauthorizedPage({ cli: cli() }));
+        if (!signInSite(req, byKey)) return html(403, unauthorizedPage({ cli: cli() }));
         const ticket = url.searchParams.get("t");
         const valid = byKey ? safeEqual(url.searchParams.get("k"), launchKey) : ticketOk(ticket);
-        if (!valid) return html(401, unauthorizedPage({ cli }));
+        if (!valid) return html(401, unauthorizedPage({ cli: cli() }));
         if (!byKey) server.onTicketUsed?.(ticket.split(".")[1]);
         const sid = randomBytes(32).toString("hex");
         sessions.push(sid);
@@ -339,7 +342,7 @@ export function createServer({
         const to = url.searchParams.get("to");
         return html(200, signedInPage(SIGNED_IN[Object.hasOwn(SIGNED_IN, to ?? "") ? to : "health"]));
       }
-      if (!authenticated(req)) return html(401, unauthorizedPage({ cli }));
+      if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.

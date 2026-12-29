@@ -10,6 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "../dashboard/server.js";
+import { createStudioCommand } from "../dashboard/studio-command.js";
+// The Console as on a machine where `studio link` has not run: commands show the checkout's path.
+const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
 import { makeTicket } from "../dashboard/console-session.js";
 import { fixParts, renderFix, catalogueEntry, checkoutBanner, versionCard, versionUpdate, settingsPage, shellQuote, layout } from "../dashboard/pages.js";
 import { machinePage } from "../dashboard/health-pages.js";
@@ -88,7 +91,7 @@ before(async () => {
   mkdirSync(codexHome);
   writeFileSync(join(codexHome, "models_cache.json"), JSON.stringify(MODEL_CACHE));
   harness = { branch: "main", clean: true, commit: "abc1234", date: "2026-12-28", ahead: 0, behind: 0 };
-  server = createServer({ studioBin: writeStub(), codexHome, harnessStatus: async () => harness, repoCacheMs: 0, repoRecheckMs: 0 });
+  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome, harnessStatus: async () => harness, repoCacheMs: 0, repoRecheckMs: 0 });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -334,7 +337,7 @@ test("rule (a): commands keep their Copy button when the checkout is not under H
   process.env.HOME = join(tmpdir(), "not-a-prefix-home");
   let other;
   try {
-    other = createServer({ studioBin: join(dir, "studio"), codexHome, harnessStatus: async () => ({ ...harness, branch: "feat/x", clean: false }) });
+    other = createServer({ studioCommand: createStudioCommand({ cwd: ROOT, env: { PATH: "" }, standardDirs: [] }), studioBin: join(dir, "studio"), codexHome, harnessStatus: async () => ({ ...harness, branch: "feat/x", clean: false }) });
   } finally {
     process.env.HOME = saved;
   }
