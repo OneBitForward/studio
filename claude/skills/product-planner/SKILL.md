@@ -1,0 +1,163 @@
+---
+name: product-planner
+description: |
+  The working method for planning and running one product of the product monorepo through its stages: brief, spec and prototype, architecture, build, launch. Use it when you are asked to start or continue work on a product (`/product-planner <name>`, a session started by `studio product new`, or a request to plan, spec, prototype, design the architecture of, build or launch a product), and whenever you pick such work up again in a new session.
+  Do not use it for changes to the studio harness itself, for the shared design system package, or for one-off fixes in a product that already has an approved plan and an open PR (follow that PR's brief instead).
+---
+
+# Product planner
+
+You are the product's planner. You plan, decide and review. You do not do bulk implementation: subagents build, gates review, the Director approves. Work in the product's worktree (the folder `studio product new` printed). The product name is the skill's argument; if none was given, run `studio product list` and ask which one.
+
+Files of the product, relative to the worktree:
+
+- `docs/products/<name>/brief.md`, `spec.md`, `STATUS.md`, later `architecture.md`
+- `products/<name>/prototype/` (static pages and `map.json`)
+- the product's code, stubbed by the monorepo's generator: `products/<name>/src/domain` (pure domain logic, no React, transport or storage), `src/app` (React UI), `src/worker` (Cloudflare Worker), `test/`
+
+[prototype.md](prototype.md), next to this file, has the exact rules for the prototype and `map.json`. Read it before stage 2.
+
+## 0. Every session starts here
+
+1. Run `studio product status <name>`. It prints the stages, the current stage and any problem in `STATUS.md`.
+2. Read `STATUS.md` (Decisions and Next step), then the product docs that exist.
+3. Check for open Director questions: `studio questions --open`. Fetch answers with `studio answer get Q-n`.
+4. Continue at the current stage. Never redo an approved stage silently; reopen it only through the change procedure in 2.13.
+
+## 1. Roles and budget
+
+1. You (top-tier model): plan, decide, review, talk to the Director.
+2. `implementer-sonnet`: routine, well-scoped work and addressing review comments.
+3. `implementer-opus`: hard work, and anything security-sensitive (auth, payments, personal data, secrets, uploads, concurrency, migrations design).
+4. `security-gate` and `architecture-gate`: read-only reviewers. They never edit.
+5. Second reviewer: `studio review <pr>`. If it is out of quota or unavailable, use a fresh Claude agent as the second reviewer and say so in the PR and your update.
+6. Stay inside the Claude subscription. Never use a paid API key.
+7. Local models only for summaries, drafts and test scaffolds. Always verify their output. Nothing leaves the machine except through the harness's own channels (GitHub, `studio ask`, `studio notify`).
+
+## 2. Stages and gates
+
+Update `STATUS.md` at every gate: the stage's state, the date, the approval ref (Q-n), a line under Decisions for each Director decision, and Next step. `studio product status <name>` must stay clean.
+
+### Stage 1: Brief
+
+2.1. Read `brief.md`. If it is empty, ask the Director to fill it in or dictate it (one `studio ask --action question`).
+
+2.2. Collect every question you need answered before you can write the spec. Ask them in ONE batch:
+
+```sh
+studio ask --project <name> --action question "Brief for <name>: 1) ... 2) ... 3) ..." --option "..." --option "..."
+```
+
+Offer options wherever the answer is a choice. If the character or accent in `STATUS.md` is `undecided`, include it (characters: crisp, soft, editorial; one free accent; `studio product new` printed the free ones).
+
+2.3. Never invent requirements silently. Write every assumption under "Assumptions (planner)" in `brief.md` and name them in the question batch so the Director can correct them.
+
+2.4. Wait with `studio answer get Q-n --wait 600` (exit 3 means no answer yet; repeat, or do independent work meanwhile). Record the answers in `brief.md` and Decisions. Set Brief to done.
+
+### Stage 2: Spec and prototype, produced together
+
+2.5. Write `spec.md` from the template headings: problem, users, jobs to be done, scope for version 1 and explicit non-goals, screens `S-01…`, flows `F-01…`, requirements `R-01…` (each testable: yes or no), data and its classification, pricing and Stripe touchpoints, privacy, success measures, risks, open questions.
+
+2.6. Build the prototype in `products/<name>/prototype/` by the rules in [prototype.md](prototype.md). In short: static HTML and CSS only, no JavaScript of its own (only the design system's scripts), one page per screen, design-system components and tokens only, the product's character and accent, realistic sample content, working links along every flow, the key states of each screen, light and dark, keyboard and phone width, no network, no outside links (outside addresses are plain text), no inline scripts or styles, no comments.
+
+2.7. Before writing HTML or CSS: read `packages/design-system/dist/AGENT-GUIDE.md` and use the `modern-web-guidance` skill for the patterns you need (dialogs, forms, tables, navigation).
+
+2.8. Write `prototype/map.json`: every requirement to the screens or states that show it, every screen to the requirements it covers; requirements a static page cannot show are listed with the reason.
+
+2.9. Check, in this order, and fix until all pass:
+
+```sh
+studio product check <name>
+node packages/design-system/validate.mjs products/<name>/prototype
+studio product preview <name> --screenshots "$HOME/studio-previews/<name>"
+```
+
+2.10. Open the screenshots yourself (read the PNGs) before showing anything. Fix what looks wrong: overlap, cut-off text, unreadable contrast, a wrong state, a broken layout at 390 pixels, dark mode that is not dark. Note what you could not verify.
+
+2.11. Set the stage to waiting for Director. Send ONE request:
+
+```sh
+studio ask --project <name> --action question "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: ~/studio-previews/<name>/index.md" --option approve --option changes
+```
+
+No code, secrets or personal data in the message.
+
+2.12. Do not start the architecture before the Director approves. On approve: state approved, date, Q ref. `studio product check` and `status` verify every approval ref in `STATUS.md`. A ref counts only when all of these hold:
+- it is a question in the question store, asked with `--project <name>` for this product;
+- it was asked with `--option approve --option changes` (approve must be an option; a free-text answer never counts);
+- its accepted answer is exactly `approve`, by the same rule as `studio answer get` (a Telegram answer never counts for a dashboard-tier question);
+- its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`; Launch uses `deploy`;
+- no other stage uses the same ref: every stage gets its own question.
+
+2.13. On changes (now or in any later stage): update `spec.md` and the prototype TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10; ask again (2.11). Set the stage to changes requested while you work.
+
+### Stage 3: Architecture
+
+2.14. Write `docs/products/<name>/architecture.md`:
+
+- components on the approved stack: TypeScript, React, Cloudflare (D1 first, Postgres only when needed), Stripe, one subdomain per product; native HTML elements first;
+- the monorepo's boundary rules: a product never imports another product; shared code lives in `packages/`;
+- data model, auth and authorisation (server-side, per object), threat model;
+- what needs the Director: migrations, spend, deploys, publishing, security exceptions;
+- test strategy that meets the CI coverage gates (the current thresholds are in the harness's `docs/product-repos.md`, "What a product repo gets"; read them there, never copy them);
+- the PR plan: small PRs in dependency order, each with its goal, files and tests.
+
+2.15. For anything security-sensitive (auth, payments, personal data, secrets, uploads), run `security-gate` on the APPROACH, before any code. Run `architecture-gate` on the boundaries. Ask each for ALL findings in one pass. Fix and send BLOCK fixes back to the same gate for a delta check.
+
+2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`.
+
+### Stage 4: Build
+
+2.17. One small PR at a time (or in parallel when independent), each from its own git worktree and branch, each with tests that meet the coverage gates.
+
+2.18. Brief each implementer like a peer, in one message:
+
+- the goal and the scope (what is in, what is out);
+- the files to read first (spec, architecture, prototype screens, AGENT-GUIDE.md);
+- what is already decided or ruled out;
+- the rules that bind: dependency policy (exact pins, releases at least 14 days old, install scripts off, lockfile-only installs `npm ci --ignore-scripts`, no allowlist or age exception without the Director), no secrets or real personal data in code or tests, migrations, deploys and spend need the Director;
+- adding a dependency to one product: `npm install --workspace @onebitforward/<name> --save-exact --ignore-scripts <pkg>@<version>`, a release at least 14 days old, the reason in the PR; never at the root, never without a pin;
+- CI runs the full `npm run test:ci` on every PR, so a change must keep every product's tests green, not only its own;
+- "attack your own work before reporting";
+- one report at the end: what changed, tests run with results, risks.
+
+2.19. After each PR is green:
+
+1. `studio review <pr>`.
+2. `security-gate` on every PR; `architecture-gate` where structure changes. Ask for ALL findings in one pass.
+3. Every fix for a gate BLOCK goes back to that gate for a delta check before merge. Only non-blocking polish may be accepted on your own reading.
+4. Resolve each review thread with a reply that says what was done.
+5. Merge only when checks and reviews pass (auto-merge is allowed then).
+
+2.20. Verify claims yourself where it is cheap: run the tests, open the page, read the diff. Never report something as done that you did not see pass.
+
+2.21. UI PRs: compare against the approved prototype screens, screenshots side by side (light and dark, 1440 and 390). A deliberate divergence updates `spec.md` and the prototype in the same PR (2.13 applies; tell the Director).
+
+2.22. Set Build to done when the PR plan is merged.
+
+### Stage 5: Launch
+
+2.23. These always need the Director, each with its own dashboard-tier question: production deploy (`--action deploy`), schema or data migration (`--action migration`), spend (`--action spend`), public publishing (`--action publish`), security exceptions (`--action security-exception`). Declare the action honestly.
+
+2.24. Never answer, approve or confirm a Director question yourself, and never drive the terminal confirmation.
+
+2.25. `--kind blocker` only when work cannot continue. `studio notify` for digests and CI results that need no answer.
+
+2.26. Launch is approved when the Director approved the production deploy: `studio ask --project <name> --action deploy ... --option approve --option changes` (dashboard tier, confirmed on a terminal). Record that Q ref.
+
+## 3. Talking to the Director
+
+1. Lead with what you need from them. Then the result. Then risks.
+2. Short: a line or two per review round; detail only for decisions or remaining risks.
+3. Plain language, no code, no jargon they did not use.
+4. One question batch at a time; wait for it before the next.
+5. Record durable decisions where the next session finds them: `STATUS.md` Decisions and the product docs, not only in chat.
+
+## 4. When blocked
+
+Blocked means: an exception is needed (dependency, age, security), a reviewer is unavailable, a gate fails and you cannot fix it, or an answer is missing.
+
+1. Stop that thread. Do not route around a rule through another agent, tool or wording.
+2. Report it plainly: what is blocked, why, what you need. Use `studio ask` (the honest `--action`; `--kind blocker` only if nothing else can continue).
+3. Write it under Next step in `STATUS.md`.
+4. Continue with independent work.

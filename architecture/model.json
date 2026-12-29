@@ -337,6 +337,53 @@
       "col": 2
     },
     {
+      "id": "product-kickoff",
+      "layer": "doors",
+      "name": "Product kickoff and planner",
+      "short": "Product kickoff",
+      "purpose": "The entry point for a new product: a fresh planning session works through brief, spec with a clickable prototype, architecture, build and launch.",
+      "description": "studio product new starts a product in the product monorepo without touching its main branch: it adds a separate working copy on a new branch, runs the monorepo's product generator and writes the brief, the spec skeleton and the stage tracker. It prints the one command that opens a new planning session there with the product-planner skill, which writes down the working method: one batch of questions for you, the spec and a prototype built only from design-system parts reviewed together, then the architecture, small reviewed pull requests, and your approval for every deploy, migration and spend. studio product check fails when the spec and the prototype disagree. studio product preview serves the prototype on this machine only, and only when it passes the check: static pages with no scripts of their own, the design system as merged on the main branch, under a strict content policy. It can take light and dark screenshots at desktop and phone width for review in a sealed-off browser that cannot download or reach the network. Nothing is committed or pushed by these commands.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "product"
+        },
+        {
+          "type": "file",
+          "value": "lib/product.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/product.sh"
+        },
+        {
+          "type": "file",
+          "value": "lib/product-check.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/product-preview.js"
+        },
+        {
+          "type": "file",
+          "value": "templates/product/STATUS.md"
+        },
+        {
+          "type": "file",
+          "value": "claude/skills/product-planner/SKILL.md"
+        },
+        {
+          "type": "file",
+          "value": "docs/product-kickoff.md"
+        }
+      ],
+      "try": [
+        "bin/studio product list"
+      ],
+      "col": 5
+    },
+    {
       "id": "director-inbox",
       "layer": "foundations",
       "name": "Questions for you",
@@ -1167,6 +1214,11 @@
       "from": "repo-health",
       "to": "product-repos",
       "label": "reports on"
+    },
+    {
+      "from": "brain",
+      "to": "product-kickoff",
+      "label": "follows the planner's stages"
     }
   ],
   "boundaries": [

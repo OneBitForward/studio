@@ -106,6 +106,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/review.sh"
 # shellcheck source=../lib/repos.sh
 . "$REPO/lib/repos.sh"
+# shellcheck source=../lib/product.sh
+. "$REPO/lib/product.sh"
 # shellcheck source=../lib/director.sh
 . "$REPO/lib/director.sh"
 # shellcheck source=../lib/channel.sh
@@ -614,6 +616,9 @@ Commands:
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
+  product     Start and track a product through brief, spec + prototype, architecture, build, launch:
+                product new <name> [--character crisp|soft|editorial] [--accent ACCENT] [--repo owner/name] [--dry-run]
+                product list | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
   confirm     The Director only, on a terminal: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help
@@ -622,6 +627,7 @@ Environment:
   STUDIO_CLAUDE_HOME   Claude config directory (default ~/.claude)
   STUDIO_SKIP_MODELS   Skip model pulls (set in machine.local.env)
   STUDIO_CONFIG_FILE   Settings file (default: machine.local.env in the repo)
+  STUDIO_CHECKOUTS_DIR Folder that holds the product monorepo checkout (default: the folder that holds this one)
   Other settings: see "studio config list"
 USAGE
 }
@@ -656,6 +662,7 @@ case "$CMD" in
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
   link) cmd_link ;;
   repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
+  product) cmd_product ${ARGS[@]+"${ARGS[@]}"} ;;
   confirm) cmd_confirm ${ARGS[@]+"${ARGS[@]}"} ;;
   secrets) cmd_secrets ${ARGS[@]+"${ARGS[@]}"} ;;
   config) cmd_config ${ARGS[@]+"${ARGS[@]}"} ;;

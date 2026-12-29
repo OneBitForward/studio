@@ -50,6 +50,7 @@ const CONFIG_TIMEOUT_MS = 10_000;
 const QUESTIONS_TIMEOUT_MS = 10_000;
 const DOCTOR_CACHE_MS = 60_000;
 const COOKIE = "studio_session";
+const MAX_SESSION_COOKIES = 8;
 // Where a sign-in may land (the `to` of /console/signed-in): fixed pages only.
 const SIGNED_IN = { health: "/health", settings: "/settings", questions: "/questions" };
 const HEALTH_CATALOGUE = join(REPO, "config", "health-checks.json");
@@ -267,19 +268,25 @@ export function createServer({
     return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
   }
 
-  function cookieValue(req) {
+  // cookieValues: every studio_session value in the Cookie header (at most MAX_SESSION_COOKIES). A page on
+  // another loopback port can set a second, shadow studio_session cookie (cookies ignore the port) that the
+  // browser may send first; trying each value keeps that from signing the Director out.
+  function cookieValues(req) {
+    const out = [];
     for (const part of String(req.headers.cookie ?? "").split(";")) {
       const i = part.indexOf("=");
-      if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
+      if (i > 0 && part.slice(0, i).trim() === COOKIE) {
+        const v = part.slice(i + 1).trim();
+        if (v) out.push(v);
+        if (out.length >= MAX_SESSION_COOKIES) break;
+      }
     }
-    return "";
+    return out;
   }
 
   function authenticated(req) {
-    const given = cookieValue(req);
-    if (!given) return false;
     let ok = false;
-    for (const s of sessions) if (safeEqual(given, s)) ok = true; // no early exit
+    for (const given of cookieValues(req)) for (const s of sessions) if (safeEqual(given, s)) ok = true; // no early exit
     return ok;
   }
 

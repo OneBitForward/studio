@@ -106,6 +106,15 @@ doctor_links() {
       fi
     done
   done
+  # Every skill folder in claude/skills is linked as a whole (studio link).
+  for f in "$REPO/claude/skills"/*; do
+    [ -f "$f/SKILL.md" ] || continue
+    dest="$CLAUDE_HOME/skills/$(basename "$f")"
+    if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$f" ]; then
+      bad=1
+      fail "claude-link-$(slug "skills-$(basename "$f")")" agents "Claude skill not linked: $dest" "bin/studio link"
+    fi
+  done
   dest="$CLAUDE_HOME/STUDIO.md"
   if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$REPO/claude/STUDIO.md" ]; then
     bad=1
@@ -888,6 +897,7 @@ doctor_collect() {
   doctor_secrets
   doctor_github
   doctor_repos
+  doctor_products
   if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
     info nvm machine "nvm present (allowed for per-project Node versions)"
   fi
