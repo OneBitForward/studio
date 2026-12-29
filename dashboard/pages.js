@@ -4,6 +4,7 @@ import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
+import { effectiveTier } from "../lib/director.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -324,30 +325,95 @@ export function age(seconds) {
 
 const KIND_LABEL = { question: "Question", blocker: "Blocker", approval: "Approval" };
 const REF = /^Q-\d{1,9}$/;
+// The same limits as lib/director.js (LIMITS.answer, LIMITS.reason); the server checks them too.
+export const ANSWER_MAX = 1000;
+export const REASON_MAX = 200;
+// Anything Telegram cannot answer asks twice: every dashboard-tier question (its effective tier, from
+// lib/director.js effectiveTier: a high-stakes action, kind approval, raised by its wording, stored as
+// dashboard, or an unknown action) takes one extra click on a page that shows the question in full.
+// Chat-tier questions are answered with one click. The server applies the same rule before it records.
+export const needsConfirmStep = (q) => Boolean(q) && effectiveTier(q) === "dashboard";
+// cap: the first letter as a capital, for button labels only; the submitted value stays exact.
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
+
+// answerForm: one button per option, labelled with a capital first letter (the value stays exact), or a text
+// box and Send. A chat-tier question has its first option primary; a dashboard-tier question has every option
+// secondary, because the confirm step carries its primary button. A plain form POST (works without script);
+// the server checks the answer against the question again.
+function answerForm(q, ref, ctx, headId) {
+  const base = `<form method="post" action="/questions/answer" class="studio-answer" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}`;
+  if (Array.isArray(q.options) && q.options.length) {
+    const twice = needsConfirmStep(q);
+    const buttons = q.options
+      .map((o, i) => `<button type="submit" name="answer" value="${esc(o)}" class="ob-button ${!twice && i === 0 ? "ob-button--primary" : "ob-button--secondary"}">${esc(cap(o))}</button>`)
+      .join("");
+    return `${base}<div class="studio-answer__options" role="group" aria-label="Answer ${esc(ref)}">${buttons}</div></form>`;
+  }
+  const id = `answer-${esc(ref)}`;
+  return `${base}<div class="ob-field"><label class="ob-field__label" for="${id}">Your answer</label>
+<textarea class="ob-textarea" id="${id}" name="answer" rows="3" maxlength="${ANSWER_MAX}" required aria-describedby="${id}-hint"></textarea>
+<p class="ob-field__hint" id="${id}-hint">Up to ${ANSWER_MAX} characters.</p></div>
+<div><button type="submit" class="ob-button ob-button--primary">Send</button></div></form>`;
+}
+
+function withdrawForm(ref, ctx) {
+  const id = `reason-${esc(ref)}`;
+  return `<details class="studio-withdraw"><summary>Withdraw</summary>
+<form method="post" action="/questions/withdraw" class="studio-withdraw__form">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}
+<p class="ob-text-secondary">It stays in the history as withdrawn: it can no longer be answered and never counts as an approval.</p>
+<div class="ob-field"><label class="ob-field__label" for="${id}">Reason (optional)</label>
+<input class="ob-input" type="text" id="${id}" name="reason" maxlength="${REASON_MAX}"></div>
+<div><button type="submit" class="ob-button ob-button--secondary">Withdraw ${esc(ref)}</button></div>
+</form>
+</details>`;
+}
 
 function questionItem(q, ctx) {
   const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
-  const dashboardTier = q.tier === "dashboard";
-  const ref = REF.test(String(q.ref)) ? String(q.ref) : "REF";
-  const options = Array.isArray(q.options) && q.options.length
-    ? `<div><h3 class="studio-subhead">Options</h3><ol class="studio-options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol></div>`
-    : "";
-  const how = dashboardTier
-    ? `${callout("warning", "Approve at the Studio machine's terminal for now", "Confirm in the terminal when asked. Approving in the Console comes later. Telegram answers are not accepted for this question.", { extra: codeBlock(cliCommand(ctx, `answer set ${ref} ANSWER --source cli`), { label: "Approve or answer" }) })}`
-    : `<p>Answer in Telegram with <code>${esc(ref)} &lt;answer&gt;</code>, or in a terminal:</p>${codeBlock(cliCommand(ctx, `answer set ${ref} VALUE --source cli`), { label: "Answer" })}`;
+  const dashboardTier = needsConfirmStep(q);
+  const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
+  const headId = `q-${ref || "x"}-h`;
+  const where = dashboardTier
+    ? `<p class="ob-text-secondary">High-stakes: Telegram cannot answer it, so it asks twice: choose an answer here, then confirm it (or answer in a terminal).</p>`
+    : `<p class="ob-text-secondary">Or answer in Telegram with <code>${esc(ref || "Q-n")} &lt;answer&gt;</code>.</p>`;
   const ago = age(q.ageSeconds);
   return `<li class="ob-card studio-question" data-kind="${kind}">
-<header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
+<header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
-${options}
-${how}
-<details class="studio-withdraw"><summary>Withdraw</summary>
-<p>Run it in your terminal. It asks for a confirmation code.</p>
-${codeBlock(cliCommand(ctx, `questions withdraw ${ref}`), { label: "Withdraw" })}
-</details>
+${ref ? answerForm(q, ref, ctx, headId) : ""}
+${where}
+${ref ? withdrawForm(ref, ctx) : ""}
 </div>
 </li>`;
+}
+
+// confirmAnswerPage: the one extra step for a dashboard-tier answer (needsConfirmStep): the question in full and
+// the chosen answer, then "Confirm <answer>" (a second POST with step=confirm) or back to Questions.
+export function confirmAnswerPage(q, answer, ctx = {}) {
+  const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
+  const body = `${titlebar(`Confirm your answer to ${ref}`)}
+<section class="ob-card studio-confirm" aria-labelledby="confirm-h">
+<header class="ob-card__header studio-question__head">${badge("warn", "High-stakes")}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
+<div class="ob-card__body ob-stack">
+<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
+<form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}
+<button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
+<a class="ob-button ob-button--ghost" href="/questions">Cancel</a>
+</form>
+</div>
+</section>`;
+  return layout({ title: `Confirm ${ref}`, current: "questions", body, ctx });
+}
+
+// questionNoticePage: an answer or withdrawal that was not recorded, with the reason and a way back.
+export function questionNoticePage(title, message, ctx = {}) {
+  const body = `${titlebar(title)}
+${callout("danger", title, message, { role: "alert" })}
+<p><a class="ob-link" href="/questions">Back to Questions</a></p>`;
+  return layout({ title, current: "questions", body, ctx });
 }
 
 // History: answered and withdrawn questions, newest settled first (when answered or withdrawn). Status as
@@ -371,7 +437,7 @@ export function questionsPage(list, ctx = {}) {
   const history = past.length
     ? `<section class="studio-section" aria-labelledby="history-h"><h2 id="history-h">History</h2><ul class="studio-history">${past.map(historyItem).join("\n")}</ul></section>`
     : "";
-  const body = `${titlebar("Questions", "", "Open questions from agents for the Product Director. Routine ones can be answered in Telegram; high-stakes ones only at the machine.")}
+  const body = `${titlebar("Questions", "", "Open questions from agents for the Product Director. Answer them here. Routine ones can also be answered in Telegram; high-stakes ones only here or in a terminal.")}
 ${content}
 ${history}`;
   return layout({ title: "Questions", current: "questions", body, ctx });

@@ -90,6 +90,17 @@ export function createRefresher({
   return {
     refresh,
     snapshot,
+    // patch UPDATE: replace the kept result with UPDATE(result) (no run, so the manual-run limit does not
+    // apply), e.g. after the Director confirmed a check. Nothing to patch before the first result.
+    patch(update) {
+      if (!result) return false;
+      const next = update(result);
+      if (!next) return false;
+      result = next;
+      const snap = snapshot();
+      safe(() => onFinish(snap));
+      return true;
+    },
     // start: the first run after `firstDelayMs`, then every interval. Calling it again changes nothing.
     start() {
       if (started) return;

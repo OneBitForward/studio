@@ -8,6 +8,11 @@ export const SHA_A = "a".repeat(40);
 export const SHA_B = "b".repeat(40);
 export const HEAD = "c".repeat(40);
 
+// CLEAN_PINS: a workflow scanner loader that finds every file pinned, for tests that are not about the
+// scanner. The real loader needs the installed `yaml` package (npm ci); without it the check says "not
+// verified" (warn), so a test that expects a passing repository would depend on the install.
+export const CLEAN_PINS = async () => ({ LIMITS: { maxEntries: 1000 }, scanTree: async () => ({ files: [".github/workflows/ci.yml"], uses: [], problems: [] }) });
+
 export const ok = (data) => ({ ok: true, status: data === null ? 204 : 200, kind: "ok", data, message: "" });
 export const err = (kind, status = 0, message = "") => ({ ok: false, status, kind, data: null, message });
 

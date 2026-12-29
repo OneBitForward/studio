@@ -121,7 +121,7 @@ What ends it: The stage ends only when you answer approve. The planner asks one 
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
-- The Console lists the question on Questions, with that command to copy.
+- In the Console: the approve button on the Questions page.
 
 Commands:
 
@@ -167,7 +167,7 @@ What ends it: The stage ends only when you answer approve, after the gates have 
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
-- The Console lists the question on Questions, with that command to copy.
+- In the Console: the approve button on the Questions page.
 
 Commands:
 
@@ -204,7 +204,7 @@ Comes out:
 
 - The product's code and tests, merged one reviewed pull request at a time: `products/<name>/`
 
-What ends it: Build is finished when every pull request in the architecture's plan is merged. There is no approval question for the stage itself; anything high-stakes on the way, such as a database migration or spending, gets its own question that only counts at the terminal.
+What ends it: Build is finished when every pull request in the architecture's plan is merged. There is no approval question for the stage itself; anything high-stakes on the way, such as a database migration or spending, gets its own question that only counts from the Console or the terminal, never from Telegram.
 
 Commands:
 
@@ -221,14 +221,14 @@ In the studio now:
 
 ### 5. Launch
 
-The product goes live only after you approve the production deploy at the Studio machine's terminal. **Partly built.**
+The product goes live only after you approve the production deploy in the Console or at the Studio machine's terminal. **Partly built.**
 
 Who: planner session, you.
 
 What you do:
 
 - Read the deploy question on the Questions page of the Console.
-- Approve it at the Studio machine's terminal, where you confirm by typing the question's reference. A Telegram answer never counts here.
+- Approve it there, then confirm on the page that shows the question in full (one extra click), or answer it at the Studio machine's terminal. A Telegram answer never counts here.
 
 Goes in:
 
@@ -238,12 +238,12 @@ Comes out:
 
 - The stage tracker, with the reference of your deploy approval: `docs/products/<name>/STATUS.md`
 
-What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only an answer confirmed at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action deploy.
 - High-stakes question (dashboard tier): only an answer confirmed at the terminal counts. A Telegram answer never counts.
-- At the terminal only: studio answer set Q-N approve --source cli, then type the question's reference to confirm.
-- The Console lists the question on Questions, with that command to copy.
+- In the Console: approve on the Questions page, then Confirm approve on the next page.
+- At the terminal: studio answer set Q-N approve --source cli
 
 Commands:
 
@@ -259,7 +259,6 @@ In the studio now:
 Not built yet:
 
 - The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.
-- Approving in the Console instead of the terminal comes later, with passkey-signed approvals.
 
 Planned for this stage:
 
@@ -321,9 +320,9 @@ Between the planner and you, in every stage. The planner never guesses about som
 
 1. The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(planner session)_
 2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
-3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes moves a question to the terminal, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
-4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
-5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
+3. You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
+4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
+5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
 6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
 ## Where you answer
@@ -331,8 +330,8 @@ Between the planner and you, in every stage. The planner never guesses about som
 | Channel | Used for | How it works |
 | --- | --- | --- |
 | Telegram | Routine questions and notices | Short questions with a reference such as Q-12 (routine questions, and the spec and architecture approvals), and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve. |
-| Studio Console | Reading questions, health and this page | Lists every open question, with the command to answer it. Answering in the Console itself comes later. |
-| The Studio machine's terminal | High-stakes approvals | Deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules are approved here, and you confirm by typing the question's reference. |
+| Studio Console | Reading questions, health and this page | Lists every open question with a button per option, or a text box, for every tier; anything Telegram cannot answer asks twice (your answer, then Confirm). You can withdraw a question there too. |
+| The Studio machine's terminal | High-stakes approvals | Every question can be answered here too, with studio answer set; deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules only here or in the Console. No codes to type. |
 
 ### Why Telegram is not a chat with the planner
 

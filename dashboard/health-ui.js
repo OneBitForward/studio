@@ -225,30 +225,41 @@ export function healthSummary(list, { filter = "", action = "", checked = "", fi
 // The date part of an ISO time as "28 Mar 2027" in a <time> element (UTC, like studio confirm --list).
 const dateTime = (iso) => `<time datetime="${esc(iso)}">${esc(friendlyDate(String(iso).slice(0, 10)))}</time>`;
 const CHECK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const confirmCommand = (ctx, id) => `${(ctx && ctx.cli) || "bin/studio"} confirm repo ${ctx && ctx.repo} ${id}`;
+
+// confirmForm: "Mark as checked" (or "Renew") for one check, a plain POST to /repos/confirm with the
+// session's CSRF token (server.js re-checks the repository live and records the confirmation through the
+// same function as `studio confirm repo`). The GitHub settings link sits right next to the button.
+function confirmForm(c, ctx, label) {
+  const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
+  const link = externalLink(fix.url, "Open the GitHub settings page");
+  return `<p>Check it on GitHub first, then mark it here. It counts for 90 days.</p>
+<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}"><button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${link}</form>`;
+}
+const canConfirm = (c, ctx) => Boolean(ctx && ctx.repo && ctx.csrf && CHECK_ID.test(c.id));
 
 // confirmationSections: a confirmed check says who confirmed it, when, and until when; while it expires
-// within 14 days it also gives the command to renew it (the Director runs it on this machine's terminal).
-// A check the Director could confirm, but has not, gives the command to record that check.
+// within 14 days it also offers Renew. A check the Director could confirm, but has not, offers
+// "Mark as checked". Returns [sections, withForm]: the form already carries the GitHub settings link.
 function confirmationSections(c, ctx) {
   if (c.confirmed) {
     const k = c.confirmed;
     const left = k.soon ? ` That is ${k.daysLeft === 0 ? "today" : `in ${plural(k.daysLeft, "day")}`}: check it again on GitHub and renew it.` : "";
-    const renew = k.soon && ctx.repo && CHECK_ID.test(c.id) ? codeBlock(confirmCommand(ctx, c.id), { label: "Renew on this machine's terminal" }) : "";
-    return [["Confirmed by the Director", `<p class="studio-confirmed">Confirmed on ${dateTime(k.confirmedAt)}, expires ${dateTime(k.expiresAt)}.${esc(left)}</p>${renew}`]];
+    const renew = k.soon && canConfirm(c, ctx) ? confirmForm(c, ctx, "Renew") : "";
+    return [[["Confirmed by the Director", `<p class="studio-confirmed">Confirmed on ${dateTime(k.confirmedAt)}, expires ${dateTime(k.expiresAt)}.${esc(left)}</p>${renew}`]], Boolean(renew)];
   }
-  if (c.confirmable && ctx.repo && CHECK_ID.test(c.id)) {
-    return [["Checked it yourself?", `<p>GitHub shows this setting only to admins, so the harness cannot read it. If you checked it on GitHub, record that on this machine's terminal: it then counts as confirmed by you until the confirmation expires (90 days, at most 180).</p>${codeBlock(confirmCommand(ctx, c.id), { label: "Confirm on this machine's terminal" })}`]];
+  if (c.confirmable && canConfirm(c, ctx)) {
+    return [[["Checked it yourself?", `<p>GitHub shows this setting only to admins, so the harness cannot read it.</p>${confirmForm(c, ctx, "Mark as checked")}`]], true];
   }
-  return [];
+  return [[], false];
 }
 
 // fixSections: what to do about a check, as [heading, trusted HTML] sections of the check's body.
 function fixSections(c, entry, ctx) {
+  const [confirmation, withForm] = confirmationSections(c, ctx);
   if (c.confirmed) {
     const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
-    const link = externalLink(fix.url, "Open the GitHub settings page");
-    return [...confirmationSections(c, ctx), ...(link ? [["", `<p class="ob-cluster">${link}</p>`]] : [])];
+    const link = withForm ? "" : externalLink(fix.url, "Open the GitHub settings page");
+    return [...confirmation, ...(link ? [["", `<p class="ob-cluster">${link}</p>`]] : [])];
   }
   const attention = c.status === "fail" || c.status === "warn" || c.needsYou;
   const how = entry.how ? `<p>${esc(entry.how)}</p>` : "";
@@ -268,8 +279,8 @@ function fixSections(c, entry, ctx) {
     const cmd = fix.command ? codeBlock(fix.command, { label: "Command" }) : "";
     out.push(["How to fix it", `${how}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}`]);
   }
-  out.push(...confirmationSections(c, ctx));
-  const links = [externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
+  out.push(...confirmation);
+  const links = [withForm ? "" : externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
   if (links.length) out.push(["", `<p class="ob-cluster">${links.join("")}</p>`]);
   return out;
 }

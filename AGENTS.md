@@ -4,6 +4,8 @@ The human Product Director approves scope and reviews outcomes. Roles follow [cl
 
 This repository owns harness implementation. The platform monorepo owns product code and the shared design system. A new product starts with `studio product new <name>` and is then run by a fresh planner session with the `product-planner` skill; [docs/product-kickoff.md](docs/product-kickoff.md) describes the flow. Every product spec comes with a clickable prototype built from design-system components, and the Director reviews the two together before architecture and build.
 
+[docs/threat-model.md](docs/threat-model.md) says what the harness defends against. This machine and processes running as the Director's user are trusted (the Director's decision of 2026-12-29). Security effort goes to the products and what gets deployed. Reviewers do not block on a same-user process forging the Director's actions, and nobody adds Director-facing friction (codes, passkeys, ceremonies) against it.
+
 Develop on a feature branch and open a PR against `main`. Have the architecture and security gates and the second reviewer review the diff, address actionable findings, and verify checks. Agents may auto-merge after checks and reviews pass. Production deploys, schema migrations, spending, public publishing and security exceptions need the Product Director.
 
 Work through the agreed backlog in dependency order. Start the next ready task while capacity is available. Pause for decisions that need the Product Director and continue independent work where possible.
