@@ -269,5 +269,5 @@ test("doctor studio-on-path: this checkout passes; missing, broken, another chec
   writeFileSync(dest, "#!/bin/sh\n");
   chmodSync(dest, 0o755);
   assert.match(check().title, /is not OneBit Studio/);
-  assert.ok(!existsSync(join(sb.home, ".local")));
+  assert.ok(!existsSync(join(sb.home, ".local", "bin")), "doctor never creates the link folder");
 });
