@@ -157,7 +157,51 @@ export function waitingFor(p) {
   return { you: false, text: `${t} is next. It starts when a planner session picks the product up.` };
 }
 
-function productCard(p, model, ctx) {
+// ---------- planner sessions ----------
+
+export const PLANNER_START = "/lifecycle/planner/start";
+export const PLANNER_STOP = "/lifecycle/planner/stop";
+const SESSION_STATES = ["running", "waiting for input", "ended"];
+
+// readSessions: `studio product sessions --json` as the page uses it: name -> state, for well-formed entries
+// only. null when the sessions cannot be read (the card then offers no actions).
+export function readSessions(result) {
+  if (!result || result.timedOut || result.code !== 0) return null;
+  let data = null;
+  try {
+    data = JSON.parse(String(result.stdout ?? ""));
+  } catch {
+    return null;
+  }
+  if (!data || data.ok !== true || !Array.isArray(data.sessions)) return null;
+  const out = new Map();
+  for (const x of data.sessions) if (x && typeof x.name === "string" && NAME_RE.test(x.name) && SESSION_STATES.includes(x.state)) out.set(x.name, x.state);
+  return out;
+}
+
+// plannerForm: a POST with the CSRF token and the product name (validated again by the server).
+const plannerForm = (action, name, csrf, label, primary) =>
+  `<form method="post" action="${action}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
+
+// plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
+// (a kickoff working copy only; studio product start runs there) and Stop.
+function plannerBlock(p, sessions, ctx) {
+  if (!sessions) return `<p class="muted small lc-planner">Planner session: unknown (the session list could not be read).</p>`;
+  const state = sessions.get(p.name) ?? "none";
+  const words = { none: "not running", running: "running", "waiting for input": "waiting for input", ended: "ended" }[state];
+  const attach = `studio product attach ${p.name}`;
+  let detail = "";
+  if (state === "waiting for input") detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the planner")}`;
+  else if (state === "running") detail = cmd(attach, ctx, "Attach to the planner");
+  else if (state === "ended") detail = `<p class="muted small">The planner exited. Start it again, or stop it to clear the session.</p>`;
+  const actions = [];
+  if ((state === "none" || state === "ended") && p.location === "kickoff") actions.push(plannerForm(PLANNER_START, p.name, ctx.csrf, "Start planning", true));
+  if (state !== "none") actions.push(plannerForm(PLANNER_STOP, p.name, ctx.csrf, "Stop", false));
+  const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
+  return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
+}
+
+function productCard(p, model, ctx, sessions) {
   const at = stageIndex(p);
   const track = list(model.stages)
     .map((s, i) => {
@@ -174,10 +218,11 @@ function productCard(p, model, ctx) {
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
+${plannerBlock(p, sessions, ctx)}
 </li>`;
 }
 
-function productsSection(model, products, ctx) {
+function productsSection(model, products, ctx, sessions) {
   let body;
   if (products?.state === "several-repos") {
     body = callout("info", "More than one product repository is managed", "This page lists products of one repository at a time. To see the products of one of them, run:", {
@@ -192,7 +237,7 @@ function productsSection(model, products, ctx) {
   } else if (products.products.length === 0) {
     body = emptyState("No products yet", "Start your first product with this command. It prepares a separate working copy with a brief for you to fill in, and prints how to start the planner.", cmd("studio product new NAME", ctx, "Start a product"), "plus");
   } else {
-    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx)).join("\n")}</ul>`;
+    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions)).join("\n")}</ul>`;
   }
   const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
   const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
@@ -201,7 +246,7 @@ function productsSection(model, products, ctx) {
 
 // ---------- the page ----------
 
-export function lifecyclePage(model, products, ctx = {}) {
+export function lifecyclePage(model, products, ctx = {}, sessions = null) {
   const stages = list(model.stages);
   const counts = { live: 0, partly: 0, planned: 0 };
   for (const s of stages) counts[lcStatus(s.status)]++;
@@ -235,7 +280,7 @@ export function lifecyclePage(model, products, ctx = {}) {
 <details class="lc-roles"><summary>Who is who</summary><dl>${roles}</dl></details>
 ${stages.map((s, i) => stagePane(model, s, i, ctx)).join("\n")}
 </section>
-${productsSection(model, products, ctx)}
+${productsSection(model, products, ctx, sessions)}
 <section class="lc-loops" id="loops" aria-labelledby="loops-h"><h2 id="loops-h">The two loops</h2>
 <div class="flow-grid">${list(model.loops).map(loopCard).join("\n")}</div></section>
 <section class="lc-channels" id="channels" aria-labelledby="channels-h"><h2 id="channels-h">Where you answer</h2>

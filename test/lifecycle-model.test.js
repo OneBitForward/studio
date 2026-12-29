@@ -123,10 +123,11 @@ test("channels: Telegram answers steer only the question they answer, and a laun
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
-  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["check", "doctor-line", "list", "new", "preview", "status"]);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["attach", "check", "doctor-line", "list", "new", "preview", "sessions", "start", "status", "stop"]);
   const m = model();
   for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
-  assert.equal(commandExists("studio product start NAME", inv), false);
+  assert.equal(commandExists("studio product start NAME", inv), true);
+  assert.equal(commandExists("studio product frob NAME", inv), false);
   assert.equal(commandExists("studio frobnicate", inv), false);
   assert.equal(commandExists("not a command", inv), false);
   const fake = clone(m);
@@ -141,12 +142,15 @@ test("commands: every stage and loop command is a real studio command; planned o
   Object.assign(stage(planned, "maintain"), { status: "planned", evidence: undefined, commands: ["studio maintain NAME"] });
   delete stage(planned, "maintain").evidence;
   assert.deepEqual(checkModel(ROOT, planned), []);
-  // When studio product start lands, the planned entry must move into its stage.
+  // When a planned command lands, the planned entry must move into its stage.
   const dir = fixture();
   try {
     const p = join(dir, "lib", "product.js");
-    writeFileSync(p, readFileSync(p, "utf8").replace('      case "list":', '      case "start":\n        return 0;\n      case "list":'));
-    assert.deepEqual(checkModel(dir, loadModel(dir)), ['planned product-start: command "studio product start NAME" now exists: describe it in its stage and remove it from planned']);
+    const withPlanned = clone(loadModel(dir));
+    withPlanned.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
+    assert.deepEqual(checkModel(dir, withPlanned), []);
+    writeFileSync(p, readFileSync(p, "utf8").replace('      case "list":', '      case "frob":\n        return 0;\n      case "list":'));
+    assert.deepEqual(checkModel(dir, withPlanned), ['planned product-frob: command "studio product frob NAME" now exists: describe it in its stage and remove it from planned']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -276,7 +280,9 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   assert.match(docs, /class s_brief,s_launch,s_maintain partly/);
   assert.match(docs, /High-stakes question \(dashboard tier\): only an answer confirmed at the terminal counts\. A Telegram answer never counts\./);
   assert.match(docs, /### Why Telegram is not a chat with the planner/);
-  assert.match(docs, /Command: `studio product start NAME`/);
+  const withPlanned = clone(model());
+  withPlanned.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
+  assert.match(renderDocs(withPlanned), /Command: `studio product frob NAME`/);
   assert.deepEqual(gateFacts({ kind: "planner" }), []);
   const m = clone(model());
   m.intro = "Intro with *stars* <img src=x onerror=alert(1)> and\na break";

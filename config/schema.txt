@@ -17,3 +17,4 @@ STUDIO_STATE_DIR;path;~/.local/state/studio;;Durable studio state (Director ques
 STUDIO_QUIET_HOURS;timerange;;;Quiet hours for Director pings, e.g. 22:00-08:00 (blockers and approvals still go through);
 STUDIO_TIMEZONE;timezone;;;Time zone for quiet hours (empty = system time zone);
 STUDIO_REPOS;repos;;;Managed GitHub repositories, comma-separated owner/name, at most 20 (see: studio repo list);cli-only
+STUDIO_PLANNER_MAX_SESSIONS;enum;1;1|2|3|4;How many planner sessions (studio product start) may run at once;

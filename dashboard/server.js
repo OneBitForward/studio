@@ -27,7 +27,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, readProducts } from "./lifecycle-page.js";
+import { lifecyclePage, readProducts, readSessions, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -129,7 +130,19 @@ try {
 const GALLERY = join(HERE, "vendor", "design-system", "gallery", "index.html");
 
 // Toasts after a redirect: a fixed code in the URL picks a fixed message; request text is never shown.
-const TOASTS = { checked: "Checked again just now." };
+const TOASTS = {
+  checked: "Checked again just now.",
+  "planner-started": "The planner started. Attach to it to answer its first prompt.",
+  "planner-stopped": "The planner session was stopped.",
+  "planner-brief": "The planner did not start: fill in the brief first.",
+  "planner-cap": "The planner did not start: the most planner sessions allowed are already running.",
+  "planner-running": "The planner is already running.",
+  "planner-login": "The planner did not start: Claude Code is not signed in with a subscription (claude auth login).",
+  "planner-failed": "The planner command did not succeed. Run it in a terminal to see why.",
+};
+// The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
+const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login" };
+const PLANNER_TIMEOUT_MS = 60_000;
 
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
 const MOVED = { "/": "/health", "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
@@ -358,6 +371,7 @@ export function createServer({
       if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
+      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP) return plannerAction(req, res, url, { send, text, page, hosts, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !sameOrigin(req, hosts) : !navigationSite(req)) return await page(403, ...FORBIDDEN);
@@ -497,8 +511,43 @@ export function createServer({
       return unavailable();
     }
     if (validateLifecycle(model).length > 0) return unavailable();
-    const products = readProducts(await productList());
-    return html(200, lifecyclePage(model, products, ctx));
+    const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
+    return html(200, lifecyclePage(model, readProducts(list), ctx, readSessions(sessionList)));
+  }
+
+  // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket).
+  let sessionsFlight = null;
+  const plannerSessions = () =>
+    (sessionsFlight ??= studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS).finally(() => {
+      sessionsFlight = null;
+    }));
+
+  // plannerAction: Start planning and Stop on the Product lifecycle page. POST only, same origin, CSRF token,
+  // a product name of the strict form. It runs `studio product start <name> --detach --json` or
+  // `studio product stop <name>` (argument lists, never a shell) and answers 303 back with a fixed toast.
+  async function plannerAction(req, res, url, { send, text, page, hosts, forbidden }) {
+    if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
+    if (!sameOrigin(req, hosts)) return await page(403, ...forbidden);
+    const form = await readForm(req, res, send);
+    if (!form) return;
+    if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...forbidden);
+    const name = form.get("name") ?? "";
+    if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
+    let done;
+    if (url.pathname === PLANNER_START) {
+      const r = await studio(["product", "start", name, "--detach", "--json"], PLANNER_TIMEOUT_MS);
+      let out = null;
+      try {
+        out = JSON.parse(r.stdout);
+      } catch {
+        out = null;
+      }
+      done = r.code === 0 && out?.ok === true ? "planner-started" : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "planner-failed");
+    } else {
+      const r = await studio(["product", "stop", name], PLANNER_TIMEOUT_MS);
+      done = r.code === 0 ? "planner-stopped" : "planner-failed";
+    }
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/lifecycle?done=${done}#planner-${name}` });
   }
 
   // readForm: parse a small urlencoded body. Too large: answer 413 at once, drop the connection, return null.

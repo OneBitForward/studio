@@ -68,10 +68,11 @@ test("new: creates the worktree and branch from origin, writes the documents, ne
   assert.equal(status.stages[0].date, "2026-12-29");
   assert.match(r.out, /skip {4}no new:product script/);
   assert.match(r.out, /Nothing was committed or pushed/);
-  assert.ok(r.out.includes(`cd ${shellQuote(wt)} && claude '/product-planner pantry'`));
+  assert.ok(r.out.includes("     studio product start pantry"), "the next step is the harness's start command");
+  assert.ok(!r.out.includes("claude '/product-planner"), "no bare claude command that would skip the allowlist");
   const fill = r.out.indexOf("1) Fill in the brief (in the worktree): docs/products/pantry/brief.md");
   const start = r.out.indexOf("2) Start the planner session");
-  assert.ok(fill > 0 && start > fill && r.out.indexOf("claude '/product-planner pantry'") > start, "numbered next steps in order: brief, then planner");
+  assert.ok(fill > 0 && start > fill && r.out.indexOf("studio product start pantry") > start, "numbered next steps in order: brief, then planner");
   const again = await run(m, ["new", "pantry", "--accent", "violet"]);
   assert.match(again.out, /1\) Fill in the brief .*docs\/products\/pantry\/brief\.md[\s\S]*2\) Start the planner session/);
 });

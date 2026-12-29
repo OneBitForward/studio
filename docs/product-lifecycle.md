@@ -56,7 +56,7 @@ Who: you, planner session.
 
 What you do:
 
-- Start the product with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.
+- Start the product with studio product new. It prints the next steps in order: fill in brief.md (or use the New product form), then start the planner with studio product start NAME, or Start planning on this page. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.
 - Answer the planner's one batch of questions, and correct any assumption it wrote down.
 
 Goes in:
@@ -73,6 +73,8 @@ What ends it: If brief.md is still empty, the planner stops and tells you in the
 Commands:
 
 - `studio product new NAME`
+- `studio product start NAME`
+- `studio product sessions`
 - `studio product status NAME`
 - `studio questions --open`
 
@@ -81,6 +83,8 @@ In the studio now:
 - Command `studio product new`
 - File `templates/product/brief.md`
 - File `claude/skills/product-planner/SKILL.md`
+- Command `studio product start`
+- File `lib/planner.js`
 
 Not built yet:
 
@@ -89,7 +93,6 @@ Not built yet:
 Planned for this stage:
 
 - **Guided brief form in the Console.** A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you.
-- **One command to start the planner.** studio product start runs the planner session for a product and supervises it, instead of you opening a terminal and pasting the command that studio product new prints.
 
 ### 2. Spec and prototype
 
@@ -339,5 +342,4 @@ Telegram is not a chat with the planner. What you write in Telegram is recorded 
 ## Agreed, not built yet
 
 - **Guided brief form in the Console** (Brief). A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you.
-- **One command to start the planner** (Brief). studio product start runs the planner session for a product and supervises it, instead of you opening a terminal and pasting the command that studio product new prints. Command: `studio product start NAME`.
 - **Approvals tied to the exact files** (Spec and prototype, Architecture, Launch). An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.

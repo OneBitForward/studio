@@ -46,8 +46,11 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(spec, /Does a Telegram answer count\?<\/dt><dd><span class="ob-badge ob-badge--success">[^]*?Yes<\/span>/);
   assert.match(spec, /<code>products\/&lt;name&gt;\/prototype\/<\/code>/);
   assert.match(html, /Why Telegram is not a chat with the planner/);
-  assert.match(html, /id="planned-product-start"[^]*Command, once it exists \(not available yet, so there is nothing to copy\): <span class="lc-future">studio product start NAME<\/span>/);
-  assert.ok(!/data-ob-copy-target="[^"]+"[^]{0,400}studio product start/.test(html), "a planned command has no Copy button");
+  const plannedModel = clone(MODEL);
+  plannedModel.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
+  const plannedHtml = lifecyclePage(plannedModel, readProducts(ok([PRODUCT])), { cli: "studio" });
+  assert.match(plannedHtml, /id="planned-product-frob"[^]*Command, once it exists \(not available yet, so there is nothing to copy\): <span class="lc-future">studio product frob NAME<\/span>/);
+  assert.ok(!/data-ob-copy-target="[^"]+"[^]{0,400}studio product frob/.test(plannedHtml), "a planned command has no Copy button");
   // Products: current stage highlighted, waiting for you.
   assert.match(html, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-spec" data-stage-link="spec">/);
   assert.match(html, /<li class="lc-track__step is-done"><a href="#stage-brief"/);

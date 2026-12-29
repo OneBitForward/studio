@@ -12,7 +12,9 @@ cmd_product() {
     set -- "$@" --dry-run
   fi
   # STUDIO_CLI: the studio command the messages print (studio_cmd: "studio" or this checkout's bin/studio).
-  STUDIO_CLI="$(studio_cmd)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
+  # start | attach | stop | sessions (lib/planner.js) also read the planner session cap.
+  STUDIO_CLI="$(studio_cmd)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" \
+    STUDIO_PLANNER_MAX_SESSIONS="$(config_effective STUDIO_PLANNER_MAX_SESSIONS)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
 }
 
 # doctor_products: one line listing the products and any whose STATUS.md is malformed (read-only, no network).
