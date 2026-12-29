@@ -435,6 +435,11 @@ test("agent-web-tools.js: pinned requires a plain entry (no env, cwd, type or ex
   assert.equal(classify({ ...base, shell: true }), "unverified");
   for (const env of ["x", null, [], 1]) assert.equal(classify({ ...base, env }), "unverified");
   assert.equal(classify({ command: "npx", args: ["-y", "a@1.2.3"], env: { PATH: "/x" } }), "unverified");
+  const loose = { command: "uvx", args: ["pkg"] };
+  assert.equal(classify(loose), "unpinned");
+  assert.equal(classify({ ...loose, env: { PATH: "/x" } }), "unverified");
+  assert.equal(classify({ ...loose, cwd: "/x" }), "unverified");
+  assert.equal(classify({ ...loose, env: {} }), "unpinned");
 });
 
 test("agent-web-tools.js runs as a script from a path with #, ? and %", () => {
@@ -455,4 +460,25 @@ test("STUDIO_SKIP_NETWORK_CHECK in machine.local.env does not skip the network c
   assert.equal(byId(r, "network-online").status, "warn");
   const fromEnv = sandbox({ env: "STUDIO_SKIP_NETWORK_CHECK=1\n" }).json();
   assert.match(byId(fromEnv, "network-online").title, /skipped/);
+});
+
+test("settings file cannot set a test-only variable: doctor fails it, readonly and unset overrides stop studio", { skip: !hasJq }, () => {
+  const sb = sandbox({ env: "STUDIO_SKIP_NETWORK_CHECK=1\n" });
+  const t = byId(sb.json({ STUDIO_SKIP_NETWORK_CHECK: "" }), "test-overrides");
+  assert.equal(t.status, "fail");
+  assert.match(t.title, /STUDIO_SKIP_NETWORK_CHECK/);
+  for (const body of ["readonly STUDIO_SKIP_NETWORK_CHECK=1\n", "readonly STUDIO_TEST_MODE=1\n"]) {
+    const bad = sandbox({ env: body });
+    const r = bad.run({ STUDIO_SKIP_NETWORK_CHECK: "" }, "doctor", "--json");
+    assert.notEqual(r.status, 0, body);
+    assert.match(r.stderr, /error: STUDIO_[A-Z_]+ still has a value/, body);
+  }
+  // an unset override is removed first, so the variable is still dropped and doctor still flags it
+  const shadow = sandbox({ env: "unset() { :; }\nSTUDIO_SKIP_NETWORK_CHECK=1\n", stubs: { curl: "exit 6" } });
+  const sh = shadow.json({ STUDIO_SKIP_NETWORK_CHECK: "" });
+  assert.equal(byId(sh, "network-online").status, "warn");
+  assert.equal(byId(sh, "test-overrides").status, "fail");
+  // a variable set in the environment keeps its value
+  const ok = sandbox({ env: "# nothing\n" }).json();
+  assert.match(byId(ok, "network-online").title, /skipped/);
 });

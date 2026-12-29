@@ -655,7 +655,7 @@ doctor_harness_deps() {
 doctor_test_overrides() {
   [ -f "$CONFIG_FILE" ] || return 0
   local found="" k
-  for k in STUDIO_CHANNEL_DEV_CHECKOUT STUDIO_CHANNEL_MAX_TICKS STUDIO_TELEGRAM_API_BASE STUDIO_TEST_MODE; do
+  for k in $TEST_ONLY_VARS; do
     # Set by the file itself (bin/studio saw it appear while sourcing), or written in it anywhere.
     case " ${TEST_ONLY_IGNORED:-} " in
       *" $k "*) found="$found$k "; continue ;;
