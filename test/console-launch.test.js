@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+const CMD = "/mnt/c/Windows/System32/cmd.exe";
 import { autoOpen, launchHtml, launchPathOk, makeTicket, openBrowser, openers, pruneLaunchFiles, removeLaunchFile, signInFile, signInLink, writeBootstrap, writeLaunchFile } from "../dashboard/console-session.js";
 
 const KEY = "a1".repeat(24);
@@ -90,14 +91,14 @@ test("openers: the launch file's path only, the right program per OS, nothing th
   const d = fresh();
   const { file } = signInFile(d, 4999, KEY);
   assert.equal(launchPathOk(d, file), true);
-  assert.deepEqual(openers(file, { stateDir: d, platform: "darwin", env: {} }), [["open", [file]]]);
-  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux version 6.1" }), [["xdg-open", [file]]]);
+  assert.deepEqual(openers(file, { stateDir: d, platform: "darwin", env: {} }), [["/usr/bin/open", [file]]]);
+  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux version 6.1", exists: () => true }), [["/usr/bin/xdg-open", [file]]]);
   const win = "\\\\wsl.localhost\\Ubuntu\\home\\me\\.local\\state\\studio\\console\\open-" + "a".repeat(32) + ".html";
-  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => win }), [["wslview", [file]], ["cmd.exe", ["/c", "start", "", win]]]);
-  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\open.html" })[1], ["cmd.exe", ["/c", "start", "", "\\\\wsl$\\U\\x\\open.html"]]);
+  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => win, exists: () => true }), [["/usr/bin/wslview", [file]], [CMD, ["/c", "start", "", win]]]);
+  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\open.html", exists: () => true })[1], [CMD, ["/c", "start", "", "\\\\wsl$\\U\\x\\open.html"]]);
   // A Windows path cmd.exe could misread is dropped: wslview (Linux path) is the only opener left.
   for (const w of [null, "", "C:\\Users\\me\\open.html", "\\\\wsl$\\U\\my dir\\open.html", "\\\\wsl$\\U\\a&calc\\o.html", "\\\\wsl$\\U\\a%PATH%\\o.html", "\\\\wsl$\\U\\a^b\\o.html", "\\\\wsl$\\U\\a\"b\\o.html", "\\\\wsl$\\U\\a|b\\o.html", "\\\\wsl$\\U\\x\\o.html\n", "\\\\evil\\share\\o.html", "\\\\wsl$\\U"]) {
-    assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => w }), [["wslview", [file]]], JSON.stringify(w));
+    assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => w, exists: () => true }), [["/usr/bin/wslview", [file]]], JSON.stringify(w));
   }
   assert.deepEqual(openers(file, { stateDir: d, platform: "win32", env: {} }), []);
   // Anything but <stateDir>/console/open-<32 hex>.html is refused before a program is chosen.
@@ -147,18 +148,19 @@ test("openBrowser: waits for the exit status, tries the next opener on failure; 
   };
   let [r, calls] = await run(["ok"], { platform: "darwin", env: {} });
   assert.deepEqual(r, { ok: true, command: "open" });
-  assert.deepEqual(calls, [{ cmd: "open", args: [file], opts: { stdio: "ignore", detached: true, shell: false } }]);
+  assert.deepEqual(calls, [{ cmd: "/usr/bin/open", args: [file], opts: { stdio: "ignore", detached: true, shell: false } }]);
   [r] = await run(["fail"], { platform: "darwin", env: {} });
   assert.deepEqual(r, { ok: false, command: null }, "open exited 1: not opened");
-  [r] = await run(["ok"], { platform: "linux", env: {}, read: () => "Linux" });
+  [r] = await run(["ok"], { platform: "linux", env: {}, read: () => "Linux", exists: () => true });
   assert.deepEqual(r, { ok: true, command: "xdg-open" });
-  [r, calls] = await run(["fail", "ok"], { platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => win });
+  [r, calls] = await run(["fail", "ok"], { platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => win, exists: () => true });
   assert.deepEqual(r, { ok: true, command: "cmd.exe" }, "wslview failed: cmd.exe");
+  assert.equal(calls[1].cmd, CMD);
   assert.deepEqual(calls[1].args, ["/c", "start", "", win]);
-  [r] = await run(["enoent", "throw"], { platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => win });
+  [r] = await run(["enoent", "throw"], { platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => win, exists: () => true });
   assert.deepEqual(r, { ok: false, command: null });
   const t0 = Date.now();
-  [r, calls] = await run(["hang"], { platform: "linux", env: {}, read: () => "Linux" });
+  [r, calls] = await run(["hang"], { platform: "linux", env: {}, read: () => "Linux", exists: () => true });
   assert.deepEqual(r, { ok: true, command: "xdg-open" }, "still running after the wait: the browser itself");
   assert.ok(Date.now() - t0 >= 150);
   const bad = fakeSpawn([]);
@@ -191,4 +193,52 @@ test("auto-open on start: through a launch file; nothing opened and nothing left
   const out = await openBrowser((await (async () => signInFile(d, 4999, KEY).file)()), { stateDir: d, platform: "darwin", env: {}, spawnFn: real.fn });
   assert.equal(out.ok, true);
   assert.doesNotMatch(real.calls[0].args.join(" "), SECRET);
+});
+
+test("openers: absolute system paths only; a hostile PATH or BROWSER is never used; a missing opener falls through", async () => {
+  const d = fresh();
+  const { file } = signInFile(d, 4999, KEY);
+  // A fake opener first on PATH, and BROWSER set: neither is consulted (no program is looked up by name).
+  const bin = mkdtempSync(join(tmpdir(), "fakebin-"));
+  const marker = join(bin, "ran");
+  for (const name of ["open", "xdg-open", "wslview", "cmd.exe"]) {
+    writeFileSync(join(bin, name), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+  }
+  const saved = { PATH: process.env.PATH, BROWSER: process.env.BROWSER };
+  process.env.PATH = `${bin}:${saved.PATH}`;
+  process.env.BROWSER = join(bin, "open");
+  try {
+    const hostile = { PATH: process.env.PATH, BROWSER: process.env.BROWSER, WSL_DISTRO_NAME: "U" };
+    const win = "\\\\wsl.localhost\\U\\s\\console\\open-" + "c".repeat(32) + ".html";
+    const seen = [];
+    const spy = (cmd, args, opts) => {
+      seen.push(cmd);
+      return fakeSpawn(["ok"]).fn(cmd, args, opts);
+    };
+    for (const o of [
+      { platform: "darwin", env: hostile },
+      { platform: "linux", env: { ...hostile, WSL_DISTRO_NAME: undefined }, read: () => "Linux", exists: (p) => p === "/usr/bin/xdg-open" },
+      { platform: "linux", env: hostile, winPath: () => win, exists: () => true },
+    ]) {
+      for (const [cmd] of openers(file, { stateDir: d, ...o })) assert.match(cmd, /^\/(usr|bin|mnt)\//, cmd);
+      assert.equal((await openBrowser(file, { stateDir: d, spawnFn: spy, waitMs: 200, ...o })).ok, true);
+    }
+    assert.ok(seen.length >= 3 && seen.every((c) => c.startsWith("/") && !c.startsWith(bin)), seen.join());
+    assert.equal(existsSync(marker), false, "the fake opener on PATH never ran");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(bin, { recursive: true, force: true });
+  }
+  // No system opener installed: nothing to run, a graceful "could not open" (no spawn at all).
+  const none = () => false;
+  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux", exists: none }), []);
+  assert.deepEqual(openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\o.html", exists: none }), []);
+  // wslview in /usr/local/bin only, cmd.exe missing from its mount path.
+  assert.deepEqual(
+    openers(file, { stateDir: d, platform: "linux", env: { WSL_DISTRO_NAME: "U" }, winPath: () => "\\\\wsl$\\U\\x\\o.html", exists: (p) => p === "/usr/local/bin/wslview" }),
+    [["/usr/local/bin/wslview", [file]]],
+  );
+  const bad = fakeSpawn([]);
+  assert.deepEqual(await openBrowser(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux", exists: none, spawnFn: bad.fn }), { ok: false, command: null });
+  assert.equal(bad.calls.length, 0);
 });

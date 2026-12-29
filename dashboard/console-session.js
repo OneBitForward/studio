@@ -25,7 +25,7 @@
 // output).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -323,18 +323,36 @@ function windowsPath(file) {
 }
 
 // openers: the commands that open the launch file in the default browser, in order of preference. Each
-// is a program and an argument list, run without a shell; the only argument that varies is the launch
+// is an absolute program path and an argument list, run without a shell; the only argument that varies is the launch
 // file's path (checked by launchPathOk; it starts with "/", so it is never read as an option). Neither
 // the ticket nor the key is in any argument. cmd.exe parses its command line itself, so on WSL it only
 // gets a Windows path that matches WIN_PATH; wslview takes the Linux path.
-export function openers(file, { stateDir, platform = process.platform, env = process.env, read, winPath = windowsPath } = {}) {
+// Openers are absolute paths, never looked up through PATH (a terminal app can put its own shim first,
+// and PATH is not trusted) and never redirected by BROWSER or any other environment variable.
+const MAC_OPEN = "/usr/bin/open";
+const LINUX_DIRS = ["/usr/bin", "/bin", "/usr/local/bin"];
+const WSL_CMD = "/mnt/c/Windows/System32/cmd.exe";
+
+// systemOpener: the absolute path of `name` in the first fixed system directory that has it, else null.
+function systemOpener(name, exists) {
+  for (const dir of LINUX_DIRS) if (exists(`${dir}/${name}`)) return `${dir}/${name}`;
+  return null;
+}
+
+export function openers(file, { stateDir, platform = process.platform, env = process.env, read, winPath = windowsPath, exists = existsSync } = {}) {
   if (!launchPathOk(stateDir, file)) throw new SessionError("refusing to open an unexpected file");
-  if (platform === "darwin") return [["open", [file]]];
+  if (platform === "darwin") return [[MAC_OPEN, [file]]];
   if (platform === "linux") {
-    if (!isWsl(env, read)) return [["xdg-open", [file]]];
-    const list = [["wslview", [file]]];
+    const list = [];
+    if (!isWsl(env, read)) {
+      const xdg = systemOpener("xdg-open", exists);
+      if (xdg) list.push([xdg, [file]]);
+      return list;
+    }
+    const view = systemOpener("wslview", exists);
+    if (view) list.push([view, [file]]);
     const w = winPath(file);
-    if (typeof w === "string" && WIN_PATH.test(w)) list.push(["cmd.exe", ["/c", "start", "", w]]);
+    if (typeof w === "string" && WIN_PATH.test(w) && exists(WSL_CMD)) list.push([WSL_CMD, ["/c", "start", "", w]]);
     return list;
   }
   return [];
@@ -368,14 +386,14 @@ function runOpener(spawnFn, cmd, args, waitMs) {
 }
 
 // openBrowser: try each opener until one succeeds. Never throws; resolves { ok, command }.
-export async function openBrowser(file, { stateDir, platform, env, read, winPath, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
+export async function openBrowser(file, { stateDir, platform, env, read, winPath, exists, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
   let list;
   try {
-    list = openers(file, { stateDir, platform, env, read, winPath });
+    list = openers(file, { stateDir, platform, env, read, winPath, exists });
   } catch {
     return { ok: false, command: null };
   }
-  for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs)) return { ok: true, command: cmd };
+  for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs)) return { ok: true, command: basename(cmd) };
   return { ok: false, command: null };
 }
 
