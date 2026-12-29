@@ -296,6 +296,8 @@ export function createServer({
       // open) becomes a session cookie, then the key or ticket leaves the URL.
       if (req.method === "GET" && (url.searchParams.has("k") || url.searchParams.has("t"))) {
         const byKey = url.searchParams.has("k");
+        // A prefetch or prerender must not spend the one-time ticket: refuse before it is checked.
+        if (req.headers["sec-purpose"] !== undefined || req.headers.purpose !== undefined) return html(403, unauthorizedPage({ cli }));
         if (!signInSite(req, byKey)) return html(403, unauthorizedPage({ cli }));
         const ticket = url.searchParams.get("t");
         const valid = byKey ? safeEqual(url.searchParams.get("k"), launchKey) : ticketOk(ticket);

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "../dashboard/server.js";
+import { makeTicket } from "../dashboard/console-session.js";
 import { fixParts, renderFix, catalogueEntry, checkoutBanner, versionCard, versionUpdate, settingsPage, shellQuote, layout } from "../dashboard/pages.js";
 import { machinePage } from "../dashboard/health-pages.js";
 import { codexModels, timezones, knownTimezone, readValue, control, readBounded, MAX_MODELS_FILE, confirmText } from "../dashboard/settings-controls.js";
@@ -743,4 +744,19 @@ test("studio console and studio dashboard start the same app", () => {
   assert.match(studio, /\n {2}console \| dashboard\) cmd_dashboard /);
   assert.match(studio, /\n {2}console {5}Studio Console/);
   assert.ok(existsSync(join(ROOT, "dashboard", "favicon.svg")));
+});
+
+test("sign-in: a prefetch or prerender request (Sec-Purpose or Purpose) is refused with 403 and leaves the ticket valid", async () => {
+  const ticket = makeTicket(server.launchKey);
+  for (const h of [{ "Sec-Purpose": "prefetch" }, { "Sec-Purpose": "prefetch;prerender" }, { Purpose: "prefetch" }]) {
+    for (const q of [`/?t=${ticket}`, `/?k=${server.launchKey}`]) {
+      const r = await request(q, { headers: { Cookie: undefined, ...h } });
+      assert.equal(r.status, 403, `${q} ${JSON.stringify(h)}`);
+      assert.equal(r.headers["set-cookie"], undefined);
+    }
+  }
+  const r = await request(`/?t=${ticket}`, { headers: { Cookie: undefined } });
+  assert.equal(r.status, 303, "the ticket was not consumed by the refused requests");
+  assert.ok(r.headers["set-cookie"]);
+  assert.equal((await request(`/?t=${ticket}`, { headers: { Cookie: undefined } })).status, 401, "and it still works only once");
 });
