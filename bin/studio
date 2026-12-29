@@ -267,13 +267,25 @@ studio_path_cmd() {
   esac
 }
 
+# is_test_run: the environment marks a test run. The test helpers set STUDIO_TEST=1; node's test
+# runner also sets NODE_TEST_CONTEXT in every test file it starts, which covers helpers that forgot.
+is_test_run() { [ "${STUDIO_TEST:-}" = 1 ] || [ -n "${NODE_TEST_CONTEXT:-}" ]; }
+
+# studio_brew_prefix: Homebrew's prefix; in a test run only STUDIO_BREW_PREFIX, never the real brew.
+studio_brew_prefix() {
+  if is_test_run; then printf '%s' "${STUDIO_BREW_PREFIX:-}"; else brew --prefix 2>/dev/null; fi
+}
+
 # studio_cli_dir: where `studio link` puts the command: Homebrew's bin when brew exists and that
 # directory is on PATH, a real folder (not a link) owned by this user and not world-writable, else
 # ~/.local/bin. Group-writable is accepted: it is Homebrew's own default (mode 775, group admin).
 studio_cli_dir() {
   local prefix
+  # Test runs (STUDIO_TEST=1, or any child of `node --test`) never ask the real Homebrew: the prefix
+  # comes from STUDIO_BREW_PREFIX (a temp dir) and without it there is no place to link to.
+  if is_test_run && [ -z "${STUDIO_BREW_PREFIX:-}" ]; then return 1; fi
   # A brew bin that everyone may write to, or that another user owns, is refused: someone else could replace the link.
-  if have brew && have find && prefix="$(brew --prefix 2>/dev/null)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ ! -L "$prefix/bin" ] && [ -O "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin" &&
+  if have brew && have find && prefix="$(studio_brew_prefix)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ ! -L "$prefix/bin" ] && [ -O "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin" &&
     [ -z "$(find "$prefix/bin" -maxdepth 0 -perm -002 -print 2>/dev/null)" ]; then
     printf '%s' "$prefix/bin"
   else
@@ -292,7 +304,10 @@ is_studio_script() {
 # `studio link` from the new place. A regular file, or a link to anything else, is never replaced.
 link_cli() {
   local dir dest want t real old
-  dir="$(studio_cli_dir)"
+  if ! dir="$(studio_cli_dir)"; then
+    say "skip    the studio command link: a test run without STUDIO_BREW_PREFIX never touches the real Homebrew or ~/.local/bin"
+    return 0
+  fi
   dest="$dir/studio"
   want="$REPO/bin/studio"
   if [ -L "$dest" ]; then
