@@ -200,6 +200,29 @@ document.addEventListener("submit", (ev) => {
   recheckInPlace(form);
 });
 
+// ---------- "How to update": a disclosure for the update command below the title row ----------
+// Without script the control is a link to the section, which CSS shows while it is the :target.
+for (const ctl of document.querySelectorAll("a[data-disclose]")) {
+  const target = document.getElementById(ctl.getAttribute("aria-controls") || "");
+  if (!target) continue;
+  const open = location.hash === `#${target.id}`;
+  ctl.setAttribute("role", "button");
+  ctl.setAttribute("aria-expanded", String(open));
+  target.classList.add("studio-update--js"); // from here on only the button decides, not :target
+  target.classList.toggle("studio-update--open", open);
+  const toggle = (ev) => {
+    ev.preventDefault();
+    const next = ctl.getAttribute("aria-expanded") !== "true";
+    ctl.setAttribute("aria-expanded", String(next));
+    target.classList.toggle("studio-update--open", next);
+  };
+  ctl.addEventListener("click", toggle);
+  // role=button: Space activates it too (Enter already follows the link and is handled by click)
+  ctl.addEventListener("keydown", (ev) => {
+    if (ev.key === " ") toggle(ev);
+  });
+}
+
 // ---------- Design system: the gallery frame ----------
 // Its "Back to Studio Console" link leaves the frame instead of loading the Console inside it.
 const gallery = document.querySelector("iframe[data-gallery]");
@@ -228,8 +251,17 @@ if (themeControls.length) {
       set.addEventListener("change", (ev) => {
         if (!(ev.target instanceof HTMLInputElement)) return;
         sync(setThemePreference(ev.target.value));
-        // The gallery reads the same saved choice when it loads.
-        if (gallery && gallery.contentWindow) gallery.contentWindow.location.reload();
+        // The gallery reads the same saved choice when it loads, unless its address carries its own
+        // ?mode= (set by the gallery's own control): galleryUrl drops that so it follows the Console again.
+        if (gallery && gallery.contentWindow) {
+          let href = "";
+          try {
+            href = gallery.contentWindow.location.href;
+          } catch {
+            // not readable: start again from the gallery page
+          }
+          client.then((m) => gallery.contentWindow.location.replace(m.galleryUrl(href)));
+        }
       });
     }
   });

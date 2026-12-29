@@ -47,6 +47,7 @@ const a = process.argv.slice(2);
 const out = (v, code = 0) => setTimeout(() => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exitCode = code; }, s.slowMs || 0);
 if (a[0] === "doctor") out(s.doctorBroken ? "nope" : s.doctor);
 else if (a[0] === "repo") out(s.repoBroken ? "nope" : s.repos);
+else if (a[0] === "config" && a[1] === "list" && s.configBroken) out("nope", 1);
 else if (a[0] === "config" && a[1] === "list") out([{ key: "STUDIO_REPOS", kind: "repos", value: s.managed, default: "", allowed: null, description: "Repos", cliOnly: true }]);
 else if (a[0] === "questions") out([]);
 else process.exit(9);
@@ -116,6 +117,8 @@ test("the launch link lands on the Health overview; old addresses answer 308 to 
     assert.equal(r.status, 308, from);
     assert.equal(r.headers.location, to);
   }
+  // A typed address or bookmark (Sec-Fetch-Site: none) and a link in the Console still follow.
+  for (const site of ["none", "same-origin"]) assert.equal((await request("/", { headers: { "Sec-Fetch-Site": site } })).status, 308, site);
   // Without a session the old addresses are refused like every other page.
   for (const p of ["/", "/repos", "/recheck", "/health", "/health/machine", `/health/repos/${REPO}`, "/design-system", "/design-system/gallery"]) {
     assert.equal((await request(p, { headers: { Cookie: undefined } })).status, 401, p);
@@ -208,14 +211,18 @@ test("status board: fresh, stale, missing and failed results; needs you is amber
   assert.ok(board.view().areas.slice(1).every((a) => a.state === "error"));
   board.recordRepos({ at: "junk", repos: [{ repo: "a/b", checks: [] }] });
   assert.equal(board.view().areas[1].status, "unknown", "no checks reported is unknown");
-  // the slim cache that `studio repo check` writes seeds the board once
+  // the slim cache that `studio repo check` writes seeds results only; it never defines the managed list
   const seeded = createStatusBoard({ now: () => t });
   seeded.seedRepos({ at: new Date(t - 5000).toISOString(), repos: [{ repo: "a/b", counts: { warn: 1 } }, { repo: "../x" }] });
-  assert.deepEqual(seeded.managed(), ["a/b"]);
-  assert.equal(seeded.view().areas[1].status, "warn");
+  assert.deepEqual(seeded.managed(), []);
+  assert.equal(seeded.known(), false);
+  assert.equal(seeded.isManaged("a/b"), false);
+  assert.equal(seeded.view().areas.length, 1, "no repository area before the settings were read");
   seeded.seedRepos(null);
   seeded.seedRepos({ at: "junk", repos: [] });
+  seeded.setManaged(["a/b"]);
   assert.equal(seeded.known(), true);
+  assert.equal(seeded.view().areas[1].status, "warn", "the seeded result shows once the settings list the repository");
   assert.equal(createStatusBoard().known(), false);
   // helpers
   assert.deepEqual(countsOf("nope"), { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 });
@@ -562,4 +569,121 @@ test("health helpers: needs you, sentences, catalogue lookups", () => {
   assert.deepEqual(catalogueEntry({ a: "text" }, "a"), {});
   assert.deepEqual(catalogueEntry({ "a-*": null }, "a-b"), {});
   assert.deepEqual(catalogueEntry([], 7), {});
+});
+
+// ---------- closing round: hardening ----------
+
+test("old addresses: a cross-site request is refused with 403 before any redirect", async () => {
+  for (const p of ["/", "/repos", "/design-system/"]) {
+    for (const site of ["cross-site", "same-site"]) {
+      const r = await request(p, { headers: { "Sec-Fetch-Site": site } });
+      assert.equal(r.status, 403, `${site} GET ${p}`);
+      assert.equal(r.headers.location, undefined);
+    }
+  }
+  for (const p of ["/recheck", "/repos/recheck"]) {
+    for (const headers of [{ Origin: origin(), "Sec-Fetch-Site": "cross-site" }, { Origin: "http://evil.example" }, { Origin: undefined }]) {
+      const r = await request(p, { method: "POST", headers, body: "" });
+      assert.equal(r.status, 403, `POST ${p} ${JSON.stringify(headers)}`);
+      assert.equal(r.headers.location, undefined);
+    }
+  }
+});
+
+test("repository re-check: 30 concurrent POSTs start one check and one config list; a throttled re-check reads no settings", async () => {
+  const token = csrfOf((await request("/health/machine")).body);
+  scenario({ slowMs: 300 });
+  const count = (a) => spawns.filter((x) => x === a).length;
+  const [lists, checks] = [count("config list --json"), count("repo check --json")];
+  const all = await Promise.all(Array.from({ length: 30 }, () => postForm(request, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" })));
+  assert.ok(all.every((r) => r.status === 200));
+  assert.equal(count("repo check --json") - checks, 1, "one repository check");
+  assert.equal(count("config list --json") - lists, 1, "one config list");
+  scenario();
+  // the real one-per-minute limit: the second re-check is throttled and reads nothing
+  const { s, req, p } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const t = csrfOf((await req(`/health/repos/${REPO}`)).body); // runs the one check this minute
+    const before = spawns.length;
+    const r = await postForm(req, "/health/repos/recheck", { csrf: t, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
+    assert.match(JSON.parse(r.body).notice, /less than a minute old/);
+    assert.deepEqual(spawns.slice(before), [], "throttled: no check and no config list");
+  } finally {
+    s.close();
+  }
+});
+
+test("a forged status file never defines the managed list; a failed start-up read recovers on the next re-check", async () => {
+  const seed = join(dir, "forged.json");
+  writeFileSync(seed, JSON.stringify({ at: new Date().toISOString(), repos: [{ repo: "evil-org/evil-repo", status: "pass", counts: { pass: 1 } }, { repo: REPO, status: "warn", counts: { warn: 1 } }] }));
+  scenario({ configBroken: true });
+  const { s, req, p } = await startServer({ repoStatusFile: seed });
+  try {
+    await new Promise((r) => setTimeout(r, 300)); // the start-up read fails
+    for (const path of ["/health/repos/evil-org/evil-repo", `/health/repos/${REPO}`]) assert.equal((await req(path)).status, 404, path);
+    const o = (await req("/health")).body;
+    assert.ok(!o.includes("evil-repo") && !o.includes("/health/repos/"), "no repository areas while the list is unknown");
+    const token = csrfOf(o);
+    // still failing: the machine re-check tries again and the list stays unknown
+    const before = spawns.filter((x) => x === "config list --json").length;
+    let r = await postForm(req, "/health/machine/recheck", { csrf: token }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
+    assert.equal(r.status, 200);
+    assert.equal(spawns.filter((x) => x === "config list --json").length - before, 1, "a re-check retries the settings read");
+    assert.equal((await req(`/health/repos/${REPO}`)).status, 404);
+    // settings readable again: the next re-check of any kind recovers the list (the forged entry stays out)
+    scenario();
+    r = await postForm(req, "/health/machine/recheck", { csrf: token }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
+    assert.match(JSON.parse(r.body).nav, /href="\/health\/repos\/example-org\/example-repo" data-slow>example-repo<span class="studio-ind" data-status="warn"/, "the seeded result shows for the managed repository");
+    assert.equal((await req(`/health/repos/${REPO}`)).status, 200);
+    assert.equal((await req("/health/repos/evil-org/evil-repo")).status, 404);
+    assert.ok(!(await req("/health")).body.includes("evil-repo"));
+    // once known, a machine re-check reads no settings
+    const known = spawns.filter((x) => x === "config list --json").length;
+    await postForm(req, "/health/machine/recheck", { csrf: token }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
+    assert.equal(spawns.filter((x) => x === "config list --json").length, known);
+  } finally {
+    s.close();
+    scenario();
+  }
+});
+
+test("a repository re-check form also recovers a failed start-up read", async () => {
+  scenario({ configBroken: true });
+  const { s, req, p } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const token = csrfOf((await req("/health")).body);
+    scenario();
+    const r = await postForm(req, "/health/repos/recheck", { csrf: token, from: "overview" }, {}, `http://127.0.0.1:${p}`);
+    assert.equal(r.status, 303);
+    assert.equal((await req(`/health/repos/${REPO}`)).status, 200);
+  } finally {
+    s.close();
+    scenario();
+  }
+});
+
+test("client: after a Console colour change the gallery frame drops its own ?mode= and keeps its other choices", () => {
+  assert.equal(client.galleryUrl("http://127.0.0.1:4391/design-system/gallery?character=calm&mode=dark&accent=teal&products=assigned#buttons"), "/design-system/gallery?character=calm&accent=teal&products=assigned#buttons");
+  assert.equal(client.galleryUrl("http://127.0.0.1:4391/design-system/gallery?mode=light&mode=dark"), "/design-system/gallery", "every mode parameter goes");
+  assert.equal(client.galleryUrl("http://127.0.0.1:4391/design-system/gallery"), "/design-system/gallery");
+  for (const bad of ["", "about:blank", "http://127.0.0.1:4391/health?mode=dark", "http://evil.example/design-system/gallery?x=1", "javascript:alert(1)", "//evil.example/x", null, "http://[bad"]) {
+    assert.ok(client.galleryUrl(bad).startsWith("/design-system/gallery"), String(bad));
+    assert.ok(!client.galleryUrl(bad).includes("evil") && !client.galleryUrl(bad).includes("mode="), String(bad));
+  }
+  const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
+  assert.match(app, /gallery\.contentWindow\.location\.replace\(m\.galleryUrl\(href\)\)/);
+  assert.doesNotMatch(app, /contentWindow\.location\.reload/, "a plain reload would keep the gallery's own ?mode=");
+});
+
+test("filter cards: card padding, badge above a compact count, a clear pressed state and a focus ring", async () => {
+  const b = (await request("/health/machine?status=fail")).body;
+  assert.match(b, /<button type="submit" class="ob-card ob-card__body studio-stat" name="status" value="" aria-pressed="true" data-filter-value="fail"[^>]*><span class="ob-badge[^>]*>[^]*?<\/span><span class="studio-stat__number">2<\/span><\/button>/);
+  const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
+  const rule = (sel) => new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+  assert.match(rule(".studio-stat"), /gap: var\(--ob-space-1\);\s*align-content: center;/);
+  assert.match(rule('.studio-stat[aria-pressed="true"]'), /border-color: var\(--ob-color-accent\); background: color-mix\(in oklch, var\(--ob-color-accent\) 5%, var\(--ob-color-surface\)\);/);
+  assert.match(rule(".studio-stat:focus-visible"), /outline: var\(--ob-size-focus-ring\) solid var\(--ob-color-focus\)/);
+  assert.match(rule(".studio-stat__number"), /font-size: var\(--ob-font-size-2xl\)/);
 });

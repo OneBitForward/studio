@@ -199,17 +199,25 @@ export function createServer({
   const repoCommand = tildeCommand(cwd);
 
   // The managed repositories: read once when the server starts listening (studio config list), then
-  // again with every requested repository check and every Settings page view. Never read while rendering
-  // any other page, so the menu never starts a process.
+  // again with every repository check that actually ran and every Settings page view. Until one read
+  // succeeds the list is unknown: no repository areas, repository pages 404, and every re-check (machine
+  // or repository, form or JSON) tries again so a failed start-up read recovers. Never read while
+  // rendering any other page, so the menu never starts a process. Only the settings define the list.
   let managedLoad = null;
+  let managedFlight = null;
   const applyRows = (rows) => {
     const row = rows.find((r) => r && r.key === "STUDIO_REPOS");
-    if (row && typeof row.value === "string") board.setManaged(parseRepoList(row.value).repos);
+    board.setManaged(row && typeof row.value === "string" ? parseRepoList(row.value).repos : []);
   };
+  // refreshManaged: single-flight, like doctor; concurrent callers share one `config list`.
   const refreshManaged = () =>
-    loadSettings().then((rows) => {
-      if (rows) applyRows(rows);
-    });
+    (managedFlight ??= loadSettings()
+      .then((rows) => {
+        if (rows) applyRows(rows);
+      })
+      .finally(() => {
+        managedFlight = null;
+      }));
   const loadManaged = () => (managedLoad ??= refreshManaged());
 
   // ctx: what every signed-in page needs. Only fixed toast codes are honoured.
@@ -267,7 +275,11 @@ export function createServer({
       }
       if (!authenticated(req)) return html(401, unauthorizedPage({ cli }));
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
-      if (Object.hasOwn(MOVED, url.pathname)) return send(308, "text/plain; charset=utf-8", "", { Location: MOVED[url.pathname] });
+      if (Object.hasOwn(MOVED, url.pathname)) {
+        // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
+        if (req.method === "POST" ? !sameOrigin(req, hosts) : !navigationSite(req)) return await page(403, ...FORBIDDEN);
+        return send(308, "text/plain; charset=utf-8", "", { Location: MOVED[url.pathname] });
+      }
       if (managedLoad) await managedLoad;
 
       const known = {
@@ -287,8 +299,7 @@ export function createServer({
       if (!allowed.split(", ").includes(req.method)) return await page(405, "Method not allowed", "This page cannot be used that way.", { Allow: allowed });
 
       if (req.method === "GET") {
-        const site = req.headers["sec-fetch-site"];
-        if (site !== undefined && site !== "same-origin" && site !== "none") return await page(403, ...FORBIDDEN);
+        if (!navigationSite(req)) return await page(403, ...FORBIDDEN);
         if (url.pathname === "/design-system/gallery") return send(200, "text/html; charset=utf-8", await readFile(GALLERY), { "Content-Security-Policy": GALLERY_CSP });
         const filter = parseFilter(url.searchParams.get("status"));
         if (repo !== null) return repoView(html, url, repo, filter);
@@ -310,15 +321,17 @@ export function createServer({
       const filter = parseFilter(form.get("status"));
       const fromOverview = form.get("from") === "overview";
       if (url.pathname === MACHINE_RECHECK) {
-        const { report, timedOut } = await doctor(true);
+        const [{ report, timedOut }] = await Promise.all([doctor(true), board.known() ? null : refreshManaged()]);
         if (json) return machineJson(send, report, timedOut, filter);
         return send(303, "text/plain; charset=utf-8", "", { Location: fromOverview ? "/health?done=checked" : `/health/machine?done=checked${filter ? `&status=${filter}` : ""}` });
       }
       if (url.pathname === REPOS_RECHECK) {
         const target = board.isManaged(form.get("repo")) ? form.get("repo") : null;
         if (json && !target) return sendJson(send, 400, { ok: false, message: "This repository is not managed." });
-        // The list may have changed in a terminal (studio repo add/remove): read it again with the check.
-        const [result] = await Promise.all([repoHealth.get(true), refreshManaged()]);
+        const result = await repoHealth.get(true);
+        // The list may have changed in a terminal (studio repo add/remove): read it again after a check
+        // that ran. A throttled re-check reads nothing, unless the list is still unknown.
+        if (!result.throttled || !board.known()) await refreshManaged();
         if (json) return reposJson(send, result, target, filter);
         const where = target && !fromOverview ? repoHref(target) : "/health";
         const query = `${result.throttled ? "notice=throttled" : "done=checked"}${filter && where !== "/health" ? `&status=${filter}` : ""}`;
@@ -337,6 +350,12 @@ export function createServer({
   server.headersTimeout = 5_000;
   server.requestTimeout = 10_000;
   server.launchKey = launchKey;
+
+  // navigationSite: a GET from this Console, a typed address or a bookmark (no header, or "none"); never cross-site.
+  function navigationSite(req) {
+    const site = req.headers["sec-fetch-site"];
+    return site === undefined || site === "same-origin" || site === "none";
+  }
 
   function sameOrigin(req, hosts) {
     const site = req.headers["sec-fetch-site"];

@@ -59,7 +59,6 @@
   .studio-titlebar__text { display: grid; gap: var(--ob-space-1); min-inline-size: 0; }
   .studio-titlebar__text > p { margin: 0; }
   .studio-titlebar__actions { align-items: center; justify-content: flex-end; }
-  .studio-titlebar:has(.studio-version) { align-items: flex-start; }
   .studio-titlebar__text > .ob-breadcrumb { margin-block-end: var(--ob-space-1); }
   .studio-title { margin: 0; font-family: var(--ob-font-display); font-size: var(--ob-font-size-2xl); font-weight: var(--ob-font-weight-display); letter-spacing: var(--ob-letter-spacing-display); line-height: var(--ob-line-height-tight); }
   .studio-main h2 { margin: 0; font-size: var(--ob-font-size-lg); font-weight: var(--ob-font-weight-heading); letter-spacing: var(--ob-letter-spacing-heading); }
@@ -82,17 +81,18 @@
   /* Health summary: the sentence and the four filter cards share one row on wide screens. */
   .studio-summary { display: grid; gap: var(--ob-space-gap); }
   @container (width >= 1100px) {
-    .studio-summary { grid-template-columns: minmax(15rem, 1.2fr) minmax(0, 3fr); }
+    .studio-summary { grid-template-columns: minmax(18rem, 1.5fr) minmax(0, 3fr); }
   }
   .studio-stats { display: grid; gap: var(--ob-space-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); margin: 0; }
   .studio-overall { display: grid; gap: var(--ob-space-2); align-content: start; justify-items: start; }
   .studio-overall__sentence { font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-semibold); }
   .studio-overall__when { font-size: var(--ob-font-size-xs); }
-  /* The cards are buttons (aria-pressed): the count stays visible, the pressed one is outlined in the accent. */
+  /* The cards are buttons (aria-pressed): card padding, the badge on top and the count below it, as tall as
+     the summary card next to them needs. The pressed one gets an accent border and a light accent tint. */
   .studio-stat {
     display: grid;
-    gap: var(--ob-space-2);
-    align-content: start;
+    gap: var(--ob-space-1);
+    align-content: center;
     justify-items: start;
     inline-size: 100%;
     margin: 0;
@@ -104,17 +104,22 @@
   }
   .studio-stat:hover { box-shadow: var(--ob-shadow-2); }
   .studio-stat:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
-  .studio-stat[aria-pressed="true"] { border-color: var(--ob-color-accent); background: var(--ob-color-accent-soft); box-shadow: inset 0 0 0 1px var(--ob-color-accent); }
+  .studio-stat[aria-pressed="true"] { border-color: var(--ob-color-accent); background: color-mix(in oklch, var(--ob-color-accent) 5%, var(--ob-color-surface)); box-shadow: inset 0 0 0 1px var(--ob-color-accent); }
   @media (prefers-reduced-motion: reduce) { .studio-stat { transition: none; } }
-  .studio-stat__number { font-size: var(--ob-font-size-3xl); font-weight: var(--ob-font-weight-semibold); line-height: var(--ob-line-height-tight); font-variant-numeric: tabular-nums; }
+  .studio-stat__number { font-size: var(--ob-font-size-2xl); font-weight: var(--ob-font-weight-semibold); line-height: var(--ob-line-height-tight); font-variant-numeric: tabular-nums; }
   .studio-filter-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
   .studio-checklist { display: grid; gap: var(--ob-space-6); }
 
   /* Studio version: compact, on the title row of This machine; wraps below the title on narrow screens. */
-  .studio-version { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); max-inline-size: 34rem; padding-block: var(--ob-space-2); }
-  .studio-version__line { font-weight: var(--ob-font-weight-semibold); }
-  .studio-version__more { flex-basis: 100%; }
-  .studio-version > .studio-code { flex-basis: 100%; }
+  /* Studio version: one compact line on the title row of This machine ("Version <sha>, <date>" and a badge);
+     the update command opens full width below the title row, so the card never grows. */
+  .studio-version { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); padding: var(--ob-space-2) var(--ob-space-3); }
+  .studio-version__line { font-weight: var(--ob-font-weight-semibold); white-space: nowrap; }
+  .studio-version__how { margin-inline-start: calc(-1 * var(--ob-space-1)); }
+  .studio-update__h { font-size: var(--ob-font-size-base); }
+  /* The re-check notice slot takes no space (and adds no extra gap) until something is put in it. */
+  [data-recheck-notice]:empty { display: none; }
+  .studio-update:not(:target, .studio-update--open), .studio-update--js:not(.studio-update--open) { display: none; }
   .studio-setting .ob-badge { align-self: flex-start; justify-self: start; }
 
   /* Health overview: one card per area */

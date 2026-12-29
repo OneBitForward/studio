@@ -1,7 +1,7 @@
 // The Health section: an overview of the whole system, "This machine" (studio doctor) and one page
 // per managed repository (studio repo check). Both detail pages use the one renderer in health-ui.js.
 import { esc, plural, badge, callout, codeBlock, emptyState } from "./ui.js";
-import { layout, titlebar, recheckForm, cliCommand, versionCard } from "./pages.js";
+import { layout, titlebar, recheckForm, cliCommand, versionCard, versionUpdate } from "./pages.js";
 import { normaliseChecks, healthSummary, checkGroups, relativeTime, agoText, MACHINE_GROUPS, REPO_GROUPS, FILTER_LABEL } from "./health-ui.js";
 import { statusOfCounts, repoHref } from "./health-status.js";
 
@@ -38,9 +38,9 @@ export function machineParts(report, ctx = {}, catalogue = {}, { filter = "", at
 export function machinePage(report, ctx = {}, catalogue = {}, opts = {}) {
   const filter = opts.filter || "";
   const parts = machineParts(report, ctx, catalogue, opts);
-  const actions = `${versionCard(ctx.harness, ctx)}${recheckForm(MACHINE_RECHECK, ctx.csrf, { fields: { status: filter }, inPlace: true })}`;
+  const actions = `${versionCard(ctx.harness)}${recheckForm(MACHINE_RECHECK, ctx.csrf, { fields: { status: filter }, inPlace: true })}`;
   const body = `${titlebar("This machine", actions, "What studio doctor found on this machine.", breadcrumb("This machine"))}
-<div data-recheck-notice></div>
+${versionUpdate(ctx.harness, ctx)}<div data-recheck-notice></div>
 ${parts.summary}
 ${parts.list}
 <p class="ob-text-tertiary studio-meta">${esc(report && report.version)} &middot; ${esc(report && report.os)}</p>`;

@@ -174,23 +174,36 @@ export const recheckForm = (action, csrf, { fields = {}, label = "Re-check", pri
     .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`)
     .join("")}<button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
-// versionCard: the compact version line with the update state, for the title row of This machine:
-// version and date with an "Up to date" badge, or the update command with Copy.
-export function versionCard(harness, ctx = {}) {
+// versionCard: the compact version card for the title row of This machine. It stays one line in every
+// state: "Version <sha>, <date>" and a badge. When an update is available it adds a small "How to
+// update" control; the command itself is in versionUpdate, below the title row, so the card never grows
+// and Re-check keeps its place.
+export const UPDATE_ID = "studio-update";
+const updateAvailable = (harness) => Boolean(harness) && typeof harness.behind === "number" && harness.behind > 0;
+export function versionCard(harness) {
   const v = esc(versionText(harness));
   let state;
-  let extra = "";
   if (!harness || harness.behind === null || harness.behind === undefined) {
     state = `<span title="The Console could not compare this checkout with main.">${badge("info", "Update status unknown")}</span>`;
-  } else if (harness.behind > 0) {
-    state = badge("warn", "Update available");
-    extra = `<p class="studio-version__more">${plural(harness.behind, "newer commit")} on main, as of the last fetch. Run:</p>${codeBlock(cliCommand(ctx, "update"), { label: "Update the studio" })}`;
+  } else if (updateAvailable(harness)) {
+    // Without script this is a link to the section (shown with :target); app.js makes it a disclosure button.
+    state = `${badge("warn", "Update available")}<a class="ob-button ob-button--ghost ob-button--sm studio-version__how" href="#${UPDATE_ID}" aria-controls="${UPDATE_ID}" data-disclose>How to update</a>`;
   } else {
     state = `<span title="Matches main as of the last fetch.">${badge("pass", "Up to date")}</span>`;
   }
-  return `<section class="ob-card ob-card__body studio-version" aria-labelledby="version-h">
+  return `<section class="ob-card studio-version" aria-labelledby="version-h">
 <h2 class="ob-visually-hidden" id="version-h">Studio version</h2>
-<p class="studio-version__line">${v}</p>${state}${extra}
+<p class="studio-version__line">${v}</p>${state}
+</section>`;
+}
+
+// versionUpdate: the update command with Copy, full width below the title row. Closed until "How to
+// update" is used; empty when there is nothing to update.
+export function versionUpdate(harness, ctx = {}) {
+  if (!updateAvailable(harness)) return "";
+  return `<section class="ob-card ob-card__body ob-stack studio-update" id="${UPDATE_ID}" aria-labelledby="${UPDATE_ID}-h" data-update>
+<h2 class="studio-update__h" id="${UPDATE_ID}-h">How to update</h2>
+<p>${plural(harness.behind, "newer commit")} on main, as of the last fetch. Run:</p>${codeBlock(cliCommand(ctx, "update"), { label: "Update the studio" })}
 </section>`;
 }
 

@@ -32,6 +32,24 @@ export function filterUrl(href, filter) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+// ---------- the design system frame ----------
+// galleryUrl: where the frame reloads after the Console's colour mode changes. The gallery's own mode
+// control writes ?mode= into its address, and that parameter beats the saved choice, so it is removed;
+// the gallery then reads the saved choice the Console just wrote. Its other choices (character, accent,
+// products) and the section anchor stay. Anything that is not the gallery page goes back to it.
+export const GALLERY_PATH = "/design-system/gallery";
+export function galleryUrl(href) {
+  let url;
+  try {
+    url = new URL(href, "http://127.0.0.1/");
+  } catch {
+    return GALLERY_PATH;
+  }
+  if (url.pathname !== GALLERY_PATH) return GALLERY_PATH;
+  url.searchParams.delete("mode");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 // ---------- the copy button ----------
 // Feedback never changes the button's text or size: only the icon (<use href>), a class that colours it
 // green, and the tooltip bubble's text (positioned outside the layout) change. A visually hidden live

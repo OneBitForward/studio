@@ -104,7 +104,7 @@ test("a repository page has the same layout as This machine: summary cards, grou
   assert.match(b, /1 failing and 1 warning\. 1 needs you\. 1 passed, 1 for information\./);
   assert.match(b, /Checked <time datetime="[^"]+" title="[^"]+">just now<\/time>/);
   for (const [s, n] of [["pass", 1], ["warn", 1], ["fail", 1], ["manual", 1]]) {
-    assert.match(b, new RegExp(`<button type="submit" class="ob-card studio-stat" name="status" value="${s}" aria-pressed="false"[^>]*data-status="${s}">[^]*?<span class="studio-stat__number">${n}</span></button>`));
+    assert.match(b, new RegExp(`<button type="submit" class="ob-card ob-card__body studio-stat" name="status" value="${s}" aria-pressed="false"[^>]*data-status="${s}">[^]*?<span class="studio-stat__number">${n}</span></button>`));
   }
   assert.match(b, /<form class="studio-stats" method="get" action="\/health\/repos\/example-org\/example-repo" id="health-filter"/);
   // groups in a fixed order, problems first inside a group

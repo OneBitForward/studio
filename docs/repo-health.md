@@ -57,6 +57,10 @@ one per minute, because GitHub's rate limit is shared. Opening the Health overvi
 page never starts a check: the menu's status comes from the last result (grey when there is none
 or it is more than an hour old). When the Console starts it reads the summary `studio repo check`
 last wrote (`.repo-health.json` next to the settings file), so the menu has a status at once.
+That file only supplies results: which repositories are managed always comes from the settings
+(`STUDIO_REPOS`). Until the settings were read, the Console shows no repository areas and every
+repository page answers 404; a failed read is retried with the next re-check. The file is read
+only when it is a small regular file (no symbolic link, FIFO or device).
 
 ## What counts as a pass
 

@@ -75,12 +75,12 @@ export function createStatusBoard({ now = Date.now, freshMs = FRESH_MS } = {}) {
       }
     },
     // seedRepos: the slim cache `studio repo check` writes (lib/repos.js readCache), read once at start.
+    // It only provides results; it never defines which repositories are managed (only setManaged does).
     seedRepos(cache) {
       if (!cache || !Array.isArray(cache.repos)) return;
       const t = Date.parse(cache.at);
       if (Number.isNaN(t)) return;
       for (const r of cache.repos) if (r && isValidRepo(r.repo) && !repos.has(r.repo)) repos.set(r.repo, { at: t, counts: cleanCounts(r.counts) });
-      if (managed === null) managed = cache.repos.map((r) => r && r.repo).filter(isValidRepo);
     },
     setManaged(list) {
       const clean = [];

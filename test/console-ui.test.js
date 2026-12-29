@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "../dashboard/server.js";
-import { fixParts, renderFix, catalogueEntry, checkoutBanner, versionCard, settingsPage, shellQuote, layout } from "../dashboard/pages.js";
+import { fixParts, renderFix, catalogueEntry, checkoutBanner, versionCard, versionUpdate, settingsPage, shellQuote, layout } from "../dashboard/pages.js";
 import { machinePage } from "../dashboard/health-pages.js";
 import { codexModels, timezones, knownTimezone, readValue, control, readBounded, MAX_MODELS_FILE, confirmText } from "../dashboard/settings-controls.js";
 import { readStatus, createHarnessStatus, onCleanMain, friendlyDate, runGit } from "../dashboard/harness-status.js";
@@ -807,16 +807,33 @@ test("rule (f): version line says up to date, or how to update with a copyable c
   const up = versionCard({ commit: "abc1234", date: "2026-12-28", behind: 0 });
   assert.match(up, /Version abc1234, 28 Dec 2026/);
   assert.match(up, /<\/svg>Up to date<\/span>/);
-  const behind = versionCard({ commit: "abc1234", date: "2026-12-28", behind: 3 }, { cli: "~/s/bin/studio" });
-  assert.match(behind, /<\/svg>Update available<\/span><p class="studio-version__more">3 newer commits on main, as of the last fetch\. Run:<\/p>/);
-  assert.match(behind, /data-copy="(cmd-\d+)"[^]*<code id="\1">~\/s\/bin\/studio update<\/code>/);
+  // The card stays one line in every state: the version, a badge, and when behind a small "How to update".
+  const h = { commit: "abc1234", date: "2026-12-28", behind: 3 };
+  const behind = versionCard(h);
+  assert.match(behind, /<p class="studio-version__line">Version abc1234, 28 Dec 2026<\/p><span class="ob-badge[^"]*"[^>]*>[^]*?<\/svg>Update available<\/span><a class="ob-button ob-button--ghost ob-button--sm studio-version__how" href="#studio-update" aria-controls="studio-update" data-disclose>How to update<\/a>\n<\/section>$/);
+  for (const card of [up, behind, versionCard(null)]) {
+    assert.doesNotMatch(card, /<pre|<code|data-copy|newer commit/, "no command or explanation inside the card");
+    assert.equal((card.match(/<p\b/g) || []).length, 1, "one line");
+  }
+  assert.equal(versionUpdate({ ...h, behind: 0 }), "");
+  assert.equal(versionUpdate(null), "");
+  assert.equal(versionUpdate({ ...h, behind: "3" }), "", "only a number counts");
+  const update = versionUpdate(h, { cli: "~/s/bin/studio" });
+  assert.match(update, /^<section class="ob-card ob-card__body ob-stack studio-update" id="studio-update" aria-labelledby="studio-update-h" data-update>/);
+  assert.match(update, /<p>3 newer commits on main, as of the last fetch\. Run:<\/p>/);
+  assert.match(update, /data-copy="(cmd-\d+)"[^]*<code id="\1">~\/s\/bin\/studio update<\/code>/);
   assert.match(versionCard(null), /Version unknown[^]*Update status unknown/);
+  // closed until opened: hidden unless it is the :target (no script) or opened by the button (script)
+  const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
+  assert.match(css, /\.studio-update:not\(:target, \.studio-update--open\), \.studio-update--js:not\(\.studio-update--open\) \{ display: none; \}/);
+  const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
+  assert.match(app, /ctl\.setAttribute\("role", "button"\);\n {2}ctl\.setAttribute\("aria-expanded", String\(open\)\);/);
   harness = { ...harness, behind: 1 };
   try {
     const html = (await request("/health/machine")).body;
     assert.match(html, /1 newer commit on main/);
-    // The version card sits on the title row, next to Re-check.
-    assert.match(html, /<div class="ob-cluster studio-titlebar__actions"><section class="ob-card ob-card__body studio-version"[^]*?<form method="post" action="\/health\/machine\/recheck"/);
+    // The compact card sits on the title row, then Re-check; the command opens below the title row.
+    assert.match(html, /<div class="ob-cluster studio-titlebar__actions"><section class="ob-card studio-version"[^]*?<\/section><form method="post" action="\/health\/machine\/recheck"[^]*?<\/form><\/div><\/div>\n<section class="ob-card ob-card__body ob-stack studio-update" id="studio-update"/);
     assert.match(html, /<p class="ob-sidebar__footer">Version abc1234, 28 Dec 2026<\/p>/);
   } finally {
     harness = { ...harness, behind: 0 };

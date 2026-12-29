@@ -175,7 +175,7 @@ export function healthSummary(list, { filter = "", action = "", checked = "" } =
   const worst = counts.fail ? "fail" : counts.warn ? "warn" : counts.manual ? "manual" : "pass";
   const tile = (status) => {
     const pressed = filter === status;
-    return `<button type="submit" class="ob-card studio-stat" name="status" value="${pressed ? "" : status}" aria-pressed="${pressed}" data-filter-value="${status}" data-filter-note="${esc(FILTER_NOTE[status])}" data-status="${status}">${badge(status, FILTER_LABEL[status])}<span class="studio-stat__number">${counts[status]}</span></button>`;
+    return `<button type="submit" class="ob-card ob-card__body studio-stat" name="status" value="${pressed ? "" : status}" aria-pressed="${pressed}" data-filter-value="${status}" data-filter-note="${esc(FILTER_NOTE[status])}" data-status="${status}">${badge(status, FILTER_LABEL[status])}<span class="studio-stat__number">${counts[status]}</span></button>`;
   };
   return `<section class="studio-summary" aria-labelledby="summary-h" data-health-summary>
 <h2 class="ob-visually-hidden" id="summary-h">Summary</h2>
