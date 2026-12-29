@@ -476,6 +476,126 @@ doctor_github() {
   fi
 }
 
+# pmset_value KEY: the number on the `pmset -g` line that starts with KEY (macOS). A suffix such as
+# "(sleep prevented by caffeinate)" is dropped: a temporary assertion does not change the setting.
+pmset_value() {
+  pmset -g 2>/dev/null | awk -v k="$1" '$1 == k && $2 ~ /^[0-9]+$/ {print $2; exit}'
+}
+
+# doctor_machine_sleep: an always-on studio must not sleep when idle.
+doctor_machine_sleep() {
+  local t="machine does not sleep when idle"
+  if os_is_macos && have pmset; then
+    local s d
+    s="$(pmset_value sleep)"
+    d="$(pmset_value disksleep)"
+    if [ "$s" = 0 ] && [ "$d" = 0 ]; then
+      pass machine-sleep machine "$t"
+    else
+      warn machine-sleep machine "machine may sleep when idle (sleep ${s:-unknown}, disksleep ${d:-unknown})" \
+        "sudo pmset -a sleep 0 disksleep 0" true \
+        "A sleeping machine stops the dashboard, the channel and the agents. Run the command yourself; studio never runs sudo. A temporary caffeinate does not count."
+    fi
+  elif os_is_macos || os_is_wsl || ! have systemctl; then
+    info machine-sleep machine "sleep settings not checked on this system"
+  else
+    local out
+    out="$(systemctl is-enabled sleep.target suspend.target 2>/dev/null || true)"
+    if [ -n "$out" ] && [ -z "$(printf '%s\n' "$out" | grep -v '^masked$' || true)" ]; then
+      pass machine-sleep machine "$t"
+    else
+      info machine-sleep machine "sleep and suspend are not masked" \
+        "If this machine is meant to run all the time, mask them so it never sleeps." \
+        "sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target" true
+    fi
+  fi
+}
+
+# doctor_machine_power: restart by itself after a power failure (macOS).
+doctor_machine_power() {
+  if ! { os_is_macos && have pmset; }; then
+    info machine-power machine "restart after power failure not checked on this system"
+    return 0
+  fi
+  local a
+  a="$(pmset_value autorestart)"
+  case "$a" in
+    1) pass machine-power machine "machine restarts after a power failure" ;;
+    0) warn machine-power machine "machine stays off after a power failure" "sudo pmset -a autorestart 1" true \
+      "After an outage the studio stays down until someone presses the power button. Run the command yourself; studio never runs sudo." ;;
+    *) info machine-power machine "restart after power failure is not reported by this machine" ;;
+  esac
+}
+
+# doctor_network: outbound HTTPS to the services the harness itself needs. Fixed URLs only.
+# STUDIO_SKIP_NETWORK_CHECK=1 skips it (tests, offline CI).
+doctor_network() {
+  if [ -n "${STUDIO_SKIP_NETWORK_CHECK:-}" ]; then
+    info network-online machine "network check skipped"
+    return 0
+  fi
+  if ! have curl; then
+    info network-online machine "network not checked: curl is not installed"
+    return 0
+  fi
+  local failed="" u h
+  for u in https://api.github.com/zen https://api.telegram.org/; do
+    h="${u#https://}"
+    h="${h%%/*}"
+    curl --proto '=https' --max-time 5 --silent --output /dev/null "$u" >/dev/null 2>&1 || failed="$failed${failed:+, }$h"
+  done
+  if [ -z "$failed" ]; then
+    pass network-online machine "outbound HTTPS works (api.github.com, api.telegram.org)"
+  else
+    warn network-online machine "cannot reach $failed over HTTPS" "check this machine's internet connection, DNS and firewall" false \
+      "The studio needs GitHub and Telegram to review pull requests and reach the Director."
+  fi
+}
+
+# doctor_agent_web_tools: agents browse only through the duckduckgo and fetch MCP servers.
+doctor_agent_web_tools() {
+  local files="" f out
+  for f in "$HOME/.claude.json" "$HOME/.claude/settings.json"; do
+    [ -f "$f" ] && files="$files $f"
+  done
+  if [ -z "$files" ]; then
+    info agent-web-tools agents "no Claude Code settings found, so web tools not checked"
+    return 0
+  fi
+  if ! have node; then
+    info agent-web-tools agents "web tools not checked: node is not installed"
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  out="$(node "$REPO/lib/agent-web-tools.js" $files 2>/dev/null)" || {
+    info agent-web-tools agents "web tools not checked: could not read the settings"
+    return 0
+  }
+  if [ "$(printf '%s\n' "$out" | sed -n 's/^files //p')" = 0 ]; then
+    info agent-web-tools agents "no readable Claude Code settings, so web tools not checked"
+    return 0
+  fi
+  local missing="" n
+  for n in duckduckgo fetch; do
+    printf '%s\n' "$out" | grep -qx "has $n" || missing="$missing${missing:+, }$n"
+  done
+  local unpinned=""
+  for n in duckduckgo fetch; do
+    printf '%s\n' "$out" | grep -qx "unpinned $n" && unpinned="$unpinned${unpinned:+, }$n"
+  done
+  if [ -n "$missing" ]; then
+    warn agent-web-tools agents "web tool servers missing from Claude Code: $missing" \
+      "add the $missing MCP server(s) with claude mcp add --scope user" false \
+      "Agents browse the web only through the duckduckgo and fetch MCP servers."
+  elif [ -n "$unpinned" ]; then
+    warn agent-web-tools agents "web tool servers run an unpinned package: $unpinned" \
+      "pin the package to an exact version (name@x.y.z for npx, name==x.y.z for uvx)" false \
+      "An unpinned runner downloads whatever is newest each time it starts."
+  else
+    pass agent-web-tools agents "duckduckgo and fetch MCP servers are configured and pinned"
+  fi
+}
+
 doctor_machine_autologin() {
   os_is_macos && have defaults || return 0
   if defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
@@ -557,6 +677,10 @@ doctor_collect() {
   doctor_test_overrides
   doctor_timezone
   doctor_machine_autologin
+  doctor_machine_sleep
+  doctor_machine_power
+  doctor_network
+  doctor_agent_web_tools
   if have brew; then
     pass homebrew machine "Homebrew present"
     if brew bundle check --file "$REPO/Brewfile" >/dev/null 2>&1; then
