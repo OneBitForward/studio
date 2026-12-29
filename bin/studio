@@ -266,12 +266,13 @@ studio_path_cmd() {
 }
 
 # studio_cli_dir: where `studio link` puts the command: Homebrew's bin when brew exists and that
-# directory is on PATH, writable by this user and by no one else, else ~/.local/bin.
+# directory is on PATH, a real folder (not a link) owned by this user and not world-writable, else
+# ~/.local/bin. Group-writable is accepted: it is Homebrew's own default (mode 775, group admin).
 studio_cli_dir() {
   local prefix
-  # A brew bin that the group or everyone may write to is refused: another user could replace the link.
-  if have brew && have find && prefix="$(brew --prefix 2>/dev/null)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ ! -L "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin" &&
-    [ -z "$(find "$prefix/bin" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]; then
+  # A brew bin that everyone may write to, or that another user owns, is refused: someone else could replace the link.
+  if have brew && have find && prefix="$(brew --prefix 2>/dev/null)" && [ -n "$prefix" ] && [ -d "$prefix/bin" ] && [ ! -L "$prefix/bin" ] && [ -O "$prefix/bin" ] && [ -w "$prefix/bin" ] && on_path "$prefix/bin" &&
+    [ -z "$(find "$prefix/bin" -maxdepth 0 -perm -002 -print 2>/dev/null)" ]; then
     printf '%s' "$prefix/bin"
   else
     printf '%s' "$HOME/.local/bin"
@@ -288,7 +289,7 @@ is_studio_script() {
 # or a moved (dangling) studio checkout is re-pointed, so moving the checkout heals by running
 # `studio link` from the new place. A regular file, or a link to anything else, is never replaced.
 link_cli() {
-  local dir dest want t real
+  local dir dest want t real old
   dir="$(studio_cli_dir)"
   dest="$dir/studio"
   want="$REPO/bin/studio"
@@ -310,6 +311,12 @@ link_cli() {
     if [ ! -d "$dir" ]; then run mkdir -p -m 755 "$dir" || return 1; fi
     say "link    $dest -> $want"
     run ln -s "$want" "$dest" || return 1
+  fi
+  # An older link in ~/.local/bin to this very checkout is now shadowed: remove it (only such a link).
+  old="$HOME/.local/bin/studio"
+  if [ "$dir" != "$HOME/.local/bin" ] && [ -L "$old" ] && real="$(resolve_link "$old")" && [ "$real" = "$want" ]; then
+    say "remove  $old (older link to this checkout; $dest is used now)"
+    run rm -f "$old"
   fi
   if ! on_path "$dir"; then
     say "note    $dir is not on PATH. Add this line to your shell profile (~/.zprofile or ~/.bashrc), then open a new terminal:"

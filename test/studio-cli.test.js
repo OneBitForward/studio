@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, readdirSync, lstatSync, readlinkSync, mkdirSync, symlinkSync, rmSync, statSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -213,14 +213,54 @@ test("studio link: ~/.local/bin when Homebrew's bin is not usable, with the PATH
   }
 });
 
-test("studio link: a Homebrew bin the group or everyone can write to is not used", () => {
-  for (const mode of [0o775, 0o757]) {
+test("studio link: a group-writable Homebrew bin (the default, 775) is used; a world-writable or symlinked one is not", () => {
+  for (const mode of [0o775, 0o755]) {
+    const sb = cliSandbox();
+    chmodSync(join(sb.prefix, "bin"), mode);
+    const r = linkIn(sb);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readlinkSync(join(sb.prefix, "bin", "studio")), join(REPO, "bin", "studio"), mode.toString(8));
+    assert.equal(existsSync(join(sb.home, ".local")), false);
+  }
+  for (const mode of [0o757, 0o777]) {
     const sb = cliSandbox();
     chmodSync(join(sb.prefix, "bin"), mode);
     const r = linkIn(sb);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(readlinkSync(join(sb.home, ".local", "bin", "studio")), join(REPO, "bin", "studio"), mode.toString(8));
     assert.deepEqual(readdirSync(join(sb.prefix, "bin")), []);
+  }
+  // A symlinked bin folder is refused.
+  const sb = cliSandbox();
+  const real = join(sb.dir, "realbin");
+  renameSync(join(sb.prefix, "bin"), real);
+  symlinkSync(real, join(sb.prefix, "bin"));
+  const r = linkIn(sb);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readlinkSync(join(sb.home, ".local", "bin", "studio")), join(REPO, "bin", "studio"));
+  assert.deepEqual(readdirSync(real), []);
+});
+
+test("studio link: into Homebrew's bin removes an older ~/.local/bin link to this checkout only", () => {
+  const sb = cliSandbox();
+  const old = join(sb.home, ".local", "bin", "studio");
+  mkdirSync(join(sb.home, ".local", "bin"), { recursive: true });
+  symlinkSync(join(REPO, "bin", "studio"), old);
+  const r = linkIn(sb);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^remove {2}.*\/\.local\/bin\/studio/m);
+  assert.equal(lstatSync(old, { throwIfNoEntry: false }), undefined);
+  assert.equal(readlinkSync(join(sb.prefix, "bin", "studio")), join(REPO, "bin", "studio"));
+  // A link to another checkout, and a regular file, stay.
+  for (const make of [(p) => symlinkSync(otherCheckout(sb, "elsewhere"), p), (p) => writeFileSync(p, "x")]) {
+    const sb2 = cliSandbox();
+    const o = join(sb2.home, ".local", "bin", "studio");
+    mkdirSync(join(sb2.home, ".local", "bin"), { recursive: true });
+    make(o);
+    const r2 = linkIn(sb2);
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    assert.doesNotMatch(r2.stdout, /^remove /m);
+    assert.notEqual(lstatSync(o, { throwIfNoEntry: false }), undefined);
   }
 });
 
