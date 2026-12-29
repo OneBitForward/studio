@@ -149,15 +149,74 @@ export function checkCss(source, name = "design-system.css") {
   return source;
 }
 
-// checkFontCss: a fonts stylesheet holds only @font-face rules, and every url( in it (any letter case) is
+// checkFontCss: a fonts stylesheet is parsed as a sequence of comments and `@font-face { ... }` blocks, and
+// nothing else: any other top-level text (a selector, another at-rule, a stray brace) is refused. Inside a
+// block, each declaration is `<descriptor>: <value>;` with a descriptor from FONT_DESCRIPTORS and a value
+// without braces, quotes that do not close, backslashes or `;` inside strings. Every url( (any letter case) is
 // exactly url("fonts/<name>.woff2") for a vendored font. local("<name>") sources (the metric-matched
-// fallbacks) read installed fonts and load nothing. No escapes, data: URLs, imports or other at-rules.
+// fallbacks) read installed fonts and load nothing. No escapes and no data: URLs anywhere.
+export const FONT_DESCRIPTORS = [
+  "font-family", "font-style", "font-weight", "font-display", "font-stretch", "src", "unicode-range",
+  "size-adjust", "ascent-override", "descent-override", "line-gap-override",
+];
 export function checkFontCss(source, name = "fonts stylesheet") {
+  if (source.includes("\\")) throw new VendorError(`${name} has a backslash (a CSS escape); review it before vendoring`);
+  if (/data:/i.test(source.replace(/\/\*[^]*?\*\//g, ""))) throw new VendorError(`${name} has a data: URL, which the Console's CSP blocks`);
+  let rest = source;
+  let blocks = 0;
+  const refuse = (why) => {
+    throw new VendorError(`${name}: ${why}; a fonts stylesheet may hold only comments and @font-face blocks`);
+  };
+  for (;;) {
+    rest = rest.replace(/^\s+/, "");
+    if (!rest) break;
+    if (rest.startsWith("/*")) {
+      const end = rest.indexOf("*/", 2);
+      if (end < 0) refuse("an unclosed comment");
+      rest = rest.slice(end + 2);
+      continue;
+    }
+    const head = /^@font-face\s*\{/.exec(rest);
+    if (!head) refuse(`unexpected text ${JSON.stringify(rest.slice(0, 40))}`);
+    const close = rest.indexOf("}", head[0].length);
+    if (close < 0) refuse("an unclosed @font-face block");
+    const body = rest.slice(head[0].length, close);
+    rest = rest.slice(close + 1);
+    if (/[{}]|\/\*/.test(body)) refuse("a brace or comment inside an @font-face block");
+    // Declarations: split on ; outside quotes (a ; or brace inside a string is refused).
+    const decls = [];
+    let cur = "";
+    let quote = "";
+    for (const ch of body) {
+      if (quote) {
+        if (ch === quote) quote = "";
+        else if (ch === ";" || ch === "\n") refuse("a ; or line break inside a quoted string");
+        cur += ch;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+      } else if (ch === ";") {
+        decls.push(cur);
+        cur = "";
+      } else cur += ch;
+    }
+    if (quote) refuse("an unclosed string");
+    if (cur.trim()) decls.push(cur);
+    const seen = new Set();
+    for (const d of decls) {
+      const m = /^\s*([a-z-]+)\s*:\s*([^]*?)\s*$/.exec(d);
+      if (!m) refuse(`an unreadable declaration ${JSON.stringify(d.trim().slice(0, 40))}`);
+      if (!FONT_DESCRIPTORS.includes(m[1])) refuse(`the descriptor ${JSON.stringify(m[1])}`);
+      if (!m[2] || /!important/i.test(m[2])) refuse(`the value of ${m[1]}`);
+      if (/url\(/i.test(m[2]) && m[1] !== "src") refuse(`a url( in ${m[1]}`);
+      if (seen.has(m[1])) refuse(`${m[1]} twice in one @font-face block`);
+      seen.add(m[1]);
+    }
+    if (!seen.has("font-family") || !seen.has("src")) refuse("an @font-face block without font-family and src");
+    blocks++;
+  }
+  if (blocks === 0) refuse("no @font-face block");
   const css = source.replace(/\/\*[^]*?\*\//g, "");
-  if (css.includes("\\")) throw new VendorError(`${name} has a backslash (a CSS escape); review it before vendoring`);
-  if (/data:/i.test(css)) throw new VendorError(`${name} has a data: URL, which the Console's CSP blocks`);
-  const rules = [...css.matchAll(/@([A-Za-z-]+)/g)].map((m) => m[1]);
-  if (rules.some((r) => r !== "font-face")) throw new VendorError(`${name} has an at-rule other than @font-face; review it before vendoring`);
   const all = (css.match(/url\(/gi) ?? []).length;
   const ok = [...css.matchAll(/url\("fonts\/([a-z0-9-]+)\.woff2"\)/g)].filter((m) => FONTS.includes(m[1])).length;
   if (all !== ok) throw new VendorError(`${name} loads something other than url("fonts/<vendored font>.woff2"); only fonts/{${FONTS.join(",")}}.woff2 are vendored`);

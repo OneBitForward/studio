@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # studio doctor: read-only health check. Each check is recorded once and rendered as text or JSON.
-# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have and
+# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have, claude_settings_file and
 # the helpers from os.sh, config.sh, secrets.sh. Never prints secret values. Bash 3.2 compatible.
 #
 # Record (one tab-separated line): status id group title detail fix manual
@@ -640,7 +640,7 @@ doctor_claude_deny_rules() {
     return 0
   fi
   local out status title fix manual detail
-  out="$(env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" check "$CLAUDE_HOME/settings.json" 2>/dev/null)" || {
+  out="$(env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" check "$(claude_settings_file)" 2>/dev/null)" || {
     fail claude-deny-rules agents "harness deny rules could not be checked" "bin/studio link"
     return 0
   }

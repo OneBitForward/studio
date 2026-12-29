@@ -159,17 +159,32 @@ link_skill() {
   fi
 }
 
+# claude_settings_file: the Claude Code user settings the deny rules go into. STUDIO_CLAUDE_HOME (tests) wins;
+# otherwise CLAUDE_CONFIG_DIR when set, as the Claude Code CLI reads it; otherwise ~/.claude.
+# lib/claude-permissions.js refuses a path that is not absolute or has . or .. segments.
+claude_settings_file() {
+  if [ -n "${STUDIO_CLAUDE_HOME:-}" ]; then
+    printf '%s/settings.json\n' "$STUDIO_CLAUDE_HOME"
+  elif [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    printf '%s/settings.json\n' "${CLAUDE_CONFIG_DIR%/}"
+  else
+    printf '%s/settings.json\n' "$CLAUDE_HOME"
+  fi
+}
+
 # link_permissions: add the harness-managed deny rules (config/claude-permissions.json) to permissions.deny in
 # $CLAUDE_HOME/settings.json (lib/claude-permissions.js: add-only, nothing else touched; refuses odd files).
 link_permissions() {
+  local file
+  file="$(claude_settings_file)"
   if ! have node; then
-    say "WARN    node missing; the harness deny rules were not added to $CLAUDE_HOME/settings.json (brew install node, then studio link)"
+    say "WARN    node missing; the harness deny rules were not added to $file (brew install node, then studio link)"
     return 1
   fi
   if [ "$DRY_RUN" = 1 ]; then
-    env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" link "$CLAUDE_HOME/settings.json" --dry-run
+    env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" link "$file" --dry-run
   else
-    env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" link "$CLAUDE_HOME/settings.json"
+    env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" link "$file"
   fi
 }
 

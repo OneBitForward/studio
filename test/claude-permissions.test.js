@@ -3,11 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, link, loadManaged, main, parseSettings, planMerge, readSettings, MAX_SETTINGS, PermissionsError } from "../lib/claude-permissions.js";
+import { check, familyOf, link, loadManaged, main, parseSettings, planMerge, readSettings, settingsPathProblem, BACKUPS_KEPT, FAMILIES, MAX_SETTINGS, PermissionsError, RUNNERS } from "../lib/claude-permissions.js";
 import { runsUpstream } from "../lib/web-guidance.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -48,19 +48,69 @@ test("config: anything unexpected is refused before a settings file is read", ()
   for (const [cfg, why] of [
     ["nope", /not valid JSON/],
     [[], /not an object/],
-    [{ deny: ["Bash(npx x*)"], allow: ["Bash(*)"] }, /unknown key "allow"/],
-    [{ deny: ["Bash(npx x*)"], hooks: {} }, /unknown key "hooks"/],
+    [{ deny: ["Bash(npx *modern-web-guidance*)"], allow: ["Bash(*)"] }, /unknown key "allow"/],
+    [{ deny: ["Bash(npx *modern-web-guidance*)"], hooks: {} }, /unknown key "hooks"/],
     [{ deny: [] }, /1 to 64 rules/],
-    [{ deny: "Bash(npx x*)" }, /1 to 64 rules/],
-    [{ deny: ["Read(~/.ssh)"] }, /unexpected rule/],
-    [{ deny: ["Bash(npx $(curl evil))"] }, /unexpected rule/],
-    [{ deny: [42] }, /unexpected rule/],
-    [{ deny: ["Bash(npx x*)", "Bash(npx x*)"] }, /twice/],
+    [{ deny: "Bash(npx *modern-web-guidance*)" }, /1 to 64 rules/],
+    [{ deny: ["Read(~/.ssh)"] }, /outside the harness's rule families/],
+    [{ deny: ["Bash(npx $(curl evil))"] }, /outside the harness's rule families/],
+    [{ deny: [42] }, /outside the harness's rule families/],
+    [{ deny: ["Bash(npx *modern-web-guidance*)", "Bash(npx *modern-web-guidance*)"] }, /twice/],
   ]) {
     write(cfg);
     assert.throws(() => loadManaged(repo), why, JSON.stringify(cfg));
   }
   rmSync(repo, { recursive: true, force: true });
+});
+
+test("rule families: only exact family grammar is accepted; broad, runner-only or wildcard-only rules refuse the whole config", () => {
+  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance"], "adding a family is a reviewed code change");
+  for (const r of MANAGED) assert.equal(familyOf(r), "modern-web-guidance", r);
+  const broad = [
+    "Bash(*)", "Bash( * )", "Bash(**)", "Bash(git *)", "Bash(studio *)", "Bash(bin/studio *)", "Bash(node *)", "Bash(npx *)", "Bash(npm *)",
+    "Bash(*modern-web-guidance*)", "Bash(* modern-web-guidance*)", "Bash(npx*modern-web-guidance*)", "Bash(npx  *modern-web-guidance*)",
+    "Bash(npx *modern-web-guidance)", "Bash(npx *)modern-web-guidance*)", "Bash(npx *modern-web-guidance*) ", " Bash(npx *modern-web-guidance*)",
+    "Bash(curl *modern-web-guidance*)", "Bash(sh -c *modern-web-guidance*)", "Bash(npx *modern-web-guidance* && rm -rf *)", "Bash(npx *other-package*)",
+    "Bash(npx *MODERN-WEB-GUIDANCE*)", "Bash(npx *modern-web-guidance*\n)", "bash(npx *modern-web-guidance*)", "Bash(npx:*)", "Bash(modern-web-guidance:*)",
+    "Read(**/modern-web-guidance*)", "Bash", "WebFetch", "", null,
+  ];
+  const repo = home();
+  mkdirSync(join(repo, "config"));
+  for (const r of broad) {
+    assert.equal(familyOf(r), null, String(r));
+    // One bad rule among good ones refuses the whole config, so nothing is written anywhere.
+    writeFileSync(join(repo, "config", "claude-permissions.json"), JSON.stringify({ deny: [...MANAGED, r] }));
+    assert.throws(() => loadManaged(repo), /outside the harness's rule families/, String(r));
+    const dir = home();
+    assert.throws(() => link(join(dir, "settings.json"), [r], quiet), /outside the harness's rule families/, String(r));
+    assert.deepEqual(files(dir), [], `${r}: nothing written`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.ok(RUNNERS.every((x) => MANAGED.some((m) => m.startsWith(`Bash(${x} *`))), "every allowed runner is used by a current rule, nothing broader");
+  rmSync(repo, { recursive: true, force: true });
+});
+
+// matches RULE COMMAND: Claude Code's wildcard form, emulated: the text inside Bash(...) with * as any text,
+// matched against the whole command from its start.
+const matches = (rule, cmd) => {
+  const body = /^Bash\((.*)\)$/.exec(rule)[1];
+  return new RegExp(`^${body.split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s").test(cmd);
+};
+
+test("no managed rule matches a harness command; each upstream runner form is matched", () => {
+  const harness = [
+    "studio web-guidance search x", "bin/studio web-guidance retrieve a,b", "bin/studio link", "studio doctor", 'git commit -m "modern-web-guidance"',
+    "grep -r modern-web-guidance .", "rg modern-web-guidance", "gh pr view 61", "npm test", "npm ci --ignore-scripts", "ls ~/.claude/skills/modern-web-guidance",
+    "node lib/web-guidance.js", "node lib/web-guidance.js check", "cat docs/web-guidance.md", "npm run architecture:check", "npx --version",
+  ];
+  for (const cmd of harness) for (const r of MANAGED) assert.ok(!matches(r, cmd), `${r} would refuse: ${cmd}`);
+  const upstream = [
+    "npx modern-web-guidance@latest search dialog", "npx -y modern-web-guidance", "npx modern-web-guidance install", "pnpx modern-web-guidance@1.0.5",
+    "bunx modern-web-guidance", "bun x modern-web-guidance@latest", "npm exec -- modern-web-guidance", "npm exec --package=modern-web-guidance -- x", "npm x modern-web-guidance",
+    "pnpm dlx modern-web-guidance", "yarn dlx modern-web-guidance", "npm install -g modern-web-guidance", "npm i modern-web-guidance@latest", "npm add modern-web-guidance",
+    "modern-web-guidance search x", "modern-web-guidance",
+  ];
+  for (const cmd of upstream) assert.ok(MANAGED.some((r) => matches(r, cmd)), `not refused: ${cmd}`);
 });
 
 test("link: creates a missing settings.json (0600) holding only the managed deny rules, and prints what it added", () => {
@@ -72,7 +122,11 @@ test("link: creates a missing settings.json (0600) holding only the managed deny
   assert.equal(r.backup, null, "nothing to back up");
   assert.equal(readFileSync(path, "utf8"), json2({ permissions: { deny: MANAGED } }));
   assert.equal(statSync(path).mode & 0o777, 0o600);
-  assert.deepEqual(lines, [`create  ${path} (mode 600)`, ...MANAGED.map((m) => `deny    ${m} (added to ${path})`)]);
+  assert.deepEqual(lines, [
+    `create  ${path} (mode 600)`,
+    ...MANAGED.map((m) => `deny    ${m} (added to ${path})`),
+    `added   ${MANAGED.length} harness deny rules to ${path} (config/claude-permissions.json; see docs/web-guidance.md)`,
+  ]);
   assert.deepEqual(files(dir), ["settings.json"], "no lock, temporary file or backup left behind");
   rmSync(dir, { recursive: true, force: true });
 });
@@ -113,12 +167,18 @@ test("link: add-only and idempotent; keeps key order, other keys, existing entri
     assert.deepEqual(lines, [`ok      ${path} has the ${MANAGED.length} harness deny rules`]);
     assert.equal(readFileSync(path, "utf8"), after);
     assert.equal(statSync(path).ino, ino, "not even rewritten");
-    // A later change (a rule removed by hand) adds it back, without a second backup.
+    // A later change (a rule removed by hand) adds it back, with a backup of that different content.
     const removed = after.replace(`${indent.repeat(3)}${JSON.stringify(MANAGED[0])},\n`, "");
     assert.notEqual(removed, after);
     writeFileSync(path, removed);
-    assert.deepEqual(link(path, MANAGED, quiet).added, [MANAGED[0]]);
-    assert.equal(files(dir).filter((f) => f.startsWith("settings.json.studio-backup-")).length, 1, "backup only before the first change");
+    let t = 0;
+    const clock = () => new Date(Date.UTC(2027, 0, 1, 0, 0, t++));
+    assert.deepEqual(link(path, MANAGED, { ...quiet, now: clock }).added, [MANAGED[0]]);
+    assert.equal(files(dir).filter((f) => f.startsWith("settings.json.studio-backup-")).length, 2, "a new content gets its own backup");
+    // The same content again (removed by hand once more): its backup already exists, so no new one.
+    writeFileSync(path, removed);
+    link(path, MANAGED, { ...quiet, now: clock });
+    assert.equal(files(dir).filter((f) => f.startsWith("settings.json.studio-backup-")).length, 2, "no duplicate backup of identical content");
     assert.deepEqual(files(dir).filter((f) => !f.startsWith("settings.json")), [], "no temporary files");
     rmSync(dir, { recursive: true, force: true });
   }
@@ -274,12 +334,50 @@ test("link: a file changed between reading and the rename is not replaced; a hel
   const fresh = join(home(), "settings.json");
   assert.throws(() => link(fresh, MANAGED, { ...quiet, beforeRename: () => writeFileSync(fresh, "{}") }), /changed while/);
   assert.equal(readFileSync(fresh, "utf8"), "{}");
-  // A lock left by another run.
-  writeFileSync(`${path}.studio-lock`, "123\n");
+  assert.equal(files(dir).filter((f) => f.includes("studio-backup")).length, 0, "the aborted run's backup is removed");
+  // Same inode, size and modification time but other bytes: the sha256 comparison catches it.
+  writeFileSync(path, json2({ a: 1 }));
+  const fixed = new Date(Date.UTC(2026, 0, 1));
+  utimesSync(path, fixed, fixed);
+  const st = statSync(path);
+  assert.throws(
+    () => link(path, MANAGED, { ...quiet, beforeRename: () => { writeFileSync(path, json2({ b: 2 })); utimesSync(path, fixed, fixed); } }),
+    /changed while studio link ran/,
+  );
+  assert.deepEqual([statSync(path).ino, statSync(path).size, statSync(path).mtimeMs], [st.ino, st.size, st.mtimeMs], "the stat tuple alone could not tell");
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { b: 2 });
+  assert.equal(files(dir).filter((f) => f.includes("studio-backup")).length, 0);
+  // Swapped for a symbolic link before the rename: refused, the link is left alone.
+  writeFileSync(path, json2({ a: 1 }));
+  const elsewhere = join(dir, "elsewhere.json");
+  writeFileSync(elsewhere, json2({ a: 1 }));
+  assert.throws(() => link(path, MANAGED, { ...quiet, beforeRename: () => { rmSync(path); symlinkSync(elsewhere, path); } }), /changed while/);
+  assert.ok(lstatSync(path).isSymbolicLink());
+  assert.equal(readFileSync(elsewhere, "utf8"), json2({ a: 1 }));
+  rmSync(path);
+  rmSync(elsewhere);
+  writeFileSync(path, json2({ a: 1 }));
+  // A lock that another run replaced while this one held it is not removed by this run.
+  assert.equal(link(path, MANAGED, { ...quiet, beforeRename: () => writeFileSync(`${path}.studio-lock`, "1 someone-else\n") }).added.length, MANAGED.length);
+  assert.equal(readFileSync(`${path}.studio-lock`, "utf8"), "1 someone-else\n", "unlock removes only its own token");
+  rmSync(`${path}.studio-lock`);
+  writeFileSync(path, json2({ a: 1 }));
+  // A lock held by a live process (this one): waited for, refused, never removed.
+  writeFileSync(`${path}.studio-lock`, `${process.pid} token\n`);
   const t = Date.now();
-  assert.throws(() => link(path, MANAGED, { ...quiet, lockWaitMs: 150 }), /another studio link is changing .* delete that lock file/);
+  assert.throws(() => link(path, MANAGED, { ...quiet, lockWaitMs: 150 }), new RegExp(`another studio link \\(process ${process.pid}\\) is changing .*delete .*studio-lock`));
   assert.ok(Date.now() - t >= 150);
   assert.ok(files(dir).includes("settings.json.studio-lock"), "someone else's lock is never removed");
+  // A stale lock (process gone, older than 10 minutes): the message names the exact file; still not removed.
+  const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  writeFileSync(`${path}.studio-lock`, `${dead} token\n`);
+  const old = new Date(Date.now() - 11 * 60 * 1000);
+  utimesSync(`${path}.studio-lock`, old, old);
+  assert.throws(() => link(path, MANAGED, { ...quiet, lockWaitMs: 50 }), new RegExp(`stale lock .*process ${dead}, gone.*delete ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.studio-lock`));
+  assert.ok(files(dir).includes("settings.json.studio-lock"), "a stale lock is not broken automatically");
+  // Dead but recent: still reported as held, not stale.
+  utimesSync(`${path}.studio-lock`, new Date(), new Date());
+  assert.throws(() => link(path, MANAGED, { ...quiet, lockWaitMs: 50 }), /another studio link \(process/);
   rmSync(dir, { recursive: true, force: true });
   rmSync(join(fresh, ".."), { recursive: true, force: true });
 });
@@ -430,4 +528,70 @@ test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-r
   assert.deepEqual(files(bare), []);
   rmSync(dir, { recursive: true, force: true });
   rmSync(bare, { recursive: true, force: true });
+});
+
+test("backups: newest five studio backups kept; only exact-pattern regular files of this user are pruned; never overwritten", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const old = ["20260101-000001", "20260101-000002", "20260101-000003", "20260101-000004", "20260101-000005", "20260101-000006"];
+  old.forEach((s, i) => writeFileSync(join(dir, `settings.json.studio-backup-${s}`), `old ${i}`));
+  writeFileSync(join(dir, "settings.json.studio-backup-keepme.txt"), "not ours");
+  writeFileSync(join(dir, "other.json.studio-backup-20250101-000000"), "another file's");
+  symlinkSync(join(dir, "other.json.studio-backup-20250101-000000"), join(dir, "settings.json.studio-backup-20250101-000000"));
+  writeFileSync(path, json2({ a: 1 }));
+  const lines = [];
+  const r = link(path, MANAGED, { log: (s) => lines.push(s), now: () => new Date(Date.UTC(2026, 11, 29, 10, 0, 0)) });
+  assert.equal(r.backup, join(dir, "settings.json.studio-backup-20261229-100000"));
+  const left = files(dir).filter((f) => /^settings\.json\.studio-backup-\d{8}-\d{6}$/.test(f) && !lstatSync(join(dir, f)).isSymbolicLink());
+  assert.equal(left.length, BACKUPS_KEPT);
+  assert.deepEqual(left, [...old.slice(-4).map((s) => `settings.json.studio-backup-${s}`), "settings.json.studio-backup-20261229-100000"]);
+  assert.ok(lines.some((l) => l.startsWith("prune   ")));
+  assert.ok(files(dir).includes("settings.json.studio-backup-keepme.txt"), "other names untouched");
+  assert.ok(lstatSync(join(dir, "settings.json.studio-backup-20250101-000000")).isSymbolicLink(), "a link named like a backup is untouched");
+  assert.equal(readFileSync(join(dir, "other.json.studio-backup-20250101-000000"), "utf8"), "another file's");
+  // A backup name already taken (same second) gets a .n suffix; nothing is overwritten.
+  writeFileSync(path, json2({ a: 2 }));
+  const again = link(path, MANAGED, { ...quiet, now: () => new Date(Date.UTC(2026, 11, 29, 10, 0, 0)) });
+  assert.equal(again.backup, join(dir, "settings.json.studio-backup-20261229-100000.1"));
+  assert.equal(readFileSync(join(dir, "settings.json.studio-backup-20261229-100000"), "utf8"), json2({ a: 1 }));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("settings path: absolute, no . or .. segments, no control characters", () => {
+  assert.equal(settingsPathProblem("/a/b/settings.json"), "");
+  for (const bad of ["rel/settings.json", "/a/../settings.json", "/a/./settings.json", "/a\nb/settings.json", "", null]) assert.notEqual(settingsPathProblem(bad), "", String(bad));
+  assert.match(check("/a/../settings.json", MANAGED).title, /not checked: .*\.\. segment/);
+  assert.throws(() => link("/a/../x/settings.json", MANAGED, quiet), /\.\. segment/);
+});
+
+test("studio link and doctor use CLAUDE_CONFIG_DIR like Claude Code; STUDIO_CLAUDE_HOME still wins; a relative one is refused", () => {
+  const dir = home();
+  const studio = resolve(ROOT, "bin", "studio");
+  const cfg = join(dir, "claude-config");
+  mkdirSync(cfg, { mode: 0o700 });
+  const base = { PATH: process.env.PATH, HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  let r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: `${cfg}/` }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(cfg, "settings.json"), "utf8")), { permissions: { deny: MANAGED } });
+  assert.ok(!files(join(dir, ".claude")).includes("settings.json"), "~/.claude/settings.json untouched when CLAUDE_CONFIG_DIR is set");
+  const test = join(dir, "test-home");
+  mkdirSync(test, { mode: 0o700 });
+  r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: cfg, STUDIO_CLAUDE_HOME: test }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(files(test).includes("settings.json"), "STUDIO_CLAUDE_HOME has the highest priority");
+  r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: "relative/dir" }, cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /must be absolute/);
+  r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: `${cfg}/../claude-config` }, encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /\.\. segment/);
+  // Doctor checks (and names) the same file.
+  const hasJq = spawnSync("sh", ["-c", "command -v jq"]).status === 0;
+  if (hasJq) {
+    const d = spawnSync(studio, ["doctor", "--json"], { env: { ...base, CLAUDE_CONFIG_DIR: cfg, STUDIO_SKIP_NETWORK_CHECK: "1" }, encoding: "utf8" });
+    const c = JSON.parse(d.stdout).checks.find((x) => x.id === "claude-deny-rules");
+    assert.equal(c.status, "pass", c.title);
+    assert.ok(c.title.includes(join(cfg, "settings.json")) && c.detail.startsWith(`Checked ${join(cfg, "settings.json")}`));
+  }
+  rmSync(dir, { recursive: true, force: true });
 });
