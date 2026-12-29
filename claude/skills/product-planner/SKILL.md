@@ -40,7 +40,7 @@ Update `STATUS.md` at every gate: the stage's state, the date, the approval ref 
 
 ### Stage 1: Brief
 
-2.1. Read `brief.md`. Check it with the `brief` line of `studio product status <name>` (`template`, `filled`, `missing` or `too large`; never judge by eye). `filled` means at least one Director section (What it is to Open questions) has real text that differs from the template; a cleared file counts as `template`. On `template`, `missing` (re-run `studio product new <name>`) or `too large` (tell the Director to shorten it): do NOT send a question that asks the Director to dictate everything. Stop and follow 3A.7: say in the session that the brief is empty, name the file and its headings, and offer to take it by dictation right here.
+2.1. Read `brief.md`. Check it with the `brief` line of `studio product status <name>` (`template`, `filled`, `missing` or `too large`; never judge by eye). `filled` means at least one Director section (What it is to Open questions) has real text that differs from the template; a cleared file counts as `template`. On `template`, `missing` (re-run `studio product new <name>`) or `too large` (tell the Director to shorten it): do NOT send a question that asks the Director to dictate everything. Stop and follow 3A.7: say in the session that the brief is empty, name the file and its headings, and offer to take it by dictation right here. A brief written with Studio Console's New product form (`studio product new --brief-stdin`) is the Director's document like any other: each section the Director filled starts with the line `Director's text:`, and the same content rules apply (3A.9).
 
 2.2. Collect every question you need answered before you can write the spec. Ask them in ONE batch:
 
@@ -71,7 +71,7 @@ Offer options wherever the answer is a choice. If the character or accent in `ST
 ```sh
 studio product check <name>
 node packages/design-system/validate.mjs products/<name>/prototype
-studio product preview <name> --screenshots "$HOME/studio-previews/<name>"
+studio product preview <name> --screenshots docs/products/<name>/screenshots
 ```
 
 2.10. Open the screenshots yourself (read the PNGs) before showing anything. Fix what looks wrong: overlap, cut-off text, unreadable contrast, a wrong state, a broken layout at 390 pixels, dark mode that is not dark. Note what you could not verify.
@@ -79,7 +79,7 @@ studio product preview <name> --screenshots "$HOME/studio-previews/<name>"
 2.11. Set the stage to waiting for Director. Send ONE request:
 
 ```sh
-studio ask --project <name> --action question --tier chat "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: ~/studio-previews/<name>/index.md" --option approve --option changes
+studio ask --project <name> --action question --tier chat "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: docs/products/<name>/screenshots/index.md in the kickoff worktree" --option approve --option changes
 ```
 
 No code, secrets or personal data in the message.

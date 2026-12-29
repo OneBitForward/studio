@@ -123,7 +123,7 @@ test("channels: Telegram answers steer only the question they answer, and a laun
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
-  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["attach", "check", "doctor-line", "list", "new", "preview", "sessions", "start", "status", "stop"]);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["attach", "check", "doctor-line", "list", "looks", "new", "preview", "sessions", "start", "status", "stop"]);
   const m = model();
   for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
   assert.equal(commandExists("studio product start NAME", inv), true);
@@ -251,10 +251,10 @@ test("schema validation catches broken models", () => {
     [(m) => { m.channels.list.pop(); }, /the channels must be telegram, console, terminal/],
     [(m) => { m.channels.list[0].use = ""; }, /channel telegram: needs a use/],
     [(m) => { m.planned.push({ id: "Bad" }); }, /planned Bad: id must be lowercase/],
-    [(m) => { m.planned.push({ ...m.planned[0] }); }, /duplicate planned id: guided-brief/],
-    [(m) => { m.planned[0].stages = []; }, /planned guided-brief: stages must list stage ids/],
-    [(m) => { m.planned[0].text = ""; }, /planned guided-brief: needs a text/],
-    [(m) => { m.planned[0].commands = ["curl x"]; }, /planned guided-brief: command "curl x" must be studio/],
+    [(m) => { m.planned.push({ ...m.planned[0] }); }, /duplicate planned id: approval-fingerprint/],
+    [(m) => { m.planned[0].stages = []; }, /planned approval-fingerprint: stages must list stage ids/],
+    [(m) => { m.planned[0].text = ""; }, /planned approval-fingerprint: needs a text/],
+    [(m) => { m.planned[0].commands = ["curl x"]; }, /planned approval-fingerprint: command "curl x" must be studio/],
   ];
   for (const [mutate, expected] of cases) {
     const m = clone(model());

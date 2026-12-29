@@ -56,7 +56,8 @@ Who: you, planner session.
 
 What you do:
 
-- Start the product with studio product new. It prints the next steps in order: fill in brief.md (or use the New product form), then start the planner with studio product start NAME, or Start planning on this page. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.
+- Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief; then press Start planning there or on the product's card.
+- Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner with studio product start NAME. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.
 - Answer the planner's one batch of questions, and correct any assumption it wrote down.
 
 Goes in:
@@ -82,17 +83,15 @@ In the studio now:
 
 - Command `studio product new`
 - File `templates/product/brief.md`
+- Console page `/products/new`
+- File `dashboard/brief-form.js`
 - File `claude/skills/product-planner/SKILL.md`
 - Command `studio product start`
 - File `lib/planner.js`
 
 Not built yet:
 
-- The brief is a plain text file that you fill in yourself. Nothing guides you through it yet.
-
-Planned for this stage:
-
-- **Guided brief form in the Console.** A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you.
+- Starting the planner is still a command you copy into a terminal; the Console has no button for it.
 
 ### 2. Spec and prototype
 
@@ -114,7 +113,7 @@ Comes out:
 - The spec: screens, flows and requirements: `docs/products/<name>/spec.md`
 - The clickable prototype (static pages): `products/<name>/prototype/`
 - The map that links each requirement to its screens: `products/<name>/prototype/map.json`
-- Screenshots in light and dark, desktop and phone width: `~/studio-previews/<name>/index.md` (on the Studio machine)
+- Screenshots in light and dark, desktop and phone width (in the kickoff working copy): `docs/products/<name>/screenshots/index.md`
 
 What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
@@ -341,5 +340,4 @@ Telegram is not a chat with the planner. What you write in Telegram is recorded 
 
 ## Agreed, not built yet
 
-- **Guided brief form in the Console** (Brief). A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you.
 - **Approvals tied to the exact files** (Spec and prototype, Architecture, Launch). An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.

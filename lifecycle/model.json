@@ -21,7 +21,8 @@
         "planner session"
       ],
       "whatYouDo": [
-        "Start the product with studio product new. It prints the next steps in order: fill in brief.md (or use the New product form), then start the planner with studio product start NAME, or Start planning on this page. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.",
+        "Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief; then press Start planning there or on the product's card.",
+        "Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner with studio product start NAME. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.",
         "Answer the planner's one batch of questions, and correct any assumption it wrote down."
       ],
       "inputs": [
@@ -63,6 +64,14 @@
           "value": "templates/product/brief.md"
         },
         {
+          "type": "route",
+          "value": "/products/new"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/brief-form.js"
+        },
+        {
           "type": "file",
           "value": "claude/skills/product-planner/SKILL.md"
         },
@@ -76,7 +85,7 @@
         }
       ],
       "wouldBe": [
-        "The brief is a plain text file that you fill in yourself. Nothing guides you through it yet."
+        "Starting the planner is still a command you copy into a terminal; the Console has no button for it."
       ]
     },
     {
@@ -116,9 +125,9 @@
           "on": "repo"
         },
         {
-          "name": "Screenshots in light and dark, desktop and phone width",
-          "path": "~/studio-previews/<name>/index.md",
-          "on": "machine"
+          "name": "Screenshots in light and dark, desktop and phone width (in the kickoff working copy)",
+          "path": "docs/products/<name>/screenshots/index.md",
+          "on": "repo"
         }
       ],
       "gate": {
@@ -585,14 +594,6 @@
     "whyNotChat": "Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending or publishing. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief."
   },
   "planned": [
-    {
-      "id": "guided-brief",
-      "title": "Guided brief form in the Console",
-      "stages": [
-        "brief"
-      ],
-      "text": "A form in the Console that walks you through every important aspect of a product (who it is for, what problem it solves, what is in and out of version 1, money, privacy) and writes brief.md for you."
-    },
     {
       "id": "approval-fingerprint",
       "title": "Approvals tied to the exact files",

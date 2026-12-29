@@ -99,7 +99,7 @@ test("page: hostile model text is escaped everywhere", () => {
   m.channels.whyNotChat = HOSTILE;
   m.channels.list[0].name = HOSTILE;
   m.planned[0].title = HOSTILE;
-  m.planned[1].commands = [HOSTILE];
+  m.planned.push({ id: "hostile-x", title: "X", stages: ["brief"], text: "x", commands: [HOSTILE] });
   m.stages[2].commands = [HOSTILE];
   const html = lifecyclePage(m, readProducts(ok([PRODUCT])));
   assert.ok(!html.includes("<script>alert"));

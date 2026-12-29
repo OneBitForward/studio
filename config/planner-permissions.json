@@ -1,45 +1,265 @@
 {
-  "description": "The harness allowlist of a planner session started with studio product start (lib/planner.js). The session runs with --permission-mode default and a generated --settings file: Read and Edit inside the product's kickoff worktree, plus exactly the Bash rules in allow; everything else makes Claude Code ask the Director at the session's terminal. deny is added on top of the user-level harness rules (config/claude-permissions.json). Every allow rule must match one of the allow families in lib/planner.js (a closed list), so an edit here cannot add a broad rule such as Bash(*), Bash(git *), Bash(npm *) or Bash(studio *). Change this file only in a pull request the Product Director approved (a harness rule).",
-  "approved": "Product Director, 2026-12-29: planner sessions use a harness allowlist (studio questions, product read commands, the monorepo's checks, read-only git, git add and commit on the kickoff branch); no push, no SSH agent, the Director's web search and fetch servers stay available.",
+  "description": "The harness allowlist of a planner session started with studio product start (lib/planner.js). The session runs with --permission-mode default and a generated --settings file: Read and Edit inside the product's kickoff worktree, plus exactly the Bash rules in allow; everything else makes Claude Code ask the Director at the session's terminal. deny is added on top of the user-level harness rules (config/claude-permissions.json). Every allow rule is exact or ends in a space and * (never <word>*, which would also match git difftool or git show-branch), and must match one of the allow families in lib/planner.js (a closed list), so an edit here cannot add a broad rule such as Bash(*), Bash(git *), Bash(npm *) or Bash(studio *). Change this file only in a pull request the Product Director approved (a harness rule).",
+  "approved": "Product Director, 2026-12-29: planner sessions use a harness allowlist (studio questions, product read commands, the monorepo's checks, read-only git, git add and commit on the kickoff branch); no push, no SSH agent, the Director's web search and fetch servers stay available. Security gate, 2026-12-29: exact or space-star allow rules only; git diff exact forms; git commit -m only; denies for file-reading git options, git -C/-c, gh api, studio config set and re-enabling npm install scripts.",
   "allow": [
-    { "rule": "Bash(studio ask *)", "reason": "Ask the Director a question (the skill's only way to ask)." },
-    { "rule": "Bash(studio answer get *)", "reason": "Read or wait for the Director's answer." },
-    { "rule": "Bash(studio questions --open*)", "reason": "List the open questions at the start of a session." },
-    { "rule": "Bash(studio questions --json*)", "reason": "The same list as JSON, to check a ref's action and tier (skill 3A.4)." },
-    { "rule": "Bash(studio product status *)", "reason": "The stage table and the brief line." },
-    { "rule": "Bash(studio product check *)", "reason": "The spec-to-prototype check." },
-    { "rule": "Bash(studio product preview *)", "reason": "Serve the checked prototype on 127.0.0.1 and take the screenshots." },
-    { "rule": "Bash(studio product list*)", "reason": "Every product and its stage." },
-    { "rule": "Bash(studio notify *)", "reason": "Tell the Director something that needs no answer." },
-    { "rule": "Bash(npm test*)", "reason": "The monorepo's tests." },
-    { "rule": "Bash(npm run test*)", "reason": "The monorepo's named test scripts." },
-    { "rule": "Bash(npm run boundaries*)", "reason": "The monorepo's boundary check." },
-    { "rule": "Bash(npm run lint*)", "reason": "The monorepo's lint." },
-    { "rule": "Bash(npm ci --ignore-scripts*)", "reason": "Install from the lockfile only, install scripts off." },
-    { "rule": "Bash(git status*)", "reason": "Read-only git." },
-    { "rule": "Bash(git diff*)", "reason": "Read-only git (--output is denied)." },
-    { "rule": "Bash(git log*)", "reason": "Read-only git (--output is denied)." },
-    { "rule": "Bash(git show*)", "reason": "Read-only git (--output is denied)." },
-    { "rule": "Bash(git branch --show-current)", "reason": "Which branch the session is on." },
-    { "rule": "Bash(git add *)", "reason": "Stage the kickoff documents and the prototype." },
-    { "rule": "Bash(git commit *)", "reason": "Commit on the kickoff branch; pushing is denied." },
-    { "rule": "Bash(ls)", "reason": "List the working folder; other reads use the Read tool." }
+    {
+      "rule": "Bash(studio ask *)",
+      "reason": "Ask the Director a question (the skill's only way to ask)."
+    },
+    {
+      "rule": "Bash(studio answer get *)",
+      "reason": "Read or wait for the Director's answer."
+    },
+    {
+      "rule": "Bash(studio questions --open)",
+      "reason": "List the open questions at the start of a session."
+    },
+    {
+      "rule": "Bash(studio questions --open *)",
+      "reason": "The same, with --json."
+    },
+    {
+      "rule": "Bash(studio questions --json)",
+      "reason": "The questions as JSON, to check a ref's action and tier (skill 3A.4)."
+    },
+    {
+      "rule": "Bash(studio questions --json *)",
+      "reason": "The same, with --open."
+    },
+    {
+      "rule": "Bash(studio product status *)",
+      "reason": "The stage table and the brief line."
+    },
+    {
+      "rule": "Bash(studio product check *)",
+      "reason": "The spec-to-prototype check."
+    },
+    {
+      "rule": "Bash(studio product preview *)",
+      "reason": "Serve the checked prototype on 127.0.0.1; screenshots only into docs/products/<name>/ (enforced by studio)."
+    },
+    {
+      "rule": "Bash(studio product list)",
+      "reason": "Every product and its stage."
+    },
+    {
+      "rule": "Bash(studio product list *)",
+      "reason": "The same, as JSON."
+    },
+    {
+      "rule": "Bash(studio notify *)",
+      "reason": "Tell the Director something that needs no answer."
+    },
+    {
+      "rule": "Bash(npm test)",
+      "reason": "The monorepo's tests."
+    },
+    {
+      "rule": "Bash(npm test *)",
+      "reason": "The monorepo's tests, with arguments."
+    },
+    {
+      "rule": "Bash(npm run test)",
+      "reason": "The monorepo's test script."
+    },
+    {
+      "rule": "Bash(npm run test *)",
+      "reason": "The test script, with arguments."
+    },
+    {
+      "rule": "Bash(npm run boundaries)",
+      "reason": "The monorepo's boundary check."
+    },
+    {
+      "rule": "Bash(npm run boundaries *)",
+      "reason": "The boundary check, with arguments."
+    },
+    {
+      "rule": "Bash(npm run lint)",
+      "reason": "The monorepo's lint."
+    },
+    {
+      "rule": "Bash(npm run lint *)",
+      "reason": "The lint, with arguments."
+    },
+    {
+      "rule": "Bash(npm ci --ignore-scripts)",
+      "reason": "Install from the lockfile only, install scripts off."
+    },
+    {
+      "rule": "Bash(npm ci --ignore-scripts *)",
+      "reason": "The same, with more flags (re-enabling scripts is denied)."
+    },
+    {
+      "rule": "Bash(git status)",
+      "reason": "Read-only git."
+    },
+    {
+      "rule": "Bash(git status *)",
+      "reason": "Read-only git, with flags."
+    },
+    {
+      "rule": "Bash(git diff)",
+      "reason": "Unstaged changes (exact form only: any other git diff asks)."
+    },
+    {
+      "rule": "Bash(git diff --cached)",
+      "reason": "Staged changes."
+    },
+    {
+      "rule": "Bash(git diff --stat)",
+      "reason": "A summary of the changes."
+    },
+    {
+      "rule": "Bash(git log)",
+      "reason": "Read-only git."
+    },
+    {
+      "rule": "Bash(git log *)",
+      "reason": "Read-only git, with flags (--output is denied)."
+    },
+    {
+      "rule": "Bash(git show *)",
+      "reason": "Read-only git (--output and --no-index are denied)."
+    },
+    {
+      "rule": "Bash(git branch --show-current)",
+      "reason": "Which branch the session is on."
+    },
+    {
+      "rule": "Bash(git add *)",
+      "reason": "Stage the kickoff documents and the prototype (--pathspec-from-file is denied)."
+    },
+    {
+      "rule": "Bash(git commit -m *)",
+      "reason": "Commit on the kickoff branch with a message given inline (-F, --file and --template are denied; pushing is denied)."
+    },
+    {
+      "rule": "Bash(ls)",
+      "reason": "List the working folder; other reads use the Read tool."
+    }
   ],
   "deny": [
-    { "rule": "Bash(studio confirm*)", "spellings": true, "reason": "Only the Director records a confirmation." },
-    { "rule": "Bash(studio answer set*)", "spellings": true, "reason": "Only the Director answers a question." },
-    { "rule": "Bash(studio questions withdraw*)", "spellings": true, "reason": "Only the Director withdraws a question." },
-    { "rule": "Bash(studio product start*)", "spellings": true, "reason": "Planners never start planners." },
-    { "rule": "Bash(studio product stop*)", "spellings": true, "reason": "Planners never stop planner sessions." },
-    { "rule": "Bash(studio product attach*)", "spellings": true, "reason": "Planners never attach to planner sessions." },
-    { "rule": "Bash(studio channel*)", "spellings": true, "reason": "The Director channel is not the planner's to change." },
-    { "rule": "Bash(studio link*)", "spellings": true, "reason": "Changes the Claude config and the harness rules." },
-    { "rule": "Bash(tmux*)", "reason": "Could type into another session's terminal." },
-    { "rule": "Bash(git push*)", "reason": "Nothing is pushed from a planner session." },
-    { "rule": "Bash(git *--output*)", "reason": "git diff, log and show --output write a file anywhere." },
-    { "rule": "Bash(gh pr merge*)", "reason": "Merging is not the planner's." },
-    { "rule": "Bash(gh repo*)", "reason": "Repository settings and visibility are the Director's." },
-    { "rule": "Bash(curl*)", "reason": "No direct network transfers; web reads go through the Director's fetch server." },
-    { "rule": "Bash(wget*)", "reason": "No direct network transfers." }
+    {
+      "rule": "Bash(studio confirm*)",
+      "spellings": true,
+      "reason": "Only the Director records a confirmation."
+    },
+    {
+      "rule": "Bash(studio answer set*)",
+      "spellings": true,
+      "reason": "Only the Director answers a question."
+    },
+    {
+      "rule": "Bash(studio questions withdraw*)",
+      "spellings": true,
+      "reason": "Only the Director withdraws a question."
+    },
+    {
+      "rule": "Bash(studio product start*)",
+      "spellings": true,
+      "reason": "Planners never start planners."
+    },
+    {
+      "rule": "Bash(studio product stop*)",
+      "spellings": true,
+      "reason": "Planners never stop planner sessions."
+    },
+    {
+      "rule": "Bash(studio product attach*)",
+      "spellings": true,
+      "reason": "Planners never attach to planner sessions."
+    },
+    {
+      "rule": "Bash(studio channel*)",
+      "spellings": true,
+      "reason": "The Director channel is not the planner's to change."
+    },
+    {
+      "rule": "Bash(studio link*)",
+      "spellings": true,
+      "reason": "Changes the Claude config and the harness rules."
+    },
+    {
+      "rule": "Bash(tmux*)",
+      "reason": "Could type into another session's terminal."
+    },
+    {
+      "rule": "Bash(git push*)",
+      "reason": "Nothing is pushed from a planner session."
+    },
+    {
+      "rule": "Bash(git *--output*)",
+      "reason": "git diff, log and show --output write a file anywhere."
+    },
+    {
+      "rule": "Bash(gh pr merge*)",
+      "reason": "Merging is not the planner's."
+    },
+    {
+      "rule": "Bash(gh repo*)",
+      "reason": "Repository settings and visibility are the Director's."
+    },
+    {
+      "rule": "Bash(curl*)",
+      "reason": "No direct network transfers; web reads go through the Director's fetch server."
+    },
+    {
+      "rule": "Bash(wget*)",
+      "reason": "No direct network transfers."
+    },
+    {
+      "rule": "Bash(studio config set*)",
+      "spellings": true,
+      "reason": "Settings are the Director's."
+    },
+    {
+      "rule": "Bash(git * push*)",
+      "reason": "Pushing with options before push."
+    },
+    {
+      "rule": "Bash(git -C*)",
+      "reason": "Runs git in another folder."
+    },
+    {
+      "rule": "Bash(git -c*)",
+      "reason": "Sets git config on the command line (hooks, external diff, pagers)."
+    },
+    {
+      "rule": "Bash(git *--pathspec-from-file*)",
+      "reason": "Reads a file outside the worktree."
+    },
+    {
+      "rule": "Bash(git * -F*)",
+      "reason": "git commit -F reads the message from any file."
+    },
+    {
+      "rule": "Bash(git commit *--file*)",
+      "reason": "Reads the message from any file."
+    },
+    {
+      "rule": "Bash(git commit * -t*)",
+      "reason": "git commit -t reads a template from any file."
+    },
+    {
+      "rule": "Bash(git commit *--template*)",
+      "reason": "Reads a template from any file."
+    },
+    {
+      "rule": "Bash(git *--no-index*)",
+      "reason": "git diff --no-index compares any two files on the machine."
+    },
+    {
+      "rule": "Bash(gh api*)",
+      "reason": "Arbitrary GitHub API calls."
+    },
+    {
+      "rule": "Bash(npm *--ignore-scripts=*)",
+      "reason": "A later flag could switch install scripts back on."
+    },
+    {
+      "rule": "Bash(npm * --no-ignore-scripts*)",
+      "reason": "Switches install scripts back on."
+    }
   ]
 }

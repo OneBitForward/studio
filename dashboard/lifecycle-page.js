@@ -7,6 +7,7 @@ import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
 import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
+import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
@@ -235,13 +236,14 @@ function productsSection(model, products, ctx, sessions) {
       extra: `<p>The rest of this page does not depend on it. To see why, run:</p>${cmd("studio product list", ctx, "List products")}`,
     });
   } else if (products.products.length === 0) {
-    body = emptyState("No products yet", "Start your first product with this command. It prepares a separate working copy with a brief for you to fill in, and prints how to start the planner.", cmd("studio product new NAME", ctx, "Start a product"), "plus");
+    body = emptyState("No products yet", "Start your first product with New product: you write the brief in a form, and the studio prepares a separate working copy with it. Or use this command, then fill in the brief in that copy.", `<p><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a></p>${cmd("studio product new NAME", ctx, "Start a product")}`, "plus");
   } else {
     body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions)).join("\n")}</ul>`;
   }
   const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
   const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
-  return `<section class="lc-products" id="products" aria-labelledby="products-h"><h2 id="products-h">Your products</h2>${repo}${body}${skipped}</section>`;
+  const add = products?.state === "ok" && products.products.length ? `<a class="ob-button ob-button--primary ob-button--sm" href="${NEW_PRODUCT}">${icon("plus")}New product</a>` : "";
+  return `<section class="lc-products" id="products" aria-labelledby="products-h"><div class="lc-products__head"><h2 id="products-h">Your products</h2>${add}</div>${repo}${body}${skipped}</section>`;
 }
 
 // ---------- the page ----------
@@ -265,7 +267,7 @@ export function lifecyclePage(model, products, ctx = {}, sessions = null) {
   const body = `<div class="arch lc" data-lc data-lc-stages="${esc(stages.map((s) => s.id).join(" "))}">
 <header class="arch-hero">
 <div class="hero-text"><p class="eyebrow">Product lifecycle</p><h1>${esc(model.title)}</h1><p class="lede">${esc(model.intro)}</p></div>
-<div class="hero-side"><a class="ob-button ob-button--secondary" href="#products">Where your products are</a>
+<div class="hero-side"><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a><a class="ob-button ob-button--secondary" href="#products">Where your products are</a>
 <p class="muted small">${counts.live} live &middot; ${counts.partly} partly built &middot; ${counts.planned} planned</p></div>
 </header>
 <ul class="legend" aria-label="What the styles mean">${legend}<li class="lg"><span class="swatch lc-swatch-you" aria-hidden="true"></span><span><strong>You approve</strong> <span class="lg-text">the stage waits for your answer</span></span></li></ul>

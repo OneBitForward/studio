@@ -156,6 +156,25 @@
     .studio-main--fill > .studio-gallery { flex: 1 1 auto; min-block-size: 20rem; }
   }
 
+  /* New product (brief-form.js): one column of cards; the page scrolls, the menu stays (see above). */
+  /* The form keeps a reading width (the design system's --ob-size-reading) inside the usual page column. */
+  .studio-brief { display: grid; gap: var(--ob-space-gap); max-inline-size: max(var(--ob-size-reading), 46rem); }
+  .studio-main > .studio-brief__summary, .studio-main > .ob-callout:has(+ .studio-brief) { max-inline-size: max(var(--ob-size-reading), 46rem); }
+  .studio-brief__short { max-inline-size: 28rem; }
+  .studio-brief__card { display: grid; gap: var(--ob-space-5); }
+  .studio-brief__group { gap: var(--ob-space-4); }
+  .studio-brief__legend { font-size: var(--ob-font-size-md); font-weight: var(--ob-font-weight-heading); }
+  .studio-brief__pair { display: grid; gap: var(--ob-space-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+  .studio-brief__money { display: grid; grid-template-columns: minmax(0, 10rem) minmax(0, 7rem); gap: var(--ob-space-2); justify-content: start; }
+  .studio-brief__checks { display: flex; flex-wrap: wrap; gap: var(--ob-space-2) var(--ob-space-5); }
+  .studio-brief__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-3); }
+  .studio-brief__actions > .ob-field__hint { flex-basis: 100%; }
+  .studio-brief__errors { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-5); }
+  .studio-brief__summary:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
+  .studio-brief__output { margin-block-start: var(--ob-space-3); }
+  .studio-brief__output pre { max-block-size: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .studio-brief__next { gap: var(--ob-space-3); }
+
   /* Settings */
   .studio-section { display: grid; gap: var(--ob-space-3); }
   .studio-settings { display: grid; gap: var(--ob-space-gap); margin: 0; padding: 0; list-style: none; }

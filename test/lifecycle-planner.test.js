@@ -92,6 +92,8 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     [{ ok: false, code: "cap", message: "x" }, "planner-cap", /most planner sessions allowed/],
     [{ ok: false, code: "running", message: "x" }, "planner-running", /already running/],
     [{ ok: false, code: "no-subscription", message: "x" }, "planner-login", /not signed in with a subscription/],
+    [{ ok: false, code: "user-allow", message: "x" }, "planner-user-allow", /user settings allow tools beyond MCP/],
+    [{ ok: false, code: "user-settings", message: "x" }, "planner-user-settings", /could not be read/],
     [{ ok: false, code: "agent", message: "x" }, "planner-failed", /did not succeed/],
   ];
   for (const [out, done, text] of cases) {

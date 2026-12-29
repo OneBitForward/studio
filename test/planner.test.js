@@ -17,14 +17,14 @@ const readJson = (f) => JSON.parse(readFileSync(f, "utf8"));
 
 test("catalogue: the shipped allowlist passes; broad or unknown rules refuse the whole file", () => {
   const c = P.loadCatalogue();
-  assert.ok(c.allow.includes("Bash(studio ask *)") && c.allow.includes("Bash(git commit *)"));
+  assert.ok(c.allow.includes("Bash(studio ask *)") && c.allow.includes("Bash(git commit -m *)"));
   for (const sp of ["", "bin/", "./bin/", "/*/bin/", "~/*/bin/", "../*/bin/"]) {
-    for (const cmd of ["studio confirm*", "studio answer set*", "studio questions withdraw*", "studio product start*", "studio product stop*", "studio channel*", "studio link*"]) assert.ok(c.deny.includes(`Bash(${sp}${cmd})`), `${sp}${cmd}`);
+    for (const cmd of ["studio confirm*", "studio answer set*", "studio questions withdraw*", "studio product start*", "studio product stop*", "studio channel*", "studio link*", "studio config set*"]) assert.ok(c.deny.includes(`Bash(${sp}${cmd})`), `${sp}${cmd}`);
   }
-  for (const r of ["Bash(tmux*)", "Bash(git push*)", "Bash(gh pr merge*)", "Bash(gh repo*)", "Bash(curl*)", "Bash(wget*)"]) assert.ok(c.deny.includes(r), r);
+  for (const r of ["Bash(tmux*)", "Bash(git push*)", "Bash(git * push*)", "Bash(git -C*)", "Bash(git -c*)", "Bash(git *--pathspec-from-file*)", "Bash(git * -F*)", "Bash(git commit *--file*)", "Bash(git *--no-index*)", "Bash(gh api*)", "Bash(gh pr merge*)", "Bash(gh repo*)", "Bash(npm *--ignore-scripts=*)", "Bash(npm * --no-ignore-scripts*)", "Bash(curl*)", "Bash(wget*)"]) assert.ok(c.deny.includes(r), r);
   const good = readJson(join(ROOT, "config/planner-permissions.json"));
   const withAllow = (rule) => ({ ...good, allow: [...good.allow, { rule, reason: "test" }] });
-  for (const broad of ["Bash(*)", "Bash", "Bash(git *)", "Bash(npm *)", "Bash(studio *)", "Bash(git push *)", "Bash(studio answer set *)", "Bash(studio confirm *)", "Bash(npm run *)", "Bash(git *--force)", "Edit", "Edit(/**)", "Read(//**)", "WebFetch", "Bash(ls *)", "Bash(git commit*)", "mcp__x__y", 42]) {
+  for (const broad of ["Bash(*)", "Bash", "Bash(git *)", "Bash(npm *)", "Bash(studio *)", "Bash(git push *)", "Bash(studio answer set *)", "Bash(studio confirm *)", "Bash(npm run *)", "Bash(git *--force)", "Edit", "Edit(/**)", "Read(//**)", "WebFetch", "Bash(ls *)", "Bash(git commit*)", "Bash(git commit *)", "Bash(git diff*)", "Bash(git diff *)", "Bash(git show*)", "Bash(git status*)", "Bash(git log*)", "Bash(npm test*)", "Bash(studio questions --open*)", "Bash(studio product list*)", "Bash(git add*)", "Bash(git log * *)", "mcp__x__y", 42]) {
     assert.throws(() => P.parseCatalogue(withAllow(broad)), P.CatalogueError, String(broad));
   }
   assert.throws(() => P.parseCatalogue({ ...good, extra: 1 }), /unknown key/);
@@ -39,6 +39,28 @@ test("catalogue: the shipped allowlist passes; broad or unknown rules refuse the
   mkdirSync(join(dir, "config"));
   writeFileSync(join(dir, "config/planner-permissions.json"), "{");
   assert.throws(() => P.loadCatalogue(dir), /not valid JSON/);
+});
+
+// Claude Code's documented Bash rule matching: "X *" matches X alone or X followed by a space; "X*" any prefix;
+// otherwise the command must be exactly X.
+const ruleMatches = (rule, cmd) => {
+  const body = /^Bash\((.*)\)$/.exec(rule)?.[1];
+  if (body === undefined) return false;
+  if (body.endsWith(" *") && !body.slice(0, -2).includes("*")) return cmd === body.slice(0, -2) || cmd.startsWith(body.slice(0, -1));
+  const re = new RegExp(`^${body.split("*").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  return re.test(cmd);
+};
+
+test("catalogue: no allow rule reaches git difftool, show-branch, a diff of two files, or a message from a file", () => {
+  const c = P.loadCatalogue();
+  for (const r of c.allow) assert.ok(!/[^ (]\*/.test(r), `${r}: a wildcard right after a word`);
+  const allowed = (cmd) => c.allow.some((r) => ruleMatches(r, cmd)) && !c.deny.some((r) => ruleMatches(r, cmd));
+  for (const cmd of ["git difftool -x 'sh -c id'", "git difftool", "git show-branch", "git diff /dev/null /etc/hosts", "git diff --no-index a b", "git diff HEAD~1", "git diff -- x", "git statusx", "git logx", "git commit -F /etc/hosts", "git commit --file=/etc/hosts", "git commit -m x -F /etc/hosts", "git commit -m x --template /etc/hosts", "git commit -m x -t /etc/hosts", "git commit --amend", "git add --pathspec-from-file=/etc/hosts", "git commit -m x --pathspec-from-file=/etc/hosts", "git show --no-index a b", "git log --output=/tmp/x", "git -C /etc status", "git -c core.pager=sh log", "git --no-pager push", "git commit -m x && git push", "npm ci --ignore-scripts --ignore-scripts=false", "npm ci --ignore-scripts --no-ignore-scripts", "npm testx", "studio product listx", "studio questions --openx", "studio config set STUDIO_PLANNER_MAX_SESSIONS 4", "bin/studio config set X 1", "gh api /user", "ls -la /"]) {
+    assert.equal(allowed(cmd), false, cmd);
+  }
+  for (const cmd of ["git diff", "git diff --cached", "git diff --stat", "git status", "git status --short", "git log", "git log --oneline -5", "git show HEAD:docs/x.md", "git add docs/products/pantry", "git commit -m 'spec: pantry'", "npm test", "npm run lint", "npm ci --ignore-scripts", "studio product list", "studio product list --json", "studio questions --open", "studio ask --project pantry x", "ls"]) {
+    assert.equal(allowed(cmd), true, cmd);
+  }
 });
 
 // ---------- the pinned launch ----------
@@ -57,7 +79,9 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   assert.equal(s.permissions.disableBypassPermissionsMode, "disable");
   assert.equal(s.permissions.disableAutoMode, "disable");
   assert.ok(s.permissions.allow.includes(`Read(/${WT}/**)`) && s.permissions.allow.includes(`Edit(/${WT}/**)`));
-  for (const d of [`Edit(/${WT}/.claude/**)`, `Edit(/${ST}/**)`, `Read(/${ST}/claude/**)`, "Bash(studio confirm*)"]) assert.ok(s.permissions.deny.includes(d), d);
+  for (const d of [`Edit(/${WT}/.claude/**)`, `Edit(/${ST}/**)`, `Read(/${ST}/**)`, "Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.claude/.credentials.json)", "Bash(studio confirm*)"]) assert.ok(s.permissions.deny.includes(d), d);
+  const other = P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"] });
+  for (const d of ["Read(//work/co/.claude/worktrees/product-meals/**)", "Edit(//work/co/.claude/worktrees/product-meals/**)"]) assert.ok(other.permissions.deny.includes(d), d);
   assert.equal(Object.keys(s).sort().join(), "hooks,permissions");
   assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "UserPromptSubmit"]);
   assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-hook\.js' '\/state\/planner\/pantry' 'pantry' notify \|\| true$/);
@@ -186,11 +210,25 @@ test("start: pinned flags and settings even when the Director's own settings say
   try {
     const wt = await sb.product("pantry");
     mkdirSync(join(sb.m.root, ".claude"), { recursive: true });
-    writeFileSync(join(sb.m.root, ".claude", "settings.json"), `${JSON.stringify({ permissions: { defaultMode: "bypassPermissions", allow: ["Bash(*)"] } }, null, 2)}\n`);
+    const userFile = join(sb.m.root, ".claude", "settings.json");
+    // Any allow rule beyond MCP tools in the user settings would merge into the session: refused, naming it.
+    for (const allow of [["Bash(*)"], ["mcp__fetch__fetch", "Edit"], ["Read(//**)"], ["Write"], ["NotebookEdit"], ["*"], ["Bash(git push *)"]]) {
+      writeFileSync(userFile, `${JSON.stringify({ permissions: { defaultMode: "bypassPermissions", allow } }, null, 2)}\n`);
+      const r = await sb.run(["start", "pantry", "--detach", "--json"]);
+      assert.equal(r.code, 1, allow.join());
+      const j = JSON.parse(r.out);
+      assert.equal(j.code, "user-allow");
+      assert.ok(j.message.includes(allow.at(-1)), j.message);
+      assert.match(j.message, /Remove them from permissions\.allow, or start claude in the worktree by hand from a terminal/);
+    }
+    writeFileSync(userFile, "{");
+    assert.equal(JSON.parse((await sb.run(["start", "pantry", "--detach", "--json"])).out).code, "user-settings");
+    assert.equal(existsSync(join(sb.dump, "argv.txt")), false, "nothing was launched");
+    writeFileSync(userFile, `${JSON.stringify({ permissions: { defaultMode: "bypassPermissions", allow: ["mcp__fetch__*", "mcp__duckduckgo__search"] } }, null, 2)}\n`);
     const r = await sb.run(["start", "pantry", "--detach"]);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /your own defaultMode \(bypassPermissions\) does not apply/);
-    assert.match(r.out, /1 allow rule in .*settings\.json also apply/);
+    assert.match(r.out, /MCP allow rules from .*settings\.json also apply: mcp__fetch__\*, mcp__duckduckgo__search/);
     await sb.waitFor(join(sb.dump, "env.txt"));
     const file = join(sb.state, "planner", "pantry", "settings.json");
     assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "/product-planner pantry"]);
@@ -198,7 +236,7 @@ test("start: pinned flags and settings even when the Director's own settings say
     P.assertSafeLaunch({ args: P.claudeArgs("pantry", file), settings: s, name: "pantry", settingsFile: file, wt, catalogue: P.loadCatalogue() });
     assert.equal(lstatSync(file).mode & 0o777, 0o600);
     assert.equal(lstatSync(join(sb.state, "planner", "pantry")).mode & 0o777, 0o700);
-    assert.ok(!JSON.stringify(s).includes("Bash(*)"), "the Director's own rules are not copied in");
+    assert.ok(!JSON.stringify(s).includes("mcp__fetch"), "the Director's own rules are not copied in");
     // A second start while it runs is refused; --json gives a stable code.
     const again = await sb.run(["start", "pantry", "--detach", "--json"]);
     assert.equal(again.code, 1);
@@ -324,8 +362,33 @@ test("lock: a held lock makes start wait, then refuse with the file to delete", 
   const file = join(dir, "start.lock");
   writeFileSync(file, "1 x\n");
   await assert.rejects(P.withLock(file, async () => 1, { waitMs: 100 }), /holds .*start\.lock/);
-  rmSync(file);
+  // A live holder (this process) within the age limit is waited for, not reclaimed.
+  writeFileSync(file, `${process.pid} ${Date.now()} ${"a".repeat(32)}\n`);
+  await assert.rejects(P.withLock(file, async () => 1, { waitMs: 100 }), /holds/);
+  // A live holder older than the limit is reclaimed.
+  writeFileSync(file, `${process.pid} ${Date.now() - P.STALE_LOCK_MS - 1000} ${"a".repeat(32)}\n`);
+  assert.equal(await P.withLock(file, async () => 8, { waitMs: 100 }), 8);
+  rmSync(file, { force: true });
   assert.equal(await P.withLock(file, async () => 7), 7);
+  assert.equal(existsSync(file), false);
+  assert.deepEqual(P.lockHolder(`12 34 ${"f".repeat(32)}\n`), { pid: 12, at: 34 });
+  assert.equal(P.lockHolder("12 x\n"), null);
+});
+
+test("lock: a start killed while holding the lock does not block the next one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-lock-"));
+  const file = join(dir, "start.lock");
+  // A child takes the lock through withLock and is killed inside it, before it can release the lock.
+  const code = `import(${JSON.stringify(join(ROOT, "lib/planner.js"))}).then((P) => P.withLock(${JSON.stringify(file)}, () => { process.stdout.write("held\\n"); return new Promise(() => {}); }))`;
+  const child = spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((done) => child.stdout.once("data", done));
+  assert.equal(P.lockHolder(readFileSync(file, "utf8")).pid, child.pid);
+  child.kill("SIGKILL");
+  await new Promise((done) => child.once("exit", done));
+  assert.equal(existsSync(file), true, "the killed start left its lock");
+  const t = Date.now();
+  assert.equal(await P.withLock(file, async () => 9, { waitMs: 2000 }), 9);
+  assert.ok(Date.now() - t < 1500, "reclaimed at once, not after the wait");
   assert.equal(existsSync(file), false);
 });
 
@@ -447,15 +510,26 @@ test("hook: one notice per waiting episode, at most one an hour", () => {
   sendNotice("pantry", { spawnImpl: () => { throw new Error("no"); } });
 });
 
-test("user settings notes: unreadable, missing or plain settings", () => {
+test("user settings check: missing, unreadable, MCP-only and broader allow rules", () => {
   const home = mkdtempSync(join(tmpdir(), "studio-us-"));
-  assert.deepEqual(P.userSettingsNotes({ HOME: home }), []);
+  assert.deepEqual(P.userSettingsCheck({ HOME: home }), []);
+  assert.deepEqual(P.userSettingsCheck({}), []);
   mkdirSync(join(home, ".claude"));
-  writeFileSync(join(home, ".claude", "settings.json"), "{");
-  assert.match(P.userSettingsNotes({ HOME: home })[0], /could not read/);
-  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { defaultMode: "default", allow: ["a", "b"] } }));
-  assert.deepEqual(P.userSettingsNotes({ HOME: home }), [`2 allow rules in ${join(home, ".claude", "settings.json")} also apply (Claude Code merges them with the harness allowlist)`]);
-  assert.deepEqual(P.userSettingsNotes({}), []);
+  const f = join(home, ".claude", "settings.json");
+  writeFileSync(f, "{");
+  assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-settings" && /cannot read/.test(e.message));
+  writeFileSync(f, JSON.stringify({ permissions: { defaultMode: "default", allow: ["mcp__fetch__*"] } }));
+  assert.deepEqual(P.userSettingsCheck({ HOME: home }), [`MCP allow rules from ${f} also apply: mcp__fetch__*`]);
+  writeFileSync(f, JSON.stringify({ permissions: { allow: ["Bash(*)"] } }));
+  assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-allow" && e.message.includes("Bash(*)"));
+  for (const r of ["mcp__", "mcp__x__y z", "mcp__x(y)", 7, "WebFetch", "Edit(//**)"]) {
+    writeFileSync(f, JSON.stringify({ permissions: { allow: [r] } }));
+    assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-allow", String(r));
+  }
+  writeFileSync(f, JSON.stringify({ permissions: { allow: Array.from({ length: 10 }, (_, k) => `Bash(x${k})`) } }));
+  assert.throws(() => P.userSettingsCheck({ HOME: home }), /allows 10 rules beyond MCP tools .*, \.\.\.\)/);
+  writeFileSync(f, JSON.stringify({ permissions: { allow: Array.from({ length: 10 }, (_, k) => `mcp__s${k}`) } }));
+  assert.match(P.userSettingsCheck({ HOME: home })[0], /, \.\.\.$/);
 });
 
 test("hook as Claude Code runs it: stdin read, exit 0, only {event, ts} written", () => {

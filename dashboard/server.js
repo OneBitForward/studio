@@ -45,6 +45,7 @@ import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
 import { createStudioCommand } from "./studio-command.js";
+import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { autoOpen, createTicketCheck, identifyProof, isNonce, pruneLaunchFiles, removeBootstrap, removeLaunchFile, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -55,6 +56,13 @@ const DOCTOR_TIMEOUT_MS = 30_000;
 const CONFIG_TIMEOUT_MS = 10_000;
 const QUESTIONS_TIMEOUT_MS = 10_000;
 const PRODUCTS_TIMEOUT_MS = 15_000;
+// New product (brief-form.js): the form's body may be larger than any other; studio product new may fetch and
+// run the product generator. Results are kept in memory for an hour, at most MAX_CREATED of them.
+const NEW_PRODUCT_MAX_BODY = 192 * 1024;
+const NEW_PRODUCT_TIMEOUT_MS = 300_000;
+const NEW_PRODUCT_COOLDOWN_MS = 30_000;
+const CREATED_MS = 60 * 60 * 1000;
+const MAX_CREATED = 20;
 const MINUTE = 60_000;
 // The background checks' first runs, shortly after the Console starts (the repositories after the settings).
 const FIRST_MACHINE_MS = 1_000;
@@ -145,10 +153,12 @@ const TOASTS = {
   "planner-cap": "The planner did not start: the most planner sessions allowed are already running.",
   "planner-running": "The planner is already running.",
   "planner-login": "The planner did not start: Claude Code is not signed in with a subscription (claude auth login).",
+  "planner-user-allow": "The planner did not start: your Claude Code user settings allow tools beyond MCP. Run studio product start in a terminal to see which rules.",
+  "planner-user-settings": "The planner did not start: your Claude Code user settings file could not be read. Run studio product start in a terminal to see why.",
   "planner-failed": "The planner command did not succeed. Run it in a terminal to see why.",
 };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
-const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login" };
+const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings" };
 const PLANNER_TIMEOUT_MS = 60_000;
 
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
@@ -181,6 +191,8 @@ export function createServer({
   statusFreshMs,
   repoStatusFile = null,
   studioCommand = null,
+  newProductTimeoutMs = NEW_PRODUCT_TIMEOUT_MS,
+  newProductCooldownMs = NEW_PRODUCT_COOLDOWN_MS,
   stateDir = null, // where Director confirmations are read (read-only); none means nothing shows as confirmed
   firstDelays = { machine: FIRST_MACHINE_MS, repos: FIRST_REPOS_MS },
 } = {}) {
@@ -196,7 +208,8 @@ export function createServer({
 
   // studio ARGS...: resolves with {code, stdout, stderr, timedOut}; never rejects.
   // The child leads its own process group so a timeout kills everything it started.
-  const studio = (args, timeout) =>
+  // input: text written to the child's stdin, which is then closed (otherwise stdin is not connected).
+  const studio = (args, timeout, { input } = {}) =>
     new Promise((done) => {
       let out = "";
       let err = "";
@@ -217,9 +230,14 @@ export function createServer({
         }
       };
       try {
-        child = spawnProcess(studioBin, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+        child = spawnProcess(studioBin, args, { cwd, detached: true, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       } catch {
         return done({ code: -1, stdout: "", stderr: "", timedOut: false });
+      }
+      if (input !== undefined) {
+        // A child that exits without reading gives EPIPE here; its exit code says what happened.
+        child.stdin.on("error", () => {});
+        child.stdin.end(input);
       }
       const timer = setTimeout(() => {
         timedOut = true;
@@ -432,6 +450,8 @@ export function createServer({
         "/questions": "GET",
         "/design-system": "GET",
         "/design-system/gallery": "GET",
+        "/products/new": "GET, POST",
+        "/products/created": "GET",
       };
       // A repository page exists only for a managed repository, matched exactly (no decoding, no trimming).
       const repo = url.pathname.startsWith(REPO_PAGE) && !Object.hasOwn(known, url.pathname) ? url.pathname.slice(REPO_PAGE.length) : null;
@@ -450,14 +470,17 @@ export function createServer({
         if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled", waiting: waitingKinds() }));
         if (url.pathname === "/questions") return questions(html, ctx);
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
+        if (url.pathname === NEW_PRODUCT) return newProduct(html, ctx);
+        if (url.pathname === CREATED) return html(200, createdPage(ctx, createdResult(url.searchParams.get("r"))));
         return settings(html, ctx);
       }
 
       // POST: same-origin, bounded body, CSRF token.
       if (!sameOrigin(req, hosts)) return await page(403, ...FORBIDDEN);
-      const form = await readForm(req, res, send);
+      const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : MAX_BODY);
       if (!form) return;
       if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...FORBIDDEN);
+      if (url.pathname === NEW_PRODUCT) return createProduct(html, send, form);
       // A re-check started by app.js asks for JSON and updates the page in place; a plain form gets a redirect.
       const json = req.headers.accept === "application/json";
       const fromOverview = form.get("from") === "overview";
@@ -525,6 +548,56 @@ export function createServer({
     if (site !== undefined && site !== "same-origin") return false;
     const origin = req.headers.origin;
     return typeof origin === "string" && hosts.some((h) => origin === `http://${h}`);
+  }
+
+  // ---------- New product (brief-form.js) ----------
+  // One creation at a time across the server, and none for a while after one: studio product new fetches,
+  // adds a worktree and may run the product generator. The look comes from `studio product looks --json`
+  // (read-only), single-flight like the product list.
+  let looksFlight = null;
+  const looksRun = () =>
+    (looksFlight ??= studio(["product", "looks", "--json"], PRODUCTS_TIMEOUT_MS).finally(() => {
+      looksFlight = null;
+    }));
+  let creating = false;
+  let lastCreation = 0;
+  const created = new Map(); // token -> { name, worktree, at }
+  const createdResult = (token) => {
+    for (const [k, v] of created) if (Date.now() - v.at > CREATED_MS) created.delete(k);
+    return typeof token === "string" && /^[0-9a-f]{32}$/.test(token) ? created.get(token) ?? null : null;
+  };
+
+  async function newProduct(html, ctx) {
+    const looks = readLooks(await looksRun());
+    return html(looks.state === "error" ? 502 : 200, newProductPage(ctx, { looks }));
+  }
+
+  async function createProduct(html, send, form) {
+    const ctx = await context();
+    const values = formValues(form);
+    const busy = (status, message, extra) => looksRun().then((r) => html(status, newProductPage(ctx, { looks: readLooks(r), values, failure: { message, output: "", commands: [] } }), extra));
+    if (creating) return busy(409, "Another product is being created right now. Wait until it is finished, then try again.");
+    const wait = lastCreation + newProductCooldownMs - Date.now();
+    if (lastCreation && wait > 0) return busy(429, `A product was created a moment ago. Wait ${Math.ceil(wait / 1000)} seconds before you create another.`, { "Retry-After": String(Math.ceil(wait / 1000)) });
+    creating = true;
+    try {
+      const looks = readLooks(await looksRun());
+      if (looks.state !== "ok") return html(looks.state === "error" ? 502 : 200, newProductPage(ctx, { looks, values }));
+      const checked = checkForm(values, looks);
+      if (checked.errors.length) return html(422, newProductPage(ctx, { looks, values, errors: checked.errors }));
+      const r = await studio(newArgs(checked), newProductTimeoutMs, { input: JSON.stringify(checked.brief) });
+      if (r.code === 0 || r.timedOut) lastCreation = Date.now();
+      if (r.code !== 0) {
+        const f = failureFrom(r);
+        return html(r.timedOut ? 504 : 422, newProductPage(ctx, { looks, values, failure: { ...f, commands: failureCommands(ctx, checked, r.timedOut) } }));
+      }
+      const token = randomBytes(16).toString("hex");
+      created.set(token, { name: checked.name, worktree: createdFrom(checked.name, r.stdout), at: Date.now() });
+      while (created.size > MAX_CREATED) created.delete(created.keys().next().value);
+      return send(303, "text/plain; charset=utf-8", "", { Location: `${CREATED}?r=${token}` });
+    } finally {
+      creating = false;
+    }
   }
 
   // architecture: the read-only Architecture page, rendered from the model file on every request.
@@ -609,20 +682,21 @@ export function createServer({
     return send(303, "text/plain; charset=utf-8", "", { Location: `/lifecycle?done=${done}#planner-${name}` });
   }
 
-  // readForm: parse a small urlencoded body. Too large: answer 413 at once, drop the connection, return null.
-  function readForm(req, res, send) {
+  // readForm: parse a small urlencoded body (at most max bytes). Too large: answer 413 at once, drop the
+  // connection, return null.
+  function readForm(req, res, send, max = MAX_BODY) {
     return new Promise((done, fail) => {
       const tooLarge = () => {
         done(null);
         send(413, "text/plain; charset=utf-8", "Request too large\n", { Connection: "close" });
         res.on("finish", () => req.destroy());
       };
-      if (Number(req.headers["content-length"] ?? 0) > MAX_BODY) return tooLarge();
+      if (Number(req.headers["content-length"] ?? 0) > max) return tooLarge();
       let size = 0;
       const chunks = [];
       req.on("data", (c) => {
         size += c.length;
-        if (size > MAX_BODY) {
+        if (size > max) {
           req.removeAllListeners("data");
           return tooLarge();
         }
