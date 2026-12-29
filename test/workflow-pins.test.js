@@ -282,3 +282,42 @@ test("tree scan limits and local read errors fail closed", async () => {
     }
   }
 });
+
+test("name collisions fail through the adapter: case, Kelvin sign, fullwidth, exact duplicates, one level up", async () => {
+  const okAct = `runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@${SHA}\n`;
+  const badAct = okAct.replace(`@${SHA}`, "@v4");
+  const wf = (uses) => `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ${uses}\n`;
+  const scan = async (files) => pins.scanTree(memoryAdapter(files));
+  const cases = [
+    ["case", { ".github/workflows/a.yml": wf("./tools/Foo"), "tools/Foo/action.yml": okAct, "tools/foo/action.yml": badAct }, "tools", /"Foo" and "foo"/],
+    ["kelvin", { ".github/workflows/a.yml": wf("./tools/key"), "tools/key/action.yml": okAct, "tools/\u212Aey/action.yml": badAct }, "tools", /"key" and "\u212Aey"/],
+    ["fullwidth", { ".github/workflows/a.yml": wf("./tools/foo"), "tools/foo/action.yml": okAct, "tools/\uFF46oo/action.yml": badAct }, "tools", /"foo" and "\uFF46oo"/],
+    ["one level up", { ".github/workflows/a.yml": wf("./x/tools/act"), "x/tools/act/action.yml": okAct, "x/Tools/act/action.yml": badAct }, "x", /"tools" and "Tools"/],
+    ["root", { ".github/workflows/a.yml": wf("./Tools/act"), "Tools/act/action.yml": okAct, "tools/act/action.yml": badAct }, ".", /directory "\." holds/],
+    ["workflows dirs", { ".github/workflows/a.yml": wf(`a/b@${SHA}`), ".github/Workflows/a.yml": wf("a/b@v1") }, ".github", /"workflows" and "Workflows"/],
+    ["action.yml twins", { ".github/workflows/a.yml": wf("./act"), "act/action.yml": okAct, "act/Action.yml": badAct }, "act", /"action\.yml" and "Action\.yml"/],
+  ];
+  for (const [name, files, dir, want] of cases) {
+    const r = await scan(files);
+    const hits = r.problems.filter((p) => p.code === "name-collision");
+    assert.equal(hits.length, 1, `${name}: ${JSON.stringify(r.problems)}`);
+    assert.equal(hits[0].file, dir, name);
+    assert.match(hits[0].message, want, name);
+  }
+  // exact duplicate entries, including two `workflows` directories, and names shown with invisible characters escaped
+  const dup = (entries) => ({
+    list: async (p) => (p === "" ? [{ name: ".github", type: "dir" }] : p === ".github" ? entries : p.endsWith("workflows") ? [{ name: "a.yml", type: "file", size: 1 }] : null),
+    read: async () => "on: push\njobs: {}\n",
+  });
+  const twice = await pins.scanTree(dup([{ name: "workflows", type: "dir" }, { name: "workflows", type: "dir" }]));
+  assert.deepEqual(twice.problems.map((p) => p.code), ["name-collision"]);
+  assert.match(twice.problems[0].message, /"workflows" and "workflows"/);
+  const hidden = await pins.scanTree(dup([{ name: "workflows", type: "dir" }, { name: "Workflows\u202e", type: "dir" }, { name: "WORKFLOWS", type: "dir" }]));
+  assert.deepEqual(hidden.problems.map((p) => p.code), ["name-collision"]);
+  assert.match(hidden.problems[0].message, /"workflows" and "WORKFLOWS"/);
+  const bidi = await pins.scanTree(dup([{ name: "w\u202ex", type: "dir" }, { name: "W\u202eX", type: "dir" }, { name: "workflows", type: "dir" }]));
+  assert.match(bidi.problems[0].message, /"w\\u202ex" and "W\\u202eX"/);
+  assert.doesNotMatch(bidi.problems[0].message, /\u202e/);
+  // the same tree without the twin is clean
+  assert.deepEqual((await scan({ ".github/workflows/a.yml": wf("./tools/Foo"), "tools/Foo/action.yml": okAct })).problems, []);
+});

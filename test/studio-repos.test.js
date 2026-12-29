@@ -229,6 +229,11 @@ esac`);
   const other = await gh("zzz");
   assert.equal(other.kind, "error");
   assert.equal((await R.makeGh({ bin: join(dir, "missing") })("x")).kind, "nogh");
+  // a per-call buffer cap: an answer larger than allowed is "toolarge", not a timeout, and ok answers report their size
+  assert.equal((await gh("ok")).bytes, 7);
+  const big = await gh("ok", { maxBuffer: 3 });
+  assert.equal(big.kind, "toolarge");
+  assert.equal(big.ok, false);
 });
 
 test("detectHarness reads env then git origin", async () => {

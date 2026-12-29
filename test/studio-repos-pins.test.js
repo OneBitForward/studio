@@ -40,6 +40,7 @@ test("fail: each kind of finding is listed with file, line, code and message", a
     "parse-error": [{ ".github/workflows/a.yml": "jobs: [\n" }, /a\.yml:\d+ \[parse-error\]/],
     "multi-document": [{ ".github/workflows/a.yml": `${PINNED_OTHER}---\n${PINNED_OTHER}` }, /\[multi-document\]/],
     "dockerfile-action": [{ ".github/workflows/a.yml": PINNED_OTHER, ".github/actions/d/action.yml": "runs:\n  using: docker\n  image: Dockerfile\n" }, /action\.yml:3 \[dockerfile-action\]/],
+    "name-collision": [{ ".github/workflows/a.yml": "jobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ./tools/Foo\n", "tools/Foo/action.yml": `runs:\n  using: composite\n  steps:\n    - uses: a/b@${SHA_A}\n`, "tools/foo/action.yml": "runs:\n  using: composite\n  steps:\n    - uses: a/b@v1\n" }, /tools \[name-collision\] directory "tools" holds "Foo" and "foo"/],
     "not-a-directory": [{ ".github/workflows/a.yml": PINNED_OTHER, ".github/actions": { symlink: "/tmp" } }, /\.github\/actions \[not-a-directory\]/],
   };
   for (const [name, [files, want]] of Object.entries(cases)) {
@@ -47,6 +48,14 @@ test("fail: each kind of finding is listed with file, line, code and message", a
     assert.equal(c.status, "fail", name);
     assert.match(c.detail, want, name);
   }
+});
+
+test("fail: exact duplicate entries in a GitHub tree collide", async () => {
+  const routes = treeRoutes(PRODUCT, { ".github/workflows/a.yml": PINNED_OTHER });
+  const wf = treeOf(routes, "a.yml");
+  const c = await other(null, { over: { ...routes, [wf]: ok({ ...routes[wf].data, tree: [...routes[wf].data.tree, ...routes[wf].data.tree] }) } });
+  assert.equal(c.status, "fail");
+  assert.match(c.detail, /\.github\/workflows \[name-collision\] directory "\.github\/workflows" holds "a\.yml" and "a\.yml"/);
 });
 
 test("fail: a long list is capped, and anything unread is named next to the findings", async () => {
@@ -125,11 +134,11 @@ test("githubTree: request and byte budgets, paths and file types", async () => {
   const files = { ".github/workflows/a.yml": PINNED_OTHER, ".github/workflows/b.yml": LOOSE_OTHER };
   const routes = treeRoutes(PRODUCT, files);
   const pins = await loadWorkflowPins();
-  const few = await pins.scanTree(R.githubTree(fakeGh(routes), PRODUCT, HEAD, { maxRequests: 3, maxBytes: 1e6, maxBlobBytes: 1e6 }));
+  const few = await pins.scanTree(R.githubTree(fakeGh(routes), PRODUCT, HEAD, { maxRequests: 3 }));
   assert.ok(few.problems.some((p) => p.code === "unreadable" && /more than 3 GitHub requests/.test(p.message)), JSON.stringify(few.problems));
-  const small = await pins.scanTree(R.githubTree(fakeGh(routes), PRODUCT, HEAD, { maxRequests: 50, maxBytes: PINNED_OTHER.length + 1, maxBlobBytes: 1e6 }));
-  assert.ok(small.problems.some((p) => p.code === "unreadable" && /bytes to read/.test(p.message)));
-  const blob = await pins.scanTree(R.githubTree(fakeGh(routes), PRODUCT, HEAD, { maxRequests: 50, maxBytes: 1e6, maxBlobBytes: 10 }));
+  const small = await pins.scanTree(R.githubTree(fakeGh(routes), PRODUCT, HEAD, { maxBytes: 600 }));
+  assert.ok(small.problems.some((p) => p.code === "unreadable" && /bytes to read/.test(p.message)), JSON.stringify(small.problems));
+  const blob = await pins.scanTree(R.githubTree(fakeGh(routes), PRODUCT, HEAD, { maxBlobBytes: 10 }));
   assert.ok(blob.problems.some((p) => p.code === "unreadable" && /file too large/.test(p.message)));
   const t = R.githubTree(fakeGh(routes), PRODUCT, HEAD);
   await assert.rejects(t.list("/etc"), /path outside the repository/);
@@ -138,7 +147,8 @@ test("githubTree: request and byte budgets, paths and file types", async () => {
   assert.equal(await t.list("nothing/here"), null);
   assert.deepEqual((await t.list(".github")).map((e) => [e.name, e.type]), [["workflows", "dir"]]);
   assert.equal(String(await t.read(".github/workflows/a.yml")), PINNED_OTHER);
-  assert.ok(t.stats().requests >= 4 && t.stats().bytes === PINNED_OTHER.length);
+  // every answer counts toward the byte budget, not only file contents
+  assert.ok(t.stats().requests === 5 && t.stats().bytes > PINNED_OTHER.length * 1.3, JSON.stringify(t.stats()));
   // a tree entry of an unknown kind is refused by the scanner
   const odd = { ...routes };
   const wf = treeOf(routes, "a.yml");
@@ -146,6 +156,90 @@ test("githubTree: request and byte budgets, paths and file types", async () => {
   const r = await pins.scanTree(R.githubTree(fakeGh(odd), PRODUCT, HEAD));
   assert.ok(r.problems.some((p) => p.file === ".github/workflows/c.yml" && p.code === "not-a-file"));
   assert.equal(rootTreeSha(routes, PRODUCT).length, 40);
+  // the answers' real size is used when the gh helper reports it, and git-data calls ask for a small buffer
+  const seen = [];
+  const sized = async (path, opts) => { seen.push(opts && opts.maxBuffer); const res = await fakeGh(routes)(path); return { ...res, bytes: 10 * 1024 * 1024 }; };
+  const big = await pins.scanTree(R.githubTree(sized, PRODUCT, HEAD));
+  assert.ok(big.problems.some((p) => /bytes to read/.test(p.message)));
+  assert.deepEqual([...new Set(seen)], [R.TREE_LIMITS.maxBuffer]);
+});
+
+// A fake store whose shape is generated on demand: no fixture has to hold thousands of objects.
+function fakeStore({ dirs = 1, entriesPerDir = 10, rootEntries = [] } = {}) {
+  const calls = [];
+  const sha = (s) => blobSha(Buffer.from(s));
+  const ROOT = sha("root");
+  const GH = sha("github");
+  const ACTIONS = sha("actions");
+  const dirSha = (i) => sha(`dir${i}`);
+  const entry = (name, kind, s) => ({ path: name, mode: kind === "tree" ? "040000" : "100644", type: kind, sha: s, size: 0 });
+  const gh = async (path) => {
+    calls.push(path);
+    if (path === `repos/${PRODUCT}/git/commits/${HEAD}`) return ok({ sha: HEAD, tree: { sha: ROOT } });
+    const m = /git\/trees\/([0-9a-f]{40})$/.exec(path);
+    if (!m) return err("notfound", 404);
+    if (m[1] === ROOT) return ok({ sha: ROOT, truncated: false, tree: [entry(".github", "tree", GH), ...rootEntries] });
+    if (m[1] === GH) return ok({ sha: GH, truncated: false, tree: [entry("actions", "tree", ACTIONS)] });
+    if (m[1] === ACTIONS) return ok({ sha: ACTIONS, truncated: false, tree: Array.from({ length: dirs }, (_, i) => entry(`d${i}`, "tree", dirSha(i))) });
+    for (let i = 0; i < dirs; i++) {
+      if (m[1] === dirSha(i)) return ok({ sha: m[1], truncated: false, tree: Array.from({ length: entriesPerDir }, (_, k) => entry(`file-with-a-long-name-${k}.txt`, "blob", sha(`f${i}-${k}`))) });
+    }
+    return err("notfound", 404);
+  };
+  return { gh, calls };
+}
+
+test("githubTree resource bounds: huge directory, many big directories, timeout and deadline", async () => {
+  const pins = await loadWorkflowPins();
+  // one directory with more entries than LIMITS.maxEntries: "directory too large", could not verify
+  const huge = fakeStore({ rootEntries: Array.from({ length: pins.LIMITS.maxEntries + 1 }, (_, i) => ({ path: `x${i}`, mode: "100644", type: "blob", sha: SHA_A, size: 0 })) });
+  const h = await pins.scanTree(R.githubTree(huge.gh, PRODUCT, HEAD, { maxEntries: pins.LIMITS.maxEntries }));
+  assert.ok(h.problems.some((p) => p.code === "unreadable" && /directory too large \(more than 5000 entries\)/.test(p.message)), JSON.stringify(h.problems));
+  assert.equal(huge.calls.length, 2, "nothing is read below a directory that is too large");
+  // many big directories: requests and bytes stay inside the budget, and the cache never outgrows what was paid for
+  // (300 directories of 15 entries stays under the walk's own 5000-entry cap, so the adapter's request cap decides)
+  const many = fakeStore({ dirs: 300, entriesPerDir: 15 });
+  const adapter = R.githubTree(many.gh, PRODUCT, HEAD);
+  const m = await pins.scanTree(adapter);
+  const st = adapter.stats();
+  assert.ok(m.problems.some((p) => p.code === "unreadable"), "never complete");
+  assert.ok(many.calls.length <= R.TREE_LIMITS.maxRequests, `requests ${many.calls.length}`);
+  assert.ok(st.bytes <= R.TREE_LIMITS.maxBytes + 2 * 1024 * 1024, `bytes ${st.bytes}`);
+  assert.ok(st.trees <= many.calls.length, `cached trees ${st.trees}`);
+  assert.match(st.stopped, /more than 200 GitHub requests/);
+  // the first timeout stops every further request
+  const slow = fakeStore({ dirs: 30 });
+  let n = 0;
+  const flaky = async (path) => (++n === 5 ? err("timeout") : slow.gh(path));
+  const tAdapter = R.githubTree(flaky, PRODUCT, HEAD);
+  const t = await pins.scanTree(tAdapter);
+  assert.equal(n, 5, "no request after the timeout");
+  assert.equal(tAdapter.stats().stopped, "timeout");
+  assert.ok(t.problems.filter((p) => p.code === "unreadable").length > 1);
+  // a rate-limit answer stops as well
+  let k = 0;
+  const limited = async (path) => (++k === 4 ? err("ratelimit", 403) : slow.gh(path));
+  await pins.scanTree(R.githubTree(limited, PRODUCT, HEAD));
+  assert.equal(k, 4);
+  // the overall deadline: a clock that passes 60 s mid-scan stops the scan
+  let clock = 0;
+  const ticking = async (path) => { clock += 7_000; return slow.gh(path); };
+  const dAdapter = R.githubTree(ticking, PRODUCT, HEAD, {}, () => clock);
+  const d = await pins.scanTree(dAdapter);
+  assert.equal(dAdapter.stats().stopped, "scan timed out");
+  assert.ok(d.problems.some((p) => /scan timed out/.test(p.message)));
+  assert.ok(dAdapter.stats().requests <= 10);
+});
+
+test("the check names an early stop: scan timed out or a timeout answer", async () => {
+  const files = { ".github/workflows/a.yml": PINNED_OTHER, ".github/workflows/b.yml": CALLER };
+  const routes = treeRoutes(PRODUCT, files);
+  const c = await other(null, { over: { ...routes, [blobOf(PINNED_OTHER)]: err("timeout") } });
+  assert.equal(c.status, "warn");
+  assert.match(c.detail, /The scan stopped early: timeout\./);
+  const f = await other(null, { over: { ...treeRoutes(PRODUCT, { ".github/workflows/a.yml": LOOSE_OTHER, ".github/workflows/b.yml": PINNED_OTHER }), [blobOf(PINNED_OTHER)]: err("ratelimit", 429) } });
+  assert.equal(f.status, "fail");
+  assert.match(f.detail, /Also not read \(the scan stopped early: rate limit\)/);
 });
 
 test("workflows-token-permissions: read-only and no approvals pass; anything else fails or needs you", async () => {
