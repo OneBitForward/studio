@@ -251,7 +251,10 @@ test("check: only the allowed file types, no hidden files, no ds/ folder, UTF-8 
   const root = mkdtempSync(join(tmpdir(), "studio-pcheck-enc-"));
   write(root, productFiles("pantry"));
   writeFileSync(join(root, "products/pantry/prototype/u16.html"), Buffer.from([0xff, 0xfe, 0x3c, 0x00]));
-  assert.ok(has(checkProduct(loadProduct(root, "pantry", { designSystemFiles: new Set(DIST) })), "encoding", /u16.html/));
+  writeFileSync(join(root, "products/pantry/prototype/u16.css"), Buffer.from([0xfe, 0xff, 0x00, 0x40]));
+  writeFileSync(join(root, "products/pantry/prototype/latin1.css"), Buffer.from('@charset "iso-8859-1"; a{content:"\xe9"}', "latin1"));
+  const enc = checkProduct(loadProduct(root, "pantry", { designSystemFiles: new Set(DIST) }));
+  for (const f of ["u16.html", "u16.css", "latin1.css"]) assert.ok(has(enc, "encoding", new RegExp(f)), f);
   assert.ok(has(onPage("a\0b"), "nul"));
 });
 
@@ -314,6 +317,29 @@ test("check: CSS outside @layer product, remote CSS, escapes and SVG scripts", (
     ["@layer product { a{} } stray", /stray is outside/],
   ]) assert.ok(layer(bad).some((m) => re.test(m)), `${bad}: ${layer(bad).join(" | ")}`);
   assert.equal(layer(`@layer product{}${"a{}".repeat(20)}`).length, 6, "at most five, then a count");
+  // CSS preprocessing: CR and FF are newlines to a browser (they end a string), so both are refused, and a
+  // string they end is a bad string. Neither can hide a url() or an @import.
+  for (const nl of ["\r", "\f", "\r\n"]) {
+    for (const t of [`@layer product{a{x:"${nl}}b{background:url(http://evil.example/c)}c{y:"}}`, `a{x:"${nl}}@import "http://evil.example/i";b{y:"}@layer product{}`]) {
+      const p = checkProduct(withPages({ "prototype.css": t }));
+      assert.ok(has(p, "bad-link", /evil\.example/), JSON.stringify(t));
+      assert.ok(has(p, "css", /carriage return|form feed/) && has(p, "css", /unterminated string/), JSON.stringify(t));
+    }
+  }
+  for (const [t, re] of [
+    ["a{b:url(x\u000by)}", /control character/],
+    ["a{b:url(x\u0001)}", /control character/],
+    ["a{b:url(x\u007f)}", /control character/],
+    ["a{content:'\ud800'}", /lone surrogate/],
+    ["a{content:'\udc00x'}", /lone surrogate/],
+    ["a{}\ufeffb{}", /byte order mark/],
+  ]) assert.ok(cssUrls(t).issues.some((m) => re.test(m)), JSON.stringify(t));
+  assert.deepEqual(cssUrls("a{content:'\ud83d\ude00'}").issues, [], "a surrogate pair is an ordinary character");
+  assert.deepEqual(layer("\ufeff@layer product { a{} }"), [], "a leading BOM is dropped like the browser does");
+  assert.deepEqual(layer('@charset "UTF-8";\n@layer product { a{} }'), []);
+  for (const bad of ['@charset "iso-8859-1";\n@layer product { a{} }', ' @charset "utf-8";\n@layer product { a{} }', '@layer product { a{} }\n@charset "utf-8";', "@charset 'utf-8';\n@layer product { a{} }"]) {
+    assert.ok(layer(bad).some((m) => /@charset/.test(m)), JSON.stringify(bad));
+  }
   // SVG files: the XML declaration is fine; other processing instructions, DOCTYPE subsets and prefixes are not
   const svg = (text) => checkProduct(withPages({ "art.svg": text }));
   assert.deepEqual(svg('<?xml version="1.0" encoding="utf-8"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'), []);
@@ -384,6 +410,11 @@ test("scanHtml, attrText and classifyUrl details", () => {
   assert.deepEqual(classifyUrl("ds/x.css", "index.html"), { kind: "design-system", path: "x.css", fragment: null }, "decided on the resolved path, as the server does");
   assert.equal(classifyUrl("/ds/../packages/x.css").kind, "bad", "dot segments are resolved before the prefix is read");
   assert.equal(classifyUrl("/%64s/../node_modules/x.js").kind, "bad");
+  // Encoded separators: the preview refuses them (404), so the check does too, in any case and position.
+  for (const u of ["sub%2fs-01.html", "sub%2Fs-01.html", "/ds%2fdesign-system.css", "s-01.html%5c", "a%5Cb.html", "/sub/x%2F..%2Fs.css"]) {
+    assert.match(classifyUrl(u).why ?? "", /encoded slash or backslash/, u);
+  }
+  assert.equal(classifyUrl("s-01.html?next=%2Fs-02.html#a%2Fb").kind, "local", "a query or fragment may carry them");
   assert.deepEqual(classifyUrl("../a.css", "sub/page.html"), { kind: "local", path: "a.css", fragment: null });
   assert.equal(classifyUrl("?q=1").kind, "ignore");
   assert.equal(classifyUrl("  \u0001https://x").kind, "bad");

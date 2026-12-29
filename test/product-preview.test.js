@@ -13,7 +13,7 @@ import {
   allowedHost, Cdp, chromeFlags, chromeRunner, cspFor, createPreviewServer, DS_TYPES, findChrome, isAllowedUrl, KEYCHAIN_FLAGS, LIMITS, parsePort,
   prepareOutDir, previousShots, removeStaleWork, resolveRequest, screenshots, shotName, startPreview, writeProfilePreferences, RESERVED_PORTS,
 } from "../lib/product-preview.js";
-import { DS_SCRIPTS, LIMITS as CHECK_LIMITS, PROTOTYPE_TYPES, walk } from "../lib/product-check.js";
+import { classifyUrl, DS_SCRIPTS, LIMITS as CHECK_LIMITS, PROTOTYPE_TYPES, walk } from "../lib/product-check.js";
 import { write } from "./product-fixtures.js";
 
 function site() {
@@ -97,6 +97,11 @@ test("preview: traversal, encoded paths, dotfiles, scripts, unknown types and sy
       const r = await raw(p.port, path);
       assert.ok([400, 404].includes(r.status), `${path} -> ${r.status}`);
       assert.ok(!r.body.includes("SECRET") && !r.body.includes("alert"), path);
+    }
+    // What the check refuses as a link with an encoded separator is exactly what the preview cannot serve.
+    for (const path of ["/sub%2fpage.css", "/sub%2Fpage.css", "/sub%5cpage.css"]) {
+      assert.equal((await raw(p.port, path)).status === 200, false, path);
+      assert.equal(classifyUrl(path).kind, "bad", path);
     }
     // Plain dot segments are resolved the way a browser resolves them, and stay inside the served folders.
     assert.equal((await raw(p.port, "/ds/../index.html")).body, "<p>index</p>");
@@ -369,7 +374,11 @@ function fakeChrome(behave = {}) {
         if (m.method === "Target.createTarget") reply({ targetId: "T1" });
         else if (m.method === "Target.attachToTarget") reply({ sessionId: "S1" });
         else if (m.method === "Page.navigate") {
+          // The navigated frame's id is deliberately not the target id, so a runner that compared the wrong
+          // one would wait for ever. staleStop: a stop event for that frame arrives before the reply.
+          if (behave.staleStop) send({ method: "Page.frameStoppedLoading", sessionId: m.sessionId, params: { frameId: "F" } });
           reply(behave.navError ? { errorText: "net::ERR_FAILED" } : { frameId: "F" });
+          if (behave.staleStop) continue;
           const doc = m.params.url.split("#")[0];
           const same = m.params.url.includes("#") && doc === child.doc;
           child.doc = doc;
@@ -382,8 +391,9 @@ function fakeChrome(behave = {}) {
               send({ method: "Fetch.requestPaused", sessionId: "S2", params: { requestId: "r2", request: { url: "http://127.0.0.1:9999/leak" } } });
               send({ method: "Browser.downloadWillBegin", params: { guid: "G1", url: "http://127.0.0.1:5123/file.bin", suggestedFilename: "../../x" } });
               if (behave.abortLoad) {
-                send({ method: "Page.frameStoppedLoading", sessionId: sid, params: { frameId: "OTHER" } });
                 send({ method: "Page.frameStoppedLoading", sessionId: sid, params: { frameId: "T1" } });
+                send({ method: "Page.frameStoppedLoading", sessionId: sid, params: { frameId: "CHILD" } });
+                setTimeout(() => send({ method: "Page.frameStoppedLoading", sessionId: sid, params: { frameId: "F" } }), 300);
               } else send({ method: "Page.loadEventFired", sessionId: sid, params: {} });
             });
           }
@@ -449,6 +459,11 @@ test("chromeRunner: a page that aborts its own load is done when the main frame 
   const r = await chromeRunner({ chrome: "/fake", origin: "http://127.0.0.1:5123", port: 5123, shots: [{ url: "http://127.0.0.1:5123/a.html", width: 390, height: 844, mode: "light", file: join(out, "a.png") }], spawnFn: f.spawnFn, timeoutMs: 5_000, tmp: out });
   assert.deepEqual(r.results, [{ ok: true }]);
   assert.ok(Date.now() - t0 < 3_000, "no wait for a load event that never comes");
+  assert.ok(Date.now() - t0 >= 300, "done at the navigated frame's stop, not at another frame's");
+  // A stop that came before this step's navigate reply does not end it.
+  const stale = fakeChrome({ staleStop: true });
+  const r2 = await chromeRunner({ chrome: "/fake", origin: "http://127.0.0.1:5123", port: 5123, shots: [{ url: "http://127.0.0.1:5123/a.html", width: 390, height: 844, mode: "light", file: join(out, "b.png") }], spawnFn: stale.spawnFn, timeoutMs: 400, tmp: out });
+  assert.deepEqual(r2.results, [{ ok: false, error: "page load timed out" }]);
 });
 
 test("chromeRunner: Ctrl-C or a kill stops Chrome and removes its work folder", async () => {
