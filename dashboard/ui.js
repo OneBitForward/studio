@@ -45,11 +45,13 @@ export function badge(status, label) {
 let codeSeq = 0;
 // codeBlock COMMAND: a shell command with a Copy button (Director rule: every command is copyable).
 // app.js writes the text to the clipboard inside the click handler, falls back to selecting it, and
-// shows "Copied". `note` is plain text shown in the header (for example why the command is there).
+// shows the result without moving anything: the icon becomes a green check and the tooltip (positioned
+// outside the layout) says "Copied to clipboard". The "Copy" label never changes. `note` is plain text
+// shown under the command (for example why the command is there).
 export function codeBlock(command, { label = "Command", note = "" } = {}) {
   const id = `cmd-${(codeSeq = (codeSeq + 1) % 1e9)}`;
   return `<div class="ob-code ob-code--command studio-code">
-<div class="ob-code__header"><span>${esc(label)}</span><button type="button" class="ob-button ob-button--ghost ob-button--sm" data-copy="${id}" aria-describedby="${id}">${icon("copy")}<span data-copy-label>Copy</span></button></div>
+<div class="ob-code__header"><span>${esc(label)}</span><span class="ob-tooltip studio-copy"><button type="button" class="ob-button ob-button--ghost ob-button--sm" data-copy="${id}" aria-describedby="${id}">${icon("copy")}<span>Copy</span></button><span class="ob-tooltip__bubble" role="tooltip" id="tip-${id}" data-copy-tip>Copy to clipboard</span></span></div>
 <pre class="ob-code__pre"><code id="${id}">${esc(command)}</code></pre>${note ? `\n<p class="studio-code__note">${esc(note)}</p>` : ""}
 </div>`;
 }

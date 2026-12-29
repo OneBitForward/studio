@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync, statSync, symlinkSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1115,4 +1116,28 @@ test("tree has no merge leftovers and ignores them", () => {
   const ignore = readFileSync(new URL("../.gitignore", import.meta.url), "utf8");
   assert.match(ignore, /^\*\.orig$/m);
   assert.match(ignore, /^\*\.rej$/m);
+});
+
+test("readCache: only a small regular file is read; a FIFO, symbolic link, directory or huge file is refused without blocking", () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-cache-safe-"));
+  const good = join(dir, "good.json");
+  writeFileSync(good, JSON.stringify({ at: "2026-01-01T00:00:00Z", repos: [{ repo: "a/b", status: "pass", counts: { pass: 1 } }] }));
+  assert.equal(R.readCache(good).repos.length, 1);
+  // a FIFO with no writer: a blocking open would hang this test forever
+  const fifo = join(dir, "fifo.json");
+  execFileSync("mkfifo", [fifo]);
+  const started = Date.now();
+  assert.equal(R.readCache(fifo), null);
+  assert.ok(Date.now() - started < 1000);
+  // a symbolic link to a valid cache is refused
+  const link = join(dir, "link.json");
+  symlinkSync(good, link);
+  assert.equal(R.readCache(link), null);
+  // a directory, and a file over the size cap
+  mkdirSync(join(dir, "d.json"));
+  assert.equal(R.readCache(join(dir, "d.json")), null);
+  const big = join(dir, "big.json");
+  writeFileSync(big, `{"at":"2026-01-01T00:00:00Z","repos":[],"pad":"${"x".repeat(R.MAX_CACHE_BYTES)}"}`);
+  assert.equal(R.readCache(big), null);
+  assert.equal(R.readCache(""), null);
 });

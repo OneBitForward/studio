@@ -221,8 +221,8 @@
       "layer": "doors",
       "name": "Studio Console",
       "short": "Studio Console",
-      "purpose": "A private web app on the machine for health, repositories, questions, settings and this map.",
-      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same) and open it with a one-time link printed in the terminal. It shows the health check with an explanation and a copyable fix for each result, the managed repositories, open questions, the settings and this Architecture page. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its gallery is shown on the Design system page.",
+      "purpose": "A private web app on the machine for health, questions, settings and this map.",
+      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same) and open it with a one-time link printed in the terminal. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the last results it already has, so showing it never starts a check. It also lists open questions, the settings and this Architecture page. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its gallery is shown inside the Design system page; that gallery is the only page that may be framed, and only by the Console itself.",
       "status": "live",
       "evidence": [
         {
@@ -235,7 +235,7 @@
         },
         {
           "type": "route",
-          "value": "/"
+          "value": "/health"
         },
         {
           "type": "route",
@@ -243,7 +243,11 @@
         },
         {
           "type": "route",
-          "value": "/recheck"
+          "value": "/health/machine"
+        },
+        {
+          "type": "route",
+          "value": "/health/machine/recheck"
         },
         {
           "type": "route",
@@ -271,7 +275,7 @@
         },
         {
           "type": "route",
-          "value": "/design-system/"
+          "value": "/design-system/gallery"
         },
         {
           "type": "file",
@@ -872,7 +876,7 @@
       "layer": "repos",
       "name": "Repository health",
       "short": "Repository health",
-      "purpose": "A report, in the terminal and on a Console page, of whether each managed repository follows the harness rules.",
+      "purpose": "A report, in the terminal and on a Console page per repository, of whether each managed repository follows the harness rules.",
       "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
       "status": "live",
       "evidence": [
@@ -918,11 +922,7 @@
         },
         {
           "type": "route",
-          "value": "/repos"
-        },
-        {
-          "type": "route",
-          "value": "/repos/recheck"
+          "value": "/health/repos/recheck"
         }
       ],
       "col": 0,

@@ -126,7 +126,7 @@ How you and the agents reach the harness.
 | Part | What it does | Status |
 | --- | --- | --- |
 | Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | Live |
-| Studio Console | A private web app on the machine for health, repositories, questions, settings and this map. | Live |
+| Studio Console | A private web app on the machine for health, questions, settings and this map. | Live |
 | The studio command | One command line tool that does every harness job. | Live |
 
 ### Foundations
@@ -165,7 +165,7 @@ Where the code lives and the automatic checks every change must pass.
 | Branch rules | GitHub settings that make the checks mandatory before anything reaches main. | Live |
 | Automatic checks (CI) | Tests, coverage and security scans that run on every pull request. | Live |
 | Studio repository | The public GitHub repository that defines the harness itself. | Live |
-| Repository health | A report, in the terminal and on a Console page, of whether each managed repository follows the harness rules. | Live |
+| Repository health | A report, in the terminal and on a Console page per repository, of whether each managed repository follows the harness rules. | Live |
 
 ### Planned
 
