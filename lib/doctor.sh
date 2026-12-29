@@ -595,8 +595,8 @@ doctor_agent_web_tools() {
       "Agents browse the web only through the duckduckgo and fetch MCP servers."
   elif [ -n "$unverified" ]; then
     warn agent-web-tools agents "could not verify how $unverified is started" \
-      "start each server with uvx name==x.y.z or npx name@x.y.z and nothing else" false \
-      "Only those exact forms can be checked. Other launchers, extra flags, URLs and remote servers are not verified."
+      "start each server with uvx name==x.y.z or npx name@x.y.z and nothing else (no env, cwd or extra settings)" false \
+      "Only those exact forms can be checked. Other launchers, extra flags, URLs, remote servers, and any env, cwd or extra settings on the entry are not verified."
   elif [ -n "$unpinned" ]; then
     warn agent-web-tools agents "web tool servers run an unpinned package: $unpinned" \
       "pin the package to an exact version (name@x.y.z for npx, name==x.y.z for uvx)" false \

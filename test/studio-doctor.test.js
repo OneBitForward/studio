@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, chmodSync, symlinkSync, readdirSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -316,7 +316,7 @@ test("agent-web-tools: duckduckgo and fetch must be configured and pinned", { sk
     }
     return sb;
   };
-  const DDG = { command: "uvx", args: ["duckduckgo-mcp==1.2.3"], env: { K: "TOKEN-SECRET-9" } };
+  const DDG = { command: "uvx", args: ["duckduckgo-mcp==1.2.3"], env: {} };
   const FETCH = { command: "npx", args: ["-y", "@scope/fetch-mcp@2.0.1"] };
   const check = (o) => byId(sbWith({ ".claude.json": servers(o) }).json(), "agent-web-tools");
   const none = sandbox().json();
@@ -324,6 +324,9 @@ test("agent-web-tools: duckduckgo and fetch must be configured and pinned", { sk
   const good = sbWith({ ".claude.json": servers({ duckduckgo: DDG }), ".claude/settings.json": servers({ fetch: FETCH }) }).run({}, "doctor");
   assert.match(good.stdout, /PASS {2}duckduckgo and fetch/);
   assert.ok(!good.stdout.includes("TOKEN-SECRET-9"));
+  const withEnv = sbWith({ ".claude.json": servers({ duckduckgo: { ...DDG, env: { K: "TOKEN-SECRET-9" } }, fetch: FETCH }) }).run({}, "doctor");
+  assert.match(withEnv.stdout, /could not verify how duckduckgo is started/);
+  assert.ok(!withEnv.stdout.includes("TOKEN-SECRET-9"));
   const missing = check({ duckduckgo: { command: "node", args: ["x.js"] } });
   assert.equal(missing.status, "warn");
   assert.match(missing.title, /missing.*: fetch$/);
@@ -417,4 +420,39 @@ test("doctor removes its temp file when it is terminated", { skip: !hasJq }, () 
   });
   assert.equal(r.error, undefined);
   assert.deepEqual(readdirSync(tmpd), []);
+});
+
+test("agent-web-tools.js: pinned requires a plain entry (no env, cwd, type or extra keys)", async () => {
+  const { classify } = await import("../lib/agent-web-tools.js");
+  const base = { command: "uvx", args: ["pkg==1.0.0"] };
+  assert.equal(classify({ ...base, env: {} }), "pinned");
+  assert.equal(classify({ ...base, type: "stdio", env: {} }), "pinned");
+  for (const k of ["UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "PATH", "npm_config_registry", "NODE_OPTIONS"]) {
+    assert.equal(classify({ ...base, env: { [k]: "x" } }), "unverified", k);
+  }
+  assert.equal(classify({ ...base, cwd: "/tmp/x" }), "unverified");
+  assert.equal(classify({ ...base, type: "weird" }), "unverified");
+  assert.equal(classify({ ...base, shell: true }), "unverified");
+  for (const env of ["x", null, [], 1]) assert.equal(classify({ ...base, env }), "unverified");
+  assert.equal(classify({ command: "npx", args: ["-y", "a@1.2.3"], env: { PATH: "/x" } }), "unverified");
+});
+
+test("agent-web-tools.js runs as a script from a path with #, ? and %", () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-awt-#%?-"));
+  mkdirSync(join(dir, "lib"));
+  copyFileSync(resolve("lib/agent-web-tools.js"), join(dir, "lib", "agent-web-tools.js"));
+  writeFileSync(join(dir, "s.json"), JSON.stringify({ mcpServers: { fetch: { command: "uvx", args: ["f==1.0.0"], env: {} } } }));
+  const r = spawnSync("node", [join(dir, "lib", "agent-web-tools.js"), join(dir, "s.json")], { encoding: "utf8" });
+  assert.equal(r.stdout, "files 1\nhas fetch\nstate fetch pinned\n");
+  const link = join(dir, "link.js");
+  symlinkSync(join(dir, "lib", "agent-web-tools.js"), link);
+  assert.match(spawnSync("node", [link, join(dir, "s.json")], { encoding: "utf8" }).stdout, /state fetch pinned/);
+});
+
+test("STUDIO_SKIP_NETWORK_CHECK in machine.local.env does not skip the network check", { skip: !hasJq }, () => {
+  const sb = sandbox({ env: "STUDIO_SKIP_NETWORK_CHECK=1\n", stubs: { curl: "exit 6" } });
+  const r = sb.json({ STUDIO_SKIP_NETWORK_CHECK: "" });
+  assert.equal(byId(r, "network-online").status, "warn");
+  const fromEnv = sandbox({ env: "STUDIO_SKIP_NETWORK_CHECK=1\n" }).json();
+  assert.match(byId(fromEnv, "network-online").title, /skipped/);
 });
