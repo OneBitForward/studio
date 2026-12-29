@@ -1,6 +1,6 @@
 {
   "description": "The harness allowlist of a planner session started with studio product start (lib/planner.js). The session runs with --permission-mode default and a generated --settings file: Read and Edit inside the product's kickoff worktree, plus exactly the Bash rules in allow; everything else makes Claude Code ask the Director at the session's terminal. deny is added on top of the user-level harness rules (config/claude-permissions.json). Every allow rule is exact or ends in a space and * (never <word>*, which would also match git difftool or git show-branch), and must match one of the allow families in lib/planner.js (a closed list), so an edit here cannot add a broad rule such as Bash(*), Bash(git *), Bash(npm *) or Bash(studio *). Change this file only in a pull request the Product Director approved (a harness rule).",
-  "approved": "Product Director, 2026-12-29: planner sessions use a harness allowlist (studio questions, product read commands, the monorepo's checks, read-only git, git add and commit on the kickoff branch); no push, no SSH agent, the Director's web search and fetch servers stay available. Security gate, 2026-12-29: exact or space-star allow rules only; git diff exact forms; git commit -m only; denies for file-reading git options, git -C/-c, gh api, studio config set and re-enabling npm install scripts.",
+  "approved": "Product Director, 2026-12-29: planner sessions use a harness allowlist (studio questions, product read commands, the monorepo's checks, read-only git, git add and commit on the kickoff branch); no push, no SSH agent, the Director's web search and fetch servers stay available. Security gate, 2026-12-29: exact or space-star allow rules only; git diff exact forms; git commit -m only; denies for file-reading git options, git -C/-c, gh api, studio config set and re-enabling npm install scripts. Security gate delta, 2026-12-29: option prefixes (deny --pathspec, --fil, --te); git add only as -A, . or -- paths; npm ci exact.",
   "allow": [
     {
       "rule": "Bash(studio ask *)",
@@ -84,11 +84,7 @@
     },
     {
       "rule": "Bash(npm ci --ignore-scripts)",
-      "reason": "Install from the lockfile only, install scripts off."
-    },
-    {
-      "rule": "Bash(npm ci --ignore-scripts *)",
-      "reason": "The same, with more flags (re-enabling scripts is denied)."
+      "reason": "Install from the lockfile only, install scripts off; exact, so no later flag can switch them back on."
     },
     {
       "rule": "Bash(git status)",
@@ -127,8 +123,16 @@
       "reason": "Which branch the session is on."
     },
     {
-      "rule": "Bash(git add *)",
-      "reason": "Stage the kickoff documents and the prototype (--pathspec-from-file is denied)."
+      "rule": "Bash(git add -A)",
+      "reason": "Stage every change in the worktree."
+    },
+    {
+      "rule": "Bash(git add .)",
+      "reason": "Stage the current folder."
+    },
+    {
+      "rule": "Bash(git add -- *)",
+      "reason": "Stage named paths; after -- git reads no options, so no option (or option prefix) that reads a file can follow."
     },
     {
       "rule": "Bash(git commit -m *)",
@@ -190,7 +194,7 @@
     },
     {
       "rule": "Bash(git *--output*)",
-      "reason": "git diff, log and show --output write a file anywhere."
+      "reason": "git log and show write any file with --output; they reject abbreviations of it, and git diff is allowed only in exact forms."
     },
     {
       "rule": "Bash(gh pr merge*)",
@@ -226,28 +230,28 @@
       "reason": "Sets git config on the command line (hooks, external diff, pagers)."
     },
     {
-      "rule": "Bash(git *--pathspec-from-file*)",
-      "reason": "Reads a file outside the worktree."
+      "rule": "Bash(git *--pathspec*)",
+      "reason": "--pathspec-from-file reads any file and git takes unambiguous prefixes; each starts --pathspec-fr (shorter ones clash with --pathspec-file-nul and git refuses them)."
     },
     {
       "rule": "Bash(git * -F*)",
       "reason": "git commit -F reads the message from any file."
     },
     {
-      "rule": "Bash(git commit *--file*)",
-      "reason": "Reads the message from any file."
+      "rule": "Bash(git commit *--fil*)",
+      "reason": "--file reads any file; --fil is its shortest unambiguous prefix (--fi could be --fixup), and git refuses it with -m, which every allowed commit has."
     },
     {
       "rule": "Bash(git commit * -t*)",
       "reason": "git commit -t reads a template from any file."
     },
     {
-      "rule": "Bash(git commit *--template*)",
-      "reason": "Reads a template from any file."
+      "rule": "Bash(git commit *--te*)",
+      "reason": "--template reads any file; --te is its shortest unambiguous prefix (--t could be --trailer)."
     },
     {
       "rule": "Bash(git *--no-index*)",
-      "reason": "git diff --no-index compares any two files on the machine."
+      "reason": "Compares any two files; only git diff takes it, and git diff is allowed only in exact forms, so prefixes are moot."
     },
     {
       "rule": "Bash(gh api*)",
@@ -255,11 +259,11 @@
     },
     {
       "rule": "Bash(npm *--ignore-scripts=*)",
-      "reason": "A later flag could switch install scripts back on."
+      "reason": "A later flag could switch install scripts back on; npm ci is allowed only in its exact form, so this is a second line."
     },
     {
       "rule": "Bash(npm * --no-ignore-scripts*)",
-      "reason": "Switches install scripts back on."
+      "reason": "Switches install scripts back on; npm ci is allowed only in its exact form, so this is a second line."
     }
   ]
 }
