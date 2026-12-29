@@ -19,7 +19,7 @@
   "nvm": { "what": "Whether nvm is present.", "why": "nvm is allowed for per-project Node versions through .nvmrc." },
   "cmd-claude": { "what": "That the Claude Code command is on the PATH.", "why": "Every agent runs in Claude Code.", "how": "Install Claude Code." },
   "claude-config-linked": { "what": "That the studio's Claude configuration is linked into the Claude config folder.", "why": "Agents read their roles, rules and agent definitions from these links.", "how": "Link the configuration again." },
-  "claude-link-*": { "what": "That one file of the studio's Claude configuration is linked into the Claude config folder.", "why": "Agents read their roles, rules and agent definitions from these links.", "how": "Link the configuration again." },
+  "claude-link-*": { "what": "That one file or skill folder of the studio's Claude configuration is linked into the Claude config folder.", "why": "Agents read their roles, rules and agent definitions from these links.", "how": "Link the configuration again." },
   "claude-link-studio-md": { "what": "That STUDIO.md, the studio working agreements, is linked for Claude Code.", "why": "Every agent reads the working agreements from it.", "how": "Link the configuration again." },
   "claude-md-import": { "what": "That the Claude config imports STUDIO.md.", "why": "Without the import, agents do not see the studio working agreements.", "how": "Link the configuration again." },
   "claude-login": { "what": "That Claude Code is signed in.", "why": "Agents cannot work until Claude Code is signed in with the studio's subscription.", "how": "Sign in to Claude Code in a terminal on this machine." },
@@ -70,5 +70,6 @@
   "gh-auth": { "what": "That the GitHub command is signed in.", "why": "Agents cannot open pull requests or read checks until it is.", "how": "Sign in to GitHub in a terminal on this machine." },
   "repo-visibility": { "what": "Whether the studio repository is public or private.", "why": "Making a repository public is a Director decision." },
   "branch-required-checks": { "what": "That main requires the test check before merging.", "why": "Without the required check a pull request could merge with failing tests.", "how": "A repository admin adds the test check as required in the branch ruleset." },
-  "repos": { "what": "The managed GitHub repositories.", "why": "Each one is checked against the harness rules on the Repositories page." }
+  "repos": { "what": "The managed GitHub repositories.", "why": "Each one is checked against the harness rules on the Repositories page." },
+  "products": { "what": "The products in the product monorepo and the stage each is in, read from its STATUS.md.", "why": "The planner records every stage and Director approval there; a malformed tracker means the next session cannot tell where the product stands.", "how": "Run studio product status <name> and fix the lines it reports." }
 }

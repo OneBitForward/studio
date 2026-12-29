@@ -2,7 +2,7 @@
 
 The human Product Director approves scope and reviews outcomes. Roles follow [claude/STUDIO.md](claude/STUDIO.md): the top-tier model plans and decides, Opus and Sonnet subagents implement by difficulty, and the configured second reviewer (Codex by default, run with `bin/studio review <pr-number>`) reviews every PR. Start with the [README](README.md). Keep real credentials, production data and local databases outside Git.
 
-This repository owns harness implementation. The platform monorepo owns product code and the shared design system.
+This repository owns harness implementation. The platform monorepo owns product code and the shared design system. A new product starts with `studio product new <name>` and is then run by a fresh planner session with the `product-planner` skill; [docs/product-kickoff.md](docs/product-kickoff.md) describes the flow. Every product spec comes with a clickable prototype built from design-system components, and the Director reviews the two together before architecture and build.
 
 Develop on a feature branch and open a PR against `main`. Have the architecture and security gates and the second reviewer review the diff, address actionable findings, and verify checks. Agents may auto-merge after checks and reviews pass. Production deploys, schema migrations, spending, public publishing and security exceptions need the Product Director.
 

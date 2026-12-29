@@ -32,6 +32,7 @@ flowchart TB
       front_desk["Telegram front desk"]
       dashboard["Studio Console"]
       studio_cli["studio command"]
+      product_kickoff["Product kickoff"]
     end
     subgraph layer_foundations["Foundations"]
       director_inbox["Questions for you"]
@@ -95,6 +96,7 @@ flowchart TB
   branch_rules -->|"make the checks required"| ci_gates
   product_repos -->|"call the shared gates"| shared_workflows
   repo_health -->|"reports on"| product_repos
+  brain -->|"follows the planner's stages"| product_kickoff
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
   class setup_wizard,remote_access,passkey_approvals,costs,learning_loop planned
@@ -130,6 +132,7 @@ How you and the agents reach the harness.
 | Telegram front desk | A narrow Claude session whose only job is to record your Telegram answers. | Live |
 | Studio Console | A private web app on the machine for health, questions, settings and this map. | Live |
 | The studio command | One command line tool that does every harness job. | Live |
+| Product kickoff and planner | The entry point for a new product: a fresh planning session works through brief, spec with a clickable prototype, architecture, build and launch. | Live |
 
 ### Foundations
 

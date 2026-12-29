@@ -640,7 +640,8 @@ test("studio link places the skill folder link, is idempotent, and never moves a
   r = run("link");
   assert.match(r.stdout, /WARN .*not the studio's link; not modified/);
   assert.equal(readFileSync(join(dest, "SKILL.md"), "utf8"), "upstream");
-  assert.deepEqual(readdirSync(join(home, "claude", "skills")), ["modern-web-guidance"], "no backup copy that would load as a second skill");
+  const ours = readdirSync(resolve("claude", "skills")).filter((d) => existsSync(join(resolve("claude", "skills"), d, "SKILL.md"))).sort();
+  assert.deepEqual(readdirSync(join(home, "claude", "skills")).sort(), ours, "no backup copy that would load as a second skill");
   r = run("link", "--dry-run");
   assert.equal(r.status, 0);
 });

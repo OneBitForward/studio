@@ -39,6 +39,8 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio bench embed\|prose MODEL... \| concurrency A B \| list \| compare [files] [--json]` | Benchmark local models (see Choosing local models) |
 | `bin/studio console` | Studio Console, the local web app: health of this machine and every managed repository, questions, settings, architecture and the design system gallery. `bin/studio dashboard` is the same command under its original name |
 | `bin/studio web-guidance search "<query>" \| retrieve <id>[,<id>] \| list [--categories \| -c <category>] \| fetch` | Chrome's Modern Web Guidance at the pinned, reviewed version, offline and sandboxed (see [docs/web-guidance.md](docs/web-guidance.md)) |
+| `bin/studio product new <name> [--character C] [--accent A] [--repo owner/name] [--dry-run]` | Start a product in the product monorepo: a worktree on `product/<name>-kickoff`, the brief, spec and stage tracker, and the command that opens the planner session (see [docs/product-kickoff.md](docs/product-kickoff.md)) |
+| `bin/studio product list \| status <name> \| check <name> \| preview <name> [--port N] [--screenshots DIR]` | Products and their stages; the spec-to-prototype check; the prototype served on 127.0.0.1 with optional light and dark screenshots at 1440 and 390 pixels |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
@@ -226,13 +228,14 @@ Results land in `benchmarks/results/` (gitignored). Scoring, dataset format and 
   - `STUDIO.md`: working agreements, imported from `~/.claude/CLAUDE.md`
   - `agents/`: implementer and review-gate subagents
   - `output-styles/ste.md`: Simplified Technical English for agent prose
-  - `skills/modern-web-guidance/`: the studio's skill for Modern Web Guidance (the whole folder is linked into `~/.claude/skills/`)
+  - `skills/`: the studio's skills; every folder with a `SKILL.md` is linked whole into `~/.claude/skills/` and checked by doctor. `modern-web-guidance/` (Modern Web Guidance) and `product-planner/` (the planner's working method for a product, with `prototype.md`)
 - `models/`: Ollama model manifest and Modelfile
 - `benchmarks/models/`: benchmark datasets, README and the dated baseline results (`benchmarks/results/` is gitignored)
 - `architecture/model.json`: the architecture model behind the dashboard's Architecture page and `docs/architecture.md`. `lib/architecture.js` validates it against the repository (`npm run architecture:check`) and regenerates the doc (`npm run architecture:docs`)
 - `package.json`, `package-lock.json`, `.npmrc`: the harness's one npm dependency (`yaml`, exact pin, install scripts off). Install with `npm ci`; see [AGENTS.md](AGENTS.md#dependencies) for the rules
 - `lib/workflow-pins.js`: the pinned-actions scan (`scanText`, `scanRepo`); load it through `lib/workflow-pins-loader.js` (`loadWorkflowPins()`), which proves `yaml` is the harness's own copy and rejects with a `HarnessDependencyError` (`HARNESS_DEPS_MISSING`, `HARNESS_DEPS_FOREIGN` or `HARNESS_DEPS_MISMATCH` when the installed package is not the locked name and version) instead of crashing. Used by `.github/scripts/check-pinned-actions.mjs`
 - `lib/web-guidance.js` and `config/agent-tools.json`: `studio web-guidance`, which fetches the pinned Modern Web Guidance package by sha512, unpacks it strictly into the state directory and runs it in Node's permission sandbox; also the doctor check `web-guidance`
+- `lib/product.js` (with `lib/product.sh`), `lib/product-check.js`, `lib/product-preview.js` and `templates/product/`: `studio product` (kickoff, stage tracker, the spec-to-prototype check, which a product repository can copy and run in its own tests, and the loopback prototype preview with screenshots)
 - `lib/agent-web-tools.js`: the doctor check that the `duckduckgo` and `fetch` MCP servers are configured and pinned
 - `lib/harness-deps.js`: the doctor check that installed packages match the lockfile, the Node version check (`--node`) and the CI dependency policy (`--policy`, against the allowlist in `config/dependencies.json`)
 - `test/`: tests (`npm test`)
