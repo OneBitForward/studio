@@ -32,7 +32,7 @@ document.addEventListener("click", (ev) => {
   if (wrap) wrap.classList.remove("ob-tooltip--dismissed");
 }, true);
 
-// ---------- Health filters: the four summary cards filter the list in place ----------
+// ---------- Health filters: the summary cards filter the list in place ----------
 // Without script the cards submit ?status= and the server filters; with it the same buttons switch the
 // filter here and the address is updated, so it can still be bookmarked.
 function applyFilter(m, filter) {
@@ -40,7 +40,7 @@ function applyFilter(m, filter) {
   if (!list) return;
   const sections = [...list.querySelectorAll("[data-group]")];
   const rows = sections.map((g) => [...g.querySelectorAll("li[data-key]")]);
-  const plan = m.planFilter(rows.map((rs) => rs.map((li) => ({ status: li.dataset.status, needsYou: li.hasAttribute("data-needs-you") }))), filter);
+  const plan = m.planFilter(rows.map((rs) => rs.map((li) => ({ status: li.dataset.status, needsYou: li.hasAttribute("data-needs-you"), confirmed: li.hasAttribute("data-confirmed") }))), filter);
   sections.forEach((g, i) => {
     g.hidden = plan.groups[i].hidden;
     rows[i].forEach((li, j) => (li.hidden = plan.groups[i].rows[j]));
@@ -170,25 +170,88 @@ document.addEventListener("submit", (ev) => {
 
 // ---------- "How to update": a disclosure for the update command below the title row ----------
 // Without script the control is a link to the section, which CSS shows while it is the :target.
-for (const ctl of document.querySelectorAll("a[data-disclose]")) {
-  const target = document.getElementById(ctl.getAttribute("aria-controls") || "");
-  if (!target) continue;
-  const open = location.hash === `#${target.id}`;
-  ctl.setAttribute("role", "button");
-  ctl.setAttribute("aria-expanded", String(open));
-  target.classList.add("studio-update--js"); // from here on only the button decides, not :target
-  target.classList.toggle("studio-update--open", open);
-  const toggle = (ev) => {
-    ev.preventDefault();
-    const next = ctl.getAttribute("aria-expanded") !== "true";
-    ctl.setAttribute("aria-expanded", String(next));
-    target.classList.toggle("studio-update--open", next);
-  };
-  ctl.addEventListener("click", toggle);
-  // role=button: Space activates it too (Enter already follows the link and is handled by click)
-  ctl.addEventListener("keydown", (ev) => {
-    if (ev.key === " ") toggle(ev);
-  });
+// initDisclosures runs again after a waiting page loaded its result in place.
+function initDisclosures(root) {
+  for (const ctl of root.querySelectorAll("a[data-disclose]")) {
+    const target = document.getElementById(ctl.getAttribute("aria-controls") || "");
+    if (!target) continue;
+    const open = location.hash === `#${target.id}`;
+    ctl.setAttribute("role", "button");
+    ctl.setAttribute("aria-expanded", String(open));
+    target.classList.add("studio-update--js"); // from here on only the button decides, not :target
+    target.classList.toggle("studio-update--open", open);
+    const toggle = (ev) => {
+      ev.preventDefault();
+      const next = ctl.getAttribute("aria-expanded") !== "true";
+      ctl.setAttribute("aria-expanded", String(next));
+      target.classList.toggle("studio-update--open", next);
+    };
+    ctl.addEventListener("click", toggle);
+    // role=button: Space activates it too (Enter already follows the link and is handled by click)
+    ctl.addEventListener("keydown", (ev) => {
+      if (ev.key === " ") toggle(ev);
+    });
+  }
+}
+initDisclosures(document);
+
+// ---------- Waiting for the first result: load it in place ----------
+// A page without a result yet (data-health-pending) asks /health/status, which answers states and times only,
+// every two seconds while the page is visible, at low priority. When the runs it waits for have ended it
+// fetches this same page and replaces the content and the menu: no full reload, and the address, scroll
+// position and colour mode stay. Without script the page's Reload link does the same.
+const pending = document.querySelector("[data-health-pending]");
+if (pending && typeof fetch === "function" && typeof DOMParser === "function") {
+  client.then((m) => waitForResult(m, m.pendingKinds(pending.dataset.healthPending)));
+}
+async function waitForResult(m, kinds) {
+  if (!kinds.length) return;
+  const until = Date.now() + m.POLL_LIMIT_MS;
+  const sleep = () => new Promise((r) => setTimeout(r, m.POLL_MS));
+  const visible = () => document.visibilityState !== "hidden" || new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+  while (Date.now() < until) {
+    await sleep();
+    await visible();
+    let res;
+    try {
+      res = await fetch("/health/status", { headers: { Accept: "application/json" }, credentials: "same-origin", redirect: "error", cache: "no-store", priority: "low" });
+    } catch {
+      continue; // the Console may be restarting: try again
+    }
+    const json = res.ok && (res.headers.get("content-type") || "").startsWith("application/json");
+    const status = json ? m.readStatus(await res.json().catch(() => null)) : null;
+    if (!status) return pendingError(m.recheckError(res.status));
+    if (!m.pendingDone(status, kinds)) continue;
+    return loadInPlace();
+  }
+  pendingError("The check is taking longer than expected. Reload the page to see whether it has finished.");
+}
+async function loadInPlace() {
+  let doc;
+  try {
+    const res = await fetch(location.href, { credentials: "same-origin", redirect: "error", cache: "no-store" });
+    if (!res.ok && res.status !== 502) throw new Error("unexpected answer");
+    doc = new DOMParser().parseFromString(await res.text(), "text/html");
+  } catch {
+    return pendingError("The Console did not answer as expected. Reload the page.");
+  }
+  const main = document.getElementById("main");
+  const fresh = doc.getElementById("main");
+  const nav = doc.querySelector('.ob-sidebar > nav[aria-label="Console"]');
+  if (!main || !fresh) return pendingError("The Console did not answer as expected. Reload the page.");
+  main.replaceChildren(...fresh.childNodes);
+  if (nav) document.querySelector('.ob-sidebar > nav[aria-label="Console"]')?.replaceWith(nav);
+  if (doc.title) document.title = doc.title;
+  initDisclosures(main);
+  announce("The check finished. The results are shown.");
+  // Still waiting (for example the overview, where another area is still running): keep going.
+  const again = main.querySelector("[data-health-pending]");
+  if (again) client.then((m) => waitForResult(m, m.pendingKinds(again.dataset.healthPending)));
+}
+function pendingError(text) {
+  const box = document.querySelector("[data-health-pending]");
+  if (box) box.append(calloutEl("danger", "Could not load the result", text));
+  announce(text);
 }
 
 // ---------- Design system: the gallery frame ----------
@@ -261,10 +324,10 @@ document.addEventListener("submit", (ev) => {
   btn.replaceChildren(spinner, document.createTextNode(form.dataset.busy));
 });
 
-// ---------- Skeleton while a slow page loads (This machine and repository pages may run checks) ----------
+// ---------- Skeleton while a page loads (pages render from kept results, so this is rarely seen) ----------
 const loading = document.getElementById("studio-loading");
 document.addEventListener("click", (ev) => {
-  // The menu's Health areas may run a check before they answer.
+  // The menu's Health areas.
   const link = ev.target instanceof Element && ev.target.closest(".ob-sidebar .ob-nav__sub a.ob-nav__link");
   if (!link || !loading || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
   const main = document.getElementById("main");

@@ -78,6 +78,12 @@ function requester(p, ck) {
     });
 }
 let request;
+// settle: until the server's background checks (health-refresh.js) have no run in progress.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function settle(s) {
+  await sleep(20);
+  while (s.health.machine.snapshot().running || s.health.repos.snapshot().running) await sleep(10);
+}
 const origin = () => `http://127.0.0.1:${port}`;
 const csrfOf = (html) => /name="csrf" value="([0-9a-f]{64})"/.exec(html)[1];
 function postForm(req, path, fields, headers = {}, o = origin()) {
@@ -104,6 +110,10 @@ before(async () => {
   port = started.p;
   request = started.req;
   cookie = started.login.headers["set-cookie"][0];
+  // the results every page of the shared server renders from (the background checks are not started)
+  await settle(server);
+  await server.health.machine.refresh();
+  await server.health.repos.refresh();
 });
 after(() => server.close());
 
@@ -193,7 +203,7 @@ test("status board: fresh, stale, missing and failed results; needs you is amber
   board.recordMachine(DOCTOR);
   v = board.view();
   assert.deepEqual([v.areas[0].state, v.areas[0].status], ["fresh", "fail"]);
-  assert.deepEqual(v.areas[0].counts, { pass: 1, warn: 1, fail: 2, manual: 2, info: 1 });
+  assert.deepEqual(v.areas[0].counts, { pass: 1, warn: 1, fail: 2, manual: 2, info: 1, confirmed: 0 });
   board.recordMachine({ checks: [{ status: "pass" }, { status: "info", manual: true }, { status: "warn", manual: true }].slice(0, 2) });
   assert.equal(board.view().areas[0].status, "pass");
   board.recordMachine({ checks: [{ status: "pass" }, { status: "needs-you" }] });
@@ -201,18 +211,37 @@ test("status board: fresh, stale, missing and failed results; needs you is amber
   t += 1001;
   v = board.view();
   assert.deepEqual([v.areas[0].state, v.areas[0].status, v.areas[0].result], ["stale", "unknown", "warn"]);
-  board.recordMachine(null);
-  assert.equal(board.view().areas[0].state, "error");
+  // a failed run keeps the last result, out of date (grey), with the error summary
+  board.recordMachine(null, t, "The health check timed out.");
+  v = board.view();
+  assert.deepEqual([v.areas[0].state, v.areas[0].status, v.areas[0].error, v.areas[0].failedAt, v.areas[0].counts.manual], ["stale", "unknown", "The health check timed out.", t, 1]);
+  board.recordMachine({ checks: [{ status: "pass" }] }, t);
+  assert.deepEqual([board.view().areas[0].state, board.view().areas[0].error], ["fresh", undefined], "the next good run clears it");
+  // no result yet: checking while the first run is active, an error once it failed
+  const first = createStatusBoard({ now: () => t });
+  first.setRunning("machine", true);
+  first.setRunning("nonsense", true);
+  assert.equal(first.view().areas[0].state, "checking");
+  assert.equal(first.running("machine"), true);
+  first.setRunning("machine", false);
+  first.recordMachine(null, t);
+  assert.deepEqual([first.view().areas[0].state, first.view().areas[0].error], ["error", "The check did not finish."]);
+  first.setFresh("machine", -1);
+  first.setFresh("bogus", 5);
   // repositories: the list comes from the settings; results from the checks
   board.setManaged(["a/b", "c/b", "bad name", "a/b", 7]);
   assert.deepEqual(board.managed(), ["a/b", "c/b"]);
   assert.ok(board.isManaged("a/b") && !board.isManaged("__proto__") && !board.isManaged(["a/b"]));
   board.recordRepos({ at: new Date(t).toISOString(), repos: [{ repo: "a/b", checks: [{ status: "pass" }] }, { repo: "<x>", checks: [] }, null, { repo: "c/b", counts: { fail: "2" } }] });
   v = board.view();
-  assert.deepEqual(v.areas.map((a) => [a.key, a.label, a.status]), [["machine", "This machine", "unknown"], ["repo:a/b", "a/b", "pass"], ["repo:c/b", "c/b", "fail"]], "same short name: the full name is shown");
+  assert.deepEqual(v.areas.map((a) => [a.key, a.label, a.status]), [["machine", "This machine", "pass"], ["repo:a/b", "a/b", "pass"], ["repo:c/b", "c/b", "fail"]], "same short name: the full name is shown");
   assert.equal(v.overall, "fail");
-  board.recordRepos(null);
-  assert.ok(board.view().areas.slice(1).every((a) => a.state === "error"));
+  board.recordRepos(null, t, "The repository check timed out.");
+  assert.ok(board.view().areas.slice(1).every((a) => a.state === "stale" && a.error === "The repository check timed out." && a.counts), "results kept, marked out of date");
+  const none = createStatusBoard({ now: () => t });
+  none.setManaged(["a/b"]);
+  none.recordRepos(null, t);
+  assert.equal(none.view().areas[1].state, "error");
   board.recordRepos({ at: "junk", repos: [{ repo: "a/b", checks: [] }] });
   assert.equal(board.view().areas[1].status, "unknown", "no checks reported is unknown");
   // the slim cache that `studio repo check` writes seeds results only; it never defines the managed list
@@ -237,6 +266,13 @@ test("status board: fresh, stale, missing and failed results; needs you is amber
   assert.equal(overallStatus([{ status: "pass" }]), "pass");
   assert.deepEqual(shortNames(["a/x", "b/y"]), { "a/x": "x", "b/y": "y" });
   assert.deepEqual(cleanCounts({ pass: -3, warn: "x", fail: 2.7 }), { pass: 0, warn: 0, fail: 2, manual: 0, info: 0 });
+  // per-kind freshness: the Console sets twice each check's interval
+  const per = createStatusBoard({ now: () => t });
+  per.recordMachine({ checks: [{ status: "pass" }] }, t - 5000);
+  per.setFresh("machine", 4000);
+  assert.equal(per.view().areas[0].state, "stale");
+  per.setFresh("machine", 6000);
+  assert.equal(per.view().areas[0].state, "fresh");
 });
 
 test("menu indicators: the design system's nav status (icon and words with the age), sub-items, aria-current on the area", () => {
@@ -273,8 +309,11 @@ test("rendering pages never starts a process: the menu and the overview read the
   const { s, req } = await startServer();
   try {
     await new Promise((r) => setTimeout(r, 300)); // the start-up read of the managed list
-    const page = await req("/health/machine"); // runs doctor (cache empty): allowed, this page shows its results
+    const page = await req("/health/machine"); // no result yet: starts the first doctor run and answers at once
     assert.equal(page.status, 200);
+    assert.match(page.body, /<div class="ob-card ob-card__body studio-pending" data-health-pending="machine">/);
+    assert.match(page.body, /Checking this machine…/);
+    await settle(s);
     const before = spawns.length;
     for (let i = 0; i < 10; i++) {
       for (const p of ["/health", "/health/machine", "/architecture", "/design-system", "/design-system/gallery", "/nope", "/health/machine?status=fail"]) assert.ok([200, 404].includes((await req(p)).status), p);
@@ -385,13 +424,15 @@ test("re-check JSON: errors are a short message, never a blank page; concurrent 
   assert.equal(r.status, 502);
   assert.equal(JSON.parse(r.body).ok, false);
   scenario();
+  await server.health.repos.refresh(); // the next tests read a good result again
 });
 
 test("re-check JSON with the real one-per-minute limit: a notice, or a short error when there is no result", async () => {
   const { s, req } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
   try {
     await new Promise((r) => setTimeout(r, 300));
-    const token = csrfOf((await req(`/health/repos/${REPO}`)).body);
+    const token = csrfOf((await req(`/health/repos/${REPO}`)).body); // starts the first check
+    await settle(s);
     const r = await postForm(req, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${s.address().port}`);
     const data = JSON.parse(r.body);
     assert.equal(data.ok, true);
@@ -405,15 +446,19 @@ test("re-check JSON with the real one-per-minute limit: a notice, or a short err
   try {
     await new Promise((r) => setTimeout(r, 300));
     const token = csrfOf((await second.req("/health")).body);
+    assert.equal((await second.req(`/health/repos/${REPO}`)).status, 200, "the first view starts the check and says it is checking");
+    await settle(second.s);
     const page = await second.req(`/health/repos/${REPO}`);
     assert.equal(page.status, 502);
+    assert.match(page.body, /Repository check failed[^]*did not return a valid result/);
+    assert.match(page.body, /<form method="post" action="\/health\/repos\/recheck" data-busy="Checking">[^]*name="repo" value="example-org\/example-repo"><button type="submit" class="ob-button ob-button--primary">Check again<\/button>/);
     const r = await postForm(second.req, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${second.p}`);
     assert.equal(r.status, 429);
     assert.match(JSON.parse(r.body).message, /try again in a minute/);
-    // a throttled page view with no result says so instead of failing
-    const again = await second.req(`/health/repos/${REPO}`);
-    assert.equal(again.status, 200);
-    assert.match(again.body, /Not checked yet[^]*less than a minute old|less than a minute old[^]*Not checked yet/);
+    // a failed check is never repeated by a page view (no extra GitHub calls)
+    const n = spawns.filter((x) => x === "repo check --json").length;
+    assert.equal((await second.req(`/health/repos/${REPO}`)).status, 502);
+    assert.equal(spawns.filter((x) => x === "repo check --json").length, n);
   } finally {
     second.s.close();
     scenario();
@@ -437,7 +482,7 @@ test("framing: only the gallery document may be framed, only by this origin; eve
   assert.deepEqual(securityHeaders(gallery.headers), { ...BASE, "content-security-policy": "default-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'" });
   assert.equal(gallery.headers["x-frame-options"], undefined);
   assert.equal(gallery.raw.filter((h, i) => i % 2 === 0 && h.toLowerCase() === "content-security-policy").length, 1, "one CSP header");
-  const token = csrfOf((await request("/health")).body);
+  const token = csrfOf((await request("/health/machine")).body);
   const others = [
     ["GET", "/health"], ["GET", "/health/machine"], ["GET", "/health/machine?status=fail"], ["GET", `/health/repos/${REPO}`], ["GET", "/design-system"], ["GET", "/settings"],
     ["GET", "/questions"], ["GET", "/architecture"], ["GET", "/nope"], ["GET", "/"], ["GET", "/repos"], ["GET", "/design-system/"], ["GET", "/design-system/gallery/"],
@@ -476,7 +521,7 @@ test("Health pages: one h1, the active entry marked, pressed state on filters, l
     assert.match(b, /<li class="ob-nav__item"><a class="ob-nav__link" href="\/health"[^]*?<ul class="ob-nav__sub">/, p);
     if (p !== "/health") {
       assert.match(b, /<form class="studio-stats" method="get" action="[^"]+" id="health-filter" aria-label="Show only checks with this status" data-filter>/, p);
-      assert.equal((b.match(/aria-pressed="(true|false)"/g) || []).length, 4, p);
+      assert.equal((b.match(/aria-pressed="(true|false)"/g) || []).length, p === "/health/machine" ? 4 : 5, `${p}: repository pages add Confirmed`);
       assert.match(b, /<nav class="ob-breadcrumb" aria-label="Breadcrumb">/);
     }
   }
@@ -494,7 +539,12 @@ test("client: filter plan, URL and parsing", () => {
   assert.equal(client.filterUrl("http://127.0.0.1:1/health/machine?done=checked#g-github", "fail"), "/health/machine?status=fail#g-github");
   assert.equal(client.filterUrl("http://127.0.0.1:1/health/machine?status=fail&notice=throttled", ""), "/health/machine");
   for (const v of ["__proto__", "<b>", 1, null]) assert.equal(client.parseFilter(v), "");
-  assert.deepEqual(client.FILTERS, ["pass", "warn", "fail", "manual"]);
+  assert.deepEqual(client.FILTERS, ["pass", "warn", "fail", "manual", "confirmed"]);
+  // a confirmed check has its own filter and is not "passed"
+  const conf = [[{ status: "pass", confirmed: true }, { status: "warn", confirmed: true }, { status: "pass" }]];
+  assert.deepEqual(client.planFilter(conf, "confirmed").groups[0].rows, [false, false, true]);
+  assert.deepEqual(client.planFilter(conf, "pass").groups[0].rows, [true, true, false]);
+  assert.deepEqual(client.planFilter(conf, "warn").groups[0].rows, [true, false, true], "expiring soon is a warning");
   assert.equal(client.recheckError(401).includes("session"), true);
   assert.equal(client.recheckError(403).includes("refused"), true);
   assert.equal(client.recheckError(500).includes("did not answer as expected"), true);
@@ -529,7 +579,7 @@ test("client: the in-place re-check is a protected same-origin POST that asks fo
 test("health helpers: needs you, sentences, catalogue lookups", () => {
   const list = normaliseChecks([{ status: "warn", manual: true, group: "" }, { status: "manual" }, { status: "fail", manual: "yes" }, { status: "pass", group: 5 }], "machine");
   assert.deepEqual(list.map((c) => [c.status, c.needsYou, c.group]), [["warn", true, "other"], ["manual", true, "other"], ["fail", false, "other"], ["pass", false, "5"]]);
-  assert.deepEqual(countChecks(list), { pass: 1, warn: 1, fail: 1, manual: 2, info: 0 });
+  assert.deepEqual(countChecks(list), { pass: 1, warn: 1, fail: 1, manual: 2, info: 0, confirmed: 0 });
   assert.equal(summarySentence({ pass: 0, warn: 0, fail: 0, manual: 1, info: 0 }, 1), "1 needs you. 0 passed.");
   assert.equal(summarySentence({}, 0), "No checks were reported.");
   assert.deepEqual(catalogueEntry({ a: "text" }, "a"), {});
@@ -570,7 +620,8 @@ test("repository re-check: 30 concurrent POSTs start one check and one config li
   const { s, req, p } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
   try {
     await new Promise((r) => setTimeout(r, 300));
-    const t = csrfOf((await req(`/health/repos/${REPO}`)).body); // runs the one check this minute
+    const t = csrfOf((await req(`/health/repos/${REPO}`)).body); // starts the one check this minute
+    await settle(s);
     const before = spawns.length;
     const r = await postForm(req, "/health/repos/recheck", { csrf: t, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
     assert.match(JSON.parse(r.body).notice, /less than a minute old/);
@@ -604,7 +655,9 @@ test("a forged status file never defines the managed list; a failed start-up rea
     assert.equal((await req(`/health/repos/${REPO}`)).status, 200);
     assert.equal((await req("/health/repos/evil-org/evil-repo")).status, 404);
     assert.ok(!(await req("/health")).body.includes("evil-repo"));
-    // once known, a machine re-check reads no settings
+    // once known, a machine re-check reads no settings (the repository page's first view started a check,
+    // which reads them itself: let it end first)
+    await settle(s);
     const known = spawns.filter((x) => x === "config list --json").length;
     await postForm(req, "/health/machine/recheck", { csrf: token }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
     assert.equal(spawns.filter((x) => x === "config list --json").length, known);

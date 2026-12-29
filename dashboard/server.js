@@ -1,10 +1,12 @@
 // Studio Console (started with `studio console` or `studio dashboard`): local, loopback-only admin UI.
 // Node built-ins only. Pages use the vendored OneBit Forward design system (dashboard/vendor/design-system).
-// Data comes from `studio doctor --json` and `studio config list --json`;
-// changes go through `studio config set KEY VALUE`. No shell is ever used. The Director's own actions
-// (answering and withdrawing questions, confirming a repository check) call the same lib functions as
-// the CLI, with the Console's provenance; only a signed-in, same-origin POST with the CSRF token reaches
-// them (docs/threat-model.md: other websites are in scope, same-user processes are not).
+// Data comes from `studio doctor --json`, `studio repo check --json` and `studio config list --json`;
+// changes go through `studio config set KEY VALUE`. No shell is ever used. The health checks run in the
+// background (health-refresh.js) and pages render from their last result, kept in memory only.
+// The Director's own actions (answering and withdrawing questions, confirming a repository check) call
+// the same lib functions as the CLI, with the Console's provenance; only a signed-in, same-origin POST
+// with the CSRF token reaches them (docs/threat-model.md: other websites are in scope, same-user
+// processes are not).
 //
 // Access: the server prints a launch link with a random key on start. Opening it
 // sets a session cookie; every other request needs that cookie (static assets excepted).
@@ -34,12 +36,14 @@ import { lifecyclePage, readProducts } from "./lifecycle-page.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { createRepoHealth, loadRepoCatalogue } from "./repos-route.js";
+import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
 import { HISTORY_MAX, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
-import { overviewPage, machinePage, repoPage, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
-import { parseFilter } from "./health-ui.js";
+import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
+import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
-import { readCache, parseRepoList } from "../lib/repos.js";
+import { createRefresher, intervalMinutes } from "./health-refresh.js";
+import { createConfirmationReader } from "./health-confirmations.js";
+import { readCache, parseRepoList, summarise as summariseRepo } from "../lib/repos.js";
 import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
@@ -58,7 +62,11 @@ const DOCTOR_TIMEOUT_MS = 30_000;
 const CONFIG_TIMEOUT_MS = 10_000;
 const QUESTIONS_TIMEOUT_MS = 10_000;
 const PRODUCTS_TIMEOUT_MS = 15_000;
-const DOCTOR_CACHE_MS = 60_000;
+const MINUTE = 60_000;
+// The background checks' first runs, shortly after the Console starts (the repositories after the settings).
+const FIRST_MACHINE_MS = 1_000;
+const FIRST_REPOS_MS = 5_000;
+export const STATUS_PATH = "/health/status";
 const COOKIE = "studio_session";
 const MAX_SESSION_COOKIES = 8;
 // Where a sign-in may land (the `to` of /console/signed-in): fixed pages only.
@@ -141,7 +149,7 @@ const TOASTS = {
   answered: "Answer recorded.",
   withdrawn: "Question withdrawn.",
   "withdrawn-unsent": "Question withdrawn, but its Telegram notice could not be queued. Run studio questions withdraw for it again in a terminal to finish.",
-  confirmed: "Confirmed. The check shows as confirmed by you after the next re-check.",
+  confirmed: "Marked as checked. It now counts as confirmed by you until the confirmation expires.",
 };
 const QREF = /^Q-[1-9][0-9]{0,8}$/;
 
@@ -168,7 +176,6 @@ export function createServer({
   cwd = REPO,
   architectureFile = join(REPO, "architecture", "model.json"),
   lifecycleFile = join(REPO, "lifecycle", "model.json"),
-  repoCacheMs,
   repoRecheckMs,
   codexHome,
   harnessStatus,
@@ -176,9 +183,11 @@ export function createServer({
   statusFreshMs,
   repoStatusFile = null,
   studioCommand = null,
-  // The Director's question store and confirmations (bin/studio passes STUDIO_STATE_DIR). Without it the
-  // answer, withdraw and confirm routes refuse; there is no fallback to a default folder.
-  stateDir = process.env.STUDIO_STATE_DIR || null,
+  // The Director's state folder: confirmations are read from it (verified reader) and the Director's
+  // Console actions write to it (answers, withdrawals, confirmations). None: nothing shows as confirmed
+  // and those actions refuse; there is no fallback to a default folder.
+  stateDir = null,
+  firstDelays = { machine: FIRST_MACHINE_MS, repos: FIRST_REPOS_MS },
   now = Date.now,
   // confirmRepoCheck from lib/confirm-cli.js; replaceable only so tests can give it a fake GitHub.
   repoConfirm = confirmRepoCheck,
@@ -187,10 +196,10 @@ export function createServer({
   const launchKey = randomBytes(24).toString("hex");
   const ticketOk = createTicketCheck(launchKey);
   const sessions = [];
-  let doctorCache = null; // { at, report }
-  let doctorFlight = null; // promise of the run in progress
+  // Director confirmations, through the verified reader only (lib/confirmations.js loadValid).
+  const verify = createConfirmationReader({ stateDir });
   // The menu's status summary: written only when a check finishes, read by every page (never runs anything).
-  const board = createStatusBoard({ freshMs: statusFreshMs });
+  const board = createStatusBoard({ freshMs: statusFreshMs, verify });
   if (repoStatusFile) board.seedRepos(readCache(repoStatusFile));
 
   // studio ARGS...: resolves with {code, stdout, stderr, timedOut}; never rejects.
@@ -236,31 +245,58 @@ export function createServer({
       child.on("close", (code) => finish(typeof code === "number" ? code : -1));
     });
 
-  // doctor({fresh}): single-flight, successful results cached for 60 seconds.
-  async function doctor(fresh) {
-    if (!fresh && doctorCache && Date.now() - doctorCache.at < DOCTOR_CACHE_MS) return { report: doctorCache.report };
-    if (!doctorFlight) {
-      doctorFlight = studio(["doctor", "--json"], DOCTOR_TIMEOUT_MS)
-        .then((r) => {
-          let report = null;
-          try {
-            const parsed = JSON.parse(r.stdout);
-            if (parsed && Array.isArray(parsed.checks)) report = parsed;
-          } catch {
-            // report stays null
-          }
-          doctorCache = report ? { at: Date.now(), report } : null;
-          board.recordMachine(report);
-          return { report, timedOut: r.timedOut };
-        })
-        .finally(() => {
-          doctorFlight = null;
-        });
+  // The background checks (health-refresh.js): the last result of each kind stays in memory, pages render
+  // from it at once, and each runs again every interval (from the settings, see applyRows). Single flight:
+  // a re-check while one runs joins it. Timers start only with server.startBackground() (the Console does
+  // that when it starts listening) and are unref'd.
+  const doctorRun = async () => {
+    const r = await studio(["doctor", "--json"], DOCTOR_TIMEOUT_MS);
+    let value = null;
+    try {
+      const parsed = JSON.parse(r.stdout);
+      if (parsed && Array.isArray(parsed.checks)) value = parsed;
+    } catch {
+      // value stays null
     }
-    return doctorFlight;
-  }
+    return { value, error: value ? "" : doctorFailure(r.timedOut), timedOut: Boolean(r.timedOut) };
+  };
+  const reposRun = repoCheckRun(studio);
+  const machineCheck = createRefresher({
+    run: doctorRun,
+    intervalMs: intervalMinutes("machine", "") * MINUTE,
+    firstDelayMs: firstDelays.machine,
+    onStart: () => board.setRunning("machine", true),
+    onFinish: (snap) => {
+      board.setRunning("machine", false);
+      if (snap.failure) board.recordMachine(null, snap.failure.at, snap.failure.error);
+      else board.recordMachine(snap.result, snap.at);
+    },
+  });
+  const repoCheck = createRefresher({
+    // The list may have changed in a terminal (studio repo add/remove): read it again after every check.
+    run: async () => {
+      const out = await reposRun();
+      await refreshManaged();
+      return out;
+    },
+    intervalMs: intervalMinutes("repos", "") * MINUTE,
+    firstDelayMs: firstDelays.repos,
+    minGapMs: repoRecheckMs ?? RECHECK_GAP_MS, // at most one manual check a minute: GitHub's rate limit is shared
+    onStart: () => board.setRunning("repos", true),
+    onFinish: (snap) => {
+      board.setRunning("repos", false);
+      if (snap.failure) board.recordRepos(null, snap.failure.at, snap.failure.error);
+      else board.recordRepos(snap.result, snap.at);
+    },
+  });
+  // A result counts as current for two intervals: one missed run shows it as out of date.
+  const applyFresh = () => {
+    if (statusFreshMs !== undefined) return;
+    board.setFresh("machine", 2 * machineCheck.interval());
+    board.setFresh("repos", 2 * repoCheck.interval());
+  };
+  applyFresh();
 
-  const repoHealth = createRepoHealth({ studio, cacheMs: repoCacheMs, recheckMs: repoRecheckMs, onResult: (report) => board.recordRepos(report) });
   const harness = harnessStatus ?? createHarnessStatus({ cwd });
   // cli(): `studio` once `studio link` points at this checkout, else the path to its bin/studio.
   const cli = studioCommand ?? createStudioCommand({ cwd });
@@ -276,6 +312,14 @@ export function createServer({
   const applyRows = (rows) => {
     const row = rows.find((r) => r && r.key === "STUDIO_REPOS");
     board.setManaged(row && typeof row.value === "string" ? parseRepoList(row.value).repos : []);
+    // The background intervals (minutes, within fixed bounds; anything else is the default).
+    const minutes = (key) => {
+      const r = rows.find((x) => x && x.key === key);
+      return r && typeof r.value === "string" ? r.value : "";
+    };
+    machineCheck.setInterval(intervalMinutes("machine", minutes("STUDIO_HEALTH_MACHINE_MINUTES")) * MINUTE);
+    repoCheck.setInterval(intervalMinutes("repos", minutes("STUDIO_HEALTH_REPOS_MINUTES")) * MINUTE);
+    applyFresh();
   };
   // refreshManaged: single-flight, like doctor; concurrent callers share one `config list`.
   const refreshManaged = () =>
@@ -388,6 +432,7 @@ export function createServer({
       const known = {
         "/health": "GET",
         "/health/machine": "GET",
+        "/health/status": "GET", // STATUS_PATH
         "/health/machine/recheck": "POST",
         "/health/repos/recheck": "POST",
         "/settings": "GET, POST",
@@ -407,11 +452,12 @@ export function createServer({
       if (req.method === "GET") {
         if (!navigationSite(req)) return await page(403, ...FORBIDDEN);
         if (url.pathname === "/design-system/gallery") return send(200, "text/html; charset=utf-8", await readFile(GALLERY), { "Content-Security-Policy": GALLERY_CSP });
-        const filter = parseFilter(url.searchParams.get("status"));
+        const filter = parseFilter(url.searchParams.get("status"), repo !== null ? REPO_FILTERS : undefined);
         if (repo !== null) return repoView(html, url, repo, filter);
         if (url.pathname === "/health/machine") return machine(html, url, filter);
+        if (url.pathname === STATUS_PATH) return sendJson(send, 200, statusJson());
         const ctx = await context(url);
-        if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled" }));
+        if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled", waiting: waitingKinds() }));
         if (url.pathname === "/questions") return questions(html, ctx);
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
         return settings(html, ctx);
@@ -424,27 +470,31 @@ export function createServer({
       if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...FORBIDDEN);
       // A re-check started by app.js asks for JSON and updates the page in place; a plain form gets a redirect.
       const json = req.headers.accept === "application/json";
-      const filter = parseFilter(form.get("status"));
       const fromOverview = form.get("from") === "overview";
       if (url.pathname === "/questions/answer") return await answerQuestion(html, send, form);
       if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form);
       if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form);
       if (url.pathname === MACHINE_RECHECK) {
-        const [{ report, timedOut }] = await Promise.all([doctor(true), board.known() ? null : refreshManaged()]);
-        if (json) return machineJson(send, report, timedOut, filter);
-        return send(303, "text/plain; charset=utf-8", "", { Location: fromOverview ? "/health?done=checked" : `/health/machine?done=checked${filter ? `&status=${filter}` : ""}` });
+        const filter = parseFilter(form.get("status"));
+        const [snap] = await Promise.all([machineCheck.refresh({ manual: true }), board.known() ? null : refreshManaged()]);
+        if (json) return machineJson(send, snap, filter);
+        const done = snap.failure ? "" : "done=checked";
+        const query = [done, filter && !fromOverview ? `status=${filter}` : ""].filter(Boolean).join("&");
+        return send(303, "text/plain; charset=utf-8", "", { Location: `${fromOverview ? "/health" : "/health/machine"}${query ? `?${query}` : ""}` });
       }
       if (url.pathname === REPOS_RECHECK) {
+        const filter = parseFilter(form.get("status"), REPO_FILTERS);
         const target = board.isManaged(form.get("repo")) ? form.get("repo") : null;
         if (json && !target) return sendJson(send, 400, { ok: false, message: "This repository is not managed." });
-        const result = await repoHealth.get(true);
-        // The list may have changed in a terminal (studio repo add/remove): read it again after a check
-        // that ran. A throttled re-check reads nothing, unless the list is still unknown.
-        if (!result.throttled || !board.known()) await refreshManaged();
+        // Joins a run in progress; at most one manual run a minute. A throttled re-check reads no settings,
+        // unless the list is still unknown (a run reads them itself).
+        const result = await repoCheck.refresh({ manual: true });
+        if (result.throttled && !board.known()) await refreshManaged();
         if (json) return reposJson(send, result, target, filter);
         const where = target && !fromOverview ? repoHref(target) : "/health";
-        const query = `${result.throttled ? "notice=throttled" : "done=checked"}${filter && where !== "/health" ? `&status=${filter}` : ""}`;
-        return send(303, "text/plain; charset=utf-8", "", { Location: `${where}?${query}` });
+        const code = result.throttled ? "notice=throttled" : result.failure ? "" : "done=checked";
+        const query = [code, filter && where !== "/health" ? `status=${filter}` : ""].filter(Boolean).join("&");
+        return send(303, "text/plain; charset=utf-8", "", { Location: `${where}${query ? `?${query}` : ""}` });
       }
       return changeSetting(html, form, await context());
     } catch (err) {
@@ -454,8 +504,18 @@ export function createServer({
     }
   });
   server.on("listening", loadManaged);
-  // warmup: one doctor run when the Console starts, so the menu has a status for This machine at once.
-  server.warmup = () => doctor(false);
+  // startBackground: the background checks (the Console calls it once it listens); stopped on close.
+  server.startBackground = () => {
+    machineCheck.start();
+    repoCheck.start();
+  };
+  server.on("close", () => {
+    machineCheck.stop();
+    repoCheck.stop();
+  });
+  // warmup: one doctor run now (single flight with the background run).
+  server.warmup = () => machineCheck.refresh();
+  server.health = { machine: machineCheck, repos: repoCheck };
   server.headersTimeout = 5_000;
   server.requestTimeout = 10_000;
   server.launchKey = launchKey;
@@ -552,45 +612,80 @@ export function createServer({
   }
 
   const doctorFailure = (timedOut) => (timedOut ? "The health check timed out." : "The health check did not return a valid result.");
-  const repoFailure = (timedOut) => (timedOut ? "The repository check timed out." : "The repository check did not return a valid result.");
+  const repoFailure = (timedOut) => (timedOut ? REPO_FAILURE.timedOut : REPO_FAILURE.invalid);
 
-  // machine: This machine. Doctor runs here only when its 60-second cache has expired; the context is
-  // read afterwards, so the menu shows the result this page shows.
+  // firstView: a page asked for a result that does not exist yet. Start the first run now if none was ever
+  // started (the background run would do the same moments later); never again after a failed one, so a page
+  // view never adds GitHub calls.
+  const firstView = (check) => {
+    if (!check.snapshot().attempted) check.refresh();
+    return check.snapshot();
+  };
+
+  // machine: This machine, from the last result (a run never blocks the page).
   async function machine(html, url, filter) {
-    const { report, timedOut } = await doctor(false);
+    let snap = machineCheck.snapshot();
+    if (!snap.result) snap = firstView(machineCheck);
     const ctx = await context(url);
-    if (!report) return html(502, errorPage("Health check failed", doctorFailure(timedOut), ctx, { command: cliCommand(ctx, "doctor") }));
-    return html(200, machinePage(report, ctx, loadCatalogue(), { filter, at: doctorCache ? doctorCache.at : null }));
+    if (!snap.result) {
+      if (snap.running || !snap.failure) return html(200, machinePending(ctx));
+      return html(502, machineFailed(snap.failure.error, ctx));
+    }
+    return html(200, machinePage(snap.result, ctx, loadCatalogue(), { filter, at: snap.at, failure: snap.failure, areas: ctx.status.areas }));
   }
 
-  // repoView: one managed repository, from the shared repository check (cached for a minute, throttled).
+  // repoView: one managed repository, from the last repository check (kept in memory, refreshed in the background).
   async function repoView(html, url, repo, filter) {
-    const { report, at, timedOut, throttled } = await repoHealth.get(false);
+    let snap = repoCheck.snapshot();
+    if (!snap.result) snap = firstView(repoCheck);
     const ctx = await context(url);
-    if (!report && !throttled) {
-      return html(502, errorPage("Repository check failed", repoFailure(timedOut), ctx, { command: cliCommand(ctx, `repo check ${repo}`), retry: repoHref(repo), current: `health:repo:${repo}` }));
+    const notice = url.searchParams.get("notice") === "throttled";
+    if (!snap.result) {
+      if (snap.running || !snap.failure) return html(200, repoPending(repo, ctx));
+      return html(502, repoFailed(repo, snap.failure.error, ctx));
     }
-    const entry = report ? report.repos.find((r) => r && r.repo === repo) ?? null : null;
-    const notice = throttled || url.searchParams.get("notice") === "throttled";
-    return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at, throttled: notice }));
+    const entry = snap.result.repos.find((r) => r && r.repo === repo) ?? null;
+    return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at: snap.at, throttled: notice, failure: snap.failure, verify }));
+  }
+
+  // waitingKinds: checks with no result and no failure yet (the first run is running or about to start).
+  const waitingKinds = () =>
+    [["machine", machineCheck], ["repos", repoCheck]].filter(([, c]) => {
+      const s = c.snapshot();
+      return !s.result && !s.failure;
+    }).map(([k]) => k);
+
+  // statusJson: the background checks' state and times only (no results, errors, paths or secrets), for
+  // app.js while a page waits for the first result.
+  function statusJson() {
+    const one = (check) => {
+      const s = check.snapshot();
+      const state = s.result ? "ready" : s.running ? "checking" : s.failure ? "failed" : "waiting";
+      const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
+      return { state, running: s.running, checkedAt: iso(s.at), failedAt: iso(s.failure && s.failure.at) };
+    };
+    return { machine: one(machineCheck), repos: one(repoCheck) };
   }
 
   const sendJson = (send, status, body) => send(status, "application/json; charset=utf-8", JSON.stringify(body));
 
-  // The JSON answer to an in-place re-check: a fixed shape, with HTML rendered (and escaped) here.
-  async function machineJson(send, report, timedOut, filter) {
-    if (!report) return sendJson(send, 502, { ok: false, message: doctorFailure(timedOut) });
+  // The JSON answer to an in-place re-check: a fixed shape, with HTML rendered (and escaped) here. A run that
+  // failed is a short message; the page keeps the result it shows.
+  async function machineJson(send, snap, filter) {
+    if (snap.failure || !snap.result) return sendJson(send, 502, { ok: false, message: snap.failure ? snap.failure.error : doctorFailure(false) });
     const ctx = await context();
-    const parts = machineParts(report, ctx, loadCatalogue(), { filter, at: doctorCache ? doctorCache.at : null });
+    const parts = machineParts(snap.result, ctx, loadCatalogue(), { filter, at: snap.at, areas: ctx.status.areas });
     return sendJson(send, 200, { ok: true, message: TOASTS.checked, notice: "", summary: parts.summary, list: parts.list, nav: navMenu("health:machine", ctx.status) });
   }
 
-  async function reposJson(send, { report, at, timedOut, throttled }, repo, filter) {
-    if (!report) return sendJson(send, throttled ? 429 : 502, { ok: false, message: throttled ? `${THROTTLED_TITLE}: try again in a minute.` : repoFailure(timedOut) });
+  async function reposJson(send, snap, repo, filter) {
+    const { result: report, at, throttled } = snap;
+    if (!throttled && snap.failure) return sendJson(send, 502, { ok: false, message: snap.failure.error });
+    if (!report) return sendJson(send, throttled ? 429 : 502, { ok: false, message: throttled ? `${THROTTLED_TITLE}: try again in a minute.` : repoFailure(false) });
     const entry = report.repos.find((r) => r && r.repo === repo);
     if (!entry) return sendJson(send, 409, { ok: false, message: "This repository was not in the last check. Reload the page." });
     const ctx = await context();
-    const parts = repoParts(entry, ctx, loadRepoCatalogue(), { repo, filter, at });
+    const parts = repoParts(entry, ctx, loadRepoCatalogue(), { repo, filter, at, verify });
     return sendJson(send, 200, {
       ok: true,
       message: throttled ? "" : TOASTS.checked,
@@ -732,8 +827,29 @@ export function createServer({
       if (e instanceof ConfirmError) return refuse(e.code === 3 ? 409 : 400, e.message);
       throw e;
     }
+    // The page shows it at once: the kept result gains the confirmation (no new run, so the one-a-minute
+    // limit for manual re-checks never makes it look stale), and the verified reader reads the records again.
+    verify.reset();
+    repoCheck.patch((report) => withConfirmation(report, rec));
     studio(["notify", "--project", "studio", "--kind", "info", `${repo}: ${rec.checkId} confirmed by the Director in the Console until ${rec.expiresAt.slice(0, 10)}`], CONFIG_TIMEOUT_MS);
     return redirect(send, `${repoHref(repo)}?done=confirmed`);
+  }
+
+  // withConfirmation REPORT REC: the kept repository report with REC applied to its check (same repository
+  // id, still "needs you" for the reason REC was recorded for), counts and status recomputed by lib/repos.js.
+  function withConfirmation(report, rec) {
+    if (!report || !Array.isArray(report.repos)) return null;
+    let changed = false;
+    const repos = report.repos.map((r) => {
+      if (!r || r.repo !== rec.repo || r.repoId !== rec.repoId || !Array.isArray(r.checks)) return r;
+      const checks = r.checks.map((c) => {
+        if (!c || c.id !== rec.checkId || c.status !== "manual" || c.reason !== rec.reason) return c;
+        changed = true;
+        return { ...c, confirmation: { confirmedAt: rec.confirmedAt, expiresAt: rec.expiresAt } };
+      });
+      return { ...r, ...summariseRepo(checks), checks };
+    });
+    return changed ? { ...report, repos } : null;
   }
 
   const unavailable = (html, ctx) =>
@@ -770,6 +886,7 @@ export function createServer({
     if (checked.error) return html(422, settingsPage(rows, ctx, { ok: false, message: checked.error }, { models: list }));
     const r = await studio(["config", "set", key, checked.value], CONFIG_TIMEOUT_MS);
     const fresh = (await loadSettings()) ?? rows;
+    applyRows(fresh); // a new check interval applies at once
     if (r.code === 0) return html(200, settingsPage(fresh, ctx, { ok: true, message: `Saved ${key}.` }, { models: list }));
     return html(422, settingsPage(fresh, ctx, { ok: false, message: errorText(r) }, { models: list }));
   }
@@ -786,7 +903,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   // The last repository check's summary (written by `studio repo check` next to the settings file) seeds the menu.
   const settingsFile = process.env.STUDIO_CONFIG_FILE || join(REPO, "machine.local.env");
-  const server = createServer({ repoStatusFile: join(dirname(settingsFile), ".repo-health.json") });
+  let confirmations = null;
+  try {
+    confirmations = stateDirOf();
+  } catch {
+    // no usable state folder: nothing shows as confirmed
+  }
+  const server = createServer({ repoStatusFile: join(dirname(settingsFile), ".repo-health.json"), stateDir: confirmations });
   let stateDir = null;
   const cleanup = () => {
     if (stateDir) {
@@ -815,7 +938,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`(studio console open will not find this Console: ${e.message})`);
     }
     console.log("Press Ctrl-C to stop. To open it signed in from another terminal: studio console open");
-    server.warmup();
+    server.startBackground();
     // Opening the browser goes through a launch file (the ticket never appears in a program's
     // arguments); without a usable state directory there is no launch file, so nothing is opened.
     if (shouldAutoOpen() && !(await autoOpen({ stateDir, port, key: server.launchKey }))) console.log("Could not open a browser; open the link above.");

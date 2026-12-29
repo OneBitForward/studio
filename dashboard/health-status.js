@@ -1,8 +1,10 @@
 // The in-memory health status the Console's menu and Health overview read: one small summary per
 // area ("This machine" and each managed repository), recorded only when a doctor run or a repository
-// check finishes. Reading it never starts a check, runs a process or calls GitHub, so every page can
-// show the indicators without getting slower. Results older than `freshMs` are shown as unknown (grey).
+// check finishes (the Console's background checks, health-refresh.js, and every re-check). Reading it never
+// starts a check, runs a process or calls GitHub, so every page can show the indicators without getting
+// slower. Results older than `freshMs`, or whose last run failed, are shown as unknown (grey).
 import { isValidRepo } from "../lib/repos.js";
+import { held, summaryConfirmations } from "./health-confirmations.js";
 
 export const FRESH_MS = 60 * 60_000;
 const KEYS = ["pass", "warn", "fail", "manual", "info"];
@@ -51,62 +53,99 @@ export function shortNames(repos) {
 
 export const repoHref = (repo) => `/health/repos/${repo}`; // repo is validated (owner/name, URL-safe characters)
 
-export function createStatusBoard({ now = Date.now, freshMs = FRESH_MS } = {}) {
-  let machine = null; // { at, counts } | { at, error: true }
-  const repos = new Map(); // repo -> { at, counts } | { at, error: true }
+export function createStatusBoard({ now = Date.now, freshMs = FRESH_MS, verify = () => false } = {}) {
+  // An entry: {at, counts, repoId?, confirmations?, failure?}. counts is null while there is no result;
+  // failure ({at, error}) is the last run when it failed (the result before it, if any, is kept).
+  let machine = null;
+  const repos = new Map();
   let managed = null; // the managed list as last read, or null before the first read
+  const fresh = { machine: freshMs, repos: freshMs };
+  const running = { machine: false, repos: false };
+  const failed = (entry, at, error) => ({ ...(entry ?? { at: null, counts: null }), failure: { at, error: typeof error === "string" && error ? error : "The check did not finish." } });
 
   const board = {
-    // recordMachine: after every doctor run (report null when it failed or timed out).
-    recordMachine(report, at = now()) {
-      machine = report && Array.isArray(report.checks) ? { at, counts: countsOf(report.checks) } : { at, error: true };
+    // recordMachine: after every doctor run (report null when it failed or timed out: the last result stays).
+    recordMachine(report, at = now(), error = "") {
+      machine = report && Array.isArray(report.checks) ? { at, counts: countsOf(report.checks) } : failed(machine, at, error);
     },
-    // recordRepos: after every repository check. A failed check marks every managed repository as failed.
-    // Which repositories are managed comes from the settings (setManaged), not from the report.
-    recordRepos(report, at = now()) {
+    // recordRepos: after every repository check. A failed check marks every managed repository as failed
+    // and keeps its last result. Which repositories are managed comes from the settings (setManaged).
+    recordRepos(report, at = now(), error = "") {
       if (!report || !Array.isArray(report.repos)) {
-        for (const r of managed ?? [...repos.keys()]) repos.set(r, { at, error: true });
+        for (const r of managed ?? [...repos.keys()]) repos.set(r, failed(repos.get(r), at, error));
         return;
       }
       const t = Date.parse(report.at);
       const when = Number.isNaN(t) ? at : Math.min(t, at);
       for (const r of report.repos) {
         if (!r || !isValidRepo(r.repo)) continue;
-        repos.set(r.repo, { at: when, counts: Array.isArray(r.checks) ? countsOf(r.checks) : cleanCounts(r.counts) });
+        repos.set(r.repo, { at: when, counts: Array.isArray(r.checks) ? countsOf(r.checks) : cleanCounts(r.counts), repoId: r.repoId, confirmations: summaryConfirmations(r.checks) });
       }
     },
     // seedRepos: the slim cache `studio repo check` writes (lib/repos.js readCache), read once at start.
     // It only provides results; it never defines which repositories are managed (only setManaged does).
+    // Its confirmations count only when the verified reader agrees (see effectiveCounts).
     seedRepos(cache) {
       if (!cache || !Array.isArray(cache.repos)) return;
       const t = Date.parse(cache.at);
       if (Number.isNaN(t)) return;
-      for (const r of cache.repos) if (r && isValidRepo(r.repo) && !repos.has(r.repo)) repos.set(r.repo, { at: t, counts: cleanCounts(r.counts) });
+      for (const r of cache.repos) {
+        if (r && isValidRepo(r.repo) && !repos.has(r.repo)) repos.set(r.repo, { at: t, counts: cleanCounts(r.counts), repoId: r.repoId, confirmations: Array.isArray(r.confirmations) ? r.confirmations : [] });
+      }
     },
     setManaged(list) {
       const clean = [];
       for (const r of Array.isArray(list) ? list : []) if (isValidRepo(r) && !clean.includes(r)) clean.push(r);
       managed = clean;
     },
+    // setFresh: how long a result counts as current, per kind (the Console sets twice the check interval).
+    setFresh(kind, ms) {
+      if (Object.hasOwn(fresh, kind) && Number.isFinite(ms) && ms >= 0) fresh[kind] = ms;
+    },
+    setRunning(kind, on) {
+      if (Object.hasOwn(running, kind)) running[kind] = Boolean(on);
+    },
+    running: (kind) => Boolean(running[kind]),
     managed: () => (managed ? [...managed] : []),
     known: () => managed !== null,
     isManaged: (repo) => typeof repo === "string" && managed !== null && managed.includes(repo),
     // view: what the menu and the overview show, computed from the stored summaries only.
     view() {
       const t = now();
-      const area = (key, label, href, entry) => {
-        if (!entry) return { key, label, href, state: "missing", status: "unknown", counts: null, at: null };
-        if (entry.error) return { key, label, href, state: "error", status: "unknown", counts: null, at: entry.at };
-        const fresh = t - entry.at <= freshMs;
-        return { key, label, href, state: fresh ? "fresh" : "stale", status: fresh ? statusOfCounts(entry.counts) : "unknown", counts: entry.counts, at: entry.at, result: statusOfCounts(entry.counts) };
+      const area = (kind, key, label, href, entry) => {
+        const base = { key, label, href, running: running[kind] };
+        if (!entry || !entry.counts) {
+          if (running[kind]) return { ...base, state: "checking", status: "unknown", counts: null, at: null };
+          if (entry && entry.failure) return { ...base, state: "error", status: "unknown", counts: null, at: entry.failure.at, error: entry.failure.error };
+          return { ...base, state: "missing", status: "unknown", counts: null, at: null };
+        }
+        const counts = effectiveCounts(entry, { verify, now: t });
+        const failure = entry.failure && entry.failure.at >= entry.at ? entry.failure : null;
+        const current = !failure && t - entry.at <= fresh[kind];
+        return { ...base, state: current ? "fresh" : "stale", status: current ? statusOfCounts(counts) : "unknown", counts, at: entry.at, result: statusOfCounts(counts), ...(failure ? { error: failure.error, failedAt: failure.at } : {}) };
       };
       const list = board.managed();
       const names = shortNames(list);
-      const areas = [area("machine", "This machine", "/health/machine", machine), ...list.map((r) => ({ ...area(`repo:${r}`, names[r], repoHref(r), repos.get(r)), repo: r }))];
+      const areas = [area("machine", "machine", "This machine", "/health/machine", machine), ...list.map((r) => ({ ...area("repos", `repo:${r}`, names[r], repoHref(r), repos.get(r)), repo: r }))];
       return { areas, overall: overallStatus(areas), now: t };
     },
   };
   return board;
+}
+
+// effectiveCounts: the stored counts with each Director confirmation that still holds moved out of "needs
+// you" into "confirmed" (and counted as a warning too while it expires within 14 days).
+export function effectiveCounts(entry, { verify, now = Date.now() } = {}) {
+  const c = { ...cleanCounts(entry && entry.counts), confirmed: 0 };
+  for (const x of Array.isArray(entry && entry.confirmations) ? entry.confirmations : []) {
+    if (c.manual <= 0) break;
+    const h = held(x, { repoId: entry.repoId, verify, now });
+    if (!h.counted) continue;
+    c.manual--;
+    c.confirmed++;
+    if (h.soon) c.warn++;
+  }
+  return c;
 }
 
 // overallStatus: the worst known status; unknown when nothing is known or when the rest is all green.

@@ -66,6 +66,7 @@ before(async () => {
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
   cookie = r.headers["set-cookie"][0].split(";")[0];
+  await server.health.machine.refresh(); // the result the pages render from (background checks are not started)
 });
 after(() => server.close());
 
@@ -210,11 +211,10 @@ test("oversized body is refused and other methods are not allowed", async () => 
 test("doctor failure shows the error state", async () => {
   const csrf = await csrfToken();
   setScenario({ doctor: DOCTOR, config: CONFIG, doctorBroken: true });
-  assert.equal((await recheck(csrf)).status, 303);
+  assert.equal((await recheck(csrf)).headers.location, "/health/machine", "no 'checked again' toast");
   const r = await request("/health/machine");
-  assert.equal(r.status, 502);
-  assert.match(r.body, /Health check failed/);
-  assert.match(r.body, /role="alert"/);
+  assert.equal(r.status, 200, "a failed run keeps the last result");
+  assert.match(r.body, /<div class="ob-callout ob-callout--warning" role="status">[^]*Out of date<\/p>[^]*The health check did not return a valid result\./);
   setScenario({ doctor: DOCTOR, config: CONFIG });
   await recheck(csrf);
 });
@@ -293,7 +293,7 @@ test("cli-only keys have no form and a hand-crafted POST gets 403", async () => 
   assert.equal(sets().length, before);
 });
 
-test("doctor results are cached for a minute and single-flight; re-check bypasses the cache", async () => {
+test("pages read the kept doctor result; re-check runs doctor, single-flight", async () => {
   const csrf = await csrfToken();
   await recheck(csrf);
   const base = doctorRuns();
