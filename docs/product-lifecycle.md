@@ -330,7 +330,7 @@ Between the planner and you, in every stage. The planner never guesses about som
 | Channel | Used for | How it works |
 | --- | --- | --- |
 | Telegram | Routine questions and notices | Short questions with a reference such as Q-12 (routine questions, and the spec and architecture approvals), and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve. |
-| Studio Console | Reading questions, health and this page | Lists every open question with a button per option, or a text box, for every tier; a high-stakes answer takes one extra click to confirm. You can withdraw a question there too. |
+| Studio Console | Reading questions, health and this page | Lists every open question with a button per option, or a text box, for every tier; anything Telegram cannot answer asks twice (your answer, then Confirm). You can withdraw a question there too. |
 | The Studio machine's terminal | High-stakes approvals | Every question can be answered here too, with studio answer set; deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules only here or in the Console. No codes to type. |
 
 ### Why Telegram is not a chat with the planner

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as C from "../lib/confirmations.js";
 import * as R from "../lib/repos.js";
-import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS } from "./repo-fixtures.js";
+import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS, CLEAN_PINS } from "./repo-fixtures.js";
 
 const T0 = Date.parse("2026-12-01T12:00:00.000Z");
 const DAY = 86_400_000;
@@ -24,7 +24,7 @@ const state = () => {
 const info = (repo, over = {}) => ok({ id: REPO_ID, owner: { id: OWNER_ID }, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
 const routes = (repo = PRODUCT, over = {}, kind = "product") => healthyRoutes(repo, kind, { [`repos/${repo}`]: info(repo), ...over });
 const rec = (over = {}) => C.buildRecord({ repo: PRODUCT, ownerId: OWNER_ID, repoId: REPO_ID, checkId: "secret-scanning", reason: "admin-only", defaultBranch: "main", catalogue, confirmedAt: new Date(T0), days: 90, ...over });
-const run = (repo, r, confirmations, now = T0, cat = catalogue) => R.checkRepo(repo, { gh: fakeGh(r), rules, catalogue: cat, harness: HARNESS, confirmations, now: () => now });
+const run = (repo, r, confirmations, now = T0, cat = catalogue) => R.checkRepo(repo, { gh: fakeGh(r), rules, catalogue: cat, harness: HARNESS, loadPins: CLEAN_PINS, confirmations, now: () => now });
 const byId = (res, id) => res.checks.find((c) => c.id === id);
 
 test("canonicalJson: sorted keys at every depth, no spaces, JSON values only", () => {
@@ -128,6 +128,21 @@ test("validateRecord: strict and specific; every tampering is caught", () => {
   assert.match(why(r, "other.json"), /file name does not match/);
   assert.match(why(rec({ confirmedAt: new Date(T0 + DAY) })), /confirmed in the future/);
   assert.equal(C.validateRecord(rec({ confirmedAt: new Date(T0 + 60_000) }), name, T0).ok, true, "a little clock skew is allowed");
+});
+
+test("writeRecord {via}: the audit line says where the confirmation came from; an unknown via writes nothing", () => {
+  const dir = state();
+  const cp = C.confirmationPaths(dir);
+  const r = rec();
+  for (const via of ["tty", "telegram", "", 5]) {
+    assert.throws(() => C.writeRecord(dir, r, T0, { via }), /via must be one of: cli, console/, String(via));
+  }
+  assert.equal(existsSync(cp.audit), false, "no audit line for a refused via");
+  C.writeRecord(dir, r, T0, { via: "console" });
+  C.writeRecord(dir, r, T0 + 1000, { via: "cli" });
+  const audit = readFileSync(cp.audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(audit.map((a) => [a.action, a.via]), [["confirm", "console"], ["confirm", "cli"]]);
+  assert.deepEqual(C.CONFIRM_VIA, ["cli", "console"]);
 });
 
 test("writeRecord: folder 700, file 600, atomic, audited; readRecords and loadValid see it until it expires", () => {
@@ -456,7 +471,7 @@ test("main: repo check applies the records in STUDIO_STATE_DIR; exit codes uncha
   const cap = () => { const o = { out: "", err: "" }; return [o, { out: (s) => (o.out += s), err: (s) => (o.err += s), now: () => T0 }]; };
   const env = { STUDIO_HARNESS_REPO: HARNESS, STUDIO_REPOS: PRODUCT, STUDIO_REPO_CACHE: join(dir, "cache.json"), STUDIO_STATE_DIR: dir };
   let [o, io] = cap();
-  assert.equal(await R.main(["check", "--json"], env, { ...io, gh: fakeGh(routes()) }), 0);
+  assert.equal(await R.main(["check", "--json"], env, { ...io, gh: fakeGh(routes()), loadPins: CLEAN_PINS }), 0);
   const report = JSON.parse(o.out);
   assert.equal(report.repos[0].status, "pass");
   assert.equal(report.repos[0].counts.confirmed, 2);
@@ -466,7 +481,7 @@ test("main: repo check applies the records in STUDIO_STATE_DIR; exit codes uncha
   assert.match(o.out, /^pass\t.*2 confirmed by you/);
   // Without the state dir nothing is applied.
   [o, io] = cap();
-  assert.equal(await R.main(["check", "--json", PRODUCT], { ...env, STUDIO_STATE_DIR: "" }, { ...io, gh: fakeGh(routes()) }), 0);
+  assert.equal(await R.main(["check", "--json", PRODUCT], { ...env, STUDIO_STATE_DIR: "" }, { ...io, gh: fakeGh(routes()), loadPins: CLEAN_PINS }), 0);
   assert.equal(JSON.parse(o.out).repos[0].counts.confirmed, 0);
   assert.ok(existsSync(join(dir, "cache.json")));
 });

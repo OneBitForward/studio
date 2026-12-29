@@ -571,7 +571,7 @@
         "id": "console",
         "name": "Studio Console",
         "use": "Reading questions, health and this page",
-        "text": "Lists every open question with a button per option, or a text box, for every tier; a high-stakes answer takes one extra click to confirm. You can withdraw a question there too."
+        "text": "Lists every open question with a button per option, or a text box, for every tier; anything Telegram cannot answer asks twice (your answer, then Confirm). You can withdraw a question there too."
       },
       {
         "id": "terminal",

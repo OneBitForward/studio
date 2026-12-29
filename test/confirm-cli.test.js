@@ -107,6 +107,7 @@ test("confirm repo: live re-check, the attestation shown, then the record, audit
   const audit = readFileSync(C.confirmationPaths(dir).audit, "utf8").trim().split("\n");
   assert.equal(audit.length, 1);
   assert.equal(JSON.parse(audit[0]).action, "confirm");
+  assert.equal(JSON.parse(audit[0]).via, "cli", "the audit says the confirmation came from the CLI");
   // Confirming again (here for longer) says what it replaces.
   const again = cli(dir, { now: T0 + DAY });
   assert.equal(await again.run("repo", PRODUCT, "secret-scanning", "--days", "180"), 0, again.err);
@@ -119,8 +120,9 @@ test("confirm repo: live re-check, the attestation shown, then the record, audit
 
 test("confirmRepoCheck: the function the Console calls; validates its own input and writes nothing on refusal", async () => {
   const dir = state();
-  const base = { repo: PRODUCT, checkId: "secret-scanning", stateDir: dir, managed: [PRODUCT], gh: fakeGh(routes()), rules, catalogue, harness: HARNESS, now: () => T0 };
+  const base = { repo: PRODUCT, checkId: "secret-scanning", stateDir: dir, managed: [PRODUCT], via: "console", gh: fakeGh(routes()), rules, catalogue, harness: HARNESS, now: () => T0 };
   for (const [over, re] of [
+    [{ via: undefined }, /via must be one of: cli, console/], [{ via: "telegram" }, /via must be one of/], [{ via: "tty" }, /via must be one of/],
     [{ repo: "bad name" }, /not a valid repository name/], [{ checkId: "nope" }, /unknown check/], [{ days: 0 }, /--days/], [{ days: 181 }, /--days/], [{ days: 1.5 }, /--days/],
     [{ stateDir: "relative" }, /absolute path/], [{ stateDir: undefined }, /absolute path/], [{ managed: [] }, /not a managed repository/], [{ managed: undefined }, /not a managed repository/],
   ]) await assert.rejects(confirmRepoCheck({ ...base, ...over }), re, JSON.stringify(over));
@@ -132,6 +134,8 @@ test("confirmRepoCheck: the function the Console calls; validates its own input 
   assert.equal(entry.title, "Secret scanning");
   assert.ok(text.endsWith(attestation(entry, PRODUCT, T0, T0 + 90 * DAY)));
   assert.equal(C.loadValid(dir, T0).length, 1);
+  const audit = readFileSync(C.confirmationPaths(dir).audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(audit.map((a) => [a.action, a.via]), [["confirm", "console"]], "one audit line, from the Console");
 });
 
 test("confirm repo: only a check that needs you now, for a reason GitHub hides, can be confirmed", async () => {

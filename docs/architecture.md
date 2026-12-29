@@ -252,7 +252,7 @@ Agents ask only through the studio.
 2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. **Enforced in code.** _(Questions for you)_
 3. The studio fetches the bot token for that one send and pings you in Telegram. **Enforced in code.** _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
 4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. **Enforced in code.** _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
-5. High-stakes question: the harness does not accept a Telegram answer. You answer on the Console's Questions page (one extra click to confirm) or at the machine's terminal. **Enforced in code.** _(You, at the Studio machine, Studio Console, The studio command, Questions for you)_
+5. High-stakes question: the harness does not accept a Telegram answer. You answer on the Console's Questions page (anything Telegram cannot answer asks twice: your answer, then Confirm) or at the machine's terminal. **Enforced in code.** _(You, at the Studio machine, Studio Console, The studio command, Questions for you)_
 6. The harness checks the answer, records it and sends you a receipt. **Enforced in code.** _(Questions for you, Telegram, You, on your phone)_
 7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent (the brain))_
 

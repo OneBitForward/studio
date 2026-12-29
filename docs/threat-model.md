@@ -9,7 +9,7 @@ Decided by the Product Director on 2026-12-29: "the entire process is too much. 
 So this machine, and the processes that run on it as the Director's user, are trusted enough. The Director's own actions have no codes, passkeys, sudo prompts or other steps meant to stop a same-user process:
 
 - `studio answer set` (any tier), `studio questions withdraw` and `studio confirm` just do what they say. `studio confirm repo` still shows what you attest to.
-- Studio Console has buttons to answer and withdraw questions. A high-stakes answer takes one extra click on a page that shows the question in full, so it is never given by a slip.
+- Studio Console has buttons to answer and withdraw questions. Anything Telegram cannot answer asks twice: a dashboard-tier answer takes one extra click on a page that shows the question in full, so it is never given by a slip.
 
 ## In scope
 

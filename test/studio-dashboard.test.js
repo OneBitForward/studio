@@ -353,12 +353,12 @@ test("fix hints that use the clipboard keep Copy and warn that copying replaces 
 });
 
 const QUESTIONS = [
-  { ref: "Q-1", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: `Pick ${HOSTILE}`, options: ["08:00", `<b>${HOSTILE}</b>`], status: "open", ageSeconds: 300, answer: null },
-  { ref: "Q-2", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Ship release 1.2", status: "open", ageSeconds: 7200, answer: null },
-  { ref: "Q-3", ts: "2026-01-01T00:00:00Z", project: "other", kind: "blocker", tier: "chat", summary: "Answered one", status: "answered", ageSeconds: 10, answer: { answer: "x", ts: "2026-01-03T00:00:00Z" } },
-  { ref: "Q-4", ts: "2026-01-01T00:00:00Z", project: `x${HOSTILE}`, kind: `weird${HOSTILE}`, tier: "chat", summary: "odd kind", status: "open", ageSeconds: 200000, answer: null },
-  { ref: "Q-5", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Stale approval", status: "withdrawn", ageSeconds: 10, answer: null, withdrawn: { ts: "2026-01-02T00:00:00Z", by: "cli:x", reason: `throwaway ${HOSTILE}` } },
-  { ref: "Q-6", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: "Odd status", status: `weird${HOSTILE}`, ageSeconds: 10, answer: null },
+  { ref: "Q-1", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", action: "question", tier: "chat", summary: `Pick ${HOSTILE}`, options: ["08:00", `<b>${HOSTILE}</b>`], status: "open", ageSeconds: 300, answer: null },
+  { ref: "Q-2", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", action: "deploy", tier: "dashboard", summary: "Ship release 1.2", status: "open", ageSeconds: 7200, answer: null },
+  { ref: "Q-3", ts: "2026-01-01T00:00:00Z", project: "other", kind: "blocker", action: "question", tier: "chat", summary: "Answered one", status: "answered", ageSeconds: 10, answer: { answer: "x", ts: "2026-01-03T00:00:00Z" } },
+  { ref: "Q-4", ts: "2026-01-01T00:00:00Z", project: `x${HOSTILE}`, kind: `weird${HOSTILE}`, action: "question", tier: "chat", summary: "odd kind", status: "open", ageSeconds: 200000, answer: null },
+  { ref: "Q-5", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", action: "deploy", tier: "dashboard", summary: "Stale approval", status: "withdrawn", ageSeconds: 10, answer: null, withdrawn: { ts: "2026-01-02T00:00:00Z", by: "cli:x", reason: `throwaway ${HOSTILE}` } },
+  { ref: "Q-6", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", action: "question", tier: "chat", summary: "Odd status", status: `weird${HOSTILE}`, ageSeconds: 10, answer: null },
 ];
 
 test("questions page lists open questions with Answer and Withdraw forms, tier hints and escaping", async () => {
@@ -390,12 +390,13 @@ test("questions page lists open questions with Answer and Withdraw forms, tier h
   assert.match(r.body, /<code>Q-1<\/code> Pick &lt;script&gt;/);
   assert.match(r.body, /Or answer in Telegram with <code>Q-1 &lt;answer&gt;<\/code>/);
   // Options: one button each, the option text escaped in the value and the label.
-  assert.match(needsYou, /<button type="submit" name="answer" value="08:00" class="ob-button ob-button--secondary">08:00<\/button>/);
   assert.match(needsYou, /name="answer" value="&lt;b&gt;&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &#39;q&#39;&lt;\/b&gt;"/);
   // Free text (Q-2, Q-4): a labelled text box with the limit, and Send.
   assert.equal(needsYou.match(/<textarea class="ob-textarea" id="answer-Q-\d" name="answer" rows="3" maxlength="1000" required/g).length, 2);
-  assert.match(needsYou, /High-stakes: answer it here or in a terminal\. Telegram answers do not count for this question\./);
-  assert.equal(needsYou.match(/Telegram answers do not count/g).length, 1);
+  assert.match(needsYou, /High-stakes: Telegram cannot answer it, so it asks twice: choose an answer here, then confirm it \(or answer in a terminal\)\./);
+  assert.equal(needsYou.match(/so it asks twice/g).length, 1);
+  // Chat tier: labels with a capital first letter, the first option primary (the value stays exact).
+  assert.match(needsYou, /<button type="submit" name="answer" value="08:00" class="ob-button ob-button--primary">08:00<\/button>/);
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: [{ ...QUESTIONS[0], ref: `Q-1 ${HOSTILE}` }] });
   const odd = (await request("/questions")).body;
   assert.ok(!odd.includes("/questions/answer") && !odd.includes("/questions/withdraw"), "a ref that is not Q-n gets no form");

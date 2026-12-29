@@ -4,6 +4,7 @@ import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
+import { effectiveTier } from "../lib/director.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -327,20 +328,26 @@ const REF = /^Q-\d{1,9}$/;
 // The same limits as lib/director.js (LIMITS.answer, LIMITS.reason); the server checks them too.
 export const ANSWER_MAX = 1000;
 export const REASON_MAX = 200;
-// The actions that are always high-stakes (lib/director.js DASHBOARD_ACTIONS). Answering one of these, or a
-// question whose action is unknown, takes one extra click on a page that shows the question in full.
-const ROUTINE_ACTIONS = ["question", "feedback", "proposal-low-risk"];
-export const needsConfirmStep = (q) => !ROUTINE_ACTIONS.includes(q && q.action);
+// Anything Telegram cannot answer asks twice: every dashboard-tier question (its effective tier, from
+// lib/director.js effectiveTier: a high-stakes action, kind approval, raised by its wording, stored as
+// dashboard, or an unknown action) takes one extra click on a page that shows the question in full.
+// Chat-tier questions are answered with one click. The server applies the same rule before it records.
+export const needsConfirmStep = (q) => Boolean(q) && effectiveTier(q) === "dashboard";
+// cap: the first letter as a capital, for button labels only; the submitted value stays exact.
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 
-// answerForm: one button per option (approve primary, the rest secondary), or a text box and Send. A plain
-// form POST (works without script); the server checks the answer against the question again.
+// answerForm: one button per option, labelled with a capital first letter (the value stays exact), or a text
+// box and Send. A chat-tier question has its first option primary; a dashboard-tier question has every option
+// secondary, because the confirm step carries its primary button. A plain form POST (works without script);
+// the server checks the answer against the question again.
 function answerForm(q, ref, ctx, headId) {
   const base = `<form method="post" action="/questions/answer" class="studio-answer" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}`;
   if (Array.isArray(q.options) && q.options.length) {
+    const twice = needsConfirmStep(q);
     const buttons = q.options
-      .map((o) => `<button type="submit" name="answer" value="${esc(o)}" class="ob-button ${o === "approve" ? "ob-button--primary" : "ob-button--secondary"}">${esc(o)}</button>`)
+      .map((o, i) => `<button type="submit" name="answer" value="${esc(o)}" class="ob-button ${!twice && i === 0 ? "ob-button--primary" : "ob-button--secondary"}">${esc(cap(o))}</button>`)
       .join("");
     return `${base}<div class="studio-answer__options" role="group" aria-label="Answer ${esc(ref)}">${buttons}</div></form>`;
   }
@@ -365,11 +372,11 @@ function withdrawForm(ref, ctx) {
 
 function questionItem(q, ctx) {
   const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
-  const dashboardTier = q.tier === "dashboard";
+  const dashboardTier = needsConfirmStep(q);
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
   const headId = `q-${ref || "x"}-h`;
   const where = dashboardTier
-    ? `<p class="ob-text-secondary">High-stakes: answer it here or in a terminal. Telegram answers do not count for this question.</p>`
+    ? `<p class="ob-text-secondary">High-stakes: Telegram cannot answer it, so it asks twice: choose an answer here, then confirm it (or answer in a terminal).</p>`
     : `<p class="ob-text-secondary">Or answer in Telegram with <code>${esc(ref || "Q-n")} &lt;answer&gt;</code>.</p>`;
   const ago = age(q.ageSeconds);
   return `<li class="ob-card studio-question" data-kind="${kind}">
@@ -383,7 +390,7 @@ ${ref ? withdrawForm(ref, ctx) : ""}
 </li>`;
 }
 
-// confirmAnswerPage: the one extra step for a high-stakes answer (needsConfirmStep): the question in full and
+// confirmAnswerPage: the one extra step for a dashboard-tier answer (needsConfirmStep): the question in full and
 // the chosen answer, then "Confirm <answer>" (a second POST with step=confirm) or back to Questions.
 export function confirmAnswerPage(q, answer, ctx = {}) {
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
@@ -393,7 +400,7 @@ export function confirmAnswerPage(q, answer, ctx = {}) {
 <div class="ob-card__body ob-stack">
 <dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
 <form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}
-<button type="submit" class="ob-button ob-button--primary">Confirm ${esc(answer)}</button>
+<button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
 <a class="ob-button ob-button--ghost" href="/questions">Cancel</a>
 </form>
 </div>
