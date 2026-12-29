@@ -82,7 +82,12 @@ studio ask --project <name> --action question "Spec and prototype for <name> rea
 
 No code, secrets or personal data in the message.
 
-2.12. Do not start the architecture before the Director approves. On approve: state approved, date, Q ref. `studio product check` and `status` verify the ref: it must be this product's question in the question store, answered approve.
+2.12. Do not start the architecture before the Director approves. On approve: state approved, date, Q ref. `studio product check` and `status` verify every approval ref in `STATUS.md`. A ref counts only when all of these hold:
+- it is a question in the question store, asked with `--project <name>` for this product;
+- it was asked with `--option approve --option changes` (approve must be an option; a free-text answer never counts);
+- its accepted answer is exactly `approve`, by the same rule as `studio answer get` (a Telegram answer never counts for a dashboard-tier question);
+- its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`; Launch uses `deploy`;
+- no other stage uses the same ref: every stage gets its own question.
 
 2.13. On changes (now or in any later stage): update `spec.md` and the prototype TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10; ask again (2.11). Set the stage to changes requested while you work.
 
@@ -99,7 +104,7 @@ No code, secrets or personal data in the message.
 
 2.15. For anything security-sensitive (auth, payments, personal data, secrets, uploads), run `security-gate` on the APPROACH, before any code. Run `architecture-gate` on the boundaries. Ask each for ALL findings in one pass. Fix and send BLOCK fixes back to the same gate for a delta check.
 
-2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --action question` with a short summary, the file path on the branch and the options approve / changes. Approved: record it in `STATUS.md`.
+2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`.
 
 ### Stage 4: Build
 
@@ -138,7 +143,7 @@ No code, secrets or personal data in the message.
 
 2.25. `--kind blocker` only when work cannot continue. `studio notify` for digests and CI results that need no answer.
 
-2.26. Launch is approved when the Director approved the production deploy; record the Q ref.
+2.26. Launch is approved when the Director approved the production deploy: `studio ask --project <name> --action deploy ... --option approve --option changes` (dashboard tier, confirmed on a terminal). Record that Q ref.
 
 ## 3. Talking to the Director
 

@@ -6,14 +6,14 @@ import { createServer as netServer } from "node:net";
 import { createSocket } from "node:dgram";
 import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, utimesSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   allowedHost, Cdp, chromeFlags, chromeRunner, cspFor, createPreviewServer, DS_TYPES, findChrome, isAllowedUrl, KEYCHAIN_FLAGS, LIMITS, parsePort,
-  prepareOutDir, resolveRequest, screenshots, shotName, startPreview, writeProfilePreferences, RESERVED_PORTS,
+  prepareOutDir, removeStaleWork, resolveRequest, screenshots, shotName, startPreview, writeProfilePreferences, RESERVED_PORTS,
 } from "../lib/product-preview.js";
-import { DS_SCRIPTS, PROTOTYPE_TYPES } from "../lib/product-check.js";
+import { DS_SCRIPTS, LIMITS as CHECK_LIMITS, PROTOTYPE_TYPES, walk } from "../lib/product-check.js";
 import { write } from "./product-fixtures.js";
 
 function site() {
@@ -27,7 +27,9 @@ function site() {
   symlinkSync(join(outside, "secret.html"), join(proto, "link.html"));
   symlinkSync(join(outside, "inner"), join(proto, "linked"));
   symlinkSync(join(outside, "secret.html"), join(ds, "leak.css"));
-  return { root, proto, ds, outside };
+  const designSystem = new Map([["design-system.css", Buffer.from("/* ds */")], ["fonts/inter-latin.woff2", Buffer.from("font")], ["theme-init.js", Buffer.from("/* init */")]]);
+  // The snapshot is what product check reads: walk() drops symbolic links and keeps only served types.
+  return { root, proto, ds, outside, files: walk(proto).buffers, designSystem };
 }
 
 // raw(port, path, { method, host }) -> { status, headers, body }: sends the path exactly as given.
@@ -44,7 +46,7 @@ const raw = (port, path, { method = "GET", host = `127.0.0.1:${port}` } = {}) =>
 
 async function serve(fn) {
   const s = site();
-  const p = await startPreview({ prototypeDir: s.proto, designSystemDir: s.ds });
+  const p = await startPreview({ files: s.files, designSystem: s.designSystem });
   try {
     await fn(p, s);
   } finally {
@@ -129,26 +131,39 @@ test("preview: ports 4317 and 4318 are never used; bad ports are refused", async
   for (const v of ["80", "70000", "12a", "-1", "", "1e4", " 5000"]) assert.throws(() => parsePort(v), /1024 to 65535/, v);
   assert.equal(parsePort(undefined), 0);
   assert.equal(parsePort("5173"), 5173);
-  await assert.rejects(startPreview({ prototypeDir: site().proto, port: 4317 }), /Studio Console/);
-  const probe = await startPreview({ prototypeDir: site().proto });
+  await assert.rejects(startPreview({ files: new Map(), port: 4317 }), /Studio Console/);
+  const probe = await startPreview({ files: new Map() });
   const { port } = probe;
   await probe.close();
-  const p = await startPreview({ prototypeDir: site().proto, port });
+  const p = await startPreview({ files: new Map(), port });
   assert.equal(p.port, port);
   await p.close();
 });
 
-test("preview: the prototype folder must be real; a missing design system is a 404", async () => {
+test("preview: serves only the snapshot the check read; changes after the start are never served", async () => {
   const s = site();
-  const link = join(s.root, "proto-link");
-  symlinkSync(s.proto, link);
-  assert.throws(() => createPreviewServer({ prototypeDir: link }), /symbolic link/);
-  const p = await startPreview({ prototypeDir: s.proto, designSystemDir: join(s.root, "missing") });
+  write(s.proto, { "img.png": "PNG1" });
+  const files = walk(s.proto).buffers;
+  assert.ok(files.has("img.png") && files.has("index.html") && !files.has("link.html") && !files.has("app.js"));
+  const p = await startPreview({ files, designSystem: new Map() });
   try {
-    assert.equal((await raw(p.port, "/ds/design-system.css")).status, 404);
+    writeFileSync(join(s.proto, "index.html"), '<meta http-equiv="refresh" content="0;url=http://127.0.0.1:4317/">');
+    writeFileSync(join(s.proto, "img.png"), "PNG2");
+    write(s.proto, { "new.html": "<p>new</p>" });
+    rmSync(join(s.proto, "s-01.html"));
+    rmSync(join(s.proto, "sub"), { recursive: true });
+    assert.equal((await raw(p.port, "/index.html")).body, "<p>index</p>", "changed file: the checked bytes");
+    assert.equal((await raw(p.port, "/img.png")).body, "PNG1", "changed image: the checked bytes");
+    assert.equal((await raw(p.port, "/new.html")).status, 404, "new file: not served");
+    assert.equal((await raw(p.port, "/s-01.html")).body, "<p>one</p>", "deleted file: still the snapshot");
+    assert.equal((await raw(p.port, "/sub/page.css")).body, "p{}");
+    assert.equal((await raw(p.port, "/ds/design-system.css")).status, 404, "no design system given: 404");
   } finally {
     await p.close();
   }
+  assert.throws(() => createPreviewServer({ files: new Map([["a.html", "text"]]) }), /Map of path -> Buffer/);
+  assert.throws(() => createPreviewServer({ files: {} }), /Map of path -> Buffer/);
+  assert.equal(CHECK_LIMITS.binaryBytes, 16 * 1024 * 1024, "the check and the preview share one per-file limit");
 });
 
 test("resolveRequest maps paths with the shared type lists and refuses odd URLs", () => {
@@ -164,7 +179,7 @@ test("shotName: exact validated targets, so two screens never share a file", () 
   for (const t of ["s--01.html", "S-01.html", "s-01.html#Empty", "s-01.html#a#b", "../s.html", "sub/s.html", "s-01.htm"]) assert.throws(() => shotName(t, "light", 390), /not a prototype page/, t);
 });
 
-test("screenshots: every screen light and dark at both widths; never through a planted symbolic link", () =>
+test("screenshots: every screen light and dark at both widths; replaced all at once, never through a planted link", () =>
   serve(async (p, s) => {
     const out = join(mkdtempSync(join(tmpdir(), "studio-shots-out-")), "shots");
     const calls = [];
@@ -173,29 +188,42 @@ test("screenshots: every screen light and dark at both widths; never through a p
       const results = [];
       for (const shot of opts.shots) {
         const r = await raw(p.port, new URL(shot.url).pathname);
-        if (r.status !== 200) results.push({ ok: false });
+        if (r.status !== 200) results.push({ ok: false, error: `HTTP ${r.status}` });
         else {
-          writeFileSync(shot.file, `PNG ${shot.url}`, { flag: "wx" });
+          writeFileSync(shot.file, `PNG ${shot.url} ${calls.length}`, { flag: "wx" });
           results.push({ ok: true });
         }
       }
       return { results, blocked: [] };
     };
     const base = `http://127.0.0.1:${p.port}`;
-    const r = await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01 s-01.html" }, { target: "missing.html", label: "S-09" }], outDir: out, chrome: "/fake/chrome", runner });
+    const names = ["index.md", "s-01-dark-1440.png", "s-01-dark-390.png", "s-01-light-1440.png", "s-01-light-390.png"];
+    let r = await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01 s-01.html" }], outDir: out, chrome: "/fake/chrome", runner });
     assert.equal(r.shots.length, 4);
-    assert.equal(r.failed.length, 4);
-    assert.deepEqual(readdirSync(out).sort(), ["index.md", "s-01-dark-1440.png", "s-01-dark-390.png", "s-01-light-1440.png", "s-01-light-390.png"]);
+    assert.equal(r.replaced, true);
+    assert.deepEqual(readdirSync(out).sort(), names, "no staging folder is left");
     const index = readFileSync(join(out, "index.md"), "utf8");
     assert.match(index, /!\[S-01 s-01.html, dark, 390\]\(s-01-dark-390.png\)/);
-    assert.match(index, /Not rendered: light, 1440/);
     assert.equal(calls.length, 1, "one browser for every shot");
     assert.equal(calls[0].chrome, "/fake/chrome");
     assert.equal(calls[0].origin, base);
     assert.equal(calls[0].port, p.port);
-    assert.deepEqual(calls[0].shots.map((x) => `${x.mode}-${x.width}x${x.height}`).slice(0, 4), ["light-1440x900", "dark-1440x900", "light-390x844", "dark-390x844"]);
+    assert.ok(calls[0].shots.every((x) => !x.file.startsWith(`${out}/s-`)), "rendered into a staging folder first");
+    assert.deepEqual(calls[0].shots.map((x) => `${x.mode}-${x.width}x${x.height}`), ["light-1440x900", "dark-1440x900", "light-390x844", "dark-390x844"]);
     assert.equal(lstatSync(out).mode & 0o777, 0o700);
-    // A second run replaces the files and never writes through a planted symbolic link.
+    // One failed shot: nothing is replaced, the previous set stays exactly as it was.
+    const before = names.map((n) => readFileSync(join(out, n), "utf8"));
+    r = await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01" }, { target: "missing.html", label: "S-09" }], outDir: out, chrome: "/fake/chrome", runner });
+    assert.equal(r.replaced, false);
+    assert.equal(r.failed.length, 4);
+    assert.equal(r.failed[0].error, "HTTP 404");
+    assert.deepEqual(readdirSync(out).sort(), names);
+    assert.deepEqual(names.map((n) => readFileSync(join(out, n), "utf8")), before);
+    // A blocked request also keeps the old set.
+    r = await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01" }], outDir: out, chrome: "/fake/chrome", runner: async (o) => ({ ...(await runner(o)), blocked: ["http://127.0.0.1:4317/"] }) });
+    assert.equal(r.replaced, false);
+    assert.deepEqual(names.map((n) => readFileSync(join(out, n), "utf8")), before);
+    // A later run replaces planted symbolic links (rename never writes through them).
     const victim = join(s.root, "victim.txt");
     writeFileSync(victim, "keep");
     const shot = join(out, "s-01-light-390.png");
@@ -203,10 +231,17 @@ test("screenshots: every screen light and dark at both widths; never through a p
     symlinkSync(victim, shot);
     rmSync(join(out, "index.md"));
     symlinkSync(victim, join(out, "index.md"));
-    await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01" }], outDir: out, chrome: "/fake/chrome", runner });
+    r = await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01" }], outDir: out, chrome: "/fake/chrome", runner });
+    assert.equal(r.replaced, true);
     assert.equal(readFileSync(victim, "utf8"), "keep");
     assert.equal(lstatSync(shot).isSymbolicLink(), false);
     assert.equal(lstatSync(join(out, "index.md")).isSymbolicLink(), false);
+    // A folder planted where a PNG goes is refused before anything renders.
+    const n = calls.length;
+    rmSync(shot);
+    mkdirSync(shot);
+    await assert.rejects(screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01" }], outDir: out, chrome: "/fake/chrome", runner }), /is a folder/);
+    assert.equal(calls.length, n);
     await assert.rejects(screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s--01.html", label: "x" }], outDir: out, chrome: "/fake/chrome", runner }), /not a prototype page/);
   }));
 
@@ -290,7 +325,11 @@ function fakeChrome(behave = {}) {
         else if (m.method === "Target.attachToTarget") reply({ sessionId: "S1" });
         else if (m.method === "Page.navigate") {
           reply(behave.navError ? { errorText: "net::ERR_FAILED" } : { frameId: "F" });
-          if (!behave.navError) {
+          const doc = m.params.url.split("#")[0];
+          const same = m.params.url.includes("#") && doc === child.doc;
+          child.doc = doc;
+          if (same) setImmediate(() => send({ method: "Page.navigatedWithinDocument", sessionId: m.sessionId, params: { url: m.params.url } }));
+          else if (!behave.navError) {
             const sid = m.sessionId;
             setImmediate(() => {
               send({ method: "Target.attachedToTarget", sessionId: sid, params: { sessionId: "S2", targetInfo: { type: "iframe" } } });
@@ -341,6 +380,55 @@ test("chromeRunner: downloads denied first, every request intercepted, only the 
   assert.notEqual(opts.env.HOME, homedir(), "a throwaway HOME");
   assert.equal(opts.env.CFFIXED_USER_HOME, opts.env.HOME, "macOS's Downloads folder is the throwaway one too");
   assert.ok(!existsSync(opts.env.TMPDIR), "the profile and HOME are removed afterwards");
+});
+
+test("chromeRunner: page.html#state after page.html is a same-document navigation and does not wait for a load", async () => {
+  const out = mkdtempSync(join(tmpdir(), "studio-runner-"));
+  const o = "http://127.0.0.1:5123";
+  const shots = ["a.html", "a.html#error", "a.html#empty", "b.html#x", "b.html"].map((t, i) => ({ url: `${o}/${t}`, width: 390, height: 844, mode: "light", file: join(out, `${i}.png`) }));
+  const f = fakeChrome();
+  const t0 = Date.now();
+  const r = await chromeRunner({ chrome: "/fake", origin: o, port: 5123, shots, spawnFn: f.spawnFn, timeoutMs: 5_000, tmp: out });
+  assert.deepEqual(r.results.map((x) => x.ok), [true, true, true, true, true]);
+  assert.ok(Date.now() - t0 < 3_000, `took ${Date.now() - t0} ms`);
+  assert.equal(f.log.filter((m) => m.method === "Runtime.evaluate").length, 5, "each shot waits for painted frames");
+});
+
+test("chromeRunner: Ctrl-C or a kill stops Chrome and removes its work folder", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "studio-runner-sig-"));
+  const signals = new EventEmitter();
+  let exitCode = null;
+  signals.exit = (c) => (exitCode = c);
+  const f = fakeChrome({ silent: true });
+  const run = chromeRunner({ chrome: "/fake", origin: "http://127.0.0.1:5123", port: 5123, shots: [{ url: "http://127.0.0.1:5123/a.html", width: 390, height: 844, mode: "light", file: join(tmp, "a.png") }], spawnFn: f.spawnFn, timeoutMs: 10_000, tmp, signals });
+  const work = f.spawned[0].opts.env.TMPDIR;
+  assert.ok(existsSync(work) && work.startsWith(join(tmp, "studio-chrome-")));
+  assert.equal(signals.listenerCount("SIGTERM"), 1);
+  signals.emit("SIGTERM", "SIGTERM");
+  assert.equal(exitCode, 143);
+  assert.ok(!existsSync(work), "work folder removed at once");
+  assert.ok(f.log.some((m) => m.kill === "SIGKILL"));
+  await run;
+  assert.equal(signals.listenerCount("SIGTERM") + signals.listenerCount("SIGINT") + signals.listenerCount("exit"), 0, "handlers are removed afterwards");
+});
+
+test("removeStaleWork: only this user's studio-chrome-XXXXXX folders older than a day; never a link or a file", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "studio-stale-"));
+  const old = (p) => utimesSync(p, new Date(Date.now() - 2 * 86_400_000), new Date(Date.now() - 2 * 86_400_000));
+  const victim = join(tmp, "victim");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "keep"), "x");
+  for (const n of ["studio-chrome-AbC123", "studio-chrome-fresh1", "studio-chrome-toolong7", "other-chrome-AbC123"]) mkdirSync(join(tmp, n));
+  writeFileSync(join(tmp, "studio-chrome-AbC123", "x"), "x");
+  writeFileSync(join(tmp, "studio-chrome-file12"), "x");
+  symlinkSync(victim, join(tmp, "studio-chrome-link12"));
+  for (const n of ["studio-chrome-AbC123", "studio-chrome-toolong7", "other-chrome-AbC123", "studio-chrome-file12"]) old(join(tmp, n));
+  old(victim);
+  lutimesSync(join(tmp, "studio-chrome-link12"), new Date(0), new Date(0));
+  assert.deepEqual(removeStaleWork(tmp), ["studio-chrome-AbC123"]);
+  assert.deepEqual(readdirSync(tmp).sort(), ["other-chrome-AbC123", "studio-chrome-file12", "studio-chrome-fresh1", "studio-chrome-link12", "studio-chrome-toolong7", "victim"]);
+  assert.ok(existsSync(join(victim, "keep")));
+  assert.deepEqual(removeStaleWork(join(tmp, "missing")), []);
 });
 
 test("chromeRunner: a failed navigation or a silent Chrome fails the shot and the browser is stopped", async () => {
@@ -455,15 +543,15 @@ try { new Worker(URL.createObjectURL(new Blob(["fetch('http://127.0.0.1:${T}/wor
   const events = [];
   const watcher = existsSync(realDownloads) ? watch(realDownloads, (type, name) => events.push(`${type} ${name}`)) : null;
   try {
-    const r = await chromeRunner({ chrome: REAL, origin, port: P, shots: [{ url: `${origin}/index.html`, width: 800, height: 600, mode: "light", file: join(out, "a.png") }], spawnFn, timeoutMs: 20_000 });
+    const r = await chromeRunner({ chrome: REAL, origin, port: P, shots: [{ url: `${origin}/index.html`, width: 800, height: 600, mode: "light", file: join(out, "a.png") }, { url: `${origin}/index.html#state`, width: 800, height: 600, mode: "dark", file: join(out, "b.png") }], spawnFn, timeoutMs: 20_000 });
     await new Promise((res) => setTimeout(res, 1_000));
-    assert.deepEqual(r.results, [{ ok: true }]);
+    assert.deepEqual(r.results, [{ ok: true }, { ok: true }], "a #state shot of the same page is a same-document navigation");
     assert.ok(served.includes("/index.html") && served.includes("/dl"), `the page ran (${served.join(" ")})`);
     assert.deepEqual(hits, [], "no other local port was reached");
     assert.ok(r.blocked.length > 0, "the interception saw the attempts");
     assert.ok(r.blocked.some((u) => u.startsWith("download ")), "the download was seen and cancelled");
     assert.deepEqual(leftovers, [], "no download kept in the profile or the throwaway Downloads folder");
-    assert.deepEqual(readdirSync(out), ["a.png"], "only the screenshot in the output folder");
+    assert.deepEqual(readdirSync(out).sort(), ["a.png", "b.png"], "only the screenshots in the output folder");
   } finally {
     await new Promise((res) => setTimeout(res, 500));
     watcher?.close();

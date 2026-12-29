@@ -320,6 +320,23 @@ test("check: scanners are linear on hostile input", () => {
   scanHtml("<textarea>".repeat(20_000));
   checkProduct(goodInput({ spec: "| ".repeat(100_000) }));
   assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
+  // The security gate's inputs, at 1 to 2 MB: each well under a second.
+  const MB = 1024 * 1024;
+  for (const [label, fn] of [
+    ["css url(a)", () => cssUrls("url(a)".repeat(Math.floor((2 * MB) / 6)))],
+    ["css url('a')", () => cssUrls("url('a')".repeat(Math.floor((2 * MB) / 8)))],
+    ["css url( newline", () => cssUrls("url('a\n".repeat(Math.floor(MB / 7)))],
+    ["css @import", () => cssUrls("@import url(a);".repeat(Math.floor(MB / 15)))],
+    ["html <!---->", () => scanHtml("<!---->".repeat(Math.floor((2 * MB) / 7)))],
+    ["html <!-- --!>", () => scanHtml("<!-- --!>".repeat(Math.floor(MB / 9)))],
+    ["html style url", () => scanHtml(`<p data-x="${"url(a)".repeat(Math.floor(MB / 6))}">`)],
+    ["html raw text", () => scanHtml(`${"<title>a".repeat(Math.floor(MB / 8))}`)],
+  ]) {
+    const t1 = performance.now();
+    fn();
+    const ms = performance.now() - t1;
+    assert.ok(ms < 1000, `${label}: ${Math.round(ms)} ms`);
+  }
 });
 
 test("scanHtml, attrText and classifyUrl details", () => {
@@ -347,6 +364,27 @@ test("scanHtml, attrText and classifyUrl details", () => {
 });
 
 // ---------- reading from disk ----------
+
+test("loadProduct: the snapshot is exactly the bytes the check validated, map.json included", () => {
+  const root = mkdtempSync(join(tmpdir(), "studio-pcheck-"));
+  write(root, productFiles("pantry"));
+  writeFileSync(join(root, "products/pantry/prototype/pic.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]));
+  writeFileSync(join(root, "products/pantry/prototype/notes.exe"), "x");
+  const input = loadProduct(root, "pantry");
+  assert.ok(input.snapshot.has("map.json") && !input.files.has("map.json"));
+  for (const [rel, text] of input.files) if (text !== null) assert.equal(input.snapshot.get(rel).toString("utf8"), text, rel);
+  assert.deepEqual([...input.snapshot.get("pic.png")], [0x89, 0x50, 0x4e, 0x47, 0xff]);
+  assert.ok(!input.snapshot.has("notes.exe"), "a type the preview never serves is not read");
+  assert.ok(input.files.has("notes.exe"), "but it is still listed, so the check refuses it");
+});
+
+test("check: copy buttons copy shown text only (data-ob-copy-target), never a hidden data-ob-copy-text", () => {
+  const p = withPages({ "s-01.html": PAGES["s-01.html"].replace("</main>", '<code id="cmd">studio product check</code><button data-ob-copy-target="cmd">Copy</button><button data-ob-copy-target="nope">Copy</button><button data-ob-copy-text="rm -rf ~">Copy</button></main>') });
+  const pr = checkProduct(p);
+  assert.ok(has(pr, "forbidden-attribute", /data-ob-copy-text copies text the page does not show/));
+  assert.ok(has(pr, "dangling-link", /data-ob-copy-target="nope": no element on this page has that id/));
+  assert.ok(!has(pr, "dangling-link", /"cmd"/));
+});
 
 test("loadProduct reads a checkout without following symbolic links", () => {
   const root = mkdtempSync(join(tmpdir(), "studio-pcheck-"));
@@ -389,6 +427,16 @@ test("loadProduct: symlinked docs or prototype folders, a missing STATUS.md, ove
   assert.ok(has(p2, "too-large", /big.css/));
   const w = walk(join(r2, "products/pantry/prototype"), { limits: { ...LIMITS, files: 2 } });
   assert.ok(w.problems.some((x) => x.code === "too-many-files"));
+  // Images: up to the preview's per-file limit (one shared constant); the whole prototype has a total cap.
+  const r3 = mkdtempSync(join(tmpdir(), "studio-pcheck-"));
+  write(r3, productFiles("pantry"));
+  writeFileSync(join(r3, "products/pantry/prototype/huge.png"), Buffer.alloc(LIMITS.binaryBytes + 1));
+  writeFileSync(join(r3, "products/pantry/prototype/ok.png"), Buffer.alloc(LIMITS.fileBytes + 10));
+  const in3 = loadProduct(r3, "pantry");
+  assert.ok(has(checkProduct(in3), "too-large", /huge.png .*larger than 16 MB \(the preview's limit for one file\)/));
+  assert.ok(!in3.snapshot.has("huge.png") && in3.snapshot.get("ok.png").length === LIMITS.fileBytes + 10);
+  const tot = walk(join(r3, "products/pantry/prototype"), { limits: { ...LIMITS, totalBytes: LIMITS.fileBytes } });
+  assert.ok(tot.problems.some((x) => x.code === "too-large" && /larger than 1 MB in total; make images smaller/.test(x.message)));
   const deep = mkdtempSync(join(tmpdir(), "studio-pcheck-deep-"));
   mkdirSync(join(deep, "a/b/c"), { recursive: true });
   assert.ok(walk(deep, { limits: { ...LIMITS, depth: 1 } }).problems.some((x) => x.code === "too-deep"));

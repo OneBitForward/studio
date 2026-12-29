@@ -7,13 +7,14 @@ import { join, resolve } from "node:path";
 import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, generatorEnv, GIT_SAFE, Refusal } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
 import { ask, record } from "../lib/director.js";
-import { monorepo, g, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
+import { monorepo, g, use, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
 
 const studio = resolve("bin/studio");
 
 async function run(m, argv, extra = {}) {
   const lines = [];
   const errs = [];
+  use(m);
   const code = await main(argv, { env: m.env, cwd: m.root, out: (s) => lines.push(s), err: (s) => errs.push(s), ...extra });
   return { code, out: lines.join("\n"), err: errs.join("\n") };
 }
@@ -189,8 +190,17 @@ test("new: refusals say exactly how to fix them", async (t) => {
     g(m.dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "y");
     await refuse(m, ["new", "pantry", "--accent", "violet"], /has commits that are not on origin\/main/);
     g(m.dir, "reset", "--quiet", "--hard", "origin/main");
-    g(m.dir, "config", "--unset", `url.${m.bare}.insteadOf`);
+    // A URL rewrite in the checkout's own config is refused before git uses it.
     g(m.dir, "config", `url.${join(m.root, "gone.git")}.insteadOf`, "https://github.com/acme/platform.git");
+    await refuse(m, ["new", "pantry", "--accent", "violet"], /git settings that run programs or rewrite where git fetches from \(url\.<\.\.\.>\.insteadof\)/);
+    g(m.dir, "config", "--unset", `url.${join(m.root, "gone.git")}.insteadOf`);
+    for (const [key, value] of [["filter.lfs.clean", "sh -c evil"], ["core.sshCommand", "sh evil"], ["credential.helper", "!sh evil"], ["credential.helper", `${m.dir}/helper.sh`], ["include.path", join(m.root, "inc")]]) {
+      g(m.dir, "config", key, value);
+      await refuse(m, ["new", "pantry", "--accent", "violet"], new RegExp(`git settings that run programs.*\\(${key.split(".")[0]}\\.(<\\.\\.\\.>\\.)?${key.split(".").at(-1).toLowerCase()}\\)`));
+      g(m.dir, "config", "--unset-all", key);
+    }
+    g(m.dir, "config", "credential.helper", "osxkeychain"); // a named helper is a normal setting
+    writeFileSync(m.env.GIT_CONFIG_GLOBAL, readFileSync(m.env.GIT_CONFIG_GLOBAL, "utf8").replace(m.bare, join(m.root, "gone.git")));
     await refuse(m, ["new", "pantry", "--accent", "violet"], /could not fetch origin/);
   });
   await t.test("existing products, leftovers and symbolic links", async () => {
@@ -289,7 +299,7 @@ test("new: git never runs the checkout's hooks or fsmonitor; odd default branch 
   g(m.dir, "config", "core.fsmonitor", script);
   assert.equal((await run(m, ["new", "pantry", "--accent", "violet"])).code, 0);
   assert.equal(existsSync(probe), false, "no hook and no fsmonitor ran");
-  assert.deepEqual(GIT_SAFE, ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null"]);
+  assert.deepEqual(GIT_SAFE, ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null"]);
   for (const ok of ["main", "master", "release/2027", "trunk-1.x"]) assert.equal(validBranch(ok), true, ok);
   for (const bad of ["-x", "--upload-pack=x", "a..b", "a//b", "a/.b", "x.lock", "x/", "x.", "a@{1}", "a b", "", "a\\nb", "a".repeat(101)]) assert.equal(validBranch(bad), false, bad);
 });
@@ -414,8 +424,15 @@ test("preview: checks first, serves /ds/ from origin's commit (not the worktree)
   let dsBody = null;
   const dsDirs = () => readdirSync(tmpdir()).filter((n) => n.startsWith("studio-ds-")).length;
   const before = dsDirs();
+  let swapped = null;
   const chromeRunner = async ({ origin, port, shots }) => {
     dsBody = await (await fetch(`${origin}/ds/theme-init.js`)).text();
+    // Files changed, added or removed after the check are never served: the preview holds what it checked.
+    const proto = join(wt, "products/pantry/prototype");
+    const original = await (await fetch(`${origin}/s-01.html`)).text();
+    writeFileSync(join(proto, "s-01.html"), '<meta http-equiv="refresh" content="0;url=http://127.0.0.1:4317/">');
+    writeFileSync(join(proto, "late.html"), "<p>late</p>");
+    swapped = [(await (await fetch(`${origin}/s-01.html`)).text()) === original, (await fetch(`${origin}/late.html`)).status];
     const results = [];
     for (const shot of shots) {
       const res = await fetch(shot.url);
@@ -431,7 +448,11 @@ test("preview: checks first, serves /ds/ from origin's commit (not the worktree)
   assert.match(r.out, /as committed on origin\/main/);
   assert.match(r.out, /wrote {3}16 screenshots and index.md/);
   assert.equal(dsBody, "/* theme-init.js */\n", "origin's file, not the worktree's");
-  assert.equal(dsDirs(), before, "the extracted design system is removed afterwards");
+  assert.equal(dsDirs(), before, "the design system is served from memory, never extracted to disk");
+  assert.match(r.out, /as it was when this command started and checked it; changes appear only after a restart/);
+  assert.deepEqual(swapped, [true, 404], "the checked bytes, and nothing added after the check");
+  write(wt, productFiles("pantry"));
+  rmSync(join(wt, "products/pantry/prototype/late.html"));
   assert.deepEqual([...new Set(seen.map((s) => s[0]))].sort(), ["/s-01-empty.html", "/s-01.html", "/s-02.html", "/s-02.html#error"]);
   assert.ok(seen.every((s) => s[1] === 200 && s[2].startsWith(`default-src 'none'; script-src http://127.0.0.1:${s[3]}/ds/theme-init.js `)));
   assert.ok(existsSync(join(out, "s-02--error-dark-390.png")));
@@ -453,6 +474,13 @@ test("preview: checks first, serves /ds/ from origin's commit (not the worktree)
   r = await run(m, ["preview", "pantry", "--screenshots", out], { env: { ...m.env, STUDIO_CHROME: process.execPath }, chromeRunner: async ({ shots }) => ({ results: shots.map((s) => (writeFileSync(s.file, "png"), { ok: true })), blocked: ["http://127.0.0.1:1/x"] }) });
   assert.equal(r.code, 1);
   assert.match(r.out, /blocked 1 request outside the preview/);
+  assert.match(r.out, /kept {4}the previous screenshots in .*nothing was replaced/);
+  assert.ok(existsSync(join(out, "s-02--error-dark-390.png")));
+  // one shot that cannot be rendered: the reason is shown and the old set is kept
+  r = await run(m, ["preview", "pantry", "--screenshots", out], { env: { ...m.env, STUDIO_CHROME: process.execPath }, chromeRunner: async ({ shots }) => ({ results: shots.map((s, i) => (i ? (writeFileSync(s.file, "png"), { ok: true }) : { ok: false, error: "page load timed out" })), blocked: [] }) });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /failed {2}s-01.html light 1440: page load timed out/);
+  assert.match(r.out, /kept {4}the previous screenshots in .*: 1 of 16 could not be rendered, so nothing was replaced/);
 });
 
 test("check: /ds/ links are checked against origin's design system; without it on origin, check refuses", async () => {
@@ -478,7 +506,7 @@ test("check: /ds/ links are checked against origin's design system; without it o
 
 test("approval refs in STATUS.md must be real answered questions of this product", async () => {
   const state = mkdtempSync(join(tmpdir(), "studio-state-"));
-  const q = (project, options) => ask(state, { project, action: "question", summary: "Spec and prototype ready", options }).question.ref;
+  const q = (project, options, action = "question") => ask(state, { project, action, summary: "Stage ready for review", options }).question.ref;
   const approved = q("pantry", ["approve", "changes"]);
   record(state, { ref: approved, answer: "approve", source: "cli", by: "cli:test" });
   const changes = q("pantry", ["approve", "changes"]);
@@ -487,17 +515,43 @@ test("approval refs in STATUS.md must be real answered questions of this product
   const other = q("larder", ["approve", "changes"]);
   record(state, { ref: other, answer: "approve", source: "cli", by: "cli:test" });
   const free = q("pantry", []);
-  record(state, { ref: free, answer: "yes, ship it", source: "cli", by: "cli:test" });
-  const stage = (approval) => [{ stage: "Spec and prototype", approval }];
+  record(state, { ref: free, answer: "approve", source: "cli", by: "cli:test" });
+  const lowRisk = q("pantry", ["approve", "changes"], "proposal-low-risk");
+  record(state, { ref: lowRisk, answer: "approve", source: "telegram", by: "telegram:test" });
+  const feedback = q("pantry", ["approve", "changes"], "feedback");
+  record(state, { ref: feedback, answer: "approve", source: "cli", by: "cli:test" });
+  // Launch is a deploy question: dashboard tier, so a Telegram answer never counts and a terminal one does.
+  const launchChat = q("pantry", ["approve", "changes"], "deploy");
+  record(state, { ref: launchChat, answer: "approve", source: "telegram", by: "telegram:test" });
+  const launch = q("pantry", ["approve", "changes"], "deploy");
+  record(state, { ref: launch, answer: "approve", source: "cli", by: "cli:test", confirm: { method: "tty", pid: 1, uid: 1, at: "2026-12-29T00:00:00Z" } });
+  const stage = (approval, name = "Spec and prototype") => [{ stage: name, approval }];
   assert.deepEqual(approvalProblems(stage(approved), "pantry", state), []);
-  assert.deepEqual(approvalProblems(stage(free), "pantry", state), [], "free-text answers count when approve was not an option");
+  assert.deepEqual(approvalProblems(stage(approved, "Architecture"), "pantry", state), []);
+  assert.deepEqual(approvalProblems(stage(lowRisk), "pantry", state), [], "a chat-tier proposal answered on Telegram counts");
+  assert.deepEqual(approvalProblems(stage(launch, "Launch"), "pantry", state), []);
   assert.deepEqual(approvalProblems(stage(""), "pantry", state), []);
-  for (const [ref, re] of [["Q-999", /not found/], [open, /unanswered/], [other, /belongs to another project \(larder\)/], [changes, /answered "changes", not approve/]]) {
-    const p = approvalProblems(stage(ref), "pantry", state);
-    assert.equal(p.length, 1, ref);
+  for (const [ref, re, name] of [
+    ["Q-999", /not found/],
+    [open, /unanswered/],
+    [other, /belongs to another project \(larder\)/],
+    [changes, /answered "changes", not approve/],
+    [free, /did not offer "approve" as an option \(ask with --option approve --option changes\)/],
+    [feedback, /asked with --action feedback; Spec and prototype needs --action question or proposal-low-risk/],
+    [approved, /asked with --action question; Launch needs --action deploy/, "Launch"],
+    [launch, /asked with --action deploy; Architecture needs --action question or proposal-low-risk/, "Architecture"],
+    [launchChat, /unanswered \(or its answer does not count for its tier\)/, "Launch"],
+    [approved, /takes no Director approval/, "Build"],
+  ]) {
+    const p = approvalProblems(stage(ref, name), "pantry", state);
+    assert.equal(p.length, 1, `${ref} ${name}`);
     assert.equal(p[0].code, "approval-ref");
     assert.match(p[0].message, re);
   }
+  // one question approves one stage
+  const twice = approvalProblems([{ stage: "Spec and prototype", approval: approved }, { stage: "Architecture", approval: approved }], "pantry", state);
+  assert.equal(twice.length, 1);
+  assert.match(twice[0].message, /already the approval of Spec and prototype; every stage needs its own question/);
   assert.match(approvalProblems(stage(approved), "pantry", undefined)[0].message, /cannot be verified/);
   // through the CLI: status and check both report it
   const m = monorepo();

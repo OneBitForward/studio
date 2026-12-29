@@ -10,8 +10,8 @@ A prototype is static HTML and CSS. It carries no JavaScript of its own.
 2. `index.html` is the entry page (checked). Every page is reachable from it by links (checked).
 3. One page per screen id, named after it: `s-01.html`, `s-02.html`, ... (flat, lowercase, no `--`). A state can be its own page (`s-01-empty.html`) or an element on the screen's page reached by a lowercase fragment (`s-01.html#error`) (checked: the page and the id exist, and the names are valid).
 4. Product CSS in one stylesheet such as `prototype.css`, every rule inside `@layer product { ... }` (checked: the layer is present). Never redefine `--ob-*` tokens.
-5. Only these file types: `.html`, `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif` (checked; the preview serves nothing else). No hidden files, no folder named `ds/`, every text file UTF-8 (checked).
-6. No JavaScript files at all: no `.js`, `.mjs`, `.cjs`, `.ts` or `.wasm` (checked). Interactions use native elements: `<details>`, `popover` with `popovertarget`, `:target`, radio groups and `:checked`, `<dialog>` opened by a link to a state page, and links between state pages (the browser target is Baseline 2024). The only scripts a page may load are the design system's own, by exact `src`: `/ds/theme-init.js`, `/ds/theme-switch.js`, `/ds/copy.js` (checked; only those present in the design system's `dist/` count).
+5. Only these file types: `.html`, `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif` (checked; the preview serves nothing else). No hidden files, no folder named `ds/`, every text file UTF-8 (checked). Size limits (checked): a text file up to 1 MB, an image up to 16 MB, the whole prototype up to 64 MB, at most 500 files.
+6. No JavaScript files at all: no `.js`, `.mjs`, `.cjs`, `.ts` or `.wasm` (checked). Interactions use native elements: `<details>`, `popover` with `popovertarget`, `:target`, radio groups and `:checked`, `<dialog>` opened by a link to a state page, and links between state pages (the browser target is Baseline 2024). The only scripts a page may load are the design system's own, by exact `src`: `/ds/theme-init.js`, `/ds/theme-switch.js`, `/ds/copy.js` (checked; only those present in the design system's `dist/` count). A copy button names the element whose text it copies, `data-ob-copy-target="<id>"`, so what is copied is what the reader sees; `data-ob-copy-text` is refused, and the id must exist on the page (checked).
 
 ## Each page
 
@@ -82,5 +82,5 @@ The check fails when (all checked):
 8. a page in the folder is not a screen or state in `map.json` (orphan), or cannot be reached from `index.html`;
 9. `map.json` is not valid JSON, is over 256 KB, or keys are not ids (`S-01`, `F-01`, `R-01`);
 10. `STATUS.md` is malformed, or the character or accent is undecided or not in the design system;
-11. a Director approval ref in `STATUS.md` is not a question in the question store for this product (`studio ask --project <name>`), is unanswered, or was answered with something other than approve;
+11. a Director approval ref in `STATUS.md` is not a question in the question store for this product (`studio ask --project <name>`), did not offer `approve` as an option, is unanswered or answered with something other than approve (by the rule of `studio answer get`), was asked with an `--action` that does not fit the stage (Launch needs `deploy`; the others `question` or `proposal-low-risk`), or is used for more than one stage;
 12. any of the file and page rules above is broken.

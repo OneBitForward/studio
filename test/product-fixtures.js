@@ -6,7 +6,20 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GIT_CONFIG_NOSYSTEM: "1" };
-export const g = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", env: GIT_ENV, stdio: ["ignore", "pipe", "pipe"] }).trim();
+// Each fixture's "github.com" URL is rewritten to its own bare repository by a global config file of its own
+// (studio refuses URL rewrites in a checkout's local config). g() picks the file by the folder it runs in.
+const GLOBALS = new Map(); // fixture root -> its global git config file
+const globalFor = (dir) => {
+  for (const [root, file] of GLOBALS) if (dir === root || dir.startsWith(`${root}/`)) return file;
+  return process.env.GIT_CONFIG_GLOBAL ?? "/dev/null";
+};
+export const g = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...GIT_ENV, GIT_CONFIG_GLOBAL: globalFor(dir) }, stdio: ["ignore", "pipe", "pipe"] }).trim();
+/** use(m): in-process studio code runs git with process.env, so point it at this fixture's global config. */
+export const use = (m) => {
+  process.env.GIT_CONFIG_GLOBAL = m.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  return m;
+};
 
 export function write(root, files) {
   for (const [rel, text] of Object.entries(files)) {
@@ -42,6 +55,9 @@ export function monorepo({ packageJson = { name: "fixture", private: true, scrip
   const checkouts = join(root, "checkouts");
   const dir = join(checkouts, "platform");
   const bare = join(root, "origin.git");
+  const gitconfig = join(root, "gitconfig");
+  writeFileSync(gitconfig, `[url "${bare}"]\n\tinsteadOf = https://github.com/acme/platform.git\n[user]\n\tname = Test\n\temail = test@example.com\n`);
+  GLOBALS.set(root, gitconfig);
   mkdirSync(dir, { recursive: true });
   execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", bare], { env: GIT_ENV });
   g(dir, "init", "--quiet", "--initial-branch=main");
@@ -57,19 +73,18 @@ export function monorepo({ packageJson = { name: "fixture", private: true, scrip
   g(dir, "commit", "--quiet", "-m", "init");
   g(dir, "config", "remote.origin.url", "https://github.com/acme/platform.git");
   g(dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
-  g(dir, "config", `url.${bare}.insteadOf`, "https://github.com/acme/platform.git");
   g(dir, "push", "--quiet", "origin", "main");
   g(dir, "fetch", "--quiet", "origin");
   g(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   g(dir, "branch", "--quiet", "--set-upstream-to=origin/main", "main");
-  const env = { PATH: process.env.PATH, HOME: root, STUDIO_REPOS: "acme/platform", STUDIO_CHECKOUTS_DIR: checkouts };
+  const env = { PATH: process.env.PATH, HOME: root, STUDIO_REPOS: "acme/platform", STUDIO_CHECKOUTS_DIR: checkouts, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" };
   const commit = (more, message = "change") => {
     write(dir, more);
     g(dir, "add", "-A");
     g(dir, "commit", "--quiet", "-m", message);
     g(dir, "push", "--quiet", "origin", "main");
   };
-  return { root, checkouts, dir, bare, env, commit };
+  return use({ root, checkouts, dir, bare, env, commit });
 }
 
 export const STATUS = (name, { character = "crisp", accent = "violet", stages } = {}) => `# ${name}: status
