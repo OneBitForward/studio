@@ -183,6 +183,8 @@ function tilde(path) {
 // ---------- the page ----------
 
 const fid = (k) => `f-${k}`;
+// Inputs whose answer is a few words: sized to their content, not the column.
+const SHORT = new Set(["c_time", "c_other"]);
 
 function errorSummary(errors) {
   if (!errors.length) return "";
@@ -204,7 +206,7 @@ const fieldError = (k, errors) => {
 function textArea(k, help, rows, v, errors, { required = false } = {}) {
   return `<div class="ob-field">
 <label class="ob-field__label" for="${fid(k)}">${esc(BRIEF_FIELDS[k])}${required ? "" : ' <span class="ob-field__optional">(optional)</span>'}</label>
-<textarea class="ob-textarea" id="${fid(k)}" name="${k}" rows="${rows}" maxlength="${BRIEF_LIMITS.field}" autocomplete="off"${required ? " required" : ""}${aria(k, errors)}>
+<textarea class="ob-textarea" id="${fid(k)}" name="${k}" rows="${rows}" autocomplete="off"${required ? " required" : ""}${aria(k, errors)}>
 ${esc(v[k])}</textarea>
 <p class="ob-field__hint" id="${fid(k)}-hint">${esc(help)} Up to ${BRIEF_LIMITS.field} characters.</p>
 ${fieldError(k, errors)}</div>`;
@@ -214,7 +216,7 @@ function textInput(k, label, help, v, errors, extra = "") {
   const max = CONSTRAINT_LIMITS[k];
   return `<div class="ob-field">
 <label class="ob-field__label" for="${fid(k)}">${esc(label)} <span class="ob-field__optional">(optional)</span></label>
-<input class="ob-input" type="text" id="${fid(k)}" name="${k}" value="${esc(v[k])}"${max ? ` maxlength="${max}"` : ""} autocomplete="off"${extra}${aria(k, errors)}>
+<input class="ob-input${SHORT.has(k) ? " studio-brief__short" : ""}" type="text" id="${fid(k)}" name="${k}" value="${esc(v[k])}"${max ? ` maxlength="${max}"` : ""} autocomplete="off"${extra}${aria(k, errors)}>
 <p class="ob-field__hint" id="${fid(k)}-hint">${esc(help)}${max ? ` Up to ${max} characters.` : ""}</p>
 ${fieldError(k, errors)}</div>`;
 }
@@ -272,7 +274,7 @@ ${textInput("c_ruled", "Ruled out", "Anything that is out of the question for th
 export function newProductPage(ctx, { looks, values = EMPTY, errors = [], failure = null } = {}) {
   const v = { ...EMPTY, ...values };
   const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/lifecycle">Product lifecycle</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
-  const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares the product's own working copy with this brief, and you start the planner from a terminal.", above);
+  const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares the product's own working copy with this brief, then you start the planner.", above);
   let notice = "";
   if (looks?.state === "several-repos") {
     notice = callout("info", "More than one product repository is managed", "The Console cannot tell which repository the product belongs to. Create it in a terminal, naming the repository:", {

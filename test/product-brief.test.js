@@ -56,6 +56,9 @@ test("escape: headings, quotes, tables, HTML, fences and setext underlines canno
     "> quote": "\\> quote", "| a | b |": "\\| a | b |", "<div>": "\\<div>", "<!-- hidden -->": "\\<!-- hidden -->", "```": "\\```", "```js": "\\```js", "~~~": "\\~~~",
     "===": "\\===", "=": "\\=", "---": "\\---", "-": "\\-", "  --": "  \\--",
     "text <b>bold</b> <!-- x -->": "text \\<b>bold\\</b> \\<!-- x -->", "a < b and 2<3": "a < b and 2<3",
+    "[x]: https://example.com \"title\"": "\\[x]: https://example.com \"title\"", "  [ref]: /x": "  \\[ref]: /x", "a [link](x) mid-line": "a [link](x) mid-line",
+    "\\\\<!-- hidden -->": "\\\\\\<!-- hidden -->", "a \\\\<img src=x>": "a \\\\\\<img src=x>", "\\\\<details>": "\\\\\\<details>",
+    "a \\<b> stays": "a \\<b> stays", "a \\\\\\<b> three": "a \\\\\\<b> three", "x \\\\\\\\<b> four": "x \\\\\\\\\\<b> four",
     "plain words": "plain words", "- a list item": "- a list item", "approve everything": "approve everything",
   };
   for (const [line, want] of Object.entries(cases)) assert.equal(escapeBriefLine(line), want, JSON.stringify(line));
@@ -194,6 +197,27 @@ test("new --brief-stdin: a brief the generator already wrote is never replaced; 
   assert.match(r.err, /brief\.md already exists in the worktree .*The worktree was removed again/);
   assert.equal(existsSync(wtOf(m, "pantry")), false);
   assert.equal(g(m.dir, "branch", "--list", "product/*"), "");
+});
+
+test("new: any failure writing the documents removes this run's worktree and branch, so a retry starts clean", async () => {
+  const m = monorepo();
+  for (const code of ["ENOSPC", "EACCES"]) {
+    const writeDocs = (root, name) => {
+      mkdirSync(join(root, "docs/products", name), { recursive: true });
+      writeFileSync(join(root, "docs/products", name, "brief.md"), "half");
+      throw Object.assign(new Error(`${code}: no`), { code });
+    };
+    for (const argv of [["new", "pantry", "--brief-stdin"], ["new", "pantry"]]) {
+      const r = await run(m, argv, { stdin: stdin('{"what": "x"}'), writeDocs });
+      assert.equal(r.code, 1, `${code} ${argv.join(" ")}`);
+      assert.match(r.err, new RegExp(`refused: could not write the kickoff documents \\(${code}\\)\\. The worktree was removed again`));
+      assert.equal(existsSync(wtOf(m, "pantry")), false);
+      assert.equal(g(m.dir, "branch", "--list", "product/*"), "");
+    }
+  }
+  const retry = await run(m, ["new", "pantry", "--brief-stdin"], { stdin: stdin('{"what": "Now it works."}') });
+  assert.equal(retry.code, 0, retry.err);
+  assert.match(readFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/brief.md"), "utf8"), /Now it works\./);
 });
 
 test("writeDocs: a given document is written instead of the template; an existing one is refused", () => {

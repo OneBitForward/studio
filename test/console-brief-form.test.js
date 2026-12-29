@@ -112,11 +112,14 @@ test("GET /products/new: the form, with labels, hints, limits, the free accents 
   assert.match(b, /<label class="ob-field__label" for="f-name">Product name<\/label>\n<input class="ob-input" type="text" id="f-name" name="name" value="" required minlength="2" maxlength="32" pattern="[^"]+" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="f-name-hint">/);
   assert.match(b, /id="f-name-hint">2 to 32 characters: lowercase letters, digits and single hyphens/);
   for (const k of ["what", "who", "job", "launched", "questions"]) {
-    assert.match(b, new RegExp(`<textarea class="ob-textarea" id="f-${k}" name="${k}" rows="\\d" maxlength="2000" autocomplete="off"( required)? aria-describedby="f-${k}-hint">`), k);
+    assert.match(b, new RegExp(`<textarea class="ob-textarea" id="f-${k}" name="${k}" rows="\\d" autocomplete="off"( required)? aria-describedby="f-${k}-hint">`), k);
     assert.match(b, new RegExp(`id="f-${k}-hint">[^<]+ Up to 2000 characters\\.</p>`), k);
     assert.ok(b.includes(`for="f-${k}">${BRIEF_FIELDS[k].replace(/"/g, "&quot;")}`), k);
   }
-  assert.match(b, /id="f-what" name="what" rows="4" maxlength="2000" autocomplete="off" required/);
+  assert.match(b, /id="f-what" name="what" rows="4" autocomplete="off" required/);
+  assert.ok(!/<textarea[^>]*maxlength/.test(b), "no maxlength on textareas: it counts UTF-16 units, the server counts code points");
+  assert.match(b, /The studio prepares the product&#39;s own working copy with this brief, then you start the planner\./);
+  assert.match(b, /<input class="ob-input studio-brief__short" type="text" id="f-c_time"/);
   for (const [k, max] of Object.entries(CONSTRAINT_LIMITS)) assert.match(b, new RegExp(`id="f-${k}" name="${k}" value="" maxlength="${max}"`), k);
   assert.match(b, /<span class="ob-select"><select id="f-c_currency" name="c_currency"[^>]*><option value="EUR" selected>EUR<\/option><option value="USD">/);
   for (const p of ["web", "ios", "android", "desktop", "api", "other"]) assert.match(b, new RegExp(`<label class="ob-checkbox"><input type="checkbox" id="f-platform-${p}" name="platform" value="${p}">`));
