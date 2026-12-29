@@ -132,7 +132,7 @@ test("new --brief-stdin: writes the brief from stdin, filled, with the template'
   assert.ok(text.includes(`${BRIEF_LEAD}\n\nA pantry tracker.\n\\## Forged\n`));
   assert.match(r.out, /create  docs\/products\/pantry\/brief\.md \(from stdin: 3 of 6 sections\)/);
   assert.match(r.out, /1\) The brief is written \(in the worktree\): docs\/products\/pantry\/brief\.md/);
-  assert.ok(r.out.includes(`cd '${wtOf(m, "pantry")}' && claude '/product-planner pantry'`));
+  assert.match(r.out, /studio product start pantry/);
   assert.match((await run(m, ["status", "pantry"])).out, /\nbrief   filled$/);
   // The other documents are the template's as always.
   assert.match(readFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "utf8"), /\| Accent \| violet \|/);

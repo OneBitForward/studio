@@ -12,10 +12,15 @@
 #            The caller sets PATH with the system directories first, so the browser opens with
 #            /usr/bin/open (or the desktop's opener), never a terminal app's shim; BROWSER, API keys
 #            and studio settings do not pass.
+#   planner  a planner session's pane (`studio product start`, lib/planner.js): the base set, the
+#            studio settings the planner's studio commands need, the keyring variables and
+#            CLAUDE_CONFIG_DIR (dropped when it is inside STUDIO_STATE_DIR: the concierge's login), plus
+#            STUDIO_AGENT=1. No API keys or provider switches, no tokens, no SSH agent, no GIT_*, npm or
+#            NODE_OPTIONS, no TMUX: a pane inherits the tmux server's environment, so it is scrubbed here.
 # Bash 3.2 compatible.
 set -u
 mode="${1:-}"
-[ $# -ge 2 ] || { printf 'usage: clean-exec.sh tmux|session|director|login CMD...\n' >&2; exit 2; }
+[ $# -ge 2 ] || { printf 'usage: clean-exec.sh tmux|session|director|login|planner CMD...\n' >&2; exit 2; }
 shift
 
 BASE="PATH HOME USER LOGNAME SHELL TMPDIR"
@@ -28,12 +33,15 @@ CONCIERGE="TELEGRAM_STATE_DIR TELEGRAM_ACCESS_MODE CLAUDE_CONFIG_DIR CLAUDE_CODE
 # file itself (lib/director.sh director_token_step), so a caller cannot choose where a message goes.
 DIRECTOR="STUDIO_TELEGRAM_API_BASE"
 # The names that locate the desktop session (the same list as the Console's opener environment).
+# Keep in step with PANE_STUDIO in lib/planner.js (a test compares them).
+PLANNER="STUDIO_CONFIG_FILE STUDIO_STATE_DIR STUDIO_CHECKOUTS_DIR STUDIO_SECRETS_MAP STUDIO_CLAUDE_HOME STUDIO_OS STUDIO_TEST_MODE CLAUDE_CONFIG_DIR"
 DESKTOP="DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CONFIG_HOME XDG_DATA_HOME DESKTOP_SESSION KDE_FULL_SESSION GNOME_DESKTOP_SESSION_ID WSL_DISTRO_NAME WSL_INTEROP"
 case "$mode" in
   tmux) NAMES="$BASE $STUDIO $KEYRING" ;;
   director) NAMES="$BASE $STUDIO $KEYRING $DIRECTOR" ;;
   session) NAMES="$BASE $STUDIO $KEYRING $CONCIERGE" ;;
   login) NAMES="$BASE $KEYRING $CONCIERGE $DESKTOP" ;;
+  planner) NAMES="$BASE $PLANNER $KEYRING" ;;
   *) printf 'clean-exec.sh: unknown mode %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -44,6 +52,10 @@ add() {
   eval "val=\"\${$name}\""
   case "$val" in *[[:cntrl:]]*) return 0 ;; esac
   [ "${#val}" -le 4096 ] || return 0
+  if [ "$mode" = planner ] && [ "$name" = CLAUDE_CONFIG_DIR ]; then
+    case "${STUDIO_STATE_DIR:-}" in "") return 0 ;; esac
+    case "${val%/}/" in "${STUDIO_STATE_DIR%/}/"*) return 0 ;; esac
+  fi
   pairs+=("$name=$val")
 }
 # Locale and terminal names: short, plain values only.
@@ -58,4 +70,5 @@ add_word() {
 for n in $NAMES; do add "$n"; done
 for n in $LOCALE TERM; do add_word "$n"; done
 [ "$mode" = login ] && add_word COLORTERM
+[ "$mode" = planner ] && pairs+=("STUDIO_AGENT=1")
 exec /usr/bin/env -i ${pairs[@]+"${pairs[@]}"} "$@"

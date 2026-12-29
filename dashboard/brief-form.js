@@ -6,10 +6,11 @@
 // Every value from the request or from studio's output goes through esc(); nothing else reaches the page.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { layout, titlebar, shellQuote, cliCommand } from "./pages.js";
+import { layout, titlebar, cliCommand } from "./pages.js";
 import { esc, icon, codeBlock, callout } from "./ui.js";
 import { BRIEF_FIELDS, BRIEF_LIMITS, TEMPLATES, briefFromInput, homeAsTilde, normalizeBriefText, render, titleOf, validateName } from "../lib/product.js";
 import { NAME_RE } from "../lib/product-check.js";
+import { PLANNER_START } from "./lifecycle-page.js";
 
 export const NEW_PRODUCT = "/products/new";
 export const CREATED = "/products/created";
@@ -166,19 +167,8 @@ export function failureFrom(r) {
   return { message, output };
 }
 
-/**
- * plannerCommand(ctx, result): the next step after a product was created, as the Director types it.
- * Today the command `studio product new` printed; once `studio product start` exists this becomes:
- *   cliCommand(ctx, `product start ${result.name}`)
- */
-export const plannerCommand = (ctx, result) => `cd ${tilde(result.worktree)} && claude ${shellQuote(`/product-planner ${result.name}`)}`;
-
-// tilde: the folder as one shell word, with the home folder as ~ when that needs no quoting.
-function tilde(path) {
-  const home = process.env.HOME;
-  const short = home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-  return /^[A-Za-z0-9_./~+-]+$/.test(short) ? short : shellQuote(path);
-}
+/** plannerCommand(ctx, result): the next step after a product was created, as the Director types it. */
+export const plannerCommand = (ctx, result) => cliCommand(ctx, `product start ${result.name}`);
 
 // ---------- the page ----------
 
@@ -350,8 +340,11 @@ ${callout("info", "This result is no longer here", "The Console keeps the result
 ${callout("success", "Product created", `The working copy of ${result.name} is ready, with your brief in docs/products/${result.name}/brief.md. Nothing was committed or pushed.`, { role: "status" })}
 <section class="ob-card ob-card__body ob-stack studio-brief__next" aria-labelledby="next-h">
 <h2 id="next-h">Next: start the planner</h2>
-<p>Run this in a terminal on this machine. It opens a planner session in the product's working copy; the planner reads your brief and sends you its questions.</p>
-${result.worktree ? codeBlock(plannerCommand(ctx, result), { label: "Start the planner" }) : `<p>The studio did not say where the working copy is. This command shows it, and the planner command is printed by <code>studio product new ${esc(result.name)}</code> when you run it again:</p>${codeBlock(cliCommand(ctx, `product status ${result.name}`), { label: "Find the working copy" })}`}
+<p>Start planning runs the planner in the background, in the product's working copy, with the studio's permission allowlist; the planner reads your brief and sends you its questions. A new working copy first asks Claude Code's folder-trust question: attach once and answer it (the product's card on the Product lifecycle page shows the command).</p>
+<form method="post" action="${PLANNER_START}"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(result.name)}"><button type="submit" class="ob-button ob-button--primary">Start planning</button></form>
+<p>Or start it in a terminal on this machine, attached to it:</p>
+${codeBlock(plannerCommand(ctx, result), { label: "Start the planner" })}
+${result.worktree ? "" : `<p>The studio did not say where the working copy is. This command shows it:</p>${codeBlock(cliCommand(ctx, `product status ${result.name}`), { label: "Find the working copy" })}`}
 <p class="ob-text-secondary">To read or add to the brief first, open <code>docs/products/${esc(result.name)}/brief.md</code> in that folder.</p>
 </section>
 <p class="ob-cluster"><a class="ob-button ob-button--secondary" href="/lifecycle#products">See it in Your products</a><a class="ob-link" href="${NEW_PRODUCT}">Start another product</a></p>`;

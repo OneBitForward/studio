@@ -56,8 +56,8 @@ Who: you, planner session.
 
 What you do:
 
-- Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief and shows the command that starts the planner, to copy into a terminal.
-- Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner. Or skip the file and dictate the brief in the planner session.
+- Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief; then press Start planning there or on the product's card.
+- Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner with studio product start NAME. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.
 - Answer the planner's one batch of questions, and correct any assumption it wrote down.
 
 Goes in:
@@ -74,6 +74,8 @@ What ends it: If brief.md is still empty, the planner stops and tells you in the
 Commands:
 
 - `studio product new NAME`
+- `studio product start NAME`
+- `studio product sessions`
 - `studio product status NAME`
 - `studio questions --open`
 
@@ -84,14 +86,12 @@ In the studio now:
 - Console page `/products/new`
 - File `dashboard/brief-form.js`
 - File `claude/skills/product-planner/SKILL.md`
+- Command `studio product start`
+- File `lib/planner.js`
 
 Not built yet:
 
 - Starting the planner is still a command you copy into a terminal; the Console has no button for it.
-
-Planned for this stage:
-
-- **One command to start the planner.** studio product start runs the planner session for a product and supervises it, instead of you opening a terminal and pasting the command that studio product new prints.
 
 ### 2. Spec and prototype
 
@@ -113,7 +113,7 @@ Comes out:
 - The spec: screens, flows and requirements: `docs/products/<name>/spec.md`
 - The clickable prototype (static pages): `products/<name>/prototype/`
 - The map that links each requirement to its screens: `products/<name>/prototype/map.json`
-- Screenshots in light and dark, desktop and phone width: `~/studio-previews/<name>/index.md` (on the Studio machine)
+- Screenshots in light and dark, desktop and phone width (in the kickoff working copy): `docs/products/<name>/screenshots/index.md`
 
 What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
@@ -339,5 +339,4 @@ Telegram is not a chat with the planner. What you write in Telegram is recorded 
 
 ## Agreed, not built yet
 
-- **One command to start the planner** (Brief). studio product start runs the planner session for a product and supervises it, instead of you opening a terminal and pasting the command that studio product new prints. Command: `studio product start NAME`.
 - **Approvals tied to the exact files** (Spec and prototype, Architecture, Launch). An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.

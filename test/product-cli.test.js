@@ -68,10 +68,11 @@ test("new: creates the worktree and branch from origin, writes the documents, ne
   assert.equal(status.stages[0].date, "2026-12-29");
   assert.match(r.out, /skip {4}no new:product script/);
   assert.match(r.out, /Nothing was committed or pushed/);
-  assert.ok(r.out.includes(`cd ${shellQuote(wt)} && claude '/product-planner pantry'`));
+  assert.ok(r.out.includes("     studio product start pantry"), "the next step is the harness's start command");
+  assert.ok(!r.out.includes("claude '/product-planner"), "no bare claude command that would skip the allowlist");
   const fill = r.out.indexOf("1) Fill in the brief (in the worktree): docs/products/pantry/brief.md");
   const start = r.out.indexOf("2) Start the planner session");
-  assert.ok(fill > 0 && start > fill && r.out.indexOf("claude '/product-planner pantry'") > start, "numbered next steps in order: brief, then planner");
+  assert.ok(fill > 0 && start > fill && r.out.indexOf("studio product start pantry") > start, "numbered next steps in order: brief, then planner");
   const again = await run(m, ["new", "pantry", "--accent", "violet"]);
   assert.match(again.out, /1\) Fill in the brief .*docs\/products\/pantry\/brief\.md[\s\S]*2\) Start the planner session/);
 });
@@ -557,6 +558,37 @@ test("preview: checks first, serves /ds/ from origin's commit (not the worktree)
   assert.equal(r.code, 1);
   assert.match(r.out, /failed {2}s-01.html light 1440: page load timed out/);
   assert.match(r.out, /kept {4}the previous screenshots in .*: 1 of 16 could not be rendered, so nothing was replaced/);
+});
+
+test("preview: in an agent session screenshots go only below docs/products/<name>/ of the product, never through a link", async () => {
+  const m = monorepo();
+  await run(m, ["new", "pantry", "--accent", "violet"]);
+  const wt = wtOf(m, "pantry");
+  write(wt, productFiles("pantry"));
+  const shoot = async ({ shots }) => ({ results: shots.map((s) => (writeFileSync(s.file, "png"), { ok: true })), blocked: [] });
+  const agent = { ...m.env, STUDIO_CHROME: process.execPath, STUDIO_AGENT: "1" };
+  const docs = join(wt, "docs/products/pantry");
+  for (const out of [join(m.root, "shots"), docs, join(wt, "docs/products/other/shots"), join(wt, "docs/products/pantry-x/shots"), join(docs, "../pantry2"), "/tmp/studio-shots-probe"]) {
+    const r = await run(m, ["preview", "pantry", "--screenshots", out], { env: agent, chromeRunner: shoot });
+    assert.equal(r.code, 1, out);
+    assert.match(r.err, /in an agent session screenshots go only into a folder below docs\/products\/pantry\//, out);
+    assert.equal(existsSync(out) && readdirSync(out).some((n) => n.endsWith(".png")), false, out);
+  }
+  // a link inside the product folder pointing elsewhere is refused
+  const away = join(m.root, "away");
+  mkdirSync(away);
+  symlinkSync(away, join(docs, "linked"));
+  let r = await run(m, ["preview", "pantry", "--screenshots", join(docs, "linked/shots")], { env: agent, chromeRunner: shoot });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /linked is not a plain folder/);
+  assert.deepEqual(readdirSync(away), []);
+  // the skill's folder, relative to the worktree, works
+  r = await run(m, ["preview", "pantry", "--screenshots", "docs/products/pantry/screenshots"], { env: agent, chromeRunner: shoot, cwd: wt });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.ok(existsSync(join(docs, "screenshots/index.md")));
+  // without agent markers the Director may write anywhere
+  r = await run(m, ["preview", "pantry", "--screenshots", join(m.root, "shots")], { env: { ...m.env, STUDIO_CHROME: process.execPath }, chromeRunner: shoot });
+  assert.equal(r.code, 0, r.out + r.err);
 });
 
 test("check: /ds/ links are checked against origin's design system; without it on origin, check refuses", async () => {

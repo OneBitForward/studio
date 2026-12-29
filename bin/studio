@@ -641,6 +641,8 @@ Commands:
   product     Start and track a product through brief, spec + prototype, architecture, build, launch:
                 product new <name> [--character crisp|soft|editorial] [--accent ACCENT] [--repo owner/name] [--brief-stdin] [--dry-run]
                 product looks [--json] | list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
+                product start <name> [--detach] | attach <name> | stop <name> | sessions [--json]
+                  (the planner session in its own tmux server, with the harness permission allowlist)
   confirm     The Director only: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help

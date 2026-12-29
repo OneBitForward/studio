@@ -1,0 +1,131 @@
+// Studio Console: Start planning and Stop on the Product lifecycle page (a stub studio; nothing real starts).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { readFileSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { lifecyclePage, readProducts, readSessions } from "../dashboard/lifecycle-page.js";
+import { createServer } from "../dashboard/server.js";
+
+const MODEL = JSON.parse(readFileSync(new URL("../lifecycle/model.json", import.meta.url), "utf8"));
+const stagesOf = (states) => ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: states[i] ?? "not started" }));
+const PRODUCT = (name, location = "kickoff") => ({ name, location, branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages: stagesOf(["in progress"]), leftover: false });
+const ok = (products) => ({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products }), timedOut: false });
+const sess = (sessions) => ({ code: 0, stdout: JSON.stringify({ ok: true, sessions }), timedOut: false });
+
+test("card: session state, the attach command to copy, Start planning and Stop", () => {
+  const products = readProducts(ok([PRODUCT("pantry"), PRODUCT("meals"), PRODUCT("notes"), PRODUCT("old", "main"), PRODUCT("gone")]));
+  const sessions = readSessions(sess([{ name: "pantry", started: "x", state: "waiting for input" }, { name: "meals", started: "x", state: "running" }, { name: "gone", state: "ended" }, { name: "<b>", state: "running" }, { name: "notes", state: "weird" }]));
+  assert.deepEqual([...sessions.keys()], ["pantry", "meals", "gone"]);
+  const html = lifecyclePage(MODEL, products, { cli: "studio", csrf: "tok\"en" }, sessions);
+  const card = (n) => new RegExp(`<div class="lc-planner" id="planner-${n}">[^]*?</div>(?=\\n</li>)`).exec(html)[0];
+  assert.match(card("pantry"), /Planner session:<\/strong> waiting for input/);
+  assert.match(card("pantry"), /Waiting at its terminal:/);
+  assert.match(card("pantry"), /studio product attach pantry/);
+  assert.match(card("pantry"), /action="\/lifecycle\/planner\/stop"[^]*name="csrf" value="tok&quot;en"[^]*name="name" value="pantry"[^]*>Stop</);
+  assert.doesNotMatch(card("pantry"), /Start planning/);
+  assert.match(card("meals"), /running[^]*studio product attach meals[^]*>Stop</);
+  assert.match(card("notes"), /not running[^]*folder-trust[^]*action="\/lifecycle\/planner\/start"[^]*>Start planning</);
+  assert.doesNotMatch(card("notes"), /product attach|>Stop</);
+  assert.doesNotMatch(card("old"), /Start planning/, "a product in the main checkout has no kickoff copy to start in");
+  assert.match(card("gone"), /ended[^]*Start planning[^]*>Stop</);
+  assert.ok(!/<script(?! src="\/)/.test(html) && !/ on[a-z]+=/.test(html), "no inline script or handlers");
+  const unknown = lifecyclePage(MODEL, products, { cli: "studio", csrf: "t" }, null);
+  assert.match(unknown, /Planner session: unknown/);
+  assert.doesNotMatch(unknown, /\/lifecycle\/planner\//);
+  for (const bad of [null, { timedOut: true }, { code: 1, stdout: "{}" }, { code: 0, stdout: "x" }, { code: 0, stdout: '{"ok":false}' }]) assert.equal(readSessions(bad), null);
+});
+
+let server, port, cookie, dir;
+function request(path, { method = "GET", headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const all = { Host: `127.0.0.1:${port}`, Cookie: cookie, ...headers };
+    if (body !== undefined) all["Content-Type"] = "application/x-www-form-urlencoded";
+    for (const k of Object.keys(all)) if (all[k] === undefined) delete all[k];
+    const req = http.request({ host: "127.0.0.1", port, path, method, headers: all }, (res) => {
+      let data = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (data += c));
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+const calls = () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const origin = () => ({ Origin: `http://127.0.0.1:${port}`, "Sec-Fetch-Site": "same-origin" });
+let csrf;
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "studio-lc-planner-"));
+  writeFileSync(join(dir, "model.json"), JSON.stringify(MODEL));
+  writeFileSync(join(dir, "calls.log"), "");
+  const stub = join(dir, "studio");
+  writeFileSync(stub, `#!/usr/bin/env node
+const fs = require("node:fs");
+const a = process.argv.slice(2);
+const d = ${JSON.stringify(dir)};
+fs.appendFileSync(d + "/calls.log", JSON.stringify(a) + "\\n");
+if (a[0] === "product" && a[1] === "list") { process.stdout.write(JSON.stringify({ ok: true, repo: "acme/platform", products: [${JSON.stringify(PRODUCT("pantry"))}] })); process.exit(0); }
+if (a[0] === "product" && a[1] === "sessions") { process.stdout.write(JSON.stringify({ ok: true, sessions: [] })); process.exit(0); }
+if (a[0] === "product" && a[1] === "start") { const t = fs.readFileSync(d + "/start.json", "utf8"); process.stdout.write(t); process.exit(JSON.parse(t).ok ? 0 : 1); }
+if (a[0] === "product" && a[1] === "stop") process.exit(Number(fs.readFileSync(d + "/stop.code", "utf8")));
+process.exit(9);
+`);
+  chmodSync(stub, 0o755);
+  server = createServer({ studioBin: stub, studioCommand: () => "studio", lifecycleFile: join(dir, "model.json"), harnessStatus: async () => null });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  port = server.address().port;
+  const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
+  cookie = r.headers["set-cookie"][0].split(";")[0];
+  const page = await request("/lifecycle");
+  assert.match(page.body, /Start planning/);
+  csrf = /name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
+});
+after(() => server.close());
+
+test("start and stop: POST with the CSRF token runs the fixed command and answers 303 with a fixed toast", async () => {
+  const cases = [
+    [{ ok: true, session: "studio-product-pantry" }, "planner-started", /The planner started/],
+    [{ ok: false, code: "brief-template", message: "the brief is still the template: <script>" }, "planner-brief", /fill in the brief first/],
+    [{ ok: false, code: "cap", message: "x" }, "planner-cap", /most planner sessions allowed/],
+    [{ ok: false, code: "running", message: "x" }, "planner-running", /already running/],
+    [{ ok: false, code: "no-subscription", message: "x" }, "planner-login", /not signed in with a subscription/],
+    [{ ok: false, code: "user-allow", message: "x" }, "planner-user-allow", /user settings allow tools beyond MCP/],
+    [{ ok: false, code: "user-settings", message: "x" }, "planner-user-settings", /could not be read/],
+    [{ ok: false, code: "agent", message: "x" }, "planner-failed", /did not succeed/],
+  ];
+  for (const [out, done, text] of cases) {
+    writeFileSync(join(dir, "start.json"), JSON.stringify(out));
+    const r = await request("/lifecycle/planner/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+    assert.equal(r.status, 303, done);
+    assert.equal(r.headers.location, `/lifecycle?done=${done}#planner-pantry`);
+    const page = await request(r.headers.location.split("#")[0]);
+    assert.match(page.body, text, done);
+    assert.ok(!page.body.includes("<script>:"), "refusal text never reaches the page");
+  }
+  assert.deepEqual(calls().filter((c) => c[1] === "start").at(-1), ["product", "start", "pantry", "--detach", "--json"]);
+  writeFileSync(join(dir, "stop.code"), "0");
+  let r = await request("/lifecycle/planner/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.equal(r.headers.location, "/lifecycle?done=planner-stopped#planner-pantry");
+  assert.deepEqual(calls().at(-1), ["product", "stop", "pantry"]);
+  writeFileSync(join(dir, "stop.code"), "1");
+  r = await request("/lifecycle/planner/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.equal(r.headers.location, "/lifecycle?done=planner-failed#planner-pantry");
+});
+
+test("start and stop: refused without a session, cross-site, without the token, as GET or with a bad name", async () => {
+  const before = calls().length;
+  const post = (path, { headers = origin(), body = `csrf=${csrf}&name=pantry` } = {}) => request(path, { method: "POST", headers, body });
+  assert.equal((await post("/lifecycle/planner/start", { headers: { ...origin(), Cookie: undefined } })).status, 401);
+  assert.equal((await post("/lifecycle/planner/start", { headers: { Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal((await post("/lifecycle/planner/start", { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 403, "no Origin");
+  assert.equal((await post("/lifecycle/planner/start", { body: "csrf=wrong&name=pantry" })).status, 403);
+  assert.equal((await post("/lifecycle/planner/stop", { body: "name=pantry" })).status, 403);
+  for (const name of ["", "Pantry", "a--b", "x;y", "../x", "%24(id)", "a".repeat(33)]) assert.equal((await post("/lifecycle/planner/start", { body: `csrf=${csrf}&name=${name}` })).status, 400, name);
+  const g = await request("/lifecycle/planner/start");
+  assert.equal(g.status, 405);
+  assert.equal(g.headers.allow, "POST");
+  assert.equal(calls().length, before, "nothing ran");
+});
