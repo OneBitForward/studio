@@ -381,7 +381,10 @@ function fakeChrome(behave = {}) {
               send({ method: "Fetch.requestPaused", sessionId: sid, params: { requestId: "r1", request: { url: m.params.url } } });
               send({ method: "Fetch.requestPaused", sessionId: "S2", params: { requestId: "r2", request: { url: "http://127.0.0.1:9999/leak" } } });
               send({ method: "Browser.downloadWillBegin", params: { guid: "G1", url: "http://127.0.0.1:5123/file.bin", suggestedFilename: "../../x" } });
-              send({ method: "Page.loadEventFired", sessionId: sid, params: {} });
+              if (behave.abortLoad) {
+                send({ method: "Page.frameStoppedLoading", sessionId: sid, params: { frameId: "OTHER" } });
+                send({ method: "Page.frameStoppedLoading", sessionId: sid, params: { frameId: "T1" } });
+              } else send({ method: "Page.loadEventFired", sessionId: sid, params: {} });
             });
           }
         } else if (m.method === "Page.captureScreenshot") reply({ data: Buffer.from("PNG").toString("base64") });
@@ -437,6 +440,15 @@ test("chromeRunner: page.html#state after page.html is a same-document navigatio
   assert.deepEqual(r.results.map((x) => x.ok), [true, true, true, true, true]);
   assert.ok(Date.now() - t0 < 3_000, `took ${Date.now() - t0} ms`);
   assert.equal(f.log.filter((m) => m.method === "Runtime.evaluate").length, 5, "each shot waits for painted frames");
+});
+
+test("chromeRunner: a page that aborts its own load is done when the main frame stops loading", async () => {
+  const out = mkdtempSync(join(tmpdir(), "studio-runner-"));
+  const f = fakeChrome({ abortLoad: true });
+  const t0 = Date.now();
+  const r = await chromeRunner({ chrome: "/fake", origin: "http://127.0.0.1:5123", port: 5123, shots: [{ url: "http://127.0.0.1:5123/a.html", width: 390, height: 844, mode: "light", file: join(out, "a.png") }], spawnFn: f.spawnFn, timeoutMs: 5_000, tmp: out });
+  assert.deepEqual(r.results, [{ ok: true }]);
+  assert.ok(Date.now() - t0 < 3_000, "no wait for a load event that never comes");
 });
 
 test("chromeRunner: Ctrl-C or a kill stops Chrome and removes its work folder", async () => {
@@ -541,7 +553,9 @@ test("real Chrome: a hostile page cannot download, open other pages or reach any
   const T = tcp.address().port;
   const R = rawTcp.address().port;
   const U = udp.address().port;
-  const page = `<!doctype html><html><body><h1>hostile</h1><a id=d href="/dl" download="${tag}-a.txt">d</a>
+  // /slow.png keeps the page loading past the 50 ms navigation to /dl2, which then aborts its load: the runner
+  // must not wait for a load event that never comes.
+  const page = `<!doctype html><html><body><h1>hostile</h1><img src="/slow.png"><a id=d href="/dl" download="${tag}-a.txt">d</a>
 <img src="http://127.0.0.1:${T}/img"><img src="http://localhost:${T}/img2"><img src="http://[::1]:${T}/img3"><iframe src="http://127.0.0.1:${T}/frame"></iframe>
 <script>
 document.getElementById("d").click();
@@ -560,6 +574,7 @@ try { new Worker(URL.createObjectURL(new Blob(["fetch('http://127.0.0.1:${T}/wor
       res.setHeader("content-type", "text/html");
       return res.end(page);
     }
+    if (req.url === "/slow.png") return setTimeout(() => res.end(), 1_000);
     if (req.url.startsWith("/dl")) {
       res.setHeader("content-type", "application/octet-stream");
       res.setHeader("content-disposition", `attachment; filename="${tag}-${req.url.slice(1)}.txt"`);

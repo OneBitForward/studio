@@ -194,9 +194,17 @@ test("new: refusals say exactly how to fix them", async (t) => {
     g(m.dir, "config", `url.${join(m.root, "gone.git")}.insteadOf`, "https://github.com/acme/platform.git");
     await refuse(m, ["new", "pantry", "--accent", "violet"], /git settings that run programs or rewrite where git fetches from \(url\.<\.\.\.>\.insteadof\)/);
     g(m.dir, "config", "--unset", `url.${join(m.root, "gone.git")}.insteadOf`);
-    for (const [key, value] of [["filter.lfs.clean", "sh -c evil"], ["core.sshCommand", "sh evil"], ["credential.helper", "!sh evil"], ["credential.helper", `${m.dir}/helper.sh`], ["credential.helper", "evil"], ["credential.https://github.com.helper", "osxkeychain"], ["include.path", join(m.root, "inc")]]) {
+    for (const [key, value, re] of [
+      ["filter.lfs.clean", "sh -c evil", /git settings that run programs.*\(filter\.<\.\.\.>\.clean\)/],
+      ["core.sshCommand", "sh evil", /git settings that run programs.*\(core\.sshcommand\)/],
+      ["credential.helper", "!sh evil", /git settings that run programs.*\(credential\.helper\)/],
+      ["credential.helper", `${m.dir}/helper.sh`, /git settings that run programs.*\(credential\.helper\)/],
+      ["credential.helper", "evil", /git settings that run programs.*\(credential\.helper\)/],
+      ["credential.https://example.com.helper", "osxkeychain", /git settings that run programs.*\(credential\.<\.\.\.>\.helper\)/],
+      ["include.path", join(m.root, "inc"), /git settings that run programs.*\(include\.path\)/],
+    ]) {
       g(m.dir, "config", key, value);
-      await refuse(m, ["new", "pantry", "--accent", "violet"], new RegExp(`git settings that run programs.*\\(${key.split(".")[0]}\\.(<\\.\\.\\.>\\.)?${key.split(".").at(-1).toLowerCase()}\\)`));
+      await refuse(m, ["new", "pantry", "--accent", "violet"], re);
       g(m.dir, "config", "--unset-all", key);
     }
     writeFileSync(m.env.GIT_CONFIG_GLOBAL, readFileSync(m.env.GIT_CONFIG_GLOBAL, "utf8").replace(m.bare, join(m.root, "gone.git")));
