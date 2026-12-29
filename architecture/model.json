@@ -405,7 +405,7 @@
       "name": "Questions for you",
       "short": "Questions for you",
       "purpose": "The record of every question an agent asks you and every answer you give.",
-      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The open questions are also on the Console's Questions page.",
+      "description": "Agents ask with studio ask and wait with studio answer get. Each question gets a reference such as Q-12 and a tier: chat (Telegram may answer) or dashboard (only you, at the machine). The tier comes from what the question is declared to be about (deploy, migration, spend, publish, security exception, harness rule), is checked again whenever questions are read, and is enforced in code; a keyword check catches mis-declared questions as a backstop. Quiet hours hold routine pings; blockers, approvals and receipts still reach you. The open questions are also on the Console's Questions page. Only you can withdraw a question that is no longer needed, at the terminal with studio questions withdraw: it stays in the record as withdrawn, can no longer be answered and never counts as an approval.",
       "status": "live",
       "evidence": [
         {

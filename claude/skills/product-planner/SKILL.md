@@ -21,7 +21,7 @@ Files of the product, relative to the worktree:
 
 1. Run `studio product status <name>`. It prints the stages, the current stage and any problem in `STATUS.md`.
 2. Read `STATUS.md` (Decisions and Next step), then the product docs that exist.
-3. Check for open Director questions: `studio questions --open`. Fetch answers with `studio answer get Q-n`.
+3. Check for open Director questions: `studio questions --open`. Fetch answers with `studio answer get Q-n`. Exit 8 means the Director withdrew the question: never ask it again on your own and never count it as an approval; record "Q-n withdrawn" in `STATUS.md` (Decisions) and ask the Director in this session how to proceed. Never withdraw a question yourself.
 4. Continue at the current stage. Never redo an approved stage silently; reopen it only through the change procedure in 2.13.
 
 ## 1. Roles and budget

@@ -393,9 +393,12 @@ test("bin/studio answer and confirm start node without the caller's NODE_OPTIONS
   assert.equal(a.code, 4, a.err);
   const c = await runDetached(["confirm", "--list"], env);
   assert.equal(c.code, 0, c.err);
-  assert.equal(existsSync(marks), false, "the probe never loaded");
+  // questions (it carries `questions withdraw`, the Director's terminal confirmation) is clean too.
   const q = await runDetached(["questions"], env);
   assert.equal(q.code, 0, q.err);
+  assert.equal(existsSync(marks), false, "the probe never loaded");
+  const k = await runDetached(["ask", "--project", "p", "--action", "question", "Probe?"], env);
+  assert.equal(k.code, 0, k.err);
   assert.ok(existsSync(marks), "the probe works where NODE_OPTIONS is kept");
 });
 

@@ -357,16 +357,32 @@ const QUESTIONS = [
   { ref: "Q-2", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Ship release 1.2", status: "open", ageSeconds: 7200, answer: null },
   { ref: "Q-3", ts: "2026-01-01T00:00:00Z", project: "other", kind: "blocker", tier: "chat", summary: "Answered one", status: "answered", ageSeconds: 10, answer: { answer: "x" } },
   { ref: "Q-4", ts: "2026-01-01T00:00:00Z", project: `x${HOSTILE}`, kind: `weird${HOSTILE}`, tier: "chat", summary: "odd kind", status: "open", ageSeconds: 200000, answer: null },
+  { ref: "Q-5", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Stale approval", status: "withdrawn", ageSeconds: 10, answer: null, withdrawn: { ts: "2026-01-02T00:00:00Z", by: "cli:x", reason: `throwaway ${HOSTILE}` } },
+  { ref: "Q-6", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: "Odd status", status: `weird${HOSTILE}`, ageSeconds: 10, answer: null },
 ];
 
 test("questions page lists open questions read-only, with tier hints and escaping", async () => {
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
   const r = await request("/questions");
   assert.equal(r.status, 200);
-  assert.ok(calls().some((c) => c[0] === "questions" && c[1] === "--open" && c[2] === "--json"));
+  assert.ok(calls().some((c) => c[0] === "questions" && c[1] === "--json" && c.length === 2));
   assert.match(r.body, /<a class="ob-nav__link" href="\/questions" aria-current="page">[^]*?Questions<\/a>/);
   assert.match(r.body, /3 open\./);
-  assert.ok(!r.body.includes("Answered one"), "answered questions are not listed");
+  // Answered and withdrawn questions are not in "Needs you": they are in the history, with a status word.
+  const [needsYou, history] = r.body.split('<h2 id="history-h">History</h2>');
+  assert.ok(history, "history section is shown");
+  for (const gone of ["Answered one", "Stale approval", "Odd status"]) assert.ok(!needsYou.includes(gone), gone);
+  assert.match(history, /Withdrawn<\/span> <code>Q-5<\/code> Stale approval/);
+  assert.match(history, /Answered<\/span> <code>Q-3<\/code> Answered one/);
+  assert.match(history, /reason: throwaway &lt;script&gt;/);
+  assert.ok(history.indexOf("Q-5") < history.indexOf("Q-3"), "newest first");
+  assert.ok(!r.body.includes("Odd status"), "an unknown status is shown nowhere");
+  // Every open question has a Withdraw disclosure with the terminal command to copy; closed ones do not.
+  assert.equal(needsYou.match(/<details class="studio-withdraw"><summary>Withdraw<\/summary>/g).length, 3);
+  assert.match(needsYou, /Run it in your terminal\. It asks for a confirmation code\.<\/p>/);
+  assert.match(needsYou, /data-ob-copy-source>\S*\/studio questions withdraw Q-1<\/code>/);
+  assert.match(needsYou, /data-ob-copy-source>\S*\/studio questions withdraw Q-2<\/code>/);
+  assert.ok(!history.includes("questions withdraw"));
   assert.ok(!r.body.includes("<script>alert"));
   assert.ok(!r.body.includes("<b>"));
   assert.ok(r.body.includes("&lt;b&gt;&lt;script&gt;"));
@@ -375,6 +391,11 @@ test("questions page lists open questions read-only, with tier hints and escapin
   assert.match(r.body, /bin\/studio answer set Q-1 VALUE --source cli<\/code>/);
   assert.match(r.body, /bin\/studio answer set Q-2 ANSWER --source cli<\/code>/);
   assert.ok(!r.body.includes("answer set x"), "a ref that is not Q-n never reaches a command");
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: [{ ...QUESTIONS[0], ref: `Q-1 ${HOSTILE}` }] });
+  const odd = (await request("/questions")).body;
+  assert.match(odd, /data-ob-copy-source>\S*\/studio questions withdraw REF<\/code>/, "a hostile ref never reaches the command");
+  assert.ok(!odd.includes("<script>alert"));
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
   assert.match(r.body, /Approve at the Studio machine&#39;s terminal for now/);
   assert.equal(r.body.match(/Approve at the Studio machine&#39;s terminal/g).length, 1);
   assert.match(r.body, /asked 5 min ago/);

@@ -631,9 +631,10 @@ Commands:
                     "summary" [--option A --option B ...] [--link URL]
               ACTION: question | feedback | proposal-low-risk (chat allowed), or
                       deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
-  answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet)
+  answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet, 8 when withdrawn)
               answer set REF VALUE --source cli (dashboard-tier: type the code shown on the terminal to confirm)
   questions   List questions for the Director: questions [--open] [--json]
+              The Director only, on a terminal: questions withdraw REF [--reason "text"] (type the code it shows)
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]

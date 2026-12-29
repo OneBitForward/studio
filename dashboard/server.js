@@ -595,9 +595,10 @@ export function createServer({
     return null;
   }
 
-  // questions: read-only list of open questions. Answering comes with remote identity (separate PR).
+  // questions: read-only list of open questions and the history (answered, withdrawn). Answering and
+  // withdrawing happen at the terminal; the Console only shows the commands.
   async function questions(html, ctx) {
-    const r = await studio(["questions", "--open", "--json"], QUESTIONS_TIMEOUT_MS);
+    const r = await studio(["questions", "--json"], QUESTIONS_TIMEOUT_MS);
     let list = null;
     try {
       const parsed = JSON.parse(r.stdout);

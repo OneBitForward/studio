@@ -321,7 +321,7 @@ Between the planner and you, in every stage. The planner never guesses about som
 2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
 3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. _(you)_
 4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in Telegram or at the terminal). It then asks for approval again with a new question. _(planner session, you)_
-5. The planner picks up your answer with studio answer get and continues. _(planner session)_
+5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it does not ask again and asks you in its session how to go on. _(planner session)_
 6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
 ## Where you answer

@@ -25,7 +25,7 @@ These rules apply to every project on this machine.
 - Use `--kind blocker` when work cannot continue. Blockers and approvals reach the Director during quiet hours; other kinds wait.
 - Use `studio notify` for digests, CI results and information that needs no answer.
 - Put a short summary and a link in questions, never secrets, customer data or code.
-- Never answer or approve a Director question yourself.
+- Never answer or approve a Director question yourself, and never withdraw one (`studio questions withdraw` is the Director's alone).
 
 ## Spend and data
 - Spend stays inside the Claude subscription. Never use a paid API key.
