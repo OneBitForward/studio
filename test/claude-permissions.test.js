@@ -1,0 +1,433 @@
+// Harness-managed Claude Code deny rules: the config, the add-only merge into settings.json (studio link),
+// every refusal, formatting, concurrency, and the doctor check. Every test uses a temporary folder as HOME.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { check, link, loadManaged, main, parseSettings, planMerge, readSettings, MAX_SETTINGS, PermissionsError } from "../lib/claude-permissions.js";
+import { runsUpstream } from "../lib/web-guidance.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const CLI = join(ROOT, "lib", "claude-permissions.js");
+const MANAGED = loadManaged();
+const home = () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-perms-"));
+  chmodSync(dir, 0o700);
+  return dir;
+};
+const quiet = { log: () => {} };
+const files = (dir) => readdirSync(dir).sort();
+const sink = () => {
+  let text = "";
+  return { write: (s) => (text += s), get text() { return text; } };
+};
+const json2 = (o) => `${JSON.stringify(o, null, 2)}\n`;
+
+test("config: the managed deny rules are Bash rules for every runner of the upstream package, and nothing else", () => {
+  const cfg = JSON.parse(readFileSync(join(ROOT, "config", "claude-permissions.json"), "utf8"));
+  assert.deepEqual(Object.keys(cfg).sort(), ["approved", "deny", "description"], "deny rules only: no allow, hooks or other settings");
+  assert.equal(MANAGED.length, 12);
+  for (const runner of ["npx", "pnpx", "bunx", "bun x", "npm exec", "npm x", "pnpm dlx", "yarn dlx", "npm install", "npm i", "npm add"]) {
+    assert.ok(MANAGED.includes(`Bash(${runner} *modern-web-guidance*)`), runner);
+  }
+  assert.ok(MANAGED.includes("Bash(modern-web-guidance*)"), "the bare binary");
+  // The same rules in permissions.allow are what the web-guidance doctor check reports as running upstream.
+  for (const r of MANAGED) assert.ok(runsUpstream(r), r);
+  // The wrapper agents use is never matched: no rule starts with studio or bin/studio.
+  for (const r of MANAGED) assert.ok(!/\((?:bin\/)?studio\b/.test(r), r);
+});
+
+test("config: anything unexpected is refused before a settings file is read", () => {
+  const repo = home();
+  mkdirSync(join(repo, "config"));
+  const write = (o) => writeFileSync(join(repo, "config", "claude-permissions.json"), typeof o === "string" ? o : JSON.stringify(o));
+  assert.throws(() => loadManaged(repo), /missing or not valid JSON/);
+  for (const [cfg, why] of [
+    ["nope", /not valid JSON/],
+    [[], /not an object/],
+    [{ deny: ["Bash(npx x*)"], allow: ["Bash(*)"] }, /unknown key "allow"/],
+    [{ deny: ["Bash(npx x*)"], hooks: {} }, /unknown key "hooks"/],
+    [{ deny: [] }, /1 to 64 rules/],
+    [{ deny: "Bash(npx x*)" }, /1 to 64 rules/],
+    [{ deny: ["Read(~/.ssh)"] }, /unexpected rule/],
+    [{ deny: ["Bash(npx $(curl evil))"] }, /unexpected rule/],
+    [{ deny: [42] }, /unexpected rule/],
+    [{ deny: ["Bash(npx x*)", "Bash(npx x*)"] }, /twice/],
+  ]) {
+    write(cfg);
+    assert.throws(() => loadManaged(repo), why, JSON.stringify(cfg));
+  }
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test("link: creates a missing settings.json (0600) holding only the managed deny rules, and prints what it added", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const lines = [];
+  const r = link(path, MANAGED, { log: (s) => lines.push(s) });
+  assert.equal(r.created, true);
+  assert.equal(r.backup, null, "nothing to back up");
+  assert.equal(readFileSync(path, "utf8"), json2({ permissions: { deny: MANAGED } }));
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.deepEqual(lines, [`create  ${path} (mode 600)`, ...MANAGED.map((m) => `deny    ${m} (added to ${path})`)]);
+  assert.deepEqual(files(dir), ["settings.json"], "no lock, temporary file or backup left behind");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("link: add-only and idempotent; keeps key order, other keys, existing entries, indentation and the final newline", () => {
+  for (const [indent, newline] of [["  ", true], ["    ", true], ["\t", false], ["  ", false]]) {
+    const dir = home();
+    const path = join(dir, "settings.json");
+    const before = {
+      model: "opus",
+      permissions: { allow: ["mcp__fetch__*"], deny: ["WebFetch", MANAGED[3], 7], ask: [], defaultMode: "default" },
+      hooks: { PreToolUse: [] },
+      env: { A: "1" },
+      enabledPlugins: {},
+    };
+    const text = JSON.stringify(before, null, indent) + (newline ? "\n" : "");
+    writeFileSync(path, text, { mode: 0o640 });
+    chmodSync(path, 0o640);
+    const r = link(path, MANAGED, quiet);
+    assert.deepEqual(r.added, MANAGED.filter((m) => m !== MANAGED[3]), "only the missing rules, in config order");
+    const want = structuredClone(before);
+    want.permissions.deny.push(...r.added);
+    const after = readFileSync(path, "utf8");
+    assert.equal(after, JSON.stringify(want, null, indent) + (newline ? "\n" : ""), `${JSON.stringify(indent)} newline=${newline}`);
+    assert.deepEqual(Object.keys(JSON.parse(after)), Object.keys(before), "key order");
+    assert.deepEqual(Object.keys(JSON.parse(after).permissions), Object.keys(before.permissions), "permissions key order");
+    assert.equal(statSync(path).mode & 0o777, 0o640, "mode preserved");
+    // Backup: the original bytes, once.
+    const backups = files(dir).filter((f) => f.startsWith("settings.json.studio-backup-"));
+    assert.equal(backups.length, 1);
+    assert.match(backups[0], /^settings\.json\.studio-backup-\d{8}-\d{6}$/);
+    assert.equal(readFileSync(join(dir, backups[0]), "utf8"), text);
+    assert.equal(statSync(join(dir, backups[0])).mode & 0o777, 0o600);
+    // Second run: nothing changes, nothing is written.
+    const ino = statSync(path).ino;
+    const lines = [];
+    assert.deepEqual(link(path, MANAGED, { log: (s) => lines.push(s) }).added, []);
+    assert.deepEqual(lines, [`ok      ${path} has the ${MANAGED.length} harness deny rules`]);
+    assert.equal(readFileSync(path, "utf8"), after);
+    assert.equal(statSync(path).ino, ino, "not even rewritten");
+    // A later change (a rule removed by hand) adds it back, without a second backup.
+    const removed = after.replace(`${indent.repeat(3)}${JSON.stringify(MANAGED[0])},\n`, "");
+    assert.notEqual(removed, after);
+    writeFileSync(path, removed);
+    assert.deepEqual(link(path, MANAGED, quiet).added, [MANAGED[0]]);
+    assert.equal(files(dir).filter((f) => f.startsWith("settings.json.studio-backup-")).length, 1, "backup only before the first change");
+    assert.deepEqual(files(dir).filter((f) => !f.startsWith("settings.json")), [], "no temporary files");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("link: permissions or deny missing are added at the end; deny already holding every rule (any order) is left alone", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  writeFileSync(path, json2({ theme: "dark" }));
+  link(path, MANAGED, quiet);
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { theme: "dark", permissions: { deny: MANAGED } });
+  writeFileSync(path, json2({ permissions: { allow: ["Read"] } }));
+  link(path, MANAGED, quiet);
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { permissions: { allow: ["Read"], deny: MANAGED } });
+  const full = json2({ permissions: { deny: ["Edit", ...[...MANAGED].reverse(), "WebSearch"] } });
+  writeFileSync(path, full);
+  assert.deepEqual(link(path, MANAGED, quiet).added, []);
+  assert.equal(readFileSync(path, "utf8"), full);
+  // An empty object, written by hand without a newline.
+  writeFileSync(path, "{}");
+  link(path, MANAGED, quiet);
+  assert.equal(readFileSync(path, "utf8"), JSON.stringify({ permissions: { deny: MANAGED } }, null, 2));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("link: __proto__ keys are kept as data and pollute nothing", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const text = '{\n  "__proto__": {\n    "polluted": true\n  },\n  "permissions": {\n    "__proto__": {\n      "deny": "x"\n    },\n    "deny": []\n  }\n}\n';
+  writeFileSync(path, text);
+  link(path, MANAGED, quiet);
+  const out = readFileSync(path, "utf8");
+  assert.ok(out.startsWith('{\n  "__proto__": {\n    "polluted": true\n  },\n  "permissions": {\n    "__proto__": {\n      "deny": "x"\n    },\n    "deny": [\n'), out.slice(0, 200));
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.deny, undefined);
+  // permissions defined only through __proto__ is not an own permissions key: a new one is added.
+  writeFileSync(path, '{\n  "__proto__": {\n    "permissions": {\n      "deny": "not a list"\n    }\n  }\n}\n');
+  link(path, MANAGED, quiet);
+  const obj = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(Object.keys(obj), ["__proto__", "permissions"]);
+  assert.deepEqual(obj.permissions.deny, MANAGED);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// refused PATH SETUP WHY: the merge refuses, says why, and changes nothing in the folder.
+function refused(setup, why, { dryRun = false } = {}) {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const target = setup(dir, path);
+  const snapshot = () => files(dir).map((f) => {
+    const p = join(dir, f);
+    const st = lstatSync(p);
+    return [f, st.mode, st.isFile() ? readFileSync(p).toString("hex") : st.isSymbolicLink() ? "link" : "other"];
+  });
+  const before = snapshot();
+  const targetBefore = target ? readFileSync(target, "utf8") : null;
+  assert.throws(() => link(path, MANAGED, { ...quiet, dryRun, lockWaitMs: 200 }), (e) => e instanceof PermissionsError && why.test(e.message), String(why));
+  assert.deepEqual(snapshot(), before, `${why}: nothing changed`);
+  if (target) assert.equal(readFileSync(target, "utf8"), targetBefore, "the link target is untouched");
+  return dir;
+}
+
+test("link refuses hostile or odd settings files and changes nothing", () => {
+  const other = join(home(), "other.json");
+  writeFileSync(other, json2({ secret: "keep" }));
+  const cases = [
+    [(d, p) => (symlinkSync(other, p), other), /is a symbolic link/],
+    [(d, p) => (symlinkSync(join(d, "missing.json"), p), null), /is a symbolic link/],
+    [(d, p) => (execFileSync("mkfifo", [p]), null), /not a regular file/],
+    [(d, p) => (mkdirSync(p), null), /not a regular file/],
+    [(d, p) => (writeFileSync(p, `{"a":"${"x".repeat(MAX_SETTINGS)}"}`), null), /larger than/],
+    [(d, p) => (writeFileSync(p, "{ not json"), null), /not valid JSON \(comments are not supported\)/],
+    [(d, p) => (writeFileSync(p, '{\n  // a comment\n  "a": 1\n}\n'), null), /not valid JSON/],
+    [(d, p) => (writeFileSync(p, ""), null), /not valid JSON/],
+    [(d, p) => (writeFileSync(p, "[]\n"), null), /does not hold a JSON object/],
+    [(d, p) => (writeFileSync(p, "null"), null), /does not hold a JSON object/],
+    [(d, p) => (writeFileSync(p, json2({ permissions: "deny everything" })), null), /permissions is not an object/],
+    [(d, p) => (writeFileSync(p, json2({ permissions: ["Bash"] })), null), /permissions is not an object/],
+    [(d, p) => (writeFileSync(p, json2({ permissions: { deny: "Bash(npx *)" } })), null), /permissions\.deny is not a list/],
+    [(d, p) => (writeFileSync(p, json2({ permissions: { deny: { 0: "Bash(npx *)" } } })), null), /permissions\.deny is not a list/],
+    [(d, p) => (writeFileSync(p, json2({ permissions: { deny: null } })), null), /permissions\.deny is not a list/],
+    [(d, p) => (writeFileSync(p, '{\n  "a": 1,\n  "a": 2\n}\n'), null), /would not be rewritten exactly/],
+    [(d, p) => (writeFileSync(p, '{\n  "name": "Caf\\u00e9"\n}\n'), null), /would not be rewritten exactly/],
+    [(d, p) => (writeFileSync(p, '{\n  "n": 1.0\n}\n'), null), /would not be rewritten exactly/],
+    [(d, p) => (writeFileSync(p, '{"permissions": {"deny": []}}\n'), null), /would not be rewritten exactly/],
+    [(d, p) => (writeFileSync(p, '{\n  "a": 1\n}\n\n'), null), /would not be rewritten exactly/],
+    [(d, p) => (writeFileSync(p, `\uFEFF${json2({ a: 1 })}`), null), /not valid JSON|would not be rewritten/],
+    [(d, p) => (writeFileSync(p, Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d])), null), /not valid UTF-8/],
+    [(d, p) => (writeFileSync(p, json2({ a: 1 })), chmodSync(p, 0o400), null), /is read-only/],
+    [(d) => (chmodSync(d, 0o777), null), /writable by other users/],
+  ];
+  for (const [setup, why] of cases) {
+    rmSync(refused(setup, why), { recursive: true, force: true });
+    if (!/writable by other/.test(String(why))) rmSync(refused(setup, why, { dryRun: true }), { recursive: true, force: true });
+  }
+  rmSync(join(other, ".."), { recursive: true, force: true });
+});
+
+test("link refuses a read-only folder, a missing folder and a relative path; a FIFO never blocks the read", () => {
+  const ro = home();
+  chmodSync(ro, 0o500);
+  assert.throws(() => link(join(ro, "settings.json"), MANAGED, quiet), /cannot write in .*EACCES; nothing changed/);
+  chmodSync(ro, 0o700);
+  writeFileSync(join(ro, "settings.json"), json2({ a: 1 }));
+  chmodSync(ro, 0o500);
+  assert.throws(() => link(join(ro, "settings.json"), MANAGED, quiet), /cannot write in .*nothing changed/);
+  chmodSync(ro, 0o700);
+  assert.equal(readFileSync(join(ro, "settings.json"), "utf8"), json2({ a: 1 }));
+  assert.deepEqual(files(ro), ["settings.json"]);
+  assert.throws(() => link(join(ro, "nope", "settings.json"), MANAGED, quiet), /does not exist; nothing changed/);
+  assert.throws(() => link("settings.json", MANAGED, quiet), /must be absolute/);
+  assert.throws(() => readSettings(""), /must be absolute/);
+  // A FIFO swapped in after the type check would block a plain open; readSettings opens non-blocking and re-checks.
+  const fifo = join(ro, "fifo");
+  execFileSync("mkfifo", [fifo]);
+  const t = Date.now();
+  assert.throws(() => readSettings(fifo, { follow: true }), /not a regular file/);
+  assert.ok(Date.now() - t < 2000);
+  rmSync(ro, { recursive: true, force: true });
+});
+
+test("link: dry-run shows the change and writes nothing", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const lines = [];
+  link(path, MANAGED, { dryRun: true, log: (s) => lines.push(s) });
+  assert.deepEqual(files(dir), [], "no file created");
+  assert.deepEqual(lines, MANAGED.map((m) => `[dry-run] deny    ${m} (would create ${path})`));
+  writeFileSync(path, json2({ permissions: { deny: [MANAGED[0]] } }));
+  lines.length = 0;
+  assert.deepEqual(link(path, MANAGED, { dryRun: true, log: (s) => lines.push(s) }).added, MANAGED.slice(1));
+  assert.equal(lines.length, MANAGED.length - 1);
+  assert.equal(readFileSync(path, "utf8"), json2({ permissions: { deny: [MANAGED[0]] } }));
+  assert.deepEqual(files(dir), ["settings.json"], "no backup, lock or temporary file");
+  writeFileSync(path, json2({ permissions: { deny: MANAGED } }));
+  lines.length = 0;
+  link(path, MANAGED, { dryRun: true, log: (s) => lines.push(s) });
+  assert.match(lines[0], /^ok {6}/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("link: a file changed between reading and the rename is not replaced; a held lock is waited for, then refused", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  writeFileSync(path, json2({ a: 1 }));
+  assert.throws(
+    () => link(path, MANAGED, { ...quiet, beforeRename: () => writeFileSync(path, json2({ a: 1, savedBy: "Claude Code meanwhile" })) }),
+    /changed while studio link ran; nothing changed/,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { a: 1, savedBy: "Claude Code meanwhile" }, "the other program's save is kept");
+  assert.deepEqual(files(dir).filter((f) => !f.includes("studio-backup")), ["settings.json"], "temporary file and lock removed");
+  // A file created by someone else while a new one was being written.
+  const fresh = join(home(), "settings.json");
+  assert.throws(() => link(fresh, MANAGED, { ...quiet, beforeRename: () => writeFileSync(fresh, "{}") }), /changed while/);
+  assert.equal(readFileSync(fresh, "utf8"), "{}");
+  // A lock left by another run.
+  writeFileSync(`${path}.studio-lock`, "123\n");
+  const t = Date.now();
+  assert.throws(() => link(path, MANAGED, { ...quiet, lockWaitMs: 150 }), /another studio link is changing .* delete that lock file/);
+  assert.ok(Date.now() - t >= 150);
+  assert.ok(files(dir).includes("settings.json.studio-lock"), "someone else's lock is never removed");
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(join(fresh, ".."), { recursive: true, force: true });
+});
+
+test("link: concurrent runs add each rule exactly once, leave valid JSON, one backup and no lock", async () => {
+  for (const start of [null, json2({ permissions: { allow: ["Read"], deny: ["WebFetch"] }, model: "x" })]) {
+    const dir = home();
+    const path = join(dir, "settings.json");
+    if (start) writeFileSync(path, start);
+    const runs = Array.from({ length: 8 }, () => new Promise((done) => {
+      const p = spawn(process.execPath, [CLI, "link", path], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      p.stdout.on("data", (c) => (out += c));
+      p.stderr.on("data", (c) => (out += c));
+      p.on("close", (code) => done({ code, out }));
+    }));
+    const results = await Promise.all(runs);
+    for (const r of results) assert.equal(r.code, 0, r.out);
+    assert.equal(results.filter((r) => /^deny {4}/m.test(r.out)).length, 1, "exactly one run added the rules");
+    const obj = JSON.parse(readFileSync(path, "utf8"));
+    for (const m of MANAGED) assert.equal(obj.permissions.deny.filter((x) => x === m).length, 1, m);
+    if (start) assert.deepEqual(obj.permissions.deny.slice(0, 1), ["WebFetch"]);
+    assert.equal(files(dir).filter((f) => f.includes("studio-backup")).length, start ? 1 : 0);
+    assert.deepEqual(files(dir).filter((f) => !f.includes("studio-backup")), ["settings.json"], "no lock or temporary file left");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("parseSettings and planMerge: the pure parts", () => {
+  assert.deepEqual(parseSettings('{\n\t"a": 1\n}').indent, "\t");
+  assert.equal(parseSettings("{}\n").newline, true);
+  assert.throws(() => parseSettings('{"a":1}'), /would not be rewritten exactly/);
+  const obj = { permissions: { deny: ["x"] } };
+  assert.deepEqual(planMerge(obj, ["x", "y"]).add, ["y"]);
+  assert.deepEqual(obj.permissions.deny, ["x", "y"]);
+  assert.throws(() => planMerge({ permissions: null }, ["y"]), /permissions is not an object/);
+});
+
+test("check: PASS with every rule, FAIL naming the missing ones with the fix studio link; reads through a link", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  let r = check(path, MANAGED);
+  assert.equal(r.status, "fail");
+  assert.match(r.title, /does not exist/);
+  assert.equal(r.fix, "bin/studio link");
+  writeFileSync(path, json2({ permissions: { deny: MANAGED.slice(2) } }));
+  r = check(path, MANAGED);
+  assert.equal(r.status, "fail");
+  assert.equal(r.title, `2 of ${MANAGED.length} harness deny rules missing from ${path}`);
+  assert.ok(r.detail.includes(MANAGED[0]) && r.detail.includes(MANAGED[1]));
+  assert.equal(r.fix, "bin/studio link");
+  assert.equal(r.manual, false);
+  writeFileSync(path, json2({ permissions: { allow: MANAGED } }));
+  assert.equal(check(path, MANAGED).status, "fail", "allow rules do not count");
+  writeFileSync(path, json2({ permissions: { deny: ["Other", ...MANAGED] } }));
+  r = check(path, MANAGED);
+  assert.equal(r.status, "pass");
+  assert.equal(r.title, `all ${MANAGED.length} harness deny rules are in ${path}`);
+  // Hand-formatted files pass the read-only check (only the merge needs an exact round trip).
+  writeFileSync(path, JSON.stringify({ permissions: { deny: MANAGED } }));
+  assert.equal(check(path, MANAGED).status, "pass");
+  writeFileSync(path, "{ nope");
+  r = check(path, MANAGED);
+  assert.equal(r.status, "fail");
+  assert.equal(r.manual, true);
+  writeFileSync(path, "[1]");
+  assert.equal(check(path, MANAGED).status, "fail");
+  // Through a symbolic link (a dotfiles setup): pass when the target has the rules, else a manual fix.
+  rmSync(path);
+  const target = join(dir, "dotfiles.json");
+  writeFileSync(target, json2({ permissions: { deny: MANAGED } }));
+  symlinkSync(target, path);
+  assert.equal(check(path, MANAGED).status, "pass");
+  writeFileSync(target, json2({}));
+  r = check(path, MANAGED);
+  assert.equal(r.status, "fail");
+  assert.equal(r.manual, true);
+  assert.match(r.fix, /the link points at/);
+  rmSync(path);
+  mkdirSync(path);
+  assert.match(check(path, MANAGED).title, /not checked: .*not a regular file/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("command line: usage, link, --dry-run, check and refusals with exit codes", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const run = (...args) => {
+    const out = sink();
+    const err = sink();
+    return { code: main(args, { out, err }), out: out.text, err: err.text };
+  };
+  for (const bad of [[], ["link"], ["check"], ["link", path, "--force"], ["link", path, "--dry-run", "x"], ["nope", path]]) {
+    const r = run(...bad);
+    assert.equal(r.code, 2, bad.join(" "));
+    assert.match(r.err, /^usage:/);
+  }
+  assert.equal(run("link", path, "--dry-run").code, 0);
+  assert.deepEqual(files(dir), []);
+  let r = run("check", path);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /^status fail\ntitle .*\nfix bin\/studio link\nmanual false\ndetail /);
+  r = run("link", path);
+  assert.equal(r.code, 0);
+  assert.equal(r.out.split("\n").filter((l) => l.startsWith("deny    ")).length, MANAGED.length);
+  assert.match(run("check", path).out, /^status pass\n/);
+  writeFileSync(path, "{ broken");
+  r = run("link", path);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /^studio link: .*not valid JSON/);
+  const cfgRepo = home();
+  r = (() => {
+    const err = sink();
+    return { code: main(["check", path], { out: sink(), err, repo: cfgRepo }), err: err.text };
+  })();
+  assert.equal(r.code, 1);
+  assert.match(r.err, /config\/claude-permissions\.json is missing/);
+  // As a program.
+  const p = spawnSync(process.execPath, [CLI, "check", path], { encoding: "utf8" });
+  assert.equal(p.status, 0);
+  assert.match(p.stdout, /^status fail/);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(cfgRepo, { recursive: true, force: true });
+});
+
+test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-run, and HOME unset changes nothing", () => {
+  const dir = home();
+  const studio = resolve(ROOT, "bin", "studio");
+  const env = { PATH: process.env.PATH, HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  let r = spawnSync(studio, ["link", "--dry-run"], { env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes(`[dry-run] deny    ${MANAGED[0]} (would create ${join(dir, ".claude", "settings.json")})`));
+  assert.deepEqual(files(dir), [], "dry-run writes nothing");
+  r = spawnSync(studio, ["link"], { env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, ".claude", "settings.json"), "utf8")), { permissions: { deny: MANAGED } });
+  // A refused settings file makes studio link fail, after the other links were made.
+  writeFileSync(join(dir, ".claude", "settings.json"), "{ // mine\n}\n");
+  r = spawnSync(studio, ["link"], { env, encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /studio link: .*not valid JSON/);
+  assert.equal(readFileSync(join(dir, ".claude", "settings.json"), "utf8"), "{ // mine\n}\n");
+  // HOME unset and no STUDIO_CLAUDE_HOME: studio stops before doing anything.
+  const bare = home();
+  r = spawnSync(studio, ["link"], { env: { PATH: process.env.PATH, STUDIO_CONFIG_FILE: join(bare, "none.env") }, cwd: bare, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /HOME/);
+  assert.deepEqual(files(bare), []);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(bare, { recursive: true, force: true });
+});

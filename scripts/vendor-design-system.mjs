@@ -15,8 +15,11 @@
 // also not in a parent folder), and fails when an expected file or an expected piece of the gallery
 // markup is missing, so an upstream change is noticed, not papered over. It also refuses a stylesheet
 // that loads anything but its mask files, a mask that is not a plain shape, a gallery with inline code
-// or data: URLs, and renderers (html.mjs) that are not self-contained. It replaces --out only when
-// that folder is missing, empty or an earlier copy of the design system (its VENDOR.json says so).
+// or data: URLs, and renderers (html.mjs) that are not self-contained. Fonts (since 0.3.0): only the
+// exact files in FONTS, each a WOFF2 file whose sha256 is the one fonts/SOURCES.json records for it
+// (licences: the recorded licence sha256), copied byte for byte; a fonts stylesheet may load only
+// url("fonts/<one of FONTS>.woff2"). It replaces --out only when that folder is missing, empty or an
+// earlier copy of the design system (its VENDOR.json says so).
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -31,9 +34,27 @@ export const SOURCE = "OneBitForward/platform packages/design-system";
 // The shapes the stylesheet draws as CSS masks (see checkCss).
 export const MASKS = ["chevron", "check", "separator"];
 
+// The bundled typefaces (latin and latin-ext per face) and their licences. The Console's own pages load
+// only fonts-inter.css (crisp: Inter); the gallery shows every character, so it loads fonts.css and the
+// other families, which a browser downloads only when the gallery uses them.
+export const FONTS = [
+  "inter-latin", "inter-latin-ext", "inter-italic-latin", "inter-italic-latin-ext",
+  "plus-jakarta-sans-latin", "plus-jakarta-sans-latin-ext",
+  "fraunces-latin", "fraunces-latin-ext", "fraunces-italic-latin", "fraunces-italic-latin-ext",
+];
+export const LICENCES = ["OFL-Inter.txt", "OFL-PlusJakartaSans.txt", "OFL-Fraunces.txt"];
+export const FONT_CSS = ["fonts.css", "fonts-inter.css"];
+const FONT_SOURCES = "fonts/SOURCES.json";
+const MAX_SOURCES = 256 * 1024;
+
 // [source path inside packages/design-system, name inside the vendored folder]
 export const FILES = [
   ["dist/design-system.css", "design-system.css"],
+  ...FONT_CSS.map((c) => [`dist/${c}`, c]),
+  ...FONTS.map((f) => [`dist/fonts/${f}.woff2`, `fonts/${f}.woff2`]),
+  ...LICENCES.map((l) => [`dist/fonts/${l}`, `fonts/${l}`]),
+  // Where each font comes from (upstream release, subset arguments, hashes). Kept for review; not served.
+  [FONT_SOURCES, "fonts/SOURCES.json"],
   ...MASKS.map((m) => [`dist/masks/${m}.svg`, `masks/${m}.svg`]),
   ["dist/icons.svg", "icons.svg"],
   ["dist/theme-init.js", "theme-init.js"],
@@ -112,16 +133,60 @@ function existsText(path) {
 // (url("masks/<name>.svg")), which the Console's CSP (default-src 'self') allows, so they are copied
 // as they are. checkCss refuses a stylesheet that loads anything else; checkMask refuses a mask that is
 // not a plain shape (no script, no styles, no external reference).
-export function checkCss(source) {
+export function checkCss(source, name = "design-system.css") {
   const css = source.replace(/\/\*[^]*?\*\//g, ""); // comments may mention data: URLs
-  if (/data:/i.test(css)) throw new VendorError("design-system.css has a data: URL, which the Console's CSP blocks");
-  if (/@import/i.test(css)) throw new VendorError("design-system.css has an @import; check it works under the Console's CSP");
+  if (/data:/i.test(css)) throw new VendorError(`${name} has a data: URL, which the Console's CSP blocks`);
+  if (/@import/i.test(css)) throw new VendorError(`${name} has an @import; check it works under the Console's CSP`);
+  // A CSS escape could spell url( or a URL in a way the checks below do not see.
+  if (css.includes("\\")) throw new VendorError(`${name} has a backslash (a CSS escape); review it before vendoring`);
+  if (/@font-face|image-set\(|\bsrc\(|\bimage\(/i.test(css)) throw new VendorError(`${name} declares fonts or images itself; review it before vendoring`);
   const urls = [...css.matchAll(/url\(\s*(["']?)([^"')]*)\1\s*\)/gi)].map((m) => m[2]);
+  if ((css.match(/url\(/gi) ?? []).length !== urls.length) throw new VendorError(`${name} has a url( this check cannot read; only masks/{${MASKS.join(",")}}.svg are vendored`);
   for (const u of urls) {
     const m = /^masks\/([a-z-]+)\.svg$/.exec(u);
-    if (!m || !MASKS.includes(m[1])) throw new VendorError(`design-system.css loads ${JSON.stringify(u.slice(0, 80))}; only masks/{${MASKS.join(",")}}.svg are vendored`);
+    if (!m || !MASKS.includes(m[1])) throw new VendorError(`${name} loads ${JSON.stringify(u.slice(0, 80))}; only masks/{${MASKS.join(",")}}.svg are vendored`);
   }
   return source;
+}
+
+// checkFontCss: a fonts stylesheet holds only @font-face rules, and every url( in it (any letter case) is
+// exactly url("fonts/<name>.woff2") for a vendored font. local("<name>") sources (the metric-matched
+// fallbacks) read installed fonts and load nothing. No escapes, data: URLs, imports or other at-rules.
+export function checkFontCss(source, name = "fonts stylesheet") {
+  const css = source.replace(/\/\*[^]*?\*\//g, "");
+  if (css.includes("\\")) throw new VendorError(`${name} has a backslash (a CSS escape); review it before vendoring`);
+  if (/data:/i.test(css)) throw new VendorError(`${name} has a data: URL, which the Console's CSP blocks`);
+  const rules = [...css.matchAll(/@([A-Za-z-]+)/g)].map((m) => m[1]);
+  if (rules.some((r) => r !== "font-face")) throw new VendorError(`${name} has an at-rule other than @font-face; review it before vendoring`);
+  const all = (css.match(/url\(/gi) ?? []).length;
+  const ok = [...css.matchAll(/url\("fonts\/([a-z0-9-]+)\.woff2"\)/g)].filter((m) => FONTS.includes(m[1])).length;
+  if (all !== ok) throw new VendorError(`${name} loads something other than url("fonts/<vendored font>.woff2"); only fonts/{${FONTS.join(",")}}.woff2 are vendored`);
+  if (ok === 0) throw new VendorError(`${name} declares no vendored font`);
+  if (/image-set\(|\bsrc\(|\bimage\(/i.test(css)) throw new VendorError(`${name} uses src(), image() or image-set(); review it before vendoring`);
+  return source;
+}
+
+// fontRecord: the expected sha256 of every font and licence file, from the design system's
+// fonts/SOURCES.json (the prepared outputs, sha256Shipped, and each family's licence sha256).
+export function fontRecord(sources) {
+  const want = {};
+  const hex = /^[0-9a-f]{64}$/;
+  if (!sources || !Array.isArray(sources.families)) throw new VendorError("fonts/SOURCES.json has no families");
+  for (const fam of sources.families) {
+    if (fam?.licence && typeof fam.licence.file === "string" && hex.test(fam.licence.sha256 ?? "")) want[fam.licence.file] = fam.licence.sha256;
+    for (const f of Array.isArray(fam?.files) ? fam.files : []) {
+      if (f && typeof f.file === "string" && hex.test(f.sha256Shipped ?? "")) want[f.file] = f.sha256Shipped;
+    }
+  }
+  return want;
+}
+
+// checkFont: a vendored font or licence file is exactly the file fonts/SOURCES.json records.
+export function checkFont(buf, file, want) {
+  if (!Object.hasOwn(want, file)) throw new VendorError(`fonts/SOURCES.json records no sha256 for ${file}; refusing it`);
+  if (file.endsWith(".woff2") && buf.subarray(0, 4).toString("latin1") !== "wOF2") throw new VendorError(`${file} is not a WOFF2 file`);
+  if (sha256(buf) !== want[file]) throw new VendorError(`${file} does not match its sha256 in fonts/SOURCES.json; refusing it`);
+  return buf;
 }
 
 export function checkMask(svg) {
@@ -146,6 +211,9 @@ export function checkRenderers(js) {
 export function rewriteGallery(html, { commit, version }) {
   const rewrites = [
     ['<link rel="stylesheet" href="../dist/design-system.css">', '<link rel="stylesheet" href="/vendor/design-system/design-system.css">'],
+    // Every character's typeface (fonts.css), and the one preload the design system asks for.
+    ['<link rel="preload" href="../dist/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>', '<link rel="preload" href="/vendor/design-system/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>'],
+    ['<link rel="stylesheet" href="../dist/fonts.css">', '<link rel="stylesheet" href="/vendor/design-system/fonts.css">'],
     ['<script src="../dist/copy.js" defer></script>', '<script src="/vendor/design-system/copy.js" defer></script>'],
     ['<script src="../dist/theme-switch.js" defer></script>', '<script src="/vendor/design-system/theme-switch.js" defer></script>'],
     // The gallery's own icon is not served; use the Console's.
@@ -217,8 +285,20 @@ export function plan(platformDir) {
   const written = {};
   const rewritten = {};
   const contents = [];
+  const sourcesBuf = readRegular(join(pkgDir, FONT_SOURCES), inside);
+  if (sourcesBuf.length > MAX_SOURCES) throw new VendorError("fonts/SOURCES.json is too large");
+  let sources;
+  try {
+    sources = JSON.parse(sourcesBuf.toString("utf8"));
+  } catch {
+    throw new VendorError("fonts/SOURCES.json is not valid JSON");
+  }
+  const want = fontRecord(sources);
   for (const [src, name] of FILES) {
     let buf = readRegular(join(pkgDir, src), inside);
+    if (name.startsWith("fonts/") && name !== "fonts/SOURCES.json") checkFont(buf, name.slice("fonts/".length), want);
+    if (FONT_CSS.includes(name)) checkFontCss(buf.toString("utf8"), name);
+    if (name === "gallery/gallery.css" || name === "gallery/foundations.css") checkCss(buf.toString("utf8"), name);
     if (name === "gallery/index.html") {
       rewritten[name] = { source: src, sourceSha256: sha256(buf) };
       buf = Buffer.from(rewriteGallery(buf.toString("utf8"), { commit, version: pkg.version }), "utf8");

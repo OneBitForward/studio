@@ -166,7 +166,10 @@ test("every page: one h1, landmarks, labelled controls, named buttons, tables wi
     assert.match(html, /<main\b[^>]*id="main"/, `${p}: main landmark`);
     if (p !== "401") assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p>/, `${p}: navigation landmark`);
     assert.equal((html.match(/<symbol id="ob-icon-/g) || []).length, 20, `${p}: the icon sprite, once`);
-    assert.match(html, /<script src="\/vendor\/design-system\/theme-init.js"><\/script>\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">/, `${p}: theme before first paint`);
+    assert.match(html, /<script src="\/vendor\/design-system\/theme-init.js"><\/script>\n<link rel="preload" href="\/vendor\/design-system\/fonts\/inter-latin.woff2" as="font" type="font\/woff2" crossorigin>\n<link rel="stylesheet" href="\/vendor\/design-system\/fonts-inter.css">\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">/, `${p}: theme before first paint, then the one Inter preload and the crisp fonts`);
+    // Crisp: Inter only. The gallery's every-family stylesheet and the heading faces never load on a Console page.
+    assert.ok(!/fonts\.css"|fraunces|plus-jakarta|fonts-soft|fonts-editorial/.test(html), `${p}: only fonts-inter.css`);
+    assert.equal((html.match(/rel="preload"/g) || []).length, 1, `${p}: exactly one preload`);
     const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
     for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>/g)) {
       const attrs = m[2];
@@ -216,12 +219,31 @@ test("static files: exact allowlist with types; no traversal, no listing, no unl
     "/design-system/gallery.css": /^text\/css/,
     "/design-system/foundations.css": /^text\/css/,
     "/favicon.svg": /^image\/svg\+xml$/,
+    "/vendor/design-system/fonts-inter.css": /^text\/css/,
+    "/vendor/design-system/fonts.css": /^text\/css/,
+    ...Object.fromEntries(Object.keys(RECORD.files).filter((f) => f.endsWith(".woff2")).map((f) => [`/vendor/design-system/${f}`, /^font\/woff2$/])),
+    ...Object.fromEntries(Object.keys(RECORD.files).filter((f) => /^fonts\/OFL-[A-Za-z]+\.txt$/.test(f)).map((f) => [`/vendor/design-system/${f}`, /^text\/plain; charset=utf-8$/])),
   };
+  assert.equal(Object.keys(types).filter((p) => p.endsWith(".woff2")).length, 10, "every vendored font is served");
+  assert.equal(Object.keys(types).filter((p) => p.endsWith(".txt")).length, 3, "every licence is served");
   for (const [p, type] of Object.entries(types)) {
     const r = await request(p, { headers: { Cookie: undefined }, raw: true });
     assert.equal(r.status, 200, p);
     assert.match(r.headers["content-type"], type, p);
+    assert.equal(r.headers["x-content-type-options"], "nosniff", p);
+    assert.equal(r.headers["cache-control"], "no-store", `${p}: the Console's cache policy (the URLs carry no version)`);
+    if (p.endsWith(".woff2")) {
+      assert.equal(r.headers["cross-origin-resource-policy"], "same-origin", p);
+      assert.equal(sha(r.body), RECORD.files[p.slice("/vendor/design-system/".length)], `${p}: the vendored bytes`);
+      assert.equal(r.body.subarray(0, 4).toString("latin1"), "wOF2", p);
+    }
   }
+  // A Range request still gets the whole file (no partial answers), and a HEAD or POST is not a static request.
+  const ranged = await request("/vendor/design-system/fonts/inter-latin.woff2", { headers: { Cookie: undefined, Range: "bytes=0-3" }, raw: true });
+  assert.equal(ranged.status, 200);
+  assert.equal(ranged.headers["content-range"], undefined);
+  assert.equal(sha(ranged.body), RECORD.files["fonts/inter-latin.woff2"]);
+  for (const method of ["HEAD", "POST"]) assert.equal((await request("/vendor/design-system/fonts/inter-latin.woff2", { method, headers: { Cookie: undefined } })).status, 401, method);
   // Same bytes as the vendored file.
   assert.equal(sha((await request("/vendor/design-system/icons.svg", { raw: true })).body), RECORD.files["icons.svg"]);
   const refused = [
@@ -230,6 +252,13 @@ test("static files: exact allowlist with types; no traversal, no listing, no unl
     "/vendor/design-system/masks/99.svg", "/vendor/design-system/masks/1.svg", "/vendor/design-system/csp-masks.css", "/vendor/design-system/html.mjs", "/vendor/design-system/theme.mjs", "/vendor/design-system/..%2f..%2fserver.js", "/vendor/design-system/%2e%2e/%2e%2e/server.js",
     "/vendor/design-system/%252e%252e/server.js", "/design-system/..%2fserver.js", "/design-system/index.html", "/server.js", "/pages.js",
     "/vendor/design-system/icons.svg/", "/vendor/design-system/icons.svg%00.js", "/VENDOR/design-system/icons.svg",
+    // Fonts: only the exact vendored names; no folder, no other face, no traversal or encoded names.
+    "/vendor/design-system/fonts/", "/vendor/design-system/fonts", "/vendor/design-system/fonts/SOURCES.json", "/vendor/design-system/fonts/inter.woff2",
+    "/vendor/design-system/fonts/inter-latin.ttf", "/vendor/design-system/fonts/inter-latin.woff", "/vendor/design-system/fonts/inter-latin.woff2/",
+    "/vendor/design-system/fonts/inter-latin.woff2%00", "/vendor/design-system/fonts/%69nter-latin.woff2", "/vendor/design-system/fonts/INTER-LATIN.woff2",
+    "/vendor/design-system/fonts/..%2f..%2fserver.js", "/vendor/design-system/fonts/%2e%2e/%2e%2e/server.js", "/vendor/design-system/fonts%2finter-latin.woff2",
+    "/vendor/design-system/fonts-soft.css", "/vendor/design-system/fonts-editorial.css", "/vendor/design-system/fonts/OFL.txt", "/fonts/inter-latin.woff2",
+    "/design-system/fonts/inter-latin.woff2", "/vendor/design-system/fonts/__proto__", "/vendor/design-system/fonts/constructor",
   ];
   for (const p of refused) {
     const r = await request(p, { headers: { Cookie: undefined } });

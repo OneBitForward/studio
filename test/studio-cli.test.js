@@ -64,11 +64,20 @@ test("dry-run link changes nothing", () => {
   assert.deepEqual(readdirSync(home), []);
 });
 
-test("settings.json is never touched", () => {
+test("settings.json: link adds only the harness deny rules, keeps everything else, and is idempotent", () => {
   const home = tmp();
-  writeFileSync(join(home, "settings.json"), "{}");
-  run(home, "link");
-  assert.equal(readFileSync(join(home, "settings.json"), "utf8"), "{}");
+  const managed = JSON.parse(readFileSync(resolve("config/claude-permissions.json"), "utf8")).deny;
+  const before = { model: "x", permissions: { allow: ["Read"], deny: ["WebFetch"], defaultMode: "default" }, hooks: {} };
+  writeFileSync(join(home, "settings.json"), `${JSON.stringify(before, null, 2)}\n`);
+  const out = run(home, "link");
+  const after = JSON.parse(readFileSync(join(home, "settings.json"), "utf8"));
+  assert.deepEqual(after, { ...before, permissions: { ...before.permissions, deny: ["WebFetch", ...managed] } });
+  for (const r of managed) assert.ok(out.includes(`deny    ${r} (added to ${join(home, "settings.json")})`), r);
+  const text = readFileSync(join(home, "settings.json"), "utf8");
+  const again = run(home, "link");
+  assert.match(again, /^ok {6}.*settings\.json has the \d+ harness deny rules$/m);
+  assert.equal(readFileSync(join(home, "settings.json"), "utf8"), text, "a second link changes nothing");
+  assert.equal(readdirSync(home).filter((f) => f.startsWith("settings.json.studio-backup-")).length, 1, "one backup, before the first change");
 });
 
 test("symlinked CLAUDE.md is left untouched with a warning", () => {

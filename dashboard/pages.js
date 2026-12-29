@@ -141,6 +141,8 @@ ${themeControl()}
 ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
 <script src="${VENDOR}/theme-init.js"></script>
+<link rel="preload" href="${VENDOR}/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="${VENDOR}/fonts-inter.css">
 <link rel="stylesheet" href="${VENDOR}/design-system.css">
 <link rel="stylesheet" href="/console.css">
 ${css.map((c) => `<link rel="stylesheet" href="${esc(c)}">`).join("\n")}
@@ -356,6 +358,12 @@ export { STATUS };
 // ---------- design system ----------
 
 export const GALLERY_URL = "/design-system/gallery";
+// The bundled typefaces and their licence texts (served next to the font files).
+export const TYPEFACES = [
+  ["Inter 4.1", "OFL-Inter.txt"],
+  ["Plus Jakarta Sans 2.7.1", "OFL-PlusJakartaSans.txt"],
+  ["Fraunces 1.000", "OFL-Fraunces.txt"],
+];
 
 // designSystemPage: the gallery inside the Console shell, as a same-origin frame of the gallery route.
 // That route alone may be framed, and only by this origin (frame-ancestors 'self'; see server.js).
@@ -364,6 +372,9 @@ export function designSystemPage(ctx = {}, vendor = {}) {
   const version = /^\d+\.\d+\.\d+$/.test(vendor.version ?? "") ? vendor.version : "unknown";
   const body = `${titlebar("Design system", `<a class="ob-button ob-button--secondary" href="${GALLERY_URL}">Open full page</a>`)}
 <p class="ob-text-secondary">The Console uses design system ${esc(version)}, which shows platform commit <code>${esc(commit)}</code>. Every token and component, in every character, accent and colour mode.</p>
-<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>`;
+<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>
+<footer class="studio-licences">
+<p class="ob-text-secondary">Typefaces, served from this Console: ${TYPEFACES.map(([name, file]) => `${esc(name)} (<a class="ob-link" href="${VENDOR}/fonts/${file}">licence</a>)`).join(", ")}. Each is under the SIL Open Font License 1.1. The Console itself uses Inter; the gallery shows every character.</p>
+</footer>`;
   return layout({ title: "Design system", current: "design-system", body, ctx });
 }

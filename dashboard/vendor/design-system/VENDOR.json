@@ -1,16 +1,32 @@
 {
   "source": "OneBitForward/platform packages/design-system",
-  "commit": "196d6e80e1b15b4d4658f1b3c27524d545cb11e8",
-  "version": "0.2.0",
+  "commit": "3763ce64d7943da19f75a5f6d6098be8f34e077c",
+  "version": "0.3.0",
   "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
   "rewritten": {
     "gallery/index.html": {
       "source": "demo/index.html",
-      "sourceSha256": "f56d9606971e0e0a7287265087f66c1d20f263f6c25297a8bc665caac170e2f0"
+      "sourceSha256": "2b1eb1c86a20cbba0c41eba8da0bcfcc97eec7081082d4d78195de1e93916be9"
     }
   },
   "files": {
-    "design-system.css": "b8f2bfa7a65939318d4b98f514642f0ffed403fcaad86a4d6d918812fa05ce6c",
+    "design-system.css": "cade23da8723984cc284e9383d05916cd2ca45a7775773d7624d03d63e53c35c",
+    "fonts.css": "b5197abed1d3324df0e4ae88ef92fac1111d797d966ebf7ecd90d0dba8042606",
+    "fonts-inter.css": "5fe3a21f32310305c8e7ddb43f6f5f2a0164d7b271314be29e40626a27e50464",
+    "fonts/inter-latin.woff2": "24262982a869b6e142e92a8d468bc8d56b86520304504dfc1b1b81fcfb7c973a",
+    "fonts/inter-latin-ext.woff2": "acf38676a11cdfaec27d49a745b02410d1c6f5f1f74c510429533c3c0ce0c5df",
+    "fonts/inter-italic-latin.woff2": "f8d5e72129db6221fe9fcee9d7bdee93026466e0ef7857a2f69abcc2e5ccc4bd",
+    "fonts/inter-italic-latin-ext.woff2": "33d0ae04c763b4917c7578615c71381911749d0a615b93fc54b68d39106f9f98",
+    "fonts/plus-jakarta-sans-latin.woff2": "b1b4ec852a434f3655956ea80312c0b844d7fd4e35ecb7ce9bc43867dfb90650",
+    "fonts/plus-jakarta-sans-latin-ext.woff2": "0951d19f28bec12365d681dd3e6543be40f0ac010f8617be744c8547f4d90e92",
+    "fonts/fraunces-latin.woff2": "2606a909fe1a6c3aa02eaa97b0dd75d489357ed60b2084d1dbbbd5a1c20f191c",
+    "fonts/fraunces-latin-ext.woff2": "3ea57fd5ca8782024623d7b62c8359a904ab2b20ab49b2300b026e90124a9482",
+    "fonts/fraunces-italic-latin.woff2": "5e5850304d94509369c952dfbde90070e4804578b35fb491edb9e4c04edff2cd",
+    "fonts/fraunces-italic-latin-ext.woff2": "5b5d05fa1cad4c68af3129019bcd8102389214da6c457245a71cfe415d3f7f77",
+    "fonts/OFL-Inter.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "fonts/OFL-PlusJakartaSans.txt": "995c7199cab65954f545996326755daee7b63cc6b42b06c13da1f9502ab08a99",
+    "fonts/OFL-Fraunces.txt": "bdf4c22802eaf804f998195871c6b8938aac2ac14b2d78a8bd66a6f1eced833b",
+    "fonts/SOURCES.json": "6cbd045a8d97127ceb9cbf0a9374188e681f1d01e3b65eef8982b4460a07b4dc",
     "masks/chevron.svg": "fbff5f99141fec550cf3a6466f8cb329610ab7bbbbb7662147dfe78d4fcfef44",
     "masks/check.svg": "62152659529661946c2e173dfe20ceb568dea667500378a98bfb15a94a91b9b3",
     "masks/separator.svg": "cf25eaa76b559615a229f6c7a64ea9c9e8416b92b7103eab542929289e095a2f",
@@ -18,13 +34,13 @@
     "theme-init.js": "19bffa6d52e175f87ff5bdfb947a3956fc78f184e3768ff9040f17ffcb7b23b6",
     "theme-switch.js": "eb5949c18abd2f5d3f3a059bf633d11e28ead1f6e25986b61edbf2b60afce4b2",
     "copy.js": "50fab5a7b432e75b1321c569291883bd451001c532ee460fc41f768c6708cf22",
-    "validate.mjs": "8ea4cb4f17427f29f2c916f6f899a9117303dd5d5dbfd6c7322677ee1f9efe0b",
-    "validate-rules.json": "07c439653f75b61efc6eca28cd4708c436fb43ddabbc064336764a26db4a570b",
+    "validate.mjs": "a2793a30c5dee7367dc4c10cd4862cabac8164f01f1ac0e881e5f25657d6696a",
+    "validate-rules.json": "2cd58527977bcb9474c4a5455173b49f261149a3d7c588e6f8f99f37e9824a14",
     "theme.mjs": "58daca8d436f0c97baf0c12203e0b57ac9c0e100e39e71d4d0b320b0af1639a1",
     "html.mjs": "d262f012a89b6688d665866ec49268135aa676e696a508a0121188671f2d8f55",
-    "gallery/index.html": "971813651ca8be4c3a3a48d6fa18e435f211396d29d48b12ad8f8c67102d1fdc",
+    "gallery/index.html": "5aae4eb5c30660823904359138fbab630b897d1d88e202611ad87809eacc43aa",
     "gallery/gallery.js": "da800939544b4e71eac1b9f047a648398190103a82f7230ff8e89306bc474807",
-    "gallery/gallery.css": "224605365d2b61c8623fb1d81624118820c5248cf57fd1420254cdbd440ef643",
-    "gallery/foundations.css": "0647009ec7ee3a87496b3240f50894527d2a5d5676b32d341b80bb3da351146d"
+    "gallery/gallery.css": "f326476a0d237c40a4258f9cbc71962e4ee39fd8ad0abbd70015c960288b0c82",
+    "gallery/foundations.css": "d6fe14773706ff514439e4e41efc50fa48ca4863291d82aeec9e3d816543b900"
   }
 }

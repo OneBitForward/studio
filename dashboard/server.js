@@ -70,6 +70,18 @@ const GALLERY_CSP = "default-src 'self'; frame-ancestors 'self'; base-uri 'none'
 const CSS = "text/css; charset=utf-8";
 const JS = "text/javascript; charset=utf-8";
 const SVG = "image/svg+xml";
+const WOFF2 = "font/woff2";
+const TEXT = "text/plain; charset=utf-8";
+// The bundled typefaces (vendor/design-system/fonts): public SIL Open Font License files, so they are
+// served without a session like the other static files (the sign-in page gets the typeface too, and a
+// font fetch, which is a CORS request, never depends on cookies). The Console's pages load only
+// fonts-inter.css; fonts.css (every family) is for the gallery.
+const FONT_FILES = [
+  "inter-latin", "inter-latin-ext", "inter-italic-latin", "inter-italic-latin-ext",
+  "plus-jakarta-sans-latin", "plus-jakarta-sans-latin-ext",
+  "fraunces-latin", "fraunces-latin-ext", "fraunces-italic-latin", "fraunces-italic-latin-ext",
+];
+export const FONT_LICENCES = ["OFL-Inter.txt", "OFL-PlusJakartaSans.txt", "OFL-Fraunces.txt"];
 // Static files: an exact allowlist of URL -> file under dashboard/. Nothing is looked up from the
 // request path, so there is no traversal, no directory listing and no way to reach other files.
 // The design system files are the vendored copy (see vendor/design-system/VENDOR.json).
@@ -90,6 +102,12 @@ const STATIC = {
   "/vendor/design-system/masks/chevron.svg": ["vendor/design-system/masks/chevron.svg", SVG],
   "/vendor/design-system/masks/check.svg": ["vendor/design-system/masks/check.svg", SVG],
   "/vendor/design-system/masks/separator.svg": ["vendor/design-system/masks/separator.svg", SVG],
+  // The fonts stylesheets load their fonts relative to themselves (fonts/<name>.woff2); the vendoring
+  // script checks they load nothing else.
+  "/vendor/design-system/fonts-inter.css": ["vendor/design-system/fonts-inter.css", CSS],
+  "/vendor/design-system/fonts.css": ["vendor/design-system/fonts.css", CSS],
+  ...Object.fromEntries(FONT_FILES.map((f) => [`/vendor/design-system/fonts/${f}.woff2`, [`vendor/design-system/fonts/${f}.woff2`, WOFF2]])),
+  ...Object.fromEntries(FONT_LICENCES.map((l) => [`/vendor/design-system/fonts/${l}`, [`vendor/design-system/fonts/${l}`, TEXT]])),
   "/design-system/gallery.js": ["vendor/design-system/gallery/gallery.js", JS],
   "/design-system/gallery.css": ["vendor/design-system/gallery/gallery.css", CSS],
   "/design-system/foundations.css": ["vendor/design-system/gallery/foundations.css", CSS],
@@ -277,9 +295,12 @@ export function createServer({
       if (!hosts.includes(req.headers.host ?? "")) return text(421, "Misdirected request");
       const url = new URL(req.url, `http://${hosts[0]}`);
 
-      if (req.method === "GET" && STATIC[url.pathname]) {
+      if (req.method === "GET" && Object.hasOwn(STATIC, url.pathname)) {
         const [file, type] = STATIC[url.pathname];
-        return send(200, type, await readFile(join(HERE, file)));
+        // Fonts: the whole file every time (no Range support, so no partial answers), only to this origin's
+        // pages (CORP), and the Console's cache policy (no-store): the URLs carry no version.
+        const extra = type === WOFF2 ? { "Cross-Origin-Resource-Policy": "same-origin" } : {};
+        return send(200, type, await readFile(join(HERE, file)), extra);
       }
 
       // Identity challenge for `studio console open`: proves this server holds the launch key without

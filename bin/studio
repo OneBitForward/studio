@@ -159,8 +159,22 @@ link_skill() {
   fi
 }
 
+# link_permissions: add the harness-managed deny rules (config/claude-permissions.json) to permissions.deny in
+# $CLAUDE_HOME/settings.json (lib/claude-permissions.js: add-only, nothing else touched; refuses odd files).
+link_permissions() {
+  if ! have node; then
+    say "WARN    node missing; the harness deny rules were not added to $CLAUDE_HOME/settings.json (brew install node, then studio link)"
+    return 1
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" link "$CLAUDE_HOME/settings.json" --dry-run
+  else
+    env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" link "$CLAUDE_HOME/settings.json"
+  fi
+}
+
 cmd_link() {
-  local sub f
+  local sub f rc=0
   run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME/skills"
   for sub in agents output-styles; do
     for f in "$REPO/claude/$sub"/*.md; do
@@ -173,7 +187,9 @@ cmd_link() {
     link_skill "$f" "$CLAUDE_HOME/skills/$(basename "$f")"
   done
   link_file "$REPO/claude/STUDIO.md" "$CLAUDE_HOME/STUDIO.md"
-  ensure_import
+  ensure_import || rc=1
+  link_permissions || rc=1
+  return "$rc"
 }
 
 # ---------- apply steps ----------
@@ -421,7 +437,8 @@ Commands:
   bootstrap   Install dependencies, link Claude config, start Ollama, pull models, run doctor
   update      Pull the latest repo, re-apply the steps above, run doctor
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL; --json for machines
-  link        Link Claude config (STUDIO.md, agents, output styles, skills) into STUDIO_CLAUDE_HOME (default ~/.claude)
+  link        Link Claude config (STUDIO.md, agents, output styles, skills) into STUDIO_CLAUDE_HOME (default ~/.claude),
+              and add the harness deny rules (config/claude-permissions.json) to its settings.json; --dry-run shows the change
   web-guidance  Chrome's Modern Web Guidance at the pinned version, offline:
                 web-guidance search "<query>" | retrieve <id>[,<id>...] | list [--categories | -c <category>] | fetch
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
