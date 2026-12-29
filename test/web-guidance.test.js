@@ -619,7 +619,13 @@ function studioHome() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "studio-wg-home-")));
   const cfg = join(home, "machine.local.env");
   writeFileSync(cfg, `STUDIO_STATE_DIR=${join(home, "state")}\n`);
-  const env = { PATH: process.env.PATH, HOME: home, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(home, "claude"), STUDIO_OS: "macos", STUDIO_SKIP_NETWORK_CHECK: "1" };
+  // studio link also puts the studio command on PATH (Homebrew's bin): a fake brew whose prefix is a
+  // temp folder comes first, so the real Homebrew bin is never written.
+  const fake = join(home, "fakebin");
+  mkdirSync(join(home, "brew", "bin"), { recursive: true });
+  mkdirSync(fake);
+  writeFileSync(join(fake, "brew"), `#!/bin/sh\n[ "$1" = --prefix ] && printf '%s\\n' '${join(home, "brew")}'\nexit 0\n`, { mode: 0o755 });
+  const env = { PATH: `${fake}:${join(home, "brew", "bin")}:${process.env.PATH}`, HOME: home, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(home, "claude"), STUDIO_OS: "macos", STUDIO_SKIP_NETWORK_CHECK: "1" };
   const run = (...args) => spawnSync(studio, args, { env, encoding: "utf8" });
   return { home, run };
 }
@@ -632,6 +638,7 @@ test("studio link places the skill folder link, is idempotent, and never moves a
   assert.ok(lstatSync(dest).isSymbolicLink());
   assert.equal(readlinkSync(dest), join(resolve("."), "claude", "skills", "modern-web-guidance"));
   assert.ok(existsSync(join(dest, "SKILL.md")));
+  assert.equal(readlinkSync(join(home, "brew", "bin", "studio")), join(realpathSync("."), "bin", "studio"), "the command goes to the fake Homebrew bin");
   r = run("link");
   assert.match(r.stdout, /ok {6}.*skills\/modern-web-guidance/);
   rmSync(dest);

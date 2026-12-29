@@ -58,7 +58,9 @@
   .arch-main { display: grid; gap: var(--ob-space-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
   @media (width >= 82rem) {
     .arch.js .arch-main { grid-template-columns: minmax(0, 1fr) 22rem; }
-    .arch.js .arch-panel { position: sticky; inset-block-start: var(--ob-space-4); max-block-size: calc(100vh - 2rem); overflow: auto; }
+    /* No nested scroll area (Console rule: one vertical scrollbar per page): the panel sticks while
+       the map scrolls and grows with its content instead of scrolling on its own. */
+    .arch.js .arch-panel { position: sticky; inset-block-start: var(--ob-space-4); }
   }
   .map { min-inline-size: 0; }
   .map-frame { container-type: inline-size; }
@@ -149,7 +151,7 @@
   .arch-panel { display: grid; gap: var(--ob-space-3); padding: var(--ob-space-inset); border: var(--ob-size-border) solid var(--arch-line); border-radius: var(--ob-radius-card); background: var(--ob-color-surface); box-shadow: var(--ob-shadow-2); }
   .arch-panel[hidden] { display: none; }
   @media (width < 82rem) {
-    .arch-panel.docked { position: sticky; inset-block-end: var(--ob-space-2); z-index: 2; max-block-size: 46vh; overflow: auto; }
+    .arch-panel.docked { position: sticky; inset-block-end: var(--ob-space-2); z-index: 2; }
     .arch-panel.docked [data-pane^="flow:"] > .muted, .arch-panel.docked .steps li:not([aria-current]) { display: none; }
     .arch-panel.docked .pane-title { font-size: var(--ob-font-size-base); }
   }

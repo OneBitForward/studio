@@ -24,11 +24,12 @@ export function statusOfCounts(counts) {
 
 // countsOf CHECKS: the same counting the Health pages use. A doctor check marked manual that warns
 // or fails counts once for its status and once as needs you; a repository check with status manual
-// counts only as needs you.
+// counts only as needs you. Pointers (doctor's one line per managed repository, kind "pointer") are
+// not this area's checks: each repository has its own area, so they are not counted again here.
 export function countsOf(checks) {
   const counts = { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 };
   for (const c of Array.isArray(checks) ? checks : []) {
-    if (!c || typeof c !== "object") continue;
+    if (!c || typeof c !== "object" || c.kind === "pointer") continue;
     if (c.status === "manual" || c.status === "needs-you") counts.manual++;
     else {
       counts[Object.hasOwn(counts, c.status) ? c.status : "info"]++;

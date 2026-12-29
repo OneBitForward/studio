@@ -3,7 +3,8 @@
 import { esc, plural, badge, callout, codeBlock, emptyState } from "./ui.js";
 import { layout, titlebar, recheckForm, cliCommand, versionCard, versionUpdate } from "./pages.js";
 import { normaliseChecks, healthSummary, checkGroups, relativeTime, agoText, MACHINE_GROUPS, REPO_GROUPS, FILTER_LABEL } from "./health-ui.js";
-import { statusOfCounts, repoHref } from "./health-status.js";
+import { statusOfCounts, repoHref, FRESH_MS } from "./health-status.js";
+import { isValidRepo } from "../lib/repos.js";
 
 export const MACHINE_RECHECK = "/health/machine/recheck";
 export const REPOS_RECHECK = "/health/repos/recheck";
@@ -20,19 +21,49 @@ export const THROTTLED_TITLE = "Not checked again yet";
 // ---------- This machine ----------
 
 // machineParts: the parts a re-check replaces in place (also used by the JSON answer).
-export function machineParts(report, ctx = {}, catalogue = {}, { filter = "", at = null, now = Date.now() } = {}) {
-  const list = normaliseChecks(report && report.checks, "machine");
+export function machineParts(report, ctx = {}, catalogue = {}, { filter = "", at = null, now = Date.now(), freshMs = FRESH_MS } = {}) {
+  const all = Array.isArray(report && report.checks) ? report.checks.filter((c) => c && typeof c === "object") : [];
+  // doctor's repository lines are pointers to each repository's own page, not machine checks: they
+  // are neither counted nor shown as checks with a fix here.
+  const list = normaliseChecks(all.filter((c) => c.kind !== "pointer"), "machine");
   const checked = at ? `Checked ${relativeTime(at, now)}` : "";
   return {
     summary: healthSummary(list, { filter, action: "/health/machine", checked }),
-    list: checkGroups(list, {
+    list: `${checkGroups(list, {
       groups: MACHINE_GROUPS,
       catalogue,
       ctx,
       filter,
       empty: emptyState("No checks reported", "studio doctor returned no checks. Run it in a terminal to see why.", codeBlock(cliCommand(ctx, "doctor"))),
-    }),
+    })}${pointerList(all.filter((c) => c.kind === "pointer"), { now, freshMs })}`,
   };
+}
+
+// pointerList: managed repositories as compact rows, each a link to that repository's page: its name,
+// a badge, the counts and when it was checked. A result older than freshMs gets the neutral badge and
+// "last checked", never a warning worked out from old data.
+export function pointerList(pointers, { now = Date.now(), freshMs = FRESH_MS } = {}) {
+  const rows = [];
+  for (const p of pointers) {
+    const m = /^\/health\/repos\/([^/]+\/[^/]+)$/.exec(typeof p.href === "string" ? p.href : "");
+    if (!m || !isValidRepo(m[1])) continue;
+    const repo = m[1];
+    const t = Date.parse(typeof p.checkedAt === "string" ? p.checkedAt : "");
+    const known = Number.isFinite(t);
+    const stale = !known || now - t > freshMs;
+    const prefix = `repository ${repo}: `;
+    let summary = typeof p.title === "string" && p.title.startsWith(prefix) ? p.title.slice(prefix.length) : "";
+    summary = summary.replace(/ \(checked [^)]*\)$/, "");
+    const state = !known ? badge("info", "Not checked yet") : stale ? badge("info", "Out of date") : p.status === "pass" ? badge("pass", "All good") : p.manual === true ? badge("warn", "Needs you") : badge(p.status, "Needs attention");
+    const when = !known ? "" : `<span class="ob-text-secondary studio-pointer__when">${stale ? "last checked" : "checked"} ${relativeTime(t, now)}</span>`;
+    rows.push(`<li><a class="studio-pointer" href="${esc(repoHref(repo))}" data-status="${stale ? "unknown" : esc(p.status)}"><span class="studio-pointer__name">${esc(repo)}</span>${state}${summary && known ? `<span class="studio-pointer__counts">${esc(summary)}</span>` : ""}${when}</a></li>`);
+  }
+  if (!rows.length) return "";
+  return `
+<section class="ob-check-group studio-pointers" aria-labelledby="g-repositories">
+<div class="ob-check-group__header"><h2 class="ob-check-group__title" id="g-repositories">Repositories</h2><span class="ob-count">${rows.length}<span class="ob-visually-hidden"> ${rows.length === 1 ? "repository" : "repositories"}</span></span><span class="ob-text-secondary">Each has its own page with its checks.</span></div>
+<ul class="studio-pointer-list">${rows.join("")}</ul>
+</section>`;
 }
 
 export function machinePage(report, ctx = {}, catalogue = {}, opts = {}) {
