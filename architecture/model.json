@@ -383,6 +383,10 @@
         },
         {
           "type": "file",
+          "value": "lib/tty-confirm.js"
+        },
+        {
+          "type": "file",
           "value": "lib/notify.js"
         },
         {
