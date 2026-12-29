@@ -34,7 +34,7 @@ A product is planned and built by a fresh Claude session, the planner, working t
 
    The Director gets one question: approve or changes, with the preview command and the screenshot folder. Spec and prototype always change together.
 
-   **When the answer is changes** (here, for the architecture or for the launch), the planner at once asks one follow-up question with no options: "What should change in the spec and prototype (the architecture, the launch plan) for <name>? Answer in your own words." The Director answers in free text (at most 1000 characters from Telegram, longer at the terminal). The planner applies it and then asks for approval again with a new question. A free-text answer never counts as an approval.
+   **When the answer is changes** (here, for the architecture or for the launch), the planner at once asks one follow-up question with no options: "What should change in the spec and prototype (the architecture, the launch plan) for <name>? Answer in your own words." The Director answers in free text (at most 1000 characters, in Telegram or at the terminal). The planner applies it and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 5. **Architecture, build, launch.** Architecture is reviewed by the gates and then the Director. The build is small reviewed pull requests. Production deploys, migrations, spend and publishing each need their own Director approval.
 

@@ -97,6 +97,17 @@ test("changes: every approval gate and the planner skill ask a free-text follow-
   assert.match(skill, /studio ask --project <name> --action question "What should change in the spec and prototype for <name>\? Answer in your own words\."\n```/, "no --option on the follow-up");
   assert.match(skill, /a free-text answer never counts as approval/);
   assert.match(readFileSync(join(ROOT, "docs/product-kickoff.md"), "utf8"), /When the answer is changes/);
+  // Every answer is capped at 1000 characters (director.js LIMITS.answer), wherever it is given.
+  for (const f of ["claude/skills/product-planner/SKILL.md", "docs/product-kickoff.md", "lifecycle/model.json"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /longer at the terminal/, f);
+});
+
+test("channels: Telegram answers steer only the question they answer, and a launch never counts from Telegram", () => {
+  const t = model().channels.whyNotChat;
+  assert.match(t, /recorded only as the answer to a numbered question the planner asked/);
+  assert.match(t, /cannot start work, run commands or reach an agent/);
+  assert.match(t, /does steer what the planner then does for that one question/);
+  assert.match(t, /Spec and architecture approvals count from Telegram; a production launch never does/);
+  for (const f of ["lifecycle/model.json", "docs/product-lifecycle.md", "README.md", "docs/product-kickoff.md"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /never becomes an instruction/, f);
 });
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {

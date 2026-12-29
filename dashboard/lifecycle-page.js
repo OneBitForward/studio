@@ -124,7 +124,8 @@ export function readProducts(result) {
     const stages = list(p.stages)
       .filter((x) => x && STAGE_TITLES.includes(x.stage) && STATES.includes(x.state))
       .map((x) => ({ stage: x.stage, state: x.state }));
-    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, leftover: p.leftover === true });
+    const unverified = Number.isInteger(p.unverified) && p.unverified > 0 ? Math.min(p.unverified, STAGE_TITLES.length) : 0;
+    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true });
   }
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
@@ -139,9 +140,11 @@ export function stageIndex(p) {
 export function waitingFor(p) {
   if (p.status === "missing") return { you: false, text: "Its STATUS.md is missing, so the studio cannot tell where it stands." };
   if (p.status === "malformed") return { you: false, text: "Its STATUS.md has a problem, so its stage is unknown. The status command says what is wrong." };
+  if (p.unverified) return { you: false, unverified: true, text: `Approval not verified: run studio product status ${p.name} (below). It is shown at ${p.current}, its last verified stage.` };
   if (p.current === "launched") return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const state = p.stages.find((x) => x.stage === p.current)?.state;
   const t = p.current;
+  if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
   if (state === "waiting for Director") return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
   if (state === "changes requested") return { you: false, text: `The planner is making the changes you asked for in ${t}.` };
   if (state === "in progress") return { you: false, text: `The planner is working on ${t}.` };
@@ -158,9 +161,9 @@ function productCard(p, model, ctx) {
     })
     .join("");
   const w = waitingFor(p);
-  const where = p.location === "main" ? "On the main branch" : `On its kickoff branch${p.branch ? ` ${p.branch}` : ""}`;
+  const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}`;
   return `<li class="ob-card ob-card__body lc-product">
-<div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
+<div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
 <p class="muted small">${esc(where)}${p.leftover ? ". A leftover kickoff copy is still there; studio product list says how to remove it." : ""}</p>
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>

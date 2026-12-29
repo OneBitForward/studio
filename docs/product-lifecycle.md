@@ -320,7 +320,7 @@ Between the planner and you, in every stage. The planner never guesses about som
 1. The planner asks with studio ask and gets a numbered reference such as Q-12. _(planner session)_
 2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
 3. You answer: in Telegram or at the terminal for routine questions, only at the terminal for high-stakes ones. _(you)_
-4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters in Telegram, longer at the terminal). It then asks for approval again with a new question. _(planner session, you)_
+4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in Telegram or at the terminal). It then asks for approval again with a new question. _(planner session, you)_
 5. The planner picks up your answer with studio answer get and continues. _(planner session)_
 6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
@@ -334,7 +334,7 @@ Between the planner and you, in every stage. The planner never guesses about som
 
 ### Why Telegram is not a chat with the planner
 
-Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question, and it never becomes an instruction to an agent: the front desk that reads your messages can do nothing else, and replies that agents pick up work from the studio, not from the chat. So a lost phone or a forged message can at most answer a routine question; it can never start work, and it can never approve a deploy, a migration or spending. To steer a product, answer the planner's questions, or change the brief.
+Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending or publishing. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief.
 
 ## Agreed, not built yet
 

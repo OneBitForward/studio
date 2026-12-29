@@ -631,9 +631,19 @@ test("approval refs in STATUS.md must be real answered questions of this product
   r = await run(m, ["check", "pantry"], { env });
   assert.equal(r.code, 1);
   assert.match(r.out, /approval-ref {2}STATUS.md stage Spec and prototype/);
+  // list --json runs the same check: an unverified approval is not a finished stage.
+  const listed = async (e = env) => JSON.parse((await run(m, ["list", "--json"], { env: e })).out).products.find((p) => p.name === "pantry");
+  let p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[1].verified, p.branch], ["Spec and prototype", 1, false, null]);
+  assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 1, "no question store: nothing verifies");
+  g(m.dir, "checkout", "--quiet", "-b", "try-out");
+  assert.equal((await listed()).branch, "try-out", "the main checkout's branch, when it is not the default branch");
+  g(m.dir, "checkout", "--quiet", "-");
   write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
   assert.equal((await run(m, ["status", "pantry"], { env })).code, 0);
   assert.equal((await run(m, ["check", "pantry"], { env })).code, 0);
+  p = await listed();
+  assert.deepEqual([p.current, p.unverified, p.stages[1].verified], ["Architecture", 0, true]);
 });
 
 test("shotPages and small helpers", () => {
@@ -719,9 +729,9 @@ test("list --json: one JSON document with each product's stage table and no path
   assert.equal(data.ok, true);
   assert.equal(data.repo, "acme/platform");
   const pantry = data.products.find((p) => p.name === "pantry");
-  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 5, leftover: false });
-  assert.deepEqual(pantry.stages[0], { stage: "Brief", state: "in progress", date: pantry.stages[0].date, approval: "" });
-  assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], leftover: false });
+  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 5, unverified: 0, leftover: false });
+  assert.deepEqual(pantry.stages[0], { stage: "Brief", state: "in progress", date: pantry.stages[0].date, approval: "", verified: true });
+  assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], unverified: 0, leftover: false });
   assert.ok(!r.out.includes(m.dir), "no checkout paths in the JSON");
   writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "| Product | pantry |\n");
   assert.deepEqual(JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry").status, "malformed");

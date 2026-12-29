@@ -52,7 +52,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-spec" data-stage-link="spec">/);
   assert.match(html, /<li class="lc-track__step is-done"><a href="#stage-brief"/);
   assert.match(html, /<strong>Waiting for:<\/strong> you\. Answer the Spec and prototype approval question on the Questions page\. <a class="ob-link" href="\/questions">Open Questions<\/a>/);
-  assert.match(html, /On its kickoff branch product\/pantry-kickoff/);
+  assert.match(html, /In its kickoff working copy, on the branch product\/pantry-kickoff/);
 });
 
 test("page: commands are code with a Copy button, written the way this machine runs studio", () => {
@@ -121,7 +121,7 @@ test("products: hostile names, stages and fields from the product list never rea
   const html = lifecyclePage(MODEL, r);
   assert.ok(!html.includes("<script>alert"));
   assert.match(html, /6 entries in the product list could not be read and are not shown\./);
-  assert.match(html, /On its kickoff branch &lt;script&gt;/);
+  assert.match(html, /In its kickoff working copy, on the branch &lt;script&gt;/);
   assert.match(lifecyclePage(MODEL, readProducts(ok([null, PRODUCT]))), /One entry in the product list could not be read and is not shown\./);
 });
 
@@ -132,6 +132,15 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The planner is working on Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "not started"]) })).text, /Spec and prototype is next/);
   assert.match(waitingFor(p({ current: "launched" })).text, /Launched\. It is in Maintain now/);
+  assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." });
+  assert.ok(!/approval/.test(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })).text), "Brief has no approval gate");
+  const unv = readProducts(ok([p({ location: "main", branch: "try-out", unverified: 1 }), p({ name: "odd", unverified: "9" }), p({ name: "many", unverified: 99 })])).products;
+  assert.deepEqual(unv.map((x) => x.unverified), [1, 0, 6], "a count, bounded; anything else is 0");
+  assert.match(waitingFor(unv[0]).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Spec and prototype, its last verified stage\.$/);
+  const unvPage = lifecyclePage(MODEL, { state: "ok", repo: "acme/platform", products: [unv[0]], skipped: 0 });
+  assert.match(unvPage, /Approval not verified<\/span>/);
+  assert.match(unvPage, /In the main checkout, on the branch try-out/);
+  assert.ok(!/Needs you|merged/i.test(unvPage.slice(unvPage.indexOf('id="products"'), unvPage.indexOf("</section>", unvPage.indexOf('id="products"')))), "never claims merged, never asks for an approval it cannot verify");
   assert.match(waitingFor(p({ status: "missing", current: null })).text, /STATUS.md is missing/);
   assert.match(waitingFor(p({ status: "malformed", current: null })).text, /STATUS.md has a problem/);
   assert.equal(stageIndex(p({ current: "launched" })), 5);
@@ -139,7 +148,7 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.equal(stageIndex(p({ current: "Build" })), 3);
   const launched = lifecyclePage(MODEL, readProducts(ok([p({ name: "done-one", location: "main", branch: null, current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
   assert.match(launched, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
-  assert.match(launched, /On the main branch\. A leftover kickoff copy is still there/);
+  assert.match(launched, /In the main checkout\. A leftover kickoff copy is still there/);
   assert.match(launched, /<span class="ob-badge">Maintain<\/span>/);
   const unknown = lifecyclePage(MODEL, readProducts(ok([p({ status: "malformed", current: null, stages: [] })])));
   assert.match(unknown, /Stage unknown/);

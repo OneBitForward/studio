@@ -95,7 +95,7 @@ No code, secrets or personal data in the message.
 studio ask --project <name> --action question "What should change in the spec and prototype for <name>? Answer in your own words."
 ```
 
-For the architecture ask about "the architecture", for Launch about "the launch plan". The answer is free text: at most 1000 characters from Telegram, longer at the terminal (`studio answer set`). Record it under Decisions in `STATUS.md`. Then apply it. Spec and prototype always change TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10. Then ask for approval again with a NEW question (2.11, 2.16 or 2.26). Never reuse the follow-up or the earlier approval question: a free-text answer never counts as approval.
+For the architecture ask about "the architecture", for Launch about "the launch plan". The answer is free text: at most 1000 characters, in Telegram or at the terminal (`studio answer set`); if the Director needs more, ask a second follow-up. Record it under Decisions in `STATUS.md`. Then apply it. Spec and prototype always change TOGETHER, in the same commit, so they never disagree; rerun 2.9 and 2.10. Then ask for approval again with a NEW question (2.11, 2.16 or 2.26). Never reuse the follow-up or the earlier approval question: a free-text answer never counts as approval.
 
 ### Stage 3: Architecture
 
