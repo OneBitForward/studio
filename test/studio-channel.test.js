@@ -1069,6 +1069,11 @@ test("printed commands say studio only when the studio on PATH is this checkout"
   chmodSync(join(elsewhere, "studio"), 0o755);
   symlinkSync(join(elsewhere, "studio"), join(local, "studio"));
   assert.ok(sb.run({ PATH: `${sb.bin}:${local}` }, "channel", "install").stdout.includes(`  1. ${full} channel login`));
+  assert.ok(sb.run({ PATH: `${sb.bin}:${local}/` }, "channel", "install").stdout.includes(`  1. ${full} channel login`), "a trailing slash is the same folder");
+  // A relative or empty PATH entry: what `studio` runs depends on the current folder, so the full path.
+  for (const PATH of [`${sb.bin}:`, `:${sb.bin}`, `${sb.bin}::/usr/bin`, `.:${sb.bin}`, `${sb.bin}:bin`]) {
+    assert.ok(sb.run({ PATH }, "channel", "install").stdout.includes(`  1. ${full} channel login`), JSON.stringify(PATH));
+  }
   assert.ok(sb.run({}, "channel", "install").stdout.includes("  1. studio channel login"));
   rmSync(join(local, "studio"));
   // --json keeps fixes as recorded; the Console rewrites them itself.

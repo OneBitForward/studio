@@ -231,11 +231,19 @@ studio_on_path() {
 # (real paths); a folder that is not on PATH is never relied on. Otherwise the path to this
 # checkout's bin/studio (home folder as ~), shell-quoted when it has spaces or shell characters.
 studio_cmd() {
-  local p real d here=1
-  if p="$(studio_on_path)" && real="$(resolve_link "$p")" && [ "$real" = "$REPO/bin/studio" ]; then
+  local p real d e here=1 IFS
+  # A relative or empty PATH entry ("", ".", "bin") is searched by the shell from wherever the
+  # Director stands, so what `studio` runs cannot be known: print the full path.
+  IFS=:
+  for e in $PATH""; do
+    case "$e" in /*) ;; *) here=0 ;; esac
+  done
+  case "$PATH" in :* | *: | *::*) here=0 ;; esac
+  unset IFS
+  if [ "$here" = 1 ] && p="$(studio_on_path)" && real="$(resolve_link "$p")" && [ "$real" = "$REPO/bin/studio" ]; then
     # Where `studio link` may have put the command (Homebrew's bins, ~/.local/bin).
     for d in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.local/bin"; do
-      on_path "$d" || continue
+      on_path "$d" || on_path "$d/" || continue
       if [ -L "$d/studio" ] || [ -e "$d/studio" ]; then
         real="$(resolve_link "$d/studio")" && [ "$real" = "$REPO/bin/studio" ] || here=0
       fi

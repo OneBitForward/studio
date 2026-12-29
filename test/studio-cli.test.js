@@ -237,8 +237,8 @@ test("a checkout path with spaces or quotes prints a single-quoted command that 
   const quoted = `'${realpathSync(copy).replace(/'/g, "'\\''")}/bin/studio'`;
   const line = r.stdout.split("\n").find((l) => l.includes("studio is not on PATH") || /studio-on-path|not on PATH/.test(l));
   assert.ok(line && line.endsWith(`-> ${quoted} link`), `${line}\n${r.stdout}`);
-  // The printed form runs as shown.
-  const v = spawnSync("/bin/sh", ["-c", `${quoted} version`], { env: { ...process.env, ...sb.env }, encoding: "utf8" });
+  // The printed form runs as shown: a fixed script has the shell parse it, as a pasted command is.
+  const v = spawnSync("/bin/sh", ["-c", 'eval "$STUDIO_PRINTED version"'], { env: { ...process.env, ...sb.env, STUDIO_PRINTED: quoted }, encoding: "utf8" });
   assert.equal(v.status, 0, v.stderr);
 });
 

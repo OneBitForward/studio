@@ -28,7 +28,7 @@ test("linkedHere: only when the first studio on PATH (else in the install folder
   const opts = (PATH, standardDirs = []) => ({ env: { PATH }, standardDirs });
   assert.equal(linkedHere(ROOT, opts(`${a}:${b}`)), false, "nothing installed");
   symlinkSync(join(ROOT, "bin", "studio"), join(b, "studio"));
-  assert.equal(linkedHere(ROOT, opts(`relative:${a}:${b}`)), true);
+  assert.equal(linkedHere(ROOT, opts(`${a}:${b}`)), true);
   // Another checkout earlier on PATH wins, so the short form would run that one.
   symlinkSync(otherCheckout(dir), join(a, "studio"));
   assert.equal(linkedHere(ROOT, opts(`${a}:${b}`)), false);
@@ -53,8 +53,12 @@ test("linkedHere: only when the first studio on PATH (else in the install folder
   symlinkSync(join(dir, "gone", "bin", "studio"), join(std, "studio"));
   assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [std])), false, "a broken studio in a standard folder");
   assert.equal(linkedHere(ROOT, opts(`${b}`, [std])), true, "not on PATH, so not counted");
+  assert.equal(linkedHere(ROOT, opts(`${b}:${std}/`, [std])), false, "a trailing slash on PATH is the same folder");
+  assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [`${std}/`])), false, "and in the list of install folders");
   rmSync(join(std, "studio"));
   assert.equal(linkedHere(ROOT, opts(`${b}:${std}`, [std])), true, "an empty standard folder is fine");
+  // A relative or empty PATH entry: what `studio` runs depends on the current folder.
+  for (const PATH of [`${b}:`, `:${b}`, `${b}::${std}`, `.:${b}`, `${b}:bin`, ""]) assert.equal(linkedHere(ROOT, opts(PATH, [std])), false, JSON.stringify(PATH));
   // A checkout without bin/studio is never "linked".
   assert.equal(linkedHere(dir, opts(b, [std])), false);
 });

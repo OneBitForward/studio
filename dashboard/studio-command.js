@@ -35,10 +35,15 @@ function runnable(p, real, stat) {
 export function linkedHere(cwd, { env = process.env, real = realpathSync, stat = statSync, standardDirs = [...STANDARD_DIRS, join(homedir(), ".local", "bin")] } = {}) {
   const target = runnable(join(cwd, "bin", "studio"), real, stat);
   if (!target) return false;
-  const path = String(env.PATH ?? "").split(":").filter((d) => isAbsolute(d));
+  const entries = String(env.PATH ?? "").split(":");
+  // A relative or empty entry ("", ".", "bin") is searched by the shell from wherever the Director
+  // stands, so what `studio` runs cannot be known: the full path then.
+  if (entries.some((d) => !isAbsolute(d))) return false;
+  const trim = (d) => (d.length > 1 ? d.replace(/\/+$/, "") : d);
+  const path = entries.map(trim);
   const first = path.map((d) => runnable(join(d, "studio"), real, stat)).find(Boolean);
   if (first !== target) return false;
-  for (const d of standardDirs) {
+  for (const d of standardDirs.map(trim)) {
     if (!path.includes(d)) continue;
     if (!exists(join(d, "studio"))) continue;
     if (runnable(join(d, "studio"), real, stat) !== target) return false;
