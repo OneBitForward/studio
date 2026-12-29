@@ -31,7 +31,7 @@ test("launch file: 0600 in the private folder, named after the ticket's nonce, a
   assert.equal(statSync(file).uid, process.getuid());
   const page = readFileSync(file, "utf8");
   assert.equal(page, launchHtml(link));
-  assert.match(page, new RegExp(`<meta http-equiv="refresh" content="0;url=${link.replace(/[.?]/g, "\\$&")}">`));
+  assert.ok(page.includes(`<meta http-equiv="refresh" content="0;url=${link}">`));
   assert.match(page, /<meta name="referrer" content="no-referrer">/);
   assert.match(page, /<a href="http:\/\/127\.0\.0\.1:4999\/\?t=[^"]+" rel="noreferrer">Open Studio Console<\/a>/);
   assert.doesNotMatch(page, /<script|\sstyle=|\son[a-z]+=/i, "no script, no style");
