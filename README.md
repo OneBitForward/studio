@@ -37,6 +37,7 @@ Add `--dry-run` to any of `bootstrap` or `update` to see the actions without run
 | `bin/studio config [list [--json] \| get KEY \| set KEY VALUE]` | Show or change per-machine settings |
 | `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured second reviewer on a GitHub PR and post its findings |
 | `bin/studio secrets status \| get NAME [--show] \| run -- COMMAND...` | Read agent secrets without showing or storing them (see Secrets) |
+| `bin/studio confirm repo <owner/name> <check-id> \| --all [--days N]` | The Director only, on a terminal: record that a GitHub-hidden setting was checked by hand; `--all` walks through every confirmable check of the repository, one code each (see [Confirming what GitHub hides](docs/repo-health.md#confirming-what-github-hides)) |
 | `bin/studio ask --project P --action A [--kind K] [--tier T] "summary" [--option A ...] [--link URL]` | Ask the Director; prints the ref (`Q-n`) and pings Telegram (see Director channel) |
 | `bin/studio answer get REF [--wait SECONDS] \| set REF VALUE --source cli` | Read the accepted answer (exit 3 when none yet, 8 when withdrawn), or answer from the terminal |
 | `bin/studio questions [--open \| --history N] [--json]` | List Director questions and their status (open, answered, withdrawn); `--history N` lists every open question and the newest N (1-200) answered or withdrawn ones |
@@ -114,7 +115,7 @@ It is a local admin surface: exact `Host` check (421 otherwise), authenticated G
 
 ## Confirmed by the Director
 
-Some repository settings GitHub shows to admins only, so `studio repo check` reports them as "needs you". After you check one by hand on GitHub, record it on the Studio machine's terminal with `studio confirm repo <owner/name> <check-id> [--days N]` (90 days by default, at most 180). It re-checks the repository live, shows what you attest to and asks for a random code shown only on your terminal. The item then stays `manual` but counts as "confirmed by you" until it expires or the repository's owner, default branch, the reason or the check's text changes. `studio confirm --list`, `--clear <id>` and `--prune` manage the records. Agents never run `studio confirm`; the harness deny rules block it for them. Details: [Confirming what GitHub hides](docs/repo-health.md#confirming-what-github-hides).
+Some repository settings GitHub shows to admins only, so `studio repo check` reports them as "needs you". After you check one by hand on GitHub, record it on the Studio machine's terminal with `studio confirm repo <owner/name> <check-id> [--days N]` (or `studio confirm repo <owner/name> --all` for every confirmable check in turn, one code each) (90 days by default, at most 180). It re-checks the repository live, shows what you attest to and asks for a random code shown only on your terminal. The item then stays `manual` but counts as "confirmed by you" until it expires or the repository's owner, default branch, the reason or the check's text changes. `studio confirm --list`, `--clear <id>` and `--prune` manage the records. Agents never run `studio confirm`; the harness deny rules block it for them. Details: [Confirming what GitHub hides](docs/repo-health.md#confirming-what-github-hides).
 
 ## Director channel
 

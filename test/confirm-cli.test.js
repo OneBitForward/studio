@@ -452,3 +452,146 @@ sys.exit(os.waitstatus_to_exitcode(status))
   }
   assert.match(run("confirm", "--list").stdout, /r4242-secret-scanning\tvalid\texample-org\/example-repo\tsecret-scanning\tuntil/);
 });
+
+// ---- confirm repo <owner/name> --all: a walk-through, one fresh code per check ----
+
+// walkTerm SCRIPT: a fake terminal that reads the code of the prompt just shown. SCRIPT[i] is what is typed at
+// the i-th prompt: "code" (the right code), "wrong", "s", "q", or any other text.
+function walkTerm(script) {
+  const t = { written: [], opened: 0, codes: [], prompts: 0 };
+  t.open = () => {
+    t.opened++;
+    return {
+      write: (s) => t.written.push(s),
+      readLine: () => {
+        const code = /Type ([A-Z0-9]{6}) to confirm/.exec(t.written[t.written.length - 1])[1];
+        t.codes.push(code);
+        const a = script[t.prompts++];
+        return a === "code" ? code : a === "wrong" ? "ZZZZZZ" : a;
+      },
+      close: () => {},
+    };
+  };
+  t.text = () => t.written.join("");
+  return t;
+}
+let counter = 0;
+const rolling = () => counter++ % 31; // a different code at every prompt
+const THREE = { [`repos/${PRODUCT}/actions/permissions/workflow`]: err("forbidden", 403), [`repos/${PRODUCT}/dependency-graph/sbom`]: err("forbidden", 403) };
+const walkCli = (dir, script, over = {}) => {
+  const t = walkTerm(script);
+  const c = cli(dir, { terminal: t, gh: fakeGh(routes(THREE)), ...over });
+  return c;
+};
+const auditActions = (dir) => readFileSync(C.confirmationPaths(dir).audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+const ORDER = ["workflows-token-permissions", "secret-scanning", "push-protection"]; // catalogue order of what THREE leaves confirmable
+const walkMain = (dir, t, gh, extra = {}) => {
+  const o = { out: "", err: "" };
+  o.run = async (...argv) => main(argv, {
+    env: { STUDIO_STATE_DIR: dir, STUDIO_REPOS: PRODUCT }, out: (s) => (o.out += s), err: (s) => (o.err += s), openTerminal: t.open, pick: rolling,
+    now: () => T0, notify: () => 0, gh, rules, catalogue, harness: HARNESS, ...extra,
+  });
+  return o;
+};
+
+test("--all: every confirmable check in catalogue order, each with its own code; non-confirmable ones listed, never offered", async () => {
+  const dir = state();
+  const t = walkTerm(["code", "code", "code"]);
+  const o = walkMain(dir, t, fakeGh(routes(THREE)));
+  assert.equal(await o.run("repo", PRODUCT, "--all"), 0, o.err);
+  assert.equal(t.codes.length, 3);
+  assert.equal(new Set(t.codes).size, 3, "a different code for each check");
+  assert.deepEqual(C.loadValid(dir, T0).map((r) => r.checkId).sort(), [...ORDER].sort());
+  const shown = t.text();
+  const pos = ORDER.map((id) => shown.indexOf(`(${id})`));
+  assert.ok(pos[0] >= 0 && pos[0] < pos[1] && pos[1] < pos[2], "catalogue order");
+  assert.match(o.out, /cannot be confirmed: dependency-graph needs you because .*\(read-forbidden\), fix the cause\n/);
+  assert.doesNotMatch(shown, /\(dependency-graph\)/, "never offered");
+  assert.match(o.out, new RegExp(`${PRODUCT}: confirmed 3, skipped 0, not confirmable 1, already confirmed 0\\n$`));
+  for (const code of t.codes) assert.ok(!(o.out + o.err).includes(code), "codes never reach stdout or stderr");
+  assert.match(shown, /Type [A-Z0-9]{6} to confirm, s to skip this check, q to stop/);
+  assert.deepEqual(auditActions(dir).map((a) => [a.action, a.checkId]), ORDER.map((id) => ["confirm", id]), "audit lines in the order shown");
+});
+
+test("--all: each check needs its own code (a code from another prompt does not confirm)", async () => {
+  const dir = state();
+  const t = walkTerm([]);
+  // reply with the code of the previous prompt: wrong at every prompt after the first
+  let prev = null;
+  t.open = () => ({
+    write: (s) => t.written.push(s),
+    readLine: () => {
+      const code = /Type ([A-Z0-9]{6}) to confirm/.exec(t.written[t.written.length - 1])[1];
+      const typed = prev ?? code;
+      prev = code;
+      return typed;
+    },
+    close: () => {},
+  });
+  const o = walkMain(dir, t, fakeGh(routes(THREE)));
+  assert.equal(await o.run("repo", PRODUCT, "--all"), 0);
+  assert.deepEqual(C.loadValid(dir, T0).map((r) => r.checkId), [ORDER[0]], "only the first, whose own code was typed");
+  assert.match(o.out, /confirmed 1, skipped 2, not confirmable 1, already confirmed 0/);
+});
+
+test("--all: s skips one check and continues; a wrong code skips that check and continues", async () => {
+  const dir = state();
+  const c = walkCli(dir, ["s", "wrong", "code"]);
+  assert.equal(await c.run("repo", PRODUCT, "--all"), 0, c.err);
+  assert.equal(c.term.opened, 3);
+  assert.deepEqual(C.loadValid(dir, T0).map((r) => r.checkId), [ORDER[2]]);
+  assert.match(c.term.text(), /Skipped\./);
+  assert.match(c.term.text(), /Not confirmed\./);
+  assert.match(c.out, /confirmed 1, skipped 2, not confirmable 1, already confirmed 0\n$/);
+  assert.equal(auditActions(dir).length, 1);
+});
+
+test("--all: q stops; earlier ones stay confirmed and later ones are untouched", async () => {
+  const dir = state();
+  const c = walkCli(dir, ["code", "q", "code"]);
+  assert.equal(await c.run("repo", PRODUCT, "--all"), 0, c.err);
+  assert.equal(c.term.opened, 2, "no third prompt");
+  assert.deepEqual(C.loadValid(dir, T0).map((r) => r.checkId), [ORDER[0]]);
+  assert.match(c.term.text(), /Stopped\./);
+  assert.match(c.out, /confirmed 1, skipped 2 \(stopped early\), not confirmable 1, already confirmed 0\n$/);
+  assert.deepEqual(auditActions(dir).map((a) => a.checkId), [ORDER[0]]);
+});
+
+test("--all: already confirmed is skipped unless it expires within 14 days; --days applies", async () => {
+  const dir = state();
+  await cli(dir).run("repo", PRODUCT, "secret-scanning", "--days", "30");
+  await cli(dir).run("repo", PRODUCT, "push-protection", "--days", "10");
+  const c = walkCli(dir, ["s", "s"]);
+  assert.equal(await c.run("repo", PRODUCT, "--all", "--days", "20"), 0, c.err);
+  const shown = c.term.text();
+  assert.doesNotMatch(shown, /\(secret-scanning\)/, "30 days left: not offered");
+  assert.match(c.out, /already confirmed: secret-scanning until 2026-12-31\n/);
+  assert.match(shown, /\(push-protection\)[\s\S]*This replaces the confirmation that runs until 2026-12-11\./);
+  assert.match(shown, /\(workflows-token-permissions\)/);
+  assert.match(c.out, /confirmed 0, skipped 2, not confirmable 1, already confirmed 1\n$/);
+});
+
+test("--all: refusals match the single form, and --all with a check id is refused", async () => {
+  const dir = state();
+  for (const marker of ["CLAUDECODE", "CODEX_SANDBOX", "CI"]) {
+    const c = walkCli(dir, [], { env: { [marker]: "1" } });
+    assert.equal(await c.run("repo", PRODUCT, "--all"), 2);
+    assert.match(c.err, new RegExp(`agent or CI session \\(${marker} set\\)`));
+    assert.deepEqual(c.calls, []);
+    assert.equal(c.term.opened, 0);
+  }
+  const none = cli(dir, { terminal: null, gh: fakeGh(routes(THREE)) });
+  assert.equal(await none.run("repo", PRODUCT, "--all"), 2);
+  assert.match(none.err, /no terminal to confirm on/);
+  const both = cli(dir);
+  assert.equal(await both.run("repo", PRODUCT, "secret-scanning", "--all"), 2);
+  assert.match(both.err, /cannot be combined with a check id/);
+  assert.equal(await both.run("repo", PRODUCT, "--all", "--all"), 2);
+  assert.equal(await both.run("repo", "--all"), 2);
+  assert.equal(await both.run("repo", PRODUCT, "--all", "--days", "0"), 2);
+  assert.deepEqual(both.calls, []);
+  const bad = cli(dir, { gh: fakeGh(routes({ [`repos/${PRODUCT}`]: info({ id: undefined }) })) });
+  assert.equal(await bad.run("repo", PRODUCT, "--all"), 3, "the live check failed: the existing code");
+  assert.equal(existsSync(join(dir, "director", "confirmations")), false);
+});
