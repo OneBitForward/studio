@@ -499,9 +499,10 @@ doctor_machine_sleep() {
   elif os_is_macos || os_is_wsl || ! have systemctl; then
     info machine-sleep machine "sleep settings not checked on this system"
   else
-    local out
-    out="$(systemctl is-enabled sleep.target suspend.target 2>/dev/null || true)"
-    if [ -n "$out" ] && [ -z "$(printf '%s\n' "$out" | grep -v '^masked$' || true)" ]; then
+    local t1 t2
+    t1="$(systemctl is-enabled sleep.target 2>/dev/null || true)"
+    t2="$(systemctl is-enabled suspend.target 2>/dev/null || true)"
+    if [ "$t1" = masked ] && [ "$t2" = masked ]; then
       pass machine-sleep machine "$t"
     else
       info machine-sleep machine "sleep and suspend are not masked" \
@@ -530,8 +531,8 @@ doctor_machine_power() {
 # doctor_network: outbound HTTPS to the services the harness itself needs. Fixed URLs only.
 # STUDIO_SKIP_NETWORK_CHECK=1 skips it (tests, offline CI).
 doctor_network() {
-  if [ -n "${STUDIO_SKIP_NETWORK_CHECK:-}" ]; then
-    info network-online machine "network check skipped"
+  if [ "${STUDIO_SKIP_NETWORK_CHECK:-}" = 1 ]; then
+    info network-online machine "network check skipped (STUDIO_SKIP_NETWORK_CHECK=1)"
     return 0
   fi
   if ! have curl; then
@@ -542,7 +543,7 @@ doctor_network() {
   for u in https://api.github.com/zen https://api.telegram.org/; do
     h="${u#https://}"
     h="${h%%/*}"
-    curl --proto '=https' --max-time 5 --silent --output /dev/null "$u" >/dev/null 2>&1 || failed="$failed${failed:+, }$h"
+    curl -q --proto '=https' --connect-timeout 3 --max-time 5 --silent --output /dev/null "$u" >/dev/null 2>&1 || failed="$failed${failed:+, }$h"
   done
   if [ -z "$failed" ]; then
     pass network-online machine "outbound HTTPS works (api.github.com, api.telegram.org)"
@@ -553,12 +554,14 @@ doctor_network() {
 }
 
 # doctor_agent_web_tools: agents browse only through the duckduckgo and fetch MCP servers.
+# Only exact, known start commands count as pinned; anything else is reported as not verifiable.
 doctor_agent_web_tools() {
-  local files="" f out
+  local f out
+  local files=()
   for f in "$HOME/.claude.json" "$HOME/.claude/settings.json"; do
-    [ -f "$f" ] && files="$files $f"
+    [ -f "$f" ] && files+=("$f")
   done
-  if [ -z "$files" ]; then
+  if [ "${#files[@]}" -eq 0 ]; then
     info agent-web-tools agents "no Claude Code settings found, so web tools not checked"
     return 0
   fi
@@ -566,8 +569,7 @@ doctor_agent_web_tools() {
     info agent-web-tools agents "web tools not checked: node is not installed"
     return 0
   fi
-  # shellcheck disable=SC2086
-  out="$(node "$REPO/lib/agent-web-tools.js" $files 2>/dev/null)" || {
+  out="$(node "$REPO/lib/agent-web-tools.js" "${files[@]}" 2>/dev/null)" || {
     info agent-web-tools agents "web tools not checked: could not read the settings"
     return 0
   }
@@ -575,18 +577,26 @@ doctor_agent_web_tools() {
     info agent-web-tools agents "no readable Claude Code settings, so web tools not checked"
     return 0
   fi
-  local missing="" n
+  local missing="" unpinned="" unverified="" n
   for n in duckduckgo fetch; do
-    printf '%s\n' "$out" | grep -qx "has $n" || missing="$missing${missing:+, }$n"
-  done
-  local unpinned=""
-  for n in duckduckgo fetch; do
-    printf '%s\n' "$out" | grep -qx "unpinned $n" && unpinned="$unpinned${unpinned:+, }$n"
+    if ! printf '%s\n' "$out" | grep -qx "has $n"; then
+      missing="$missing${missing:+, }$n"
+    elif printf '%s\n' "$out" | grep -qx "state $n unverified"; then
+      unverified="$unverified${unverified:+, }$n"
+    elif printf '%s\n' "$out" | grep -qx "state $n unpinned"; then
+      unpinned="$unpinned${unpinned:+, }$n"
+    elif ! printf '%s\n' "$out" | grep -qx "state $n pinned"; then
+      unverified="$unverified${unverified:+, }$n"
+    fi
   done
   if [ -n "$missing" ]; then
     warn agent-web-tools agents "web tool servers missing from Claude Code: $missing" \
       "add the $missing MCP server(s) with claude mcp add --scope user" false \
       "Agents browse the web only through the duckduckgo and fetch MCP servers."
+  elif [ -n "$unverified" ]; then
+    warn agent-web-tools agents "could not verify how $unverified is started" \
+      "start each server with uvx name==x.y.z or npx name@x.y.z and nothing else" false \
+      "Only those exact forms can be checked. Other launchers, extra flags, URLs and remote servers are not verified."
   elif [ -n "$unpinned" ]; then
     warn agent-web-tools agents "web tool servers run an unpinned package: $unpinned" \
       "pin the package to an exact version (name@x.y.z for npx, name==x.y.z for uvx)" false \
