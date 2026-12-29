@@ -1087,3 +1087,32 @@ test("printed commands say studio only when the studio on PATH is this checkout"
   symlinkSync(join(other, "studio"), join(sb.bin, "studio"));
   assert.ok(sb.run({}, "channel", "install").stdout.includes(`  1. ${full} channel login`));
 });
+
+test("channel logs: only the current run's service.log lines, and one clear line instead of a tmux error when there is no pane", { skip: !hasJq }, () => {
+  const sb = sandbox({ stubs: { tmux: TMUX_SCREEN, launchctl: "exit 0" } });
+  sb.run({}, "channel", "install");
+  const marker = "== studio channel service started";
+  writeFileSync(join(sb.state, "channel", "service.log"), `old run line\n${marker} 2026-01-01T00:00:00Z\nolder run line\n${marker} 2026-01-02T00:00:00Z\ncurrent run line\n`);
+  const out = sb.run({}, "channel", "logs").stdout;
+  assert.match(out, /== service log \(.*service\.log, since the last service start\)/);
+  assert.match(out, /current run line/);
+  assert.doesNotMatch(out, /old run line|older run line|2026-01-01/);
+  assert.match(out, /== concierge screen: there is no concierge pane \(the session is not running; bin\/studio channel start\)/);
+  assert.doesNotMatch(out, /can't find pane/);
+  // With a session, capture-pane gets the pane target "=NAME:" (a bare "=NAME" is not one for capture-pane).
+  writeFileSync(join(sb.dir, "alive"), "");
+  writeFileSync(join(sb.dir, "screen.txt"), "screen text\n");
+  const alive = sb.run({}, "channel", "logs").stdout;
+  assert.match(alive, /== concierge screen\nscreen text/);
+  assert.match(readFileSync(join(sb.dir, "calls.log"), "utf8"), /capture-pane -p -t =studio-concierge:$/m);
+  // A log from before the marker existed falls back to its last lines.
+  writeFileSync(join(sb.state, "channel", "service.log"), "legacy line\n");
+  assert.match(sb.run({}, "channel", "logs").stdout, /last 20 lines; no service start marker yet\)\nlegacy line/);
+});
+
+test("supervisor: the first line it writes is the service start marker that channel logs cuts at", async () => {
+  const sb = sandbox({ stubs: { sleep: "exit 0", tmux: TMUX_SCREEN, launchctl: "exit 0" } });
+  sb.run({}, "channel", "install");
+  const r = await supervised(sb, { STUDIO_CHANNEL_MAX_TICKS: "1" });
+  assert.match(r.out, /^== studio channel service started \d{4}-\d\d-\d\dT[\d:]+Z$/m);
+});
