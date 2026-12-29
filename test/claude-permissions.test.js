@@ -15,6 +15,7 @@ const CLI = join(ROOT, "lib", "claude-permissions.js");
 const MANAGED = loadManaged();
 const MWG = MANAGED.filter((r) => familyOf(r) === "modern-web-guidance");
 const CONFIRM = MANAGED.filter((r) => familyOf(r) === "studio-confirm");
+const WITHDRAW = MANAGED.filter((r) => familyOf(r) === "studio-questions-withdraw");
 const home = () => {
   const dir = mkdtempSync(join(tmpdir(), "studio-perms-"));
   chmodSync(dir, 0o700);
@@ -43,9 +44,10 @@ const json2 = (o) => `${JSON.stringify(o, null, 2)}\n`;
 test("config: the managed deny rules are Bash rules for every runner of the upstream package and for studio confirm, and nothing else", () => {
   const cfg = JSON.parse(readFileSync(join(ROOT, "config", "claude-permissions.json"), "utf8"));
   assert.deepEqual(Object.keys(cfg).sort(), ["approved", "deny", "description"], "deny rules only: no allow, hooks or other settings");
-  assert.equal(MANAGED.length, 18);
-  assert.equal(MWG.length + CONFIRM.length, MANAGED.length, "every rule belongs to one of the two families");
+  assert.equal(MANAGED.length, 24);
+  assert.equal(MWG.length + CONFIRM.length + WITHDRAW.length, MANAGED.length, "every rule belongs to one of the three families");
   assert.deepEqual(CONFIRM, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio confirm*)`), "one rule per spelling of studio confirm, nothing broader");
+  assert.deepEqual(WITHDRAW, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio questions withdraw*)`), "the same spellings for studio questions withdraw, nothing broader");
   for (const runner of ["npx", "pnpx", "bunx", "bun x", "npm exec", "npm x", "pnpm dlx", "yarn dlx", "npm install", "npm i", "npm add"]) {
     assert.ok(MANAGED.includes(`Bash(${runner} *modern-web-guidance*)`), runner);
   }
@@ -80,9 +82,10 @@ test("config: anything unexpected is refused before a settings file is read", ()
 });
 
 test("rule families: only exact family grammar is accepted; broad, runner-only or wildcard-only rules refuse the whole config", () => {
-  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance", "studio-confirm"], "adding a family is a reviewed code change");
+  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance", "studio-confirm", "studio-questions-withdraw"], "adding a family is a reviewed code change");
   for (const r of MWG) assert.equal(familyOf(r), "modern-web-guidance", r);
   for (const r of CONFIRM) assert.equal(familyOf(r), "studio-confirm", r);
+  for (const r of WITHDRAW) assert.equal(familyOf(r), "studio-questions-withdraw", r);
   const broad = [
     "Bash(*)", "Bash( * )", "Bash(**)", "Bash(git *)", "Bash(studio *)", "Bash(bin/studio *)", "Bash(node *)", "Bash(npx *)", "Bash(npm *)",
     "Bash(*modern-web-guidance*)", "Bash(* modern-web-guidance*)", "Bash(npx*modern-web-guidance*)", "Bash(npx  *modern-web-guidance*)",
@@ -95,6 +98,11 @@ test("rule families: only exact family grammar is accepted; broad, runner-only o
     "Bash(/*/studio confirm*)", "Bash(/*studio confirm*)", "Bash(/bin/studio confirm*)", "Bash(*/bin/studio confirm*)", "Bash(studio  confirm*)", "Bash(studio confirm**)",
     "Bash(studio config*)", "Bash(studio confirm* && rm -rf *)", "Bash(STUDIO CONFIRM*)", "Bash(studio:confirm*)", "Bash(bin/studio confirm*) ", "Bash(~/bin/studio confirm*)",
     "Bash(git commit -m *studio confirm*)", "Read(**/studio confirm*)",
+    // studio-questions-withdraw: only the exact spellings; never the other questions commands
+    "Bash(studio questions*)", "Bash(studio questions *)", "Bash(studio questions withdraw)", "Bash(studio questions withdraw *)", "Bash(*studio questions withdraw*)",
+    "Bash(*/bin/studio questions withdraw*)", "Bash(studio  questions withdraw*)", "Bash(studio questions  withdraw*)", "Bash(studio questions withdraw**)",
+    "Bash(studio questions withdraw* && rm -rf *)", "Bash(STUDIO QUESTIONS WITHDRAW*)", "Bash(~/bin/studio questions withdraw*)", "Bash(studio withdraw*)",
+    "Read(**/studio questions withdraw*)",
   ];
   const repo = home();
   mkdirSync(join(repo, "config"));
@@ -129,6 +137,9 @@ test("no managed rule matches a harness command; each upstream runner form and e
     "studio repo check example-org/example-repo --json", "bin/studio repo check", "studio answer get Q-1 --wait 600", "studio help", 'git commit -m "studio confirm"',
     'git commit -m "Add bin/studio confirm and /usr/local/bin/studio confirm"', 'grep -r "studio confirm" .', "rg 'bin/studio confirm' docs", 'gh pr create --title "studio confirm"',
     "cat lib/confirm-cli.js", "node --test test/confirm-cli.test.js", "node lib/confirmations.js", 'echo "studio confirm repo a/b c"', "less docs/repo-health.md",
+    // studio questions withdraw is denied as a command; the questions commands agents use are not
+    "studio questions", "studio questions --open", "studio questions --open --json", "studio questions --json --history 50", "bin/studio questions --open",
+    'git commit -m "studio questions withdraw"', 'grep -r "studio questions withdraw" .', "node --test test/director-withdraw.test.js", "studio answer get Q-4 --wait 600",
   ];
   for (const cmd of harness) for (const r of MANAGED) assert.ok(!matches(r, cmd), `${r} would refuse: ${cmd}`);
   const upstream = [
@@ -152,6 +163,22 @@ test("no managed rule matches a harness command; each upstream runner form and e
   ];
   for (const [cmd, rule] of table) assert.deepEqual(CONFIRM.filter((r) => matches(r, cmd)), [rule], cmd);
   for (const cmd of upstream) assert.ok(!CONFIRM.some((r) => matches(r, cmd)), cmd);
+  // The same table for studio questions withdraw.
+  const withdrawTable = [
+    ["studio questions withdraw Q-4", "Bash(studio questions withdraw*)"],
+    ['studio questions withdraw Q-4 --reason "throwaway"', "Bash(studio questions withdraw*)"],
+    ["bin/studio questions withdraw Q-6", "Bash(bin/studio questions withdraw*)"],
+    ["./bin/studio questions withdraw Q-6", "Bash(./bin/studio questions withdraw*)"],
+    ["/opt/homebrew/bin/studio questions withdraw Q-6", "Bash(/*/bin/studio questions withdraw*)"],
+    ["/home/someone/work/studio/bin/studio questions withdraw Q-6", "Bash(/*/bin/studio questions withdraw*)"],
+    ["~/work/studio/bin/studio questions withdraw Q-6", "Bash(~/*/bin/studio questions withdraw*)"],
+    ["../studio/bin/studio questions withdraw Q-6", "Bash(../*/bin/studio questions withdraw*)"],
+  ];
+  for (const [cmd, rule] of withdrawTable) {
+    assert.deepEqual(WITHDRAW.filter((r) => matches(r, cmd)), [rule], cmd);
+    assert.ok(!CONFIRM.some((r) => matches(r, cmd)), cmd);
+  }
+  for (const [cmd] of table) assert.ok(!WITHDRAW.some((r) => matches(r, cmd)), cmd);
 });
 
 test("link: creates a missing settings.json (0600) holding only the managed deny rules, and prints what it added", () => {
@@ -169,6 +196,22 @@ test("link: creates a missing settings.json (0600) holding only the managed deny
     `added   ${MANAGED.length} harness deny rules to ${path} (config/claude-permissions.json; see docs/web-guidance.md and docs/repo-health.md)`,
   ]);
   assert.deepEqual(files(dir), ["settings.json"], "no lock, temporary file or backup left behind");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("link: a settings file linked before withdraw was managed gets exactly the six withdraw rules; the user's rules stay", () => {
+  const dir = home();
+  const path = join(dir, "settings.json");
+  const older = MANAGED.filter((r) => familyOf(r) !== "studio-questions-withdraw");
+  const mine = ["Bash(rm -rf *)", "WebSearch"];
+  writeFileSync(path, json2({ permissions: { deny: [...mine, ...older] } }));
+  const r = link(path, MANAGED, quiet);
+  assert.deepEqual(r.added, WITHDRAW, "only the new family, in config order");
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).permissions.deny, [...mine, ...older, ...WITHDRAW]);
+  const text = readFileSync(path, "utf8");
+  assert.deepEqual(link(path, MANAGED, quiet).added, [], "idempotent");
+  assert.equal(readFileSync(path, "utf8"), text);
+  assert.equal(check(path, MANAGED).status, "pass");
   rmSync(dir, { recursive: true, force: true });
 });
 

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DirectorError, LIMITS, WITHDRAWN, appendLine, ask, cleanReason, ensureDir, findQuestion, paths, readLines, record, recordNoticeSkipped, state, withdraw } from "../lib/director.js";
-import { TEST_TOKEN, composeQuestion, flush, queueWithdrawNotice } from "../lib/notify.js";
+import { TEST_TOKEN, composeQuestion, flush, notify, queueWithdrawNotice } from "../lib/notify.js";
 import { main } from "../lib/director-cli.js";
 import { approvalProblems, verifiedStages } from "../lib/product.js";
 import { withoutAgentMarkers } from "./tty-env.js";
@@ -314,16 +314,72 @@ test("Telegram notice: one short notice when the ping went out; an unsent ping i
   const d3 = setup();
   assert.equal(await director(d3).run("questions", "withdraw", "Q-1"), 0);
   assert.equal(existsSync(paths(d3).outbox), false);
-  // A ping that was tried before (it may have reached Telegram) is kept and gets the notice.
+  // A ping that was tried before (it may have reached Telegram) gets the notice; its pending retry is
+  // dropped so it is not sent again after the notice.
   const d5 = setup();
   const q5 = findQuestion(d5, "Q-1");
   appendLine(paths(d5).outbox, { ts: T0.toISOString(), kind: "question", project: "reminders", h: sha(composeQuestion(q5)), text: composeQuestion(q5), attempts: 1, nextAt: T0.toISOString() });
   assert.equal(queueWithdrawNotice(d5, q5, T0), "queued");
-  assert.equal(readLines(paths(d5).outbox).length, 2);
+  assert.deepEqual(readLines(paths(d5).outbox).map((e) => e.text), ["[reminders] Q-1 withdrawn"]);
   // The notice was queued but its record was lost (a crash in between): it is not queued twice.
   writeFileSync(paths(d5).withdrawals, "");
   assert.equal(queueWithdrawNotice(d5, q5, T0), "duplicate");
-  assert.equal(readLines(paths(d5).outbox).length, 2);
+  assert.equal(readLines(paths(d5).outbox).length, 1);
+});
+
+test("a send that crashed after Telegram took it: the entry is marked tried, so a withdrawal queues the notice", async () => {
+  const env = { STUDIO_CHANNEL: "telegram", STUDIO_DIRECTOR_TELEGRAM_ID: "12345", TELEGRAM_BOT_TOKEN: TEST_TOKEN };
+  const dir = setup();
+  const q = findQuestion(dir, "Q-1");
+  const ping = sha(composeQuestion(q));
+  appendLine(paths(dir).outbox, { ts: T0.toISOString(), kind: "question", project: "reminders", h: ping, text: composeQuestion(q), attempts: 0 });
+  // The process dies during the request, after reserveSend: what is on disk at that moment is what is left.
+  let atCrash = null;
+  await flush({ stateDir: dir, env, now: T0, fetchImpl: async () => {
+    atCrash = readFileSync(paths(dir).outbox, "utf8");
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  } });
+  writeFileSync(paths(dir).outbox, atCrash);
+  const entry = readLines(paths(dir).outbox).find((e) => e.h === ping);
+  assert.equal(entry.tried, true, "marked under the same lock as the reservation, before the request");
+  assert.equal(entry.attempts, 0);
+  // Later than the reservation window: the reservation is gone, but tried still says it may have gone out.
+  const later = new Date(T0.getTime() + 10 * 60_000);
+  writeFileSync(paths(dir).sent, `${JSON.stringify({ entries: [], rate: [] })}\n`);
+  assert.equal(queueWithdrawNotice(dir, q, later), "queued");
+  assert.deepEqual(readLines(paths(dir).outbox).map((e) => e.text), ["[reminders] Q-1 withdrawn"]);
+});
+
+test("notify-question: a question withdrawn or answered before its ping is queued or sent is never pinged", async () => {
+  const env = { STUDIO_CHANNEL: "telegram", STUDIO_DIRECTOR_TELEGRAM_ID: "12345", TELEGRAM_BOT_TOKEN: TEST_TOKEN };
+  const dir = setup([{ action: "question", summary: "First" }, { action: "question", summary: "Second" }, { action: "question", summary: "Third" }]);
+  withdraw(dir, { ref: "Q-1", confirm: TTY }, T0);
+  record(dir, { ref: "Q-2", answer: "ok", source: "cli" }, T0);
+  const sent = [];
+  const fetchImpl = async (_u, init) => { sent.push(JSON.parse(init.body).text); return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+  for (const [ref, why] of [["Q-1", "Q-1 was withdrawn by the Director"], ["Q-2", "Q-2 was already answered"]]) {
+    const c = cli(dir, { env, fetchImpl });
+    assert.equal(await c.run("notify-question", ref), 0, ref);
+    assert.equal(c.out(), `not sent: ${why}\n`);
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(existsSync(paths(dir).outbox), false, "nothing queued either");
+  // The check runs while the state lock is held (the same lock that queues or reserves the message).
+  const d2 = setup();
+  let locked = null;
+  const r = await notify({ stateDir: d2, kind: "question", project: "reminders", text: "x", env, now: T0, fetchImpl, stale: () => { locked = existsSync(paths(d2).lock); return "Q-1 was withdrawn by the Director"; } });
+  assert.equal(locked, true);
+  assert.deepEqual(r, { code: 0, message: "not sent: Q-1 was withdrawn by the Director" });
+  assert.equal(existsSync(paths(d2).outbox), false);
+  // Without the token (first phase), a stale ping is not queued either.
+  const c2 = cli(dir, { env: { STUDIO_CHANNEL: "telegram", STUDIO_DIRECTOR_TELEGRAM_ID: "12345" } });
+  assert.equal(await c2.run("notify-question", "Q-1"), 0);
+  assert.equal(existsSync(paths(dir).outbox), false);
+  // An open question is still pinged.
+  const c3 = cli(dir, { env, fetchImpl });
+  assert.equal(await c3.run("notify-question", "Q-3"), 0);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Q-3/);
 });
 
 test("notice step failed: the withdrawal stands; a confirmed repeat finishes only the notice; agents are still refused", async () => {

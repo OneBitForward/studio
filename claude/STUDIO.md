@@ -13,7 +13,7 @@ These rules apply to every project on this machine.
 ## Approval gates
 - Agents may auto-merge a PR after checks and agent reviews pass.
 - Production deploys, schema migrations, spending, public publishing and security exceptions always need the Director.
-- Agents never set, extend or clear a Director confirmation, and never run `studio confirm`.
+- Agents never set, extend or clear a Director confirmation, and never run `studio confirm` or `studio questions withdraw`.
 
 ## Escalating to the Director
 - To ask the Director anything, run `studio ask`. It prints a ref such as `Q-12`. Then wait with `studio answer get Q-12 --wait 600`, which exits 3 while there is no answer. Repeat or continue other work, and resume when it prints the answer. Never ask through other channels.
