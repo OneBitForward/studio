@@ -52,13 +52,14 @@ review_run() {
     local args=(exec --sandbox read-only --ephemeral --color never -C "$wt" -o "$out")
     [ -n "$model" ] && args+=(-m "$model")
     args+=(-)
-    codex "${args[@]}" <"$prompt" >"$out.log" 2>&1 || rc=$?
+    # STUDIO_AGENT=1 marks the harness's own agent sessions: studio confirm and dashboard-tier answers refuse them.
+    STUDIO_AGENT=1 codex "${args[@]}" <"$prompt" >"$out.log" 2>&1 || rc=$?
   else
     model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
     # Subscription login only: drop any API credentials from the environment.
     # No shell tool: git diff and git log accept --output=<path>, which writes files.
     # The diff is handed over as a file inside the worktree instead.
-    (cd "$wt" && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude -p \
+    (cd "$wt" && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN STUDIO_AGENT=1 claude -p \
       --model "$model" \
       --tools "Read,Grep,Glob" \
       --allowedTools "Read,Grep,Glob" \

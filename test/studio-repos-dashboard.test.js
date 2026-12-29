@@ -7,6 +7,10 @@ import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
+import { createStudioCommand } from "../dashboard/studio-command.js";
+
+// Commands print as the path to bin/studio, whatever studio is on this machine's PATH.
+const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
 import { settingsPage, layout, plural } from "../dashboard/pages.js";
 import { repoPage, repoParts } from "../dashboard/health-pages.js";
 import { relativeTime, checkRow, statusIcon, externalLink, STATUS_LABEL, normaliseChecks, repoGroup, REPO_GROUPS } from "../dashboard/health-ui.js";
@@ -53,7 +57,7 @@ process.exit(9);
 `);
   chmodSync(stub, 0o755);
   setScenario({ report: REPORT });
-  server = createServer({ studioBin: stub, repoCacheMs: 0, repoRecheckMs: 0, harnessStatus: async () => ({ branch: "main", clean: true, commit: "abc1234", date: "2026-01-01", ahead: 0, behind: 0 }) });
+  server = createServer({ studioCommand: UNLINKED, studioBin: stub, repoCacheMs: 0, repoRecheckMs: 0, harnessStatus: async () => ({ branch: "main", clean: true, commit: "abc1234", date: "2026-01-01", ahead: 0, behind: 0 }) });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -246,7 +250,7 @@ test("forced re-check is allowed once per minute: cached result and a notice oth
 });
 
 test("with default timings the server answers a quick second re-check with a notice redirect", async () => {
-  const s2 = createServer({ studioBin: join(dir, "studio") });
+  const s2 = createServer({ studioCommand: UNLINKED, studioBin: join(dir, "studio") });
   await new Promise((r) => s2.listen(0, "127.0.0.1", r));
   const p2 = s2.address().port;
   const req2 = (path, opts = {}) => new Promise((resolve, reject) => {

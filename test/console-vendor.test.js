@@ -8,7 +8,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { vendor, plan, write, assertClean, commitOf, rewriteGallery, checkCss, checkMask, checkRenderers, listFiles, FILES, MASKS } from "../scripts/vendor-design-system.mjs";
+import { vendor, plan, write, assertClean, commitOf, rewriteGallery, checkCss, checkFontCss, checkFont, fontRecord, checkMask, checkRenderers, listFiles, FILES, MASKS, FONTS, LICENCES } from "../scripts/vendor-design-system.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_DIR = join(ROOT, "dashboard", "vendor", "design-system");
@@ -17,7 +17,7 @@ const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
 test("vendored files match VENDOR.json byte for byte, and nothing unlisted is in the folder", () => {
   assert.match(RECORD.commit, /^[0-9a-f]{40}$/);
-  assert.equal(RECORD.version, "0.2.0");
+  assert.equal(RECORD.version, "0.3.0");
   const listed = Object.keys(RECORD.files).sort();
   assert.deepEqual(listed, FILES.map(([, name]) => name).sort(), "exactly the files the script copies");
   for (const name of listed) {
@@ -32,14 +32,97 @@ test("the vendored gallery points at the Console's URLs, loads copy.js and theme
   const html = readFileSync(join(VENDOR_DIR, "gallery", "index.html"), "utf8");
   assert.ok(!/(?:href|src)="\.\.\//.test(html));
   assert.ok(!/data:/.test(html), "no data: URL (blocked by the CSP)");
-  assert.match(html, /<script src="\/vendor\/design-system\/copy\.js" defer><\/script>\n<script src="\/vendor\/design-system\/theme-switch\.js" defer><\/script>\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system\.css">/);
+  assert.match(html, /<script src="\/vendor\/design-system\/copy\.js" defer><\/script>\n<script src="\/vendor\/design-system\/theme-switch\.js" defer><\/script>\n<link rel="preload" href="\/vendor\/design-system\/fonts\/inter-latin\.woff2" as="font" type="font\/woff2" crossorigin>\n<link rel="stylesheet" href="\/vendor\/design-system\/fonts\.css">\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system\.css">/);
   assert.ok(!html.includes("csp-masks.css"));
   assert.match(html, /<link rel="icon" href="\/favicon\.svg">/);
-  assert.ok(html.includes(`design system 0.2.0 from platform commit <code>${RECORD.commit.slice(0, 12)}</code>`));
+  assert.ok(html.includes(`design system 0.3.0 from platform commit <code>${RECORD.commit.slice(0, 12)}</code>`));
   assert.match(html, /<a class="ob-link" href="\/">Back to Studio Console<\/a>/);
   // 0.2 sections the Director asked about.
   assert.match(html, /Copy button/);
   assert.match(html, /Command block/);
+  // 0.3: the Typefaces section with real faces, and the Romanian and Polish lines that use latin-ext.
+  assert.match(html, /<h2>Typefaces<\/h2>/);
+  assert.match(html, /lang="ro"[^]*Știință și țară/);
+  assert.match(html, /lang="pl"/);
+});
+
+test("fonts: every vendored font and licence is the file fonts/SOURCES.json records; the fonts stylesheets load only those fonts", () => {
+  const sources = JSON.parse(readFileSync(join(VENDOR_DIR, "fonts", "SOURCES.json"), "utf8"));
+  const want = fontRecord(sources);
+  for (const f of FONTS) {
+    const buf = readFileSync(join(VENDOR_DIR, "fonts", `${f}.woff2`));
+    assert.equal(checkFont(buf, `${f}.woff2`, want), buf, f);
+    assert.equal(RECORD.files[`fonts/${f}.woff2`], want[`${f}.woff2`], `${f}: VENDOR.json and SOURCES.json agree`);
+  }
+  for (const l of LICENCES) {
+    checkFont(readFileSync(join(VENDOR_DIR, "fonts", l)), l, want);
+    assert.match(readFileSync(join(VENDOR_DIR, "fonts", l), "utf8"), /SIL OPEN FONT LICENSE Version 1\.1/, l);
+  }
+  for (const c of ["fonts.css", "fonts-inter.css"]) checkFontCss(readFileSync(join(VENDOR_DIR, c), "utf8"), c);
+  const urlsOf = (c) => [...new Set([...readFileSync(join(VENDOR_DIR, c), "utf8").matchAll(/url\("fonts\/([a-z0-9-]+)\.woff2"\)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(urlsOf("fonts-inter.css"), FONTS.filter((f) => f.startsWith("inter-")).sort(), "the Console's stylesheet: Inter only");
+  assert.deepEqual(urlsOf("fonts.css"), [...FONTS].sort(), "the gallery's stylesheet: every family");
+  // The metric-matched fallbacks the design system provides (they keep the layout steady while Inter loads).
+  assert.match(readFileSync(join(VENDOR_DIR, "fonts-inter.css"), "utf8"), /font-family: "Inter Fallback";[^}]*size-adjust:/);
+});
+
+test("font checks refuse a tampered, unrecorded or mislabelled font and any other url in a fonts stylesheet", () => {
+  const want = fontRecord(JSON.parse(readFileSync(join(VENDOR_DIR, "fonts", "SOURCES.json"), "utf8")));
+  const good = readFileSync(join(VENDOR_DIR, "fonts", "inter-latin.woff2"));
+  const tampered = Buffer.from(good);
+  tampered[tampered.length - 1] ^= 1;
+  assert.throws(() => checkFont(tampered, "inter-latin.woff2", want), /does not match its sha256/);
+  assert.throws(() => checkFont(good, "evil.woff2", want), /records no sha256/);
+  assert.throws(() => checkFont(Buffer.from("<html>not a font</html>"), "inter-latin.woff2", want), /not a WOFF2 file/);
+  assert.throws(() => checkFont(Buffer.from("changed licence"), "OFL-Inter.txt", want), /does not match/);
+  assert.throws(() => checkFont(good, "__proto__", want), /records no sha256/);
+  assert.throws(() => fontRecord({}), /no families/);
+  assert.deepEqual(fontRecord({ families: [{ files: [{ file: "x.woff2", sha256Shipped: "not-hex" }], licence: { file: "L", sha256: "" } }, null] }), {}, "malformed records are ignored, so the file is refused");
+  const face = (src) => `@font-face { font-family: "Inter"; src: ${src}; }`;
+  assert.doesNotThrow(() => checkFontCss(face('url("fonts/inter-latin.woff2") format("woff2")')));
+  assert.doesNotThrow(() => checkFontCss(face('local("Arial"), local("Arimo")') + face('url("fonts/fraunces-latin.woff2") format("woff2")')));
+  for (const [bad, why] of [
+    [face('url("fonts/other.woff2")'), /only fonts/],
+    [face('url("https://fonts.gstatic.com/x.woff2")'), /only fonts/],
+    [face("url(fonts/inter-latin.woff2)"), /only fonts/],
+    [face("url('fonts/inter-latin.woff2')"), /only fonts/],
+    [face('URL("fonts/../server.woff2")'), /only fonts/],
+    [face('url("fonts/inter-latin.woff2"), url("//evil.example/x.woff2")'), /only fonts/],
+    [face('url("fonts/inter-latin.woff2?x")'), /only fonts/],
+    [face('\\75rl("https://evil.example/x.woff2")'), /backslash/],
+    [face('url("data:font/woff2;base64,AAAA")'), /data: URL/],
+    [`@import url("fonts/inter-latin.woff2"); ${face('url("fonts/inter-latin.woff2")')}`, /unexpected text "@import/],
+    [`@media print { ${face('url("fonts/inter-latin.woff2")')} }`, /unexpected text "@media/],
+    // Codex: top-level rules other than @font-face, and a } smuggled into a descriptor.
+    [`body{display:none} ${face('url("fonts/inter-latin.woff2")')}`, /unexpected text "body\{display:none\}/],
+    [`${face('url("fonts/inter-latin.woff2")')} body{display:none}`, /unexpected text "body/],
+    [`${face('url("fonts/inter-latin.woff2")')} }`, /unexpected text "\}"/],
+    ['@font-face { font-family: "x}body{display:none"; src: url("fonts/inter-latin.woff2"); }', /unclosed string|unexpected text/],
+    ['@font-face { font-family: Inter } body { display: none; src: url("fonts/inter-latin.woff2"); }', /without font-family and src|unexpected text "body/],
+    ['@font-face { font-family: Inter; src: url("fonts/inter-latin.woff2") } body { display: none; }', /unexpected text "body/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2"); color: red; }', /the descriptor "color"/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2"); font-feature-settings: "ss01"; }', /the descriptor "font-feature-settings"/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2"); font-display: swap !important; }', /the value of font-display/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2"); unicode-range: url("fonts/inter-latin.woff2"); }', /a url\( in unicode-range/],
+    ['@font-face { font-family: "a;b"; src: url("fonts/inter-latin.woff2"); }', /a ; or line break inside a quoted string/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2") /* x */; }', /a brace or comment inside/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2");', /an unclosed @font-face block/],
+    ['/* unclosed @font-face { src: url("fonts/inter-latin.woff2"); }', /an unclosed comment/],
+    ['@font-face { garbage; src: url("fonts/inter-latin.woff2"); }', /an unreadable declaration/],
+    ['@font-face { font-family:; src: url("fonts/inter-latin.woff2"); }', /the value of font-family/],
+    ['/* only a comment */', /no @font-face block/],
+    [`${face('url("fonts/inter-latin.woff2")')} @font-face {}`, /without font-family and src/],
+    ['@font-face { font-family: "Inter"; src: url("fonts/inter-latin.woff2"); src: url("fonts/fraunces-latin.woff2"); }', /src twice/],
+    [face('image-set("fonts/inter-latin.woff2" 1x), url("fonts/inter-latin.woff2")'), /image-set/],
+    [face('local("Arial")'), /declares no vendored font/],
+    [face('url("fonts/inter-latin.woff2"), image-set("x" 1x)'), /image-set/],
+  ]) assert.throws(() => checkFontCss(bad), why, bad);
+  // design-system.css and the gallery stylesheets may not declare fonts or escape anything.
+  assert.throws(() => checkCss(face('url("masks/check.svg")')), /declares fonts/);
+  assert.throws(() => checkCss('a { content: "\\2014"; }'), /backslash/);
+  assert.throws(() => checkCss('a { mask: url( "masks/check.svg" x); }'), /cannot read/);
+  assert.throws(() => checkCss('a { background: image-set("masks/check.svg" 1x); }'), /declares fonts or images/);
+  assert.throws(() => checkCss('a { background: url("https://e.example/x"); }', "gallery/gallery.css"), /^Error: gallery\/gallery\.css loads/);
 });
 
 test("the design system CSS loads only its own mask files, each a plain shape; the renderers are self-contained", () => {
@@ -86,6 +169,8 @@ function fakePlatform({ refs = "git" } = {}) {
   // The real source of the gallery, before the rewrite.
   const original = readFileSync(join(pkg, "demo", "index.html"), "utf8")
     .replace('<link rel="stylesheet" href="/vendor/design-system/design-system.css">', '<link rel="stylesheet" href="../dist/design-system.css">')
+    .replace('<link rel="preload" href="/vendor/design-system/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>', '<link rel="preload" href="../dist/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>')
+    .replace('<link rel="stylesheet" href="/vendor/design-system/fonts.css">', '<link rel="stylesheet" href="../dist/fonts.css">')
     .replace('<script src="/vendor/design-system/copy.js" defer></script>', '<script src="../dist/copy.js" defer></script>')
     .replace('<script src="/vendor/design-system/theme-switch.js" defer></script>', '<script src="../dist/theme-switch.js" defer></script>')
     .replace('<link rel="icon" href="/favicon.svg">', '<link rel="icon" href="favicon.svg">')
@@ -211,6 +296,43 @@ test("vendoring script refuses symbolic links, oversized files, foreign packages
   writeFileSync(html, `import { exec } from "node:child_process";\n${savedHtml}`);
   assert.throws(() => plan(dir), /not self-contained/);
   writeFileSync(html, savedHtml);
+  // A font or licence that is not the recorded file, or a fonts stylesheet that loads anything else.
+  const font = join(pkg, "dist", "fonts", "fraunces-latin.woff2");
+  const savedFont = readFileSync(font);
+  const evil = Buffer.from(savedFont);
+  evil[100] ^= 0xff;
+  writeFileSync(font, evil);
+  assert.throws(() => vendor(dir, join(dir, "out")), /fraunces-latin\.woff2 does not match its sha256/);
+  assert.ok(!existsSync(join(dir, "out")), "nothing written");
+  writeFileSync(font, savedFont);
+  const sourcesFile = join(pkg, "fonts", "SOURCES.json");
+  const savedSources = readFileSync(sourcesFile, "utf8");
+  // Changing the record to match a tampered file is a change under packages/design-system, so vendor() refuses it too;
+  // plan() alone shows the record is what decides.
+  writeFileSync(sourcesFile, savedSources.replace(/"sha256Shipped": "2606a909[0-9a-f]+"/, `"sha256Shipped": "${sha(evil)}"`));
+  writeFileSync(font, evil);
+  assert.equal(plan(dir).record.files["fonts/fraunces-latin.woff2"], sha(evil));
+  assert.throws(() => vendor(dir, join(dir, "out")), /uncommitted changes/);
+  writeFileSync(font, savedFont);
+  writeFileSync(sourcesFile, "{ not json");
+  assert.throws(() => plan(dir), /SOURCES\.json is not valid JSON/);
+  writeFileSync(sourcesFile, savedSources);
+  const licence = join(pkg, "dist", "fonts", "OFL-Inter.txt");
+  const savedLicence = readFileSync(licence);
+  writeFileSync(licence, `${savedLicence}\nextra terms`);
+  assert.throws(() => plan(dir), /OFL-Inter\.txt does not match/);
+  writeFileSync(licence, savedLicence);
+  const fontsCss = join(pkg, "dist", "fonts-inter.css");
+  const savedFontsCss = readFileSync(fontsCss, "utf8");
+  writeFileSync(fontsCss, savedFontsCss.replace('url("fonts/inter-latin.woff2")', 'url("https://fonts.gstatic.com/s/inter/x.woff2")'));
+  assert.throws(() => plan(dir), /fonts-inter\.css loads something other than/);
+  writeFileSync(fontsCss, savedFontsCss);
+  rmSync(font);
+  symlinkSync(join(pkg, "dist", "fonts", "fraunces-latin-ext.woff2"), font);
+  assert.throws(() => plan(dir), /not a regular file/);
+  rmSync(font);
+  writeFileSync(font, savedFont);
+  assert.equal(plan(dir).record.files["fonts/fraunces-latin.woff2"], RECORD.files["fonts/fraunces-latin.woff2"], "restored");
   const gallery = join(pkg, "demo", "index.html");
   const savedGallery = readFileSync(gallery, "utf8");
   writeFileSync(gallery, savedGallery.replace("</head>", "<script>alert(1)</script></head>"));

@@ -117,7 +117,13 @@
       "Under Workflow permissions choose Read repository contents and packages permissions.",
       "Turn off Allow GitHub Actions to create and approve pull requests, then save."
     ],
-    "settings": "/settings/actions"
+    "settings": "/settings/actions",
+    "attest": "the default workflow token is read-only and GitHub Actions cannot create or approve pull requests",
+    "reasons": {
+      "admin-only": {
+        "confirmable": true
+      }
+    }
   },
   "main-runs": {
     "title": "Default branch CI",
@@ -148,7 +154,13 @@
       "Open the code security settings with the link below (needs an admin).",
       "Under Secret protection find Secret scanning and make sure it says Enabled."
     ],
-    "settings": "/settings/security_analysis"
+    "settings": "/settings/security_analysis",
+    "attest": "secret scanning is enabled",
+    "reasons": {
+      "admin-only": {
+        "confirmable": true
+      }
+    }
   },
   "push-protection": {
     "title": "Push protection",
@@ -158,7 +170,13 @@
       "Open the code security settings with the link below (needs an admin).",
       "Under Secret protection find Push protection and make sure it says Enabled."
     ],
-    "settings": "/settings/security_analysis"
+    "settings": "/settings/security_analysis",
+    "attest": "secret scanning push protection is enabled",
+    "reasons": {
+      "admin-only": {
+        "confirmable": true
+      }
+    }
   },
   "dependabot-alerts": {
     "title": "Dependabot alerts",
@@ -168,7 +186,13 @@
       "Open the code security settings with the link below (needs an admin).",
       "Under Dependabot find Dependabot alerts and make sure it says Enabled."
     ],
-    "settings": "/settings/security_analysis"
+    "settings": "/settings/security_analysis",
+    "attest": "Dependabot alerts are enabled",
+    "reasons": {
+      "admin-only-404": {
+        "confirmable": true
+      }
+    }
   },
   "dependabot-updates": {
     "title": "Dependabot security updates",
@@ -178,7 +202,16 @@
       "Open the code security settings with the link below (needs an admin).",
       "Under Dependabot find Dependabot security updates and make sure it says Enabled."
     ],
-    "settings": "/settings/security_analysis"
+    "settings": "/settings/security_analysis",
+    "attest": "Dependabot security updates are enabled and not paused",
+    "reasons": {
+      "admin-only": {
+        "confirmable": true
+      },
+      "admin-only-404": {
+        "confirmable": true
+      }
+    }
   },
   "open-prs": {
     "title": "Open pull requests",
@@ -230,7 +263,13 @@
       "Open the ruleset that covers the default branch and look at Bypass list.",
       "Remove any actor that should not be able to bypass the rules, or confirm that each one is intended."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "attest": "nobody can bypass the rulesets that cover the default branch, or every actor on their bypass lists is intended",
+    "reasons": {
+      "admin-only": {
+        "confirmable": true
+      }
+    }
   },
   "auto-delete-branches": {
     "title": "Delete branches after merge",

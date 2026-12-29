@@ -262,8 +262,10 @@ test("text rendering, cache and doctor lines", async () => {
   writeFileSync(file1, "{broken");
   assert.equal(R.readCache(file1), null);
   const lines = R.doctorLines([PRODUCT, "example-org/new"], report);
-  assert.match(lines[0], /^warn\texample-org\/example-repo\tfails rules; /);
-  assert.match(lines[1], /^info\texample-org\/new\tnot checked yet/);
+  assert.match(lines[0], /^warn\texample-org\/example-repo\t\d+ failing, \d+ warnings?, \d+ needs? you\t\d+h ago\t\d{4}-/);
+  assert.equal(lines[1], "info\texample-org/new\tnot checked yet\t\t");
+  const zero = { pass: 4, warn: 0, fail: 0, manual: 0, info: 0 };
+  assert.match(R.doctorLines([PRODUCT], { at: report.at, repos: [{ ...res, status: "pass", counts: zero }] })[0], /^pass\t[^\t]+\tall 4 pass\t/);
   assert.match(R.doctorLines([PRODUCT], { at: report.at, repos: [{ ...res, status: "manual" }] })[0], /^manual\t/);
   assert.match(R.doctorLines([PRODUCT], { at: report.at, repos: [{ ...res, status: "pass" }] })[0], /^pass\t/);
   assert.match(R.doctorLines([PRODUCT], null)[0], /^info\t/);
@@ -585,9 +587,9 @@ test("cache is validated, coerced and written exclusively", () => {
   const c = R.readCache(f);
   assert.equal(c.at, "");
   assert.equal(c.repos.length, 2);
-  assert.deepEqual(c.repos[0], { repo: "a/b", kind: "product", status: "warn", counts: { pass: 3, warn: 0, fail: 0, manual: 1, info: 0 } });
-  assert.deepEqual(c.repos[1].counts, { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 });
-  assert.match(R.doctorLines(["a/b"], c)[0], /checked at an unknown time/);
+  assert.deepEqual(c.repos[0], { repo: "a/b", kind: "product", status: "warn", counts: { pass: 3, warn: 0, fail: 0, manual: 1, info: 0, confirmed: 0 } });
+  assert.deepEqual(c.repos[1].counts, { pass: 0, warn: 0, fail: 0, manual: 0, info: 0, confirmed: 0 });
+  assert.equal(R.doctorLines(["a/b"], c)[0], "warn\ta/b\t1 needs you\tat an unknown time\t");
   writeFileSync(f, JSON.stringify({ at: "2026-01-01T00:00:00Z", repos: "x" }));
   assert.equal(R.readCache(f), null);
   // written file is slim and mode 0600; never overwrites a planted temp file (exclusive create)

@@ -123,7 +123,7 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 </dialog>`;
 
 // layout: the app shell with the sidebar navigation. `css` adds page stylesheets (served files only).
-export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "" }) {
+export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "", fill = false }) {
   const sidebar = nav
     ? `<aside class="ob-sidebar">
 <a class="ob-brand" href="/health"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
@@ -141,6 +141,8 @@ ${themeControl()}
 ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
 <script src="${VENDOR}/theme-init.js"></script>
+<link rel="preload" href="${VENDOR}/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="${VENDOR}/fonts-inter.css">
 <link rel="stylesheet" href="${VENDOR}/design-system.css">
 <link rel="stylesheet" href="/console.css">
 ${css.map((c) => `<link rel="stylesheet" href="${esc(c)}">`).join("\n")}
@@ -154,7 +156,7 @@ ${SPRITE_HTML}
 <div class="ob-shell studio-shell">
 <div class="ob-shell__layout">
 ${sidebar}
-<main class="ob-shell__main studio-main" id="main" tabindex="-1">
+<main class="ob-shell__main studio-main${fill ? " studio-main--fill" : ""}" id="main" tabindex="-1">
 ${nav ? checkoutBanner(ctx.harness, ctx) : ""}
 ${body}
 </main>
@@ -328,7 +330,7 @@ function questionItem(q, ctx) {
     ? `<div><h3 class="studio-subhead">Options</h3><ol class="studio-options">${q.options.map((o) => `<li>${esc(o)}</li>`).join("")}</ol></div>`
     : "";
   const how = dashboardTier
-    ? `${callout("warning", "Approve at the Studio machine's terminal for now", "Type the reference again when asked, to confirm. Approving in the Console comes later. Telegram answers are not accepted for this question.", { extra: codeBlock(cliCommand(ctx, `answer set ${ref} ANSWER --source cli`), { label: "Approve or answer" }) })}`
+    ? `${callout("warning", "Approve at the Studio machine's terminal for now", "Confirm in the terminal when asked. Approving in the Console comes later. Telegram answers are not accepted for this question.", { extra: codeBlock(cliCommand(ctx, `answer set ${ref} ANSWER --source cli`), { label: "Approve or answer" }) })}`
     : `<p>Answer in Telegram with <code>${esc(ref)} &lt;answer&gt;</code>, or in a terminal:</p>${codeBlock(cliCommand(ctx, `answer set ${ref} VALUE --source cli`), { label: "Answer" })}`;
   const ago = age(q.ageSeconds);
   return `<li class="ob-card studio-question" data-kind="${kind}">
@@ -356,6 +358,12 @@ export { STATUS };
 // ---------- design system ----------
 
 export const GALLERY_URL = "/design-system/gallery";
+// The bundled typefaces and their licence texts (served next to the font files).
+export const TYPEFACES = [
+  ["Inter 4.1", "OFL-Inter.txt"],
+  ["Plus Jakarta Sans 2.7.1", "OFL-PlusJakartaSans.txt"],
+  ["Fraunces 1.000", "OFL-Fraunces.txt"],
+];
 
 // designSystemPage: the gallery inside the Console shell, as a same-origin frame of the gallery route.
 // That route alone may be framed, and only by this origin (frame-ancestors 'self'; see server.js).
@@ -364,6 +372,8 @@ export function designSystemPage(ctx = {}, vendor = {}) {
   const version = /^\d+\.\d+\.\d+$/.test(vendor.version ?? "") ? vendor.version : "unknown";
   const body = `${titlebar("Design system", `<a class="ob-button ob-button--secondary" href="${GALLERY_URL}">Open full page</a>`)}
 <p class="ob-text-secondary">The Console uses design system ${esc(version)}, which shows platform commit <code>${esc(commit)}</code>. Every token and component, in every character, accent and colour mode.</p>
-<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>`;
-  return layout({ title: "Design system", current: "design-system", body, ctx });
+<p class="ob-text-secondary studio-licences">Typefaces, served from this Console: ${TYPEFACES.map(([name, file]) => `${esc(name)} (<a class="ob-link" href="${VENDOR}/fonts/${file}">licence</a>)`).join(", ")}. Each is under the SIL Open Font License 1.1. The Console itself uses Inter; the gallery shows every character.</p>
+<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>
+<p class="studio-gallery-narrow">On a narrow screen the gallery opens as its own page: <a class="ob-link" href="${GALLERY_URL}">open the design system gallery</a>.</p>`;
+  return layout({ title: "Design system", current: "design-system", body, ctx, fill: true });
 }

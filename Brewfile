@@ -10,6 +10,10 @@ brew "uv"
 brew "ollama"
 brew "shellcheck"
 brew "jq"
+# fonttools (pyftsubset): only for preparing the design system's fonts in the platform repo. Its
+# fonts-prepare script accepts exactly the version it pins (see packages/design-system/fonts/README.md);
+# nothing at run time or in CI needs it. studio doctor only warns when it is missing.
+brew "fonttools"
 
 if OS.mac?
   cask "1password"

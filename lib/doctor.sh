@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # studio doctor: read-only health check. Each check is recorded once and rendered as text or JSON.
-# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have and
+# Sourced by bin/studio. Needs REPO, CONFIG_FILE, CLAUDE_HOME, OLLAMA_HOME, IMPORT_LINE, say, have, claude_settings_file and
 # the helpers from os.sh, config.sh, secrets.sh. Never prints secret values. Bash 3.2 compatible.
 #
 # Record (one tab-separated line): status id group title detail fix manual
@@ -28,6 +28,10 @@ warn() { rec warn "$1" "$2" "$3" "${6:-}" "$4" "${5:-false}"; }
 fail() { rec fail "$1" "$2" "$3" "${6:-}" "$4" "${5:-false}"; }
 # info ID GROUP TITLE [DETAIL] [FIX] [MANUAL]
 info() { rec info "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-false}"; }
+# pointer STATUS ID GROUP TITLE MANUAL HREF CHECKED_AT DETAILS: a summary that points at results kept
+# elsewhere (a managed repository's own checks). It has no fix; DETAILS is the command that shows them
+# and HREF the Console page. JSON: kind "pointer", href, checkedAt, details.
+pointer() { rec "$1" "$2" "$3" "$4" "" "" "$5" pointer "$6" "$7" "$8"; }
 
 # check_cmd ID GROUP CMD FIX
 check_cmd() {
@@ -256,7 +260,16 @@ doctor_mode_ok() {
 # doctor_channel_runtime: plugin, state files, access policy, no plaintext token, service, session.
 doctor_channel_runtime() {
   channel_paths
-  local envs id bad="" f n tmuxbin
+  local envs id bad="" f n tmuxbin prot st
+  if os_is_macos; then
+    if prot="$(channel_protected_folder)"; then
+      warn checkout-location channel "the studio checkout is inside $prot, where the channel service cannot run" \
+        "move the checkout out of $prot (for example to ~/work), then run bin/studio channel install" true \
+        "$CHANNEL_PROTECTED_WHY channel install refuses to install from there."
+    else
+      pass checkout-location channel "the studio checkout is outside the folders macOS protects from background services"
+    fi
+  fi
   if real_bin claude >/dev/null && [ -d "$CH_CLAUDE_CONFIG" ]; then
     if channel_plugin_installed; then
       pass channel-plugin channel "Telegram channel plugin installed for the concierge"
@@ -270,6 +283,15 @@ doctor_channel_runtime() {
     else
       fail channel-login channel "concierge is not signed in with a Claude subscription" "bin/studio channel login" true \
         "The concierge uses its own config directory, so it needs its own sign-in to your Claude subscription (done once, in a browser). An API key or another provider is refused: spend stays inside the subscription. The session refuses to start without it."
+    fi
+  fi
+
+  if [ -d "$CH_CLAUDE_CONFIG" ] && [ -d "$CH_CONCIERGE" ]; then
+    if channel_onboarded; then
+      pass channel-first-run channel "the concierge's first-run screens and folder trust are done"
+    else
+      fail channel-first-run channel "the concierge's first run is not done ($CH_ONBOARD_MISSING)" "bin/studio channel login" true \
+        "A new concierge config shows a theme picker, security notes and a folder trust prompt, and a session waiting there never reads Telegram. channel login runs that first session once at your terminal, where you answer them; the channel refuses to start until then. The harness never answers the trust prompt for you."
     fi
   fi
 
@@ -417,6 +439,12 @@ doctor_channel_runtime() {
 
   if [ ! -f "$CH_SERVICE_FILE" ]; then
     warn channel-service channel "channel service not installed" "bin/studio channel install"
+  elif st="$(channel_service_last_exit)" && [ -n "$st" ]; then
+    # shellcheck disable=SC2034 # read by channel_status (lib/channel.sh) to print the service log
+    CHANNEL_SERVICE_EXIT="$st"
+    warn channel-service channel "channel service keeps failing (last exit status $st)" \
+      "read the service log (bin/studio channel status shows its end), fix the cause, then run bin/studio channel start" false \
+      "The service is loaded but its last run exited with status $st and it is not running. Status 126 with \"Operation not permitted\" in the log means macOS blocks the service from reading the checkout: move it out of Documents, Desktop, Downloads or iCloud Drive (for example to ~/work), then run bin/studio channel install and bin/studio channel start."
   elif channel_service_loaded; then
     pass channel-service channel "channel service loaded"
   else
@@ -431,16 +459,58 @@ doctor_channel_runtime() {
   fi
 
   if tmuxbin="$(real_bin tmux)"; then
-    if "$tmuxbin" -L "$CHANNEL_SOCKET" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
+    if channel_tmux "$tmuxbin" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
       pass channel-session channel "concierge session running"
+      doctor_channel_listening "$tmuxbin"
     else
       warn channel-session channel "concierge session not running" "bin/studio channel start (then bin/studio channel logs)"
     fi
   fi
+  doctor_channel_denied "$tmuxbin"
 
   if have jq && n="$(director_exec questions --open --json 2>/dev/null | jq 'length' 2>/dev/null)" && [ -n "$n" ]; then
     info director-open-questions channel "open questions for the Director: $n"
   fi
+}
+
+# doctor_channel_listening TMUX: a running session is not necessarily listening. The screen is read
+# now (a first-run or trust prompt); the plugin's process is what the supervisor last found
+# (channel/health, rewritten on every change).
+doctor_channel_listening() {
+  local screen health=""
+  screen="$(channel_screen_state "$(channel_capture "$1")")"
+  if [ -f "$CH_RUNDIR/health" ] && [ ! -L "$CH_RUNDIR/health" ]; then health="$(head -n 1 "$CH_RUNDIR/health" 2>/dev/null)"; fi
+  if [ "$screen" = prompt ] || [ "$health" = prompt ]; then
+    warn channel-listening channel "the concierge is waiting at a first-run or folder-trust screen and is not listening" \
+      "bin/studio channel stop, then bin/studio channel login (answer every prompt), then bin/studio channel start" true \
+      "A fresh concierge config shows a theme picker, security notes and a folder trust prompt. channel login runs them once at your terminal; until then messages are not read."
+  elif [ "$health" = not-listening ]; then
+    warn channel-listening channel "the concierge session runs but the Telegram plugin's process does not, so it is not listening" \
+      "bin/studio channel logs (the concierge screen shows why), then bin/studio channel stop and bin/studio channel start" false \
+      "The supervisor looks for the plugin's server (a bun process) under the session a minute after it starts."
+  elif [ "$health" = ok ]; then
+    pass channel-listening channel "the concierge is listening (Telegram plugin running)"
+  fi
+}
+
+# doctor_channel_denied TMUX: tool calls the concierge's permission rules refused, on its screen now
+# or logged by the supervisor since the session last started. A denied Write means an answer was
+# not recorded.
+doctor_channel_denied() {
+  local tools="" screen logged=""
+  if [ -n "${1:-}" ] && channel_tmux "$1" has-session -t "=$CHANNEL_SESSION" 2>/dev/null; then
+    screen="$(channel_screen_state "$(channel_capture "$1")")"
+    case "$screen" in denied:*) tools="${screen#denied:}" ;; esac
+  fi
+  if [ -f "$CH_LOG" ] && [ ! -L "$CH_LOG" ]; then
+    logged="$(awk '/ starting concierge session$/ { t = "" } / concierge tool call denied by its permission rules: / { s = $0; sub(/.*permission rules: /, "", s); sub(/ .*/, "", s); t = s } END { print t }' "$CH_LOG" 2>/dev/null)"
+    case "$logged" in *[!A-Za-z0-9_,]*) logged="" ;; esac
+  fi
+  [ -n "$tools" ] || tools="$logged"
+  [ -n "$tools" ] || return 0
+  warn channel-denied channel "the concierge's permission rules refused: $tools" \
+    "bin/studio update, then bin/studio channel install and bin/studio channel start; if it happens again, send bin/studio channel logs to the harness maintainers" false \
+    "Claude Code refused a tool call the concierge needs (for Write: an answer was not recorded). The settings are generated by channel install; an older install allowed Write with a rule Claude Code does not apply to the Write tool."
 }
 
 # doctor_github: repository in the current directory, when it is a GitHub repo and gh is logged in.
@@ -641,6 +711,41 @@ doctor_web_guidance() {
   esac
 }
 
+# doctor_claude_deny_rules: every harness-managed deny rule (config/claude-permissions.json) is in
+# permissions.deny of the Claude settings. Read-only (lib/claude-permissions.js check).
+doctor_claude_deny_rules() {
+  if ! have node; then
+    info claude-deny-rules agents "harness deny rules not checked: node is not installed"
+    return 0
+  fi
+  local out status title fix manual detail
+  out="$(env -u NODE_OPTIONS node "$REPO/lib/claude-permissions.js" check "$(claude_settings_file)" 2>/dev/null)" || {
+    fail claude-deny-rules agents "harness deny rules could not be checked" "bin/studio link"
+    return 0
+  }
+  status="$(printf '%s\n' "$out" | sed -n 's/^status //p')"
+  title="$(printf '%s\n' "$out" | sed -n 's/^title //p')"
+  fix="$(printf '%s\n' "$out" | sed -n 's/^fix //p')"
+  manual="$(printf '%s\n' "$out" | sed -n 's/^manual //p')"
+  detail="$(printf '%s\n' "$out" | sed -n 's/^detail //p')"
+  [ "$manual" = true ] || manual=false
+  case "$status" in
+    pass) pass claude-deny-rules agents "$title" "$detail" ;;
+    *) fail claude-deny-rules agents "${title:-harness deny rules could not be checked}" "${fix:-bin/studio link}" "$manual" "$detail" ;;
+  esac
+}
+
+# doctor_fonttools: fonttools (pyftsubset) prepares the design system's fonts. Needed only on a machine that
+# prepares them, so missing is a warning.
+doctor_fonttools() {
+  if have pyftsubset; then
+    pass fonttools machine "fonttools (pyftsubset) on PATH" "The design system's font preparation checks the exact version it needs."
+  else
+    warn fonttools machine "fonttools not on PATH (needed only to prepare design system fonts)" "brew install fonttools" false \
+      "Only a machine that re-subsets the design system's fonts needs it; the Console and CI do not."
+  fi
+}
+
 doctor_machine_autologin() {
   os_is_macos && have defaults || return 0
   if defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
@@ -715,9 +820,30 @@ doctor_timezone() {
   fi
 }
 
+# doctor_studio_on_path: `studio` on PATH runs this checkout (real paths compared).
+doctor_studio_on_path() {
+  local p real
+  p="$(studio_on_path)"
+  if [ -z "$p" ]; then
+    warn studio-on-path machine "the studio command is not on PATH" "bin/studio link" false \
+      "studio link puts a link to this checkout's bin/studio in Homebrew's bin (or ~/.local/bin), so you can type studio instead of bin/studio."
+  elif ! real="$(resolve_link "$p")"; then
+    warn studio-on-path machine "the studio command on PATH ($p) is a broken link" "bin/studio link" false \
+      "It points to a checkout that was moved or removed. studio link points it at this checkout."
+  elif [ "$real" = "$REPO/bin/studio" ]; then
+    pass studio-on-path machine "the studio command on PATH runs this checkout"
+  elif is_studio_script "$real"; then
+    warn studio-on-path machine "the studio command on PATH runs another checkout ($(dirname "$(dirname "$real")"))" "bin/studio link" false \
+      "Typing studio runs that other checkout, not this one. Run bin/studio link here to point it at this checkout."
+  else
+    warn studio-on-path machine "the studio command on PATH ($p) is not OneBit Studio" "remove $p, then bin/studio link" false
+  fi
+}
+
 doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
+  doctor_studio_on_path
   doctor_harness_deps
   doctor_test_overrides
   doctor_timezone
@@ -739,6 +865,7 @@ doctor_collect() {
   check_cmd cmd-node machine node "brew install node"
   check_cmd cmd-gh github gh "brew install gh"
   check_cmd cmd-uv machine uv "brew install uv"
+  doctor_fonttools
   check_cmd cmd-ollama local-models ollama "brew install ollama"
   check_cmd cmd-claude agents claude "$(os_cli_install_hint claude-code)"
   if have gh; then
@@ -751,6 +878,7 @@ doctor_collect() {
   fi
   doctor_links
   doctor_web_guidance
+  doctor_claude_deny_rules
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"
   else
@@ -776,9 +904,26 @@ doctor_collect() {
 }
 
 doctor_render_text() {
-  awk -F'\t' '{
+  # Fix hints are recorded as "bin/studio ..."; shown as the command that works from any folder
+  # ("studio" once studio link points at this checkout). --json keeps them as recorded.
+  # Passed through the environment, not awk -v, which would turn the backslash of a quoted path's
+  # '\'' into an escape.
+  STUDIO_CLI="$(studio_cmd)" awk -F'\t' 'BEGIN { cli = ENVIRON["STUDIO_CLI"] } {
     s = toupper($1)
-    if (s == "WARN" || s == "FAIL") printf "%s  %s  -> %s\n", s, $4, $6
+    fix = $6
+    out = ""
+    while ((i = index(fix, "bin/studio")) > 0) {
+      pre = substr(fix, 1, i - 1)
+      if (i == 1 || substr(fix, i - 1, 1) == " ") out = out pre cli
+      else out = out pre "bin/studio"
+      fix = substr(fix, i + 10)
+    }
+    fix = out fix
+    if ($8 == "pointer") {
+      d = $11
+      if (index(d, "studio ") == 1) d = cli substr(d, 7)
+      printf "%s  %s  -> details: %s\n", s, $4, d
+    } else if (s == "WARN" || s == "FAIL") printf "%s  %s  -> %s\n", s, $4, fix
     else printf "%s  %s\n", s, $4
   }' "$DOCTOR_FILE"
 }
@@ -805,7 +950,8 @@ cmd_doctor() {
   if [ "$json" = 1 ]; then
     jq -R -s --arg version "$(version_string)" --arg os "$(os_name)" '
       split("\n") | map(select(length > 0) | split("\t") |
-        {id: .[1], group: .[2], status: .[0], title: .[3], detail: .[4], fix: .[5], manual: (.[6] == "true")}) |
+        {id: .[1], group: .[2], status: .[0], title: .[3], detail: .[4], fix: .[5], manual: (.[6] == "true")}
+          + (if .[7] == "pointer" then {kind: "pointer", href: .[8], checkedAt: (if (.[9] // "") == "" then null else .[9] end), details: .[10]} else {} end)) |
       {version: $version, os: $os, checks: .}' "$DOCTOR_FILE"
   else
     say "Studio doctor ($(version_string))"

@@ -24,7 +24,7 @@ function sandbox({ stubs = {}, store = { "studio-op-service-account": TOKEN }, e
   const dir = mkdtempSync(join(tmpdir(), "studio-doctor-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq", "node"]) {
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "sleep", "jq", "node", "ln"]) {
     const p = which(t);
     if (p) symlinkSync(p, join(bin, t));
   }
@@ -500,4 +500,40 @@ test("web-guidance: fails until the skill is linked, then warns until fetched; a
   assert.equal(c.status, "fail");
   assert.equal(c.manual, true);
   assert.match(c.title, /auto-updating/);
+});
+
+test("claude-deny-rules: fails with the fix studio link until every managed rule is in permissions.deny, then passes", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  const managed = JSON.parse(readFileSync(resolve("config/claude-permissions.json"), "utf8")).deny;
+  let c = byId(sb.json(), "claude-deny-rules");
+  assert.equal(c.status, "fail");
+  assert.equal(c.group, "agents");
+  assert.equal(c.fix, "bin/studio link");
+  assert.match(c.title, /does not exist/);
+  mkdirSync(join(sb.dir, "claude"), { recursive: true });
+  writeFileSync(join(sb.dir, "claude", "settings.json"), `${JSON.stringify({ permissions: { deny: managed.slice(1) } }, null, 2)}\n`);
+  c = byId(sb.json(), "claude-deny-rules");
+  assert.equal(c.status, "fail");
+  assert.match(c.title, new RegExp(`^1 of ${managed.length} harness deny rules missing`));
+  assert.ok(c.detail.includes(managed[0]));
+  // studio link fixes it; doctor then passes.
+  const linked = sb.run({}, "link");
+  assert.equal(linked.status, 0, linked.stdout + linked.stderr);
+  c = byId(sb.json(), "claude-deny-rules");
+  assert.equal(c.status, "pass", c.title);
+  assert.equal(c.fix, "");
+  // Without node the check is not run.
+  spawnSync("rm", ["-f", join(sb.bin, "node")]);
+  assert.equal(byId(sb.json(), "claude-deny-rules").status, "info");
+});
+
+test("fonttools: warns (never fails) when pyftsubset is missing, with the brew command; passes when present", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  let c = byId(sb.json(), "fonttools");
+  assert.equal(c.status, "warn");
+  assert.equal(c.group, "machine");
+  assert.equal(c.fix, "brew install fonttools");
+  const ok = sandbox({ stubs: { pyftsubset: "exit 0" } });
+  c = byId(ok.json(), "fonttools");
+  assert.equal(c.status, "pass");
 });

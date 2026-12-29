@@ -11,14 +11,15 @@ cmd_product() {
     [ "${1:-}" = new ] || { say "--dry-run applies to: studio product new"; return 2; }
     set -- "$@" --dry-run
   fi
-  STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
+  # STUDIO_CLI: the studio command the messages print (studio_cmd: "studio" or this checkout's bin/studio).
+  STUDIO_CLI="$(studio_cmd)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
 }
 
 # doctor_products: one line listing the products and any whose STATUS.md is malformed (read-only, no network).
 doctor_products() {
   have node || return 0
   local line st title detail fix
-  line="$(STUDIO_REPOS="$(config_effective STUDIO_REPOS)" env -u NODE_OPTIONS node "$REPO/lib/product.js" doctor-line 2>/dev/null)" || return 0
+  line="$(STUDIO_CLI="$(studio_cmd)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" env -u NODE_OPTIONS node "$REPO/lib/product.js" doctor-line 2>/dev/null)" || return 0
   IFS="$(printf '\t')" read -r st title detail fix <<EOF_PRODUCTS
 $line
 EOF_PRODUCTS

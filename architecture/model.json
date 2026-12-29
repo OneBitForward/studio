@@ -187,7 +187,7 @@
       "name": "Telegram front desk",
       "short": "Telegram front desk",
       "purpose": "A narrow Claude session whose only job is to record your Telegram answers.",
-      "description": "The front desk (also called the concierge) is a Claude session with its own config folder, holding only the Telegram plugin. It reads the list of open questions and writes your answer as a small reply file. It has no shell, no web access and no other tools: a deny-by-default tool guard allows only those two files and replies to you, with no file uploads. It starts only from the merged main checkout, with settings that match what install generated, an access list of only your Telegram ID, a clean environment and your Claude subscription login; the supervisor re-checks every ten seconds and stops it otherwise. It cannot approve high-stakes decisions. The harness checks every reply again and sends you its own receipt.",
+      "description": "The front desk (also called the concierge) is a Claude session with its own config folder, holding only the Telegram plugin. It reads the list of open questions and writes your answer as a small reply file. It has no shell, no web access and no other tools: a deny-by-default tool guard allows only those two files and replies to you, with no file uploads. It starts only from the merged main checkout, with settings that match what install generated, an access list of only your Telegram ID, a clean environment and your Claude subscription login; the supervisor re-checks every ten seconds and stops it otherwise. It cannot approve high-stakes decisions. The harness checks every reply again and sends you its own receipt. You set it up once with studio channel login: it signs in through your default browser, then lets you answer Claude's first-run and folder-trust questions at your terminal, and the channel refuses to start until that is done. channel status also says when a running session is not listening, was refused a tool it needs, or when the service keeps failing; on a Mac the service cannot run from Documents, Desktop, Downloads or iCloud Drive, so install refuses there.",
       "status": "live",
       "evidence": [
         {
@@ -222,7 +222,7 @@
       "name": "Studio Console",
       "short": "Studio Console",
       "purpose": "A private web app on the machine for health, questions, settings and this map.",
-      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same); in a terminal it opens your browser signed in, and the sign-in link is also printed there. studio console open signs a browser in to the Console that is already running: the Console leaves a private session file for your user, and the command first checks that the Console really answers on its port before it opens a one-time link. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the last results it already has, so showing it never starts a check. It also lists open questions, the settings and this Architecture page. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its copy buttons, command blocks, summary tiles, check rows, menu and colour-mode switch are the design system's own components; the menu stays in place while a page scrolls. Its gallery is shown inside the Design system page; that gallery is the only page that may be framed, and only by the Console itself.",
+      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same); in a terminal it opens your browser signed in, and the sign-in link is also printed there. studio console open signs a browser in to the Console that is already running: the Console leaves a private session file for your user, and the command first checks that the Console really answers on its port before it opens a one-time link. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the last results it already has, so showing it never starts a check. It also lists open questions, the settings and this Architecture page. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its copy buttons, command blocks, summary tiles, check rows, menu and colour-mode switch are the design system's own components; the menu stays in place while a page scrolls. Its text is set in Inter, a free typeface (SIL Open Font License) that the Console serves itself, so no page loads anything from another site. Its gallery is shown inside the Design system page, with every character's real typefaces; that gallery is the only page that may be framed, and only by the Console itself.",
       "status": "live",
       "evidence": [
         {
@@ -300,6 +300,10 @@
         {
           "type": "file",
           "value": "dashboard/console-session.js"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/vendor/design-system/fonts/OFL-Inter.txt"
         }
       ],
       "try": [
@@ -423,6 +427,10 @@
         {
           "type": "file",
           "value": "lib/director-cli.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/tty-confirm.js"
         },
         {
           "type": "file",
@@ -744,7 +752,7 @@
       "name": "Web guidance (pinned)",
       "short": "Web guidance",
       "purpose": "Current HTML, CSS and browser JavaScript practice that agents look up before they change web UI.",
-      "description": "Chrome's Modern Web Guidance, at one version the studio has reviewed. config/agent-tools.json pins it by version and sha512. On first use, and on bootstrap and update, studio web-guidance downloads exactly that package and checks its hash before unpacking it into the state folder. It then runs the package offline in Node's sandbox: it may read only its own folder, cannot write files or start programs, and its usage reporting to Google is switched off. A skill tells agents to search and read the guides this way and never to run the self-updating upstream version. The health check confirms the skill is linked, the files match the pin, and no self-updating copy is installed.",
+      "description": "Chrome's Modern Web Guidance, at one version the studio has reviewed. config/agent-tools.json pins it by version and sha512. On first use, and on bootstrap and update, studio web-guidance downloads exactly that package and checks its hash before unpacking it into the state folder. It then runs the package offline in Node's sandbox: it may read only its own folder, cannot write files or start programs, and its usage reporting to Google is switched off. A skill tells agents to search and read the guides this way and never to run the self-updating upstream version. The health check confirms the skill is linked, the files match the pin, and no self-updating copy is installed. studio link also adds deny rules to Claude Code's own settings (config/claude-permissions.json), so Claude Code refuses an agent's command that would run the upstream package with npx, npm exec, bunx and the like; it only adds those rules and changes nothing else there.",
       "status": "live",
       "evidence": [
         {
@@ -766,6 +774,14 @@
         {
           "type": "file",
           "value": "docs/web-guidance.md"
+        },
+        {
+          "type": "file",
+          "value": "lib/claude-permissions.js"
+        },
+        {
+          "type": "file",
+          "value": "config/claude-permissions.json"
         }
       ],
       "try": [
@@ -973,7 +989,7 @@
       "name": "Repository health",
       "short": "Repository health",
       "purpose": "A report, in the terminal and on a Console page per repository, of whether each managed repository follows the harness rules.",
-      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add).",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add). Where GitHub shows a setting to admins only, you can check it by hand on GitHub and record that with studio confirm repo, for up to 180 days: the item then counts as confirmed by you instead of needing you. The confirmation is bound to the repository's id, its default branch and the check's text, so a change makes it need you again.",
       "status": "live",
       "evidence": [
         {
@@ -1019,6 +1035,18 @@
         {
           "type": "route",
           "value": "/health/repos/recheck"
+        },
+        {
+          "type": "command",
+          "value": "confirm"
+        },
+        {
+          "type": "file",
+          "value": "lib/confirmations.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/confirm-cli.js"
         }
       ],
       "col": 0,
@@ -1388,6 +1416,33 @@
         {
           "type": "file",
           "value": "docs/github-setup.md"
+        }
+      ]
+    },
+    {
+      "id": "confirm-hidden-settings",
+      "name": "Confirming a repository setting GitHub hides from the automation account",
+      "purpose": "Only you record that you checked it, and it expires.",
+      "description": "studio confirm repo re-checks the repository live, shows what you attest to, and asks you to type a random code that appears only on your terminal. It refuses in agent and CI sessions, and agents are denied the command by the harness deny rules and must never run it. On a machine where agents run as your user this stops accidents, not a determined process; passkey signatures will close that gap.",
+      "status": "live",
+      "who": "You",
+      "where": "The Studio machine's terminal",
+      "enforcedBy": [
+        "code",
+        "agreement"
+      ],
+      "evidence": [
+        {
+          "type": "command",
+          "value": "confirm"
+        },
+        {
+          "type": "file",
+          "value": "lib/tty-confirm.js"
+        },
+        {
+          "type": "file",
+          "value": "config/claude-permissions.json"
         }
       ]
     },

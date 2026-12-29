@@ -443,7 +443,12 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   assert.match(doc, /^warn\tproducts: leftover kickoff worktree for pantry\t.*the main checkout's copy is used\tgit -C .* worktree remove .*product-pantry/);
   const empty = monorepo();
   rmSync(join(empty.dir, "docs"), { recursive: true });
-  assert.match((await run(empty, ["list"])).out, /no products yet in acme\/platform/);
+  assert.match((await run(empty, ["list"])).out, /no products yet in acme\/platform. Start one with: studio product new <name>/);
+  // Printed commands use the command bin/studio worked out (studio_cmd), passed as STUDIO_CLI.
+  const cliEnv = (v) => ({ env: { ...empty.env, STUDIO_CLI: v } });
+  assert.match((await run(empty, ["list"], cliEnv("~/work/studio/bin/studio"))).out, /Start one with: ~\/work\/studio\/bin\/studio product new <name>/);
+  assert.match((await run(empty, ["list"], cliEnv("evil\u001b[2J"))).out, /Start one with: studio product new/, "anything odd falls back to studio");
+  assert.match((await run(m, ["status", "nothing"], cliEnv("'/a b/bin/studio'"))).err, /Start it with: '\/a b\/bin\/studio' product new nothing/);
 });
 
 test("check: passes for a good product, fails for problems and an undecided look; prefers the worktree it runs in", async () => {
@@ -658,7 +663,7 @@ test("doctor-line: one line with the products and any malformed tracker", async 
   await run(m, ["new", "pantry", "--accent", "violet"]);
   assert.match(await line(), /^pass\tproducts: pantry \(Brief\), reminders/);
   writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "broken\n");
-  assert.match(await line(), /^warn\tproducts: STATUS.md malformed for pantry\t.*\tstudio product status pantry$/);
+  assert.match(await line(), /^warn\tproducts: STATUS.md malformed for pantry\t.*\tbin\/studio product status pantry$/, "fix hints are recorded as bin/studio, which doctor shows through studio_cmd");
   rmSync(join(m.dir, "docs"), { recursive: true });
   g(m.dir, "worktree", "remove", "--force", wtOf(m, "pantry"));
   assert.match(await line(), /^info\tproducts: none yet in acme\/platform/);
