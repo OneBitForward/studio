@@ -14,6 +14,9 @@ import {
 } from "../lib/console-remote.js";
 import { LOGIN, NAME, PHONE, PORT, SERVER, TABLET, ours, peer, settings, status, stubTailscale } from "./console-remote-fixtures.js";
 
+// reEscape S: S as a literal inside a regular expression.
+const reEscape = (s) => s.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+
 const STUDIO = resolve("bin/studio");
 let base;
 before(() => {
@@ -305,7 +308,7 @@ test("remote on --device: stores the Director's login, the machine's name and ea
   assert.deepEqual(readRemote(w.stateDir).settings, settings({ devices: [PHONE, SERVER] }));
   assert.deepEqual(writes(w.calls()), [["serve", "--bg", "--https=443", `http://127.0.0.1:${PORT}`]], "--https on 443 only, never funnel, never --http");
   assert.deepEqual(serveProblems(w.ts().serve, { name: NAME, port: PORT }), []);
-  assert.match(w.out(), new RegExp(`Remote access is on: https://${NAME.replace(/\./g, "\\.")}/\\nAllowed devices: phone, build-server`));
+  assert.match(w.out(), new RegExp(`Remote access is on: https://${reEscape(NAME)}/\\nAllowed devices: phone, build-server`));
   // Again with another list: the handler is already exactly ours, so only the list changes.
   assert.equal(await w.run(["on", "--device", "tablet"]), 0, w.err());
   assert.deepEqual(readRemote(w.stateDir).settings.devices, [TABLET]);
@@ -430,7 +433,7 @@ test("remote status and doctor: read-only, the state and the findings", async ()
   const calls = writes(w.calls()).length;
   const code = await w.run(["status"], { env: { CLAUDECODE: "1" } });
   assert.equal(code, 0, w.out() + w.err());
-  assert.match(w.out(), new RegExp(`Remote access: on\\nAddress: https://${NAME.replace(/\./g, "\\.")}/\\nTailscale login: ${LOGIN}\\nAllowed devices: phone`));
+  assert.match(w.out(), new RegExp(`Remote access: on\\nAddress: https://${reEscape(NAME)}/\\nTailscale login: ${reEscape(LOGIN)}\\nAllowed devices: phone`));
   assert.match(w.out(), /WARN {2}your device tablet is not on the Console's device list {2}-> tag servers/);
   assert.equal(await w.run(["doctor"]), 0);
   const lines = w.out().split("\n").filter((l) => l.includes(SEP)).map((l) => l.split(SEP));

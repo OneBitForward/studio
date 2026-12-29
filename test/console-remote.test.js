@@ -20,6 +20,9 @@ import * as C from "../lib/confirmations.js";
 import { rules, catalogue, fakeGh, healthyRoutes, ok, PRODUCT, HARNESS } from "./repo-fixtures.js";
 import { LOGIN, NAME, PHONE, SERVER, TABLET, peer, status } from "./console-remote-fixtures.js";
 
+// reEscape S: S as a literal inside a regular expression.
+const reEscape = (s) => s.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+
 const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
 const T0 = Date.parse("2026-12-29T10:00:00.000Z");
 const ORIGIN = `https://${NAME}`;
@@ -326,7 +329,7 @@ test("Settings: a read-only Remote access row with the address, the devices and 
   const on = (await local("/settings")).body;
   const row = /<li class="ob-card studio-locked">\n<header class="ob-card__header"><h3 class="ob-card__title">Remote access<\/h3>[^]*?<\/li>/.exec(on)[0];
   assert.match(row, /<\/svg>On<\/span>/);
-  assert.match(row, new RegExp(`<a class="ob-link" href="https://${NAME.replace(/\./g, "\\.")}/">`));
+  assert.match(row, new RegExp(`<a class="ob-link" href="https://${reEscape(NAME)}/">`));
   assert.match(row, /<code>phone<\/code>, <code>tablet<\/code>/);
   assert.match(row, /data-ob-copy-source>[^<]*studio console remote off<\/code>/);
   assert.match(row, /studio console remote status<\/code>/);
