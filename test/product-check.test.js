@@ -286,11 +286,34 @@ test("check: CSS outside @layer product, remote CSS, escapes and SVG scripts", (
     ["a{background:url(//*.evil.example/x)}", "bad-link"],
     ["a{background:URL( '//evil.example/y' )}", "bad-link"],
   ]) assert.ok(has(css(t), code), t);
-  assert.deepEqual(cssUrls("a{b:url(/*x*/)} /* url(//hidden) */ c{d:url( 'q.png' )}").urls, ["/*x*/", "q.png"]);
-  // Text inside an ordinary string is not a URL; real url() tokens and @import strings are.
-  assert.deepEqual(cssUrls('a::before{content:"url(https://example.com) @import \'x\'"} b{c:url(ok.png)}').urls, ["ok.png"]);
+  // URL discovery is context-free: a url( or @import in a comment or a string is extracted and checked too
+  // (refused on purpose, the scanner does not trust its own notion of context).
+  assert.deepEqual(cssUrls("a{b:url(/*x*/)} /* url(//hidden) */ c{d:url( 'q.png' )}").urls, ["/*x*/", "q.png", "//hidden"]);
+  assert.deepEqual(cssUrls('a::before{content:"url(https://example.com)"} b{c:url(ok.png)}').urls, ["ok.png", "https://example.com"]);
   assert.deepEqual(cssUrls('@import "a.css"; @import url(b.css); a{content:"x"}').urls, ["a.css", "b.css"]);
-  assert.deepEqual(cssUrls("a{content:'@import \"//e\"'}").urls, []);
+  assert.deepEqual(cssUrls("a{content:'@import \"//e\"'}").urls, ["//e"]);
+  for (const t of [
+    "@layer product{a{content:'url(http://evil.example/s)'}}",
+    "@layer product{a{b:c}/* background:url(http://evil.example/c) */}",
+    "@layer product{a{content:'x'}}/* @import 'http://evil.example/i'; */",
+  ]) assert.ok(has(checkProduct(withPages({ "prototype.css": t })), "bad-link", /evil\.example/), t);
+  // The gate's tokenizer differential, and url( after any name character
+  const poc = '@layer product{a{b:xurl(index.html?/*) " */ ) ; background:url(http://evil.example/x); " /* " */ }}\n';
+  const pp = checkProduct(withPages({ "prototype.css": poc }));
+  assert.ok(has(pp, "bad-link", /evil\.example\/x/) && has(pp, "css", /url\( must not follow a name character/));
+  for (const pre of ["x", "-", "@", "#", "1", "_", "\u00a0", "\u00e9"]) {
+    assert.ok(cssUrls(`a{b:${pre}url(s.png)}`).issues.some((m) => /must not follow a name character/.test(m)), JSON.stringify(pre));
+  }
+  for (const ok of ["a{b:url(s.png)}", "a{b:(url(s.png))}", "a{b: url(s.png)}", "a{b:,url(s.png)}"]) assert.deepEqual(cssUrls(ok).issues, [], ok);
+  // Constructs whose boundaries could be disputed fail: comments or quotes in parentheses, { } ; in strings.
+  for (const [t, re] of [
+    ['a:not([data-x="1"]){}', /quote inside parentheses/],
+    ["@media (min-width: 1px /* x */) {}", /comment inside parentheses/],
+    ["a{b:var(--c, 'd')}", /quote inside parentheses/],
+    ['a{content:"x;y"}', /string with \{ \} or ; inside/],
+    ["a{content:'}'}", /string with \{ \} or ; inside/],
+  ]) assert.ok(cssUrls(t).issues.some((m) => re.test(m)), t);
+  assert.deepEqual(cssUrls("a:not([data-x=one]){b:url('s.png')} c{content:'ok'}").issues, [], "url(\"...\") and plain strings are fine");
   for (const [t, re] of [
     ['a{content:"open', /unterminated string/],
     ["a{content:'x\n'}", /unterminated string/],
