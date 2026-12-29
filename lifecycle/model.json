@@ -527,7 +527,7 @@
           ]
         },
         {
-          "text": "The planner picks up your answer with studio answer get and continues.",
+          "text": "The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (studio questions withdraw, at the terminal), it never re-asks that question: it tells you in its session and asks how to go on with a new question.",
           "who": [
             "planner session"
           ]

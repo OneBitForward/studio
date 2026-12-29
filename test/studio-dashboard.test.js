@@ -355,18 +355,35 @@ test("fix hints that use the clipboard keep Copy and warn that copying replaces 
 const QUESTIONS = [
   { ref: "Q-1", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: `Pick ${HOSTILE}`, options: ["08:00", `<b>${HOSTILE}</b>`], status: "open", ageSeconds: 300, answer: null },
   { ref: "Q-2", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Ship release 1.2", status: "open", ageSeconds: 7200, answer: null },
-  { ref: "Q-3", ts: "2026-01-01T00:00:00Z", project: "other", kind: "blocker", tier: "chat", summary: "Answered one", status: "answered", ageSeconds: 10, answer: { answer: "x" } },
+  { ref: "Q-3", ts: "2026-01-01T00:00:00Z", project: "other", kind: "blocker", tier: "chat", summary: "Answered one", status: "answered", ageSeconds: 10, answer: { answer: "x", ts: "2026-01-03T00:00:00Z" } },
   { ref: "Q-4", ts: "2026-01-01T00:00:00Z", project: `x${HOSTILE}`, kind: `weird${HOSTILE}`, tier: "chat", summary: "odd kind", status: "open", ageSeconds: 200000, answer: null },
+  { ref: "Q-5", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "approval", tier: "dashboard", summary: "Stale approval", status: "withdrawn", ageSeconds: 10, answer: null, withdrawn: { ts: "2026-01-02T00:00:00Z", by: "cli:x", reason: `throwaway ${HOSTILE}` } },
+  { ref: "Q-6", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: "Odd status", status: `weird${HOSTILE}`, ageSeconds: 10, answer: null },
 ];
 
 test("questions page lists open questions read-only, with tier hints and escaping", async () => {
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
   const r = await request("/questions");
   assert.equal(r.status, 200);
-  assert.ok(calls().some((c) => c[0] === "questions" && c[1] === "--open" && c[2] === "--json"));
+  assert.ok(calls().some((c) => JSON.stringify(c) === JSON.stringify(["questions", "--json", "--history", "50"])), "the history is bounded by the CLI");
   assert.match(r.body, /<a class="ob-nav__link" href="\/questions" aria-current="page">[^]*?Questions<\/a>/);
   assert.match(r.body, /3 open\./);
-  assert.ok(!r.body.includes("Answered one"), "answered questions are not listed");
+  // Answered and withdrawn questions are not in "Needs you": they are in the history, with a status word.
+  const [needsYou, history] = r.body.split('<h2 id="history-h">History</h2>');
+  assert.ok(history, "history section is shown");
+  for (const gone of ["Answered one", "Stale approval", "Odd status"]) assert.ok(!needsYou.includes(gone), gone);
+  assert.match(history, /Withdrawn<\/span> <code>Q-5<\/code> Stale approval/);
+  assert.match(history, /Answered<\/span> <code>Q-3<\/code> Answered one/);
+  assert.match(history, /reason: throwaway &lt;script&gt;/);
+  // Newest settled first: Q-3 was answered (3 Jan) after Q-5 was withdrawn (2 Jan), though it was asked earlier.
+  assert.ok(history.indexOf("Q-3") < history.indexOf("Q-5"), "newest settled first");
+  assert.ok(!r.body.includes("Odd status"), "an unknown status is shown nowhere");
+  // Every open question has a Withdraw disclosure with the terminal command to copy; closed ones do not.
+  assert.equal(needsYou.match(/<details class="studio-withdraw"><summary>Withdraw<\/summary>/g).length, 3);
+  assert.match(needsYou, /Run it in your terminal\. It asks for a confirmation code\.<\/p>/);
+  assert.match(needsYou, /data-ob-copy-source>\S*\/studio questions withdraw Q-1<\/code>/);
+  assert.match(needsYou, /data-ob-copy-source>\S*\/studio questions withdraw Q-2<\/code>/);
+  assert.ok(!history.includes("questions withdraw"));
   assert.ok(!r.body.includes("<script>alert"));
   assert.ok(!r.body.includes("<b>"));
   assert.ok(r.body.includes("&lt;b&gt;&lt;script&gt;"));
@@ -375,6 +392,11 @@ test("questions page lists open questions read-only, with tier hints and escapin
   assert.match(r.body, /bin\/studio answer set Q-1 VALUE --source cli<\/code>/);
   assert.match(r.body, /bin\/studio answer set Q-2 ANSWER --source cli<\/code>/);
   assert.ok(!r.body.includes("answer set x"), "a ref that is not Q-n never reaches a command");
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: [{ ...QUESTIONS[0], ref: `Q-1 ${HOSTILE}` }] });
+  const odd = (await request("/questions")).body;
+  assert.match(odd, /data-ob-copy-source>\S*\/studio questions withdraw REF<\/code>/, "a hostile ref never reaches the command");
+  assert.ok(!odd.includes("<script>alert"));
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
   assert.match(r.body, /Approve at the Studio machine&#39;s terminal for now/);
   assert.equal(r.body.match(/Approve at the Studio machine&#39;s terminal/g).length, 1);
   assert.match(r.body, /asked 5 min ago/);
@@ -383,6 +405,19 @@ test("questions page lists open questions read-only, with tier hints and escapin
   assert.match(r.body, /<span class="ob-badge"><svg[^>]*><use[^>]*\/><\/svg>Question<\/span>/, "unknown kind falls back to Question");
   assert.ok(!/<form[^>]*action="\/questions"/.test(r.body), "no answering form in this PR");
   assert.equal((await request("/questions", { method: "POST", headers: { Origin: origin() } })).status, 405);
+  setScenario({ doctor: DOCTOR, config: CONFIG });
+});
+
+test("questions page: a long history never hides the open questions; at most 50 are shown", async () => {
+  const many = Array.from({ length: 120 }, (_, i) => ({ ref: `Q-${i + 10}`, ts: "2026-01-01T00:00:00Z", project: "p", kind: "question", tier: "chat", summary: `Old ${i + 10}`, status: "answered", ageSeconds: 10, answer: { answer: "x", ts: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString() } }));
+  setScenario({ doctor: DOCTOR, config: CONFIG, questions: [QUESTIONS[0], ...many] });
+  const r = await request("/questions");
+  assert.equal(r.status, 200);
+  assert.match(r.body, /1 open\./);
+  const history = r.body.split('<h2 id="history-h">History</h2>')[1];
+  assert.equal(history.match(/<li class="studio-history__item">/g).length, 50);
+  assert.match(history, /^[^]*?Q-129<\/code> Old 129/, "the newest settled one is first");
+  assert.ok(!history.includes("Old 79<"), "older ones are cut");
   setScenario({ doctor: DOCTOR, config: CONFIG });
 });
 
