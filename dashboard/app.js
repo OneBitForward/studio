@@ -1,9 +1,30 @@
 // Studio Console progressive enhancement. Every page works without this file:
-// copy buttons, the colour-mode control, confirmation dialogs, toasts and loading skeletons only add to it.
+// copy buttons, the colour-mode control, filters, the in-place re-check, confirmation dialogs, toasts
+// and loading skeletons only add to it. The logic that can be tested without a browser is in console-client.js.
+const SPRITE = "/vendor/design-system/icons.svg";
+const client = import("/console-client.js");
+
+// announce: a polite, visually hidden live region (one per page, from layout()).
+function announce(text) {
+  const region = document.querySelector("[data-announce]");
+  if (!region || !text) return;
+  region.textContent = "";
+  setTimeout(() => (region.textContent = text), 50);
+}
+function svgIcon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "ob-icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `${SPRITE}#ob-icon-${name}`);
+  svg.append(use);
+  return svg;
+}
 
 // ---------- Copy buttons (Director rule: every command is copyable) ----------
 // The clipboard write happens inside the click handler (user activation). Without clipboard access the
-// command text is selected instead, so the keyboard shortcut copies it. Either way the button says so.
+// command text is selected instead, so the keyboard shortcut copies it. The button never changes size:
+// only its icon and its tooltip change (see applyCopyState in console-client.js).
 function selectText(el) {
   const range = document.createRange();
   range.selectNodeContents(el);
@@ -11,26 +32,188 @@ function selectText(el) {
   sel.removeAllRanges();
   sel.addRange(range);
 }
-function feedback(btn, text) {
-  const label = btn.querySelector("[data-copy-label]") ?? btn;
-  label.setAttribute("aria-live", "polite");
-  label.textContent = text;
-  clearTimeout(btn._copyTimer);
-  btn._copyTimer = setTimeout(() => (label.textContent = "Copy"), 2500);
-}
 document.addEventListener("click", (ev) => {
   const btn = ev.target instanceof Element && ev.target.closest("button[data-copy]");
   if (!btn) return;
   const code = document.getElementById(btn.dataset.copy);
   if (!code) return;
+  const tip = btn.parentElement && btn.parentElement.querySelector("[data-copy-tip]");
   const text = code.textContent;
+  const show = (state) =>
+    client.then((m) => {
+      announce(m.applyCopyState(btn, tip, state, SPRITE).announce);
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => m.applyCopyState(btn, tip, "idle", SPRITE), m.COPY_RESET_MS);
+    });
   const fallback = () => {
     selectText(code);
-    feedback(btn, "Selected: press Ctrl+C or Cmd+C");
+    show("failed");
   };
   if (!navigator.clipboard || !window.isSecureContext) return fallback();
-  navigator.clipboard.writeText(text).then(() => feedback(btn, "Copied"), fallback);
+  navigator.clipboard.writeText(text).then(() => show("copied"), fallback);
 });
+// Escape hides a tooltip without moving focus (WCAG 1.4.13); it comes back on the next hover or focus.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  for (const t of document.querySelectorAll(".ob-tooltip:hover, .ob-tooltip:focus-within, .studio-tip-show")) t.classList.add("ob-tooltip--dismissed");
+});
+for (const type of ["mouseleave", "focusout"]) {
+  document.addEventListener(type, (ev) => {
+    if (ev.target instanceof Element && ev.target.classList.contains("ob-tooltip")) ev.target.classList.remove("ob-tooltip--dismissed");
+  }, true);
+}
+
+// ---------- Health filters: the four summary cards filter the list in place ----------
+// Without script the cards submit ?status= and the server filters; with it the same buttons switch the
+// filter here and the address is updated, so it can still be bookmarked.
+function applyFilter(m, filter) {
+  const list = document.querySelector("[data-health-list]");
+  if (!list) return;
+  const sections = [...list.querySelectorAll("[data-group]")];
+  const rows = sections.map((g) => [...g.querySelectorAll("li[data-key]")]);
+  const plan = m.planFilter(rows.map((rs) => rs.map((li) => ({ status: li.dataset.status, needsYou: li.hasAttribute("data-needs-you") }))), filter);
+  sections.forEach((g, i) => {
+    g.hidden = plan.groups[i].hidden;
+    rows[i].forEach((li, j) => (li.hidden = plan.groups[i].rows[j]));
+  });
+  const empty = list.querySelector("[data-filter-empty]");
+  if (empty) empty.hidden = !plan.empty;
+  let note = "";
+  for (const btn of document.querySelectorAll("#health-filter [data-filter-value]")) {
+    const pressed = btn.dataset.filterValue === filter;
+    btn.setAttribute("aria-pressed", String(pressed));
+    btn.value = pressed ? "" : btn.dataset.filterValue;
+    if (pressed) note = btn.dataset.filterNote;
+  }
+  const bar = list.querySelector("[data-filter-note]");
+  if (bar) {
+    bar.hidden = !filter;
+    bar.querySelector("[data-filter-text]").textContent = filter ? `Showing ${note} only.` : "";
+  }
+  for (const input of document.querySelectorAll("form[data-recheck] input[name=status]")) input.value = filter;
+  history.replaceState(null, "", m.filterUrl(location.href, filter));
+  announce(filter ? `Showing ${note} only: ${plan.shown} of ${plan.total}.` : `Showing all ${plan.total} checks.`);
+}
+document.addEventListener("submit", (ev) => {
+  const form = ev.target;
+  if (!(form instanceof HTMLFormElement) || form.id !== "health-filter" || !document.querySelector("[data-health-list]")) return;
+  ev.preventDefault();
+  const value = ev.submitter && ev.submitter.name === "status" ? ev.submitter.value : "";
+  client.then((m) => applyFilter(m, m.parseFilter(value)));
+});
+
+// ---------- Re-check in place ----------
+// The same protected POST as the form (CSRF token, same origin), asking for the server's fixed-shape JSON.
+// The summary, the list and the menu are replaced; the filter and the open details stay. One run at a time.
+let rechecking = false;
+function calloutEl(kind, title, text) {
+  const box = document.createElement("div");
+  box.className = `ob-callout ob-callout--${kind}`;
+  box.setAttribute("role", kind === "danger" ? "alert" : "status");
+  const t = document.createElement("p");
+  t.className = "ob-callout__title";
+  t.textContent = title;
+  const body = document.createElement("div");
+  body.className = "ob-callout__text studio-callout__body";
+  const p = document.createElement("p");
+  p.textContent = text;
+  body.append(p);
+  box.append(svgIcon(kind === "danger" ? "fail" : "warn"), t, body);
+  return box;
+}
+function showToast(message) {
+  const region = document.querySelector(".ob-toast-region");
+  if (!region || !message) return;
+  const t = document.createElement("div");
+  t.className = "ob-toast ob-toast--success";
+  const msg = document.createElement("span");
+  msg.className = "ob-toast__message";
+  msg.textContent = message;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "ob-toast__action";
+  close.setAttribute("aria-label", "Dismiss");
+  close.append(svgIcon("close"));
+  close.addEventListener("click", () => t.remove());
+  t.append(svgIcon("pass"), msg, close);
+  region.replaceChildren(t);
+  setTimeout(() => t.remove(), 6000);
+}
+function swap(selector, html) {
+  const old = document.querySelector(selector);
+  if (!old) return;
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  old.replaceWith(tpl.content);
+}
+async function recheckInPlace(form) {
+  if (rechecking) return;
+  rechecking = true;
+  const m = await client;
+  const btn = form.querySelector("button[type=submit]");
+  const label = btn.textContent;
+  const main = document.getElementById("main");
+  const notice = document.querySelector("[data-recheck-notice]");
+  const spinner = document.createElement("span");
+  spinner.className = "ob-spinner";
+  spinner.setAttribute("role", "status");
+  spinner.setAttribute("aria-label", form.dataset.busy || "Checking");
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.replaceChildren(spinner, document.createTextNode(form.dataset.busy || "Checking"));
+  main.setAttribute("aria-busy", "true");
+  try {
+    let res;
+    try {
+      res = await fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)), headers: { Accept: "application/json" }, credentials: "same-origin", redirect: "error", cache: "no-store" });
+    } catch {
+      throw new Error("The Console did not answer. Check that it is still running, then try again.");
+    }
+    const json = (res.headers.get("content-type") || "").startsWith("application/json");
+    const data = json ? m.readRecheck(await res.json().catch(() => null)) : null;
+    if (!data) throw new Error(m.recheckError(res.status));
+    if (!data.ok) throw new Error(data.message);
+    const open = new Set([...document.querySelectorAll("[data-health-list] li[data-key] > details[open]")].map((d) => d.parentElement.dataset.key));
+    swap("[data-health-summary]", data.summary);
+    swap("[data-health-list]", data.list);
+    const nav = document.querySelector("[data-studio-nav]");
+    if (nav) nav.innerHTML = data.nav;
+    for (const li of document.querySelectorAll("[data-health-list] li[data-key]")) if (open.has(li.dataset.key)) li.querySelector("details").open = true;
+    if (notice) notice.replaceChildren(...(data.notice ? [calloutEl("warning", "Not checked again yet", data.notice)] : []));
+    showToast(data.message);
+    announce(data.message || data.notice);
+  } catch (err) {
+    if (notice) notice.replaceChildren(calloutEl("danger", "Could not check again", err.message));
+    announce(`Could not check again. ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.removeAttribute("aria-busy");
+    btn.replaceChildren(label);
+    main.removeAttribute("aria-busy");
+    rechecking = false;
+  }
+}
+document.addEventListener("submit", (ev) => {
+  const form = ev.target;
+  if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-recheck") || ev.defaultPrevented || typeof fetch !== "function") return;
+  ev.preventDefault();
+  recheckInPlace(form);
+});
+
+// ---------- Design system: the gallery frame ----------
+// Its "Back to Studio Console" link leaves the frame instead of loading the Console inside it.
+const gallery = document.querySelector("iframe[data-gallery]");
+if (gallery) {
+  const fix = () => {
+    try {
+      for (const a of gallery.contentDocument.querySelectorAll('a[href="/"]')) a.target = "_top";
+    } catch {
+      // not loaded yet
+    }
+  };
+  gallery.addEventListener("load", fix);
+  fix();
+}
 
 // ---------- Light, dark or system (character and accent are fixed by the product) ----------
 const themeControls = [...document.querySelectorAll("[data-theme-control]")];
@@ -45,6 +228,8 @@ if (themeControls.length) {
       set.addEventListener("change", (ev) => {
         if (!(ev.target instanceof HTMLInputElement)) return;
         sync(setThemePreference(ev.target.value));
+        // The gallery reads the same saved choice when it loads.
+        if (gallery && gallery.contentWindow) gallery.contentWindow.location.reload();
       });
     }
   });
@@ -88,7 +273,7 @@ document.addEventListener("submit", (ev) => {
   btn.replaceChildren(spinner, document.createTextNode(form.dataset.busy));
 });
 
-// ---------- Skeleton while a slow page loads (Health and Repositories run checks) ----------
+// ---------- Skeleton while a slow page loads (This machine and repository pages may run checks) ----------
 const loading = document.getElementById("studio-loading");
 document.addEventListener("click", (ev) => {
   const link = ev.target instanceof Element && ev.target.closest("a[data-slow]");

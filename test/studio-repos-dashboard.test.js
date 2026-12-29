@@ -1,3 +1,5 @@
+// Repository health in Studio Console: one page per managed repository under /health/repos/<owner>/<name>,
+// laid out like This machine (the one shared renderer), and a card per repository on the Health overview.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -6,18 +8,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
 import { settingsPage, layout, plural } from "../dashboard/pages.js";
-import { reposPage } from "../dashboard/repos-page.js";
-import { relativeTime, checkList, checkDetails, statusIcon, countsLine, externalLink, STATUS_LABEL } from "../dashboard/health-ui.js";
-import { createRepoHealth } from "../dashboard/repos-route.js";
+import { repoPage, repoParts } from "../dashboard/health-pages.js";
+import { relativeTime, checkRow, statusIcon, externalLink, STATUS_LABEL, normaliseChecks, repoGroup, REPO_GROUPS } from "../dashboard/health-ui.js";
+import { createRepoHealth, loadRepoCatalogue } from "../dashboard/repos-route.js";
 import { catalogue } from "./repo-fixtures.js";
 
 const HOSTILE = '<script>alert("x")</script> & \'q\'';
+const REPO = "example-org/example-repo";
+const PAGE = `/health/repos/${REPO}`;
 const chk = (id, status, extra = {}) => ({ id, title: `T ${id}`, status, detail: `d ${id}`, fix: { steps: ["Do this", `Hostile ${HOSTILE}`], url: "https://github.com/example-org/example-repo/settings/rules", ...extra.fix }, ...extra.top });
 const REPORT = {
-  at: "2026-01-01T00:00:00.000Z",
+  at: new Date().toISOString(), // fresh, so the menu and the overview show its status (older results are grey)
   repos: [
     {
-      repo: "example-org/example-repo", kind: "product", status: "fail", counts: { pass: 1, warn: 1, fail: 1, manual: 1, info: 1 },
+      repo: REPO, kind: "product", status: "fail", counts: { pass: 1, warn: 1, fail: 1, manual: 1, info: 1 },
       checks: [
         chk("secret-scanning", "manual"),
         chk("rules-required-checks", "fail", { fix: { copy: ["quality / test", "security / codeql"], command: "gh auth status" } }),
@@ -27,6 +31,7 @@ const REPORT = {
       ],
     },
     { repo: "example-org/<img src=x>", kind: "harness", status: "pass", counts: { pass: 2, warn: 0, fail: 0, manual: 0, info: 0 }, checks: [chk("rules-no-deletion", "pass")] },
+    { repo: "example-org/studio-example", kind: "harness", status: "pass", counts: { pass: 1 }, checks: [chk("rules-no-deletion", "pass")] },
   ],
 };
 REPORT.repos[0].checks[0].title = `T secret-scanning ${HOSTILE}`;
@@ -43,6 +48,7 @@ fs.appendFileSync(here + "/calls.log", JSON.stringify(process.argv.slice(2)) + "
 const s = JSON.parse(fs.readFileSync(here + "/scenario.json", "utf8"));
 const a = process.argv.slice(2);
 if (a[0] === "repo" && a[1] === "check") { process.stdout.write(s.raw ?? JSON.stringify(s.report)); process.exit(s.code ?? 1); }
+if (a[0] === "config" && a[1] === "list") { process.stdout.write(JSON.stringify([{ key: "STUDIO_REPOS", kind: "repos", value: s.managed ?? "", default: "", allowed: null, description: "Managed repos", cliOnly: true }])); process.exit(0); }
 process.exit(9);
 `);
   chmodSync(stub, 0o755);
@@ -56,7 +62,7 @@ process.exit(9);
 after(() => server.close());
 
 function setScenario(s) {
-  writeFileSync(join(dir, "scenario.json"), JSON.stringify(s));
+  writeFileSync(join(dir, "scenario.json"), JSON.stringify({ managed: `${REPO},example-org/studio-example`, ...s }));
 }
 const checkCalls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c[0] === "repo") : []);
 
@@ -75,144 +81,154 @@ function request(path, { method = "GET", headers = {}, body } = {}) {
     req.end();
   });
 }
-function origin() {
-  return `http://127.0.0.1:${port}`;
-}
+const origin = () => `http://127.0.0.1:${port}`;
 const postRecheck = (fields, headers = {}) => {
   const body = new URLSearchParams(fields).toString();
-  return request("/repos/recheck", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin(), ...headers }, body });
+  return request("/health/repos/recheck", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin(), ...headers }, body });
 };
+const token = async () => /name="csrf" value="([0-9a-f]+)"/.exec((await request(PAGE)).body)[1];
 
-test("repos page needs a session", async () => {
-  const r = await request("/repos", { headers: { Cookie: undefined } });
-  assert.equal(r.status, 401);
-  assert.equal((await request("/repos/recheck", { method: "POST", headers: { Cookie: undefined, Origin: origin() }, body: "" })).status, 401);
+test("repository pages need a session", async () => {
+  assert.equal((await request(PAGE, { headers: { Cookie: undefined } })).status, 401);
+  assert.equal((await request("/health/repos/recheck", { method: "POST", headers: { Cookie: undefined, Origin: origin() }, body: "" })).status, 401);
 });
 
-test("repos page layout: summary, cards, attention first, passed folded, details", async () => {
-  const r = await request("/repos");
+test("a repository page has the same layout as This machine: summary cards, groups, problems first, details", async () => {
+  const r = await request(PAGE);
   assert.equal(r.status, 200);
   const b = r.body;
-  assert.match(b, /<a class="ob-nav__link" href="\/repos" aria-current="page" data-slow>[^]*?Repositories<\/a>/);
-  assert.match(b, /2 repositories &middot; 1 failing &middot; 1 warning &middot; 1 need you &middot; 3 passed/);
-  assert.match(b, /class="ob-card ob-card__body studio-overall" data-status="fail"/); // the overall badge is the worst status
-  assert.match(b, /Checked <time datetime="2026-01-01T00:00:00\.000Z" title="2026-01-01T00:00:00\.000Z">[^<]*ago<\/time>/);
-  assert.equal((b.match(/class="ob-card ob-card--interactive studio-repo-card"/g) || []).length, 2);
-  assert.match(b, /href="#r-example-org-example-repo">/);
-  assert.match(b, /<h2 class="ob-card__title" id="r-example-org-example-repo">/);
-  const sec = b.slice(b.indexOf('<section class="ob-card studio-repo"'), b.indexOf("</section>"));
-  assert.ok(sec.indexOf("Needs attention") < sec.indexOf("1 check passed"));
-  const attention = sec.slice(sec.indexOf("Needs attention"), sec.indexOf('<details class="studio-fold">'));
-  assert.ok(!attention.includes("T access"), "info items are not under Needs attention");
-  assert.match(sec, /<details class="studio-fold"><summary>[^]*?1 information item<\/summary>[^]*?T access/);
-  assert.ok(sec.indexOf("T rules-required-checks") < sec.indexOf("T workflows-current") && sec.indexOf("T workflows-current") < sec.indexOf("T secret-scanning"), "fail, warn, manual order");
-  assert.match(b, /<details class="studio-fold"><summary>.*1 check passed<\/summary>/s);
-  assert.match(b, /<h4 class="studio-check__h">What this checks<\/h4>/);
+  assert.match(b, /<a class="ob-nav__link studio-subnav__link" href="\/health\/repos\/example-org\/example-repo" aria-current="page" data-slow>example-repo<span class="studio-ind"/);
+  assert.match(b, /<h1 class="studio-title">example-org\/example-repo<\/h1>/);
+  assert.match(b, /<nav class="ob-breadcrumb" aria-label="Breadcrumb">[^]*?<a href="\/health">Health<\/a>/);
+  assert.match(b, /<section class="studio-summary" aria-labelledby="summary-h" data-health-summary>/);
+  assert.match(b, /1 failing and 1 warning\. 1 needs you\. 1 passed, 1 for information\./);
+  assert.match(b, /Checked <time datetime="[^"]+" title="[^"]+">just now<\/time>/);
+  for (const [s, n] of [["pass", 1], ["warn", 1], ["fail", 1], ["manual", 1]]) {
+    assert.match(b, new RegExp(`<button type="submit" class="ob-card studio-stat" name="status" value="${s}" aria-pressed="false"[^>]*data-status="${s}">[^]*?<span class="studio-stat__number">${n}</span></button>`));
+  }
+  assert.match(b, /<form class="studio-stats" method="get" action="\/health\/repos\/example-org\/example-repo" id="health-filter"/);
+  // groups in a fixed order, problems first inside a group
+  assert.ok(b.indexOf('id="g-access"') < b.indexOf('id="g-rules"') && b.indexOf('id="g-rules"') < b.indexOf('id="g-workflows"') && b.indexOf('id="g-workflows"') < b.indexOf('id="g-security"'));
+  const rules = b.slice(b.indexOf('id="g-rules"'), b.indexOf('id="g-workflows"'));
+  assert.ok(rules.indexOf("T rules-required-checks") < rules.indexOf("T rules-no-deletion"));
+  assert.match(b, /<h3 class="studio-check__h">What this checks<\/h3>/);
   assert.match(b, /<ol class="studio-steps"><li>Do this<\/li>/);
   assert.match(b, /<code id="cmd-\d+">quality \/ test<\/code>/);
   assert.match(b, /<code id="cmd-\d+">gh auth status<\/code>/);
   assert.match(b, /target="_blank" rel="noopener noreferrer"/);
-  assert.match(b, /https:\/\/github\.com\/example-org\/example-repo\/settings\/rules/);
   assert.ok(!b.includes("javascript:alert"), "only github links are rendered");
   for (const label of ["Pass", "Warning", "Fail", "Needs you", "Info"]) assert.ok(b.includes(`</svg>${label}</span>`), label);
-  assert.equal((b.match(/aria-hidden="true"/g) || []).length > 5, true);
-  assert.match(b, /action="\/repos\/recheck"/);
-  assert.match(b, /href="\/console\.css"/);
+  assert.match(b, /<form method="post" action="\/health\/repos\/recheck" data-busy="Checking" data-recheck><input type="hidden" name="csrf" value="[0-9a-f]{64}"><input type="hidden" name="status" value=""><input type="hidden" name="repo" value="example-org\/example-repo">/);
+  assert.match(b, /Product repository\./);
 });
 
-test("repos page escapes every dynamic string", async () => {
-  const b = (await request("/repos")).body;
+test("a repository page escapes every dynamic string; an invalid name in the report never becomes a page or a menu entry", async () => {
+  const b = (await request(PAGE)).body;
   assert.ok(!b.includes("<script>alert"));
-  assert.ok(!b.includes("<img src=x>"));
-  assert.ok(b.includes("example-org/&lt;img src=x&gt;"));
   assert.ok(b.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;q&#39;"));
+  const overview = (await request("/health")).body;
+  assert.ok(!overview.includes("img src=x"), "invalid repository names are dropped");
+  assert.equal((await request("/health/repos/example-org/%3Cimg%20src=x%3E")).status, 404);
 });
 
-test("static css is served; POST re-check runs a fresh check", async () => {
-  assert.equal((await request("/console.css")).status, 200);
-  const token = /name="csrf" value="([0-9a-f]+)"/.exec((await request("/repos")).body)[1];
+test("the overview has a card per managed repository, with counts, the time it was checked, a link and the old anchor", async () => {
+  await request(PAGE); // runs the check
+  const b = (await request("/health")).body;
+  assert.match(b, /<section class="ob-card studio-area" id="r-example-org-example-repo" aria-labelledby="area-h-1" data-status="fail">/);
+  assert.match(b, /<a class="ob-link" href="\/health\/repos\/example-org\/example-repo">example-org\/example-repo<\/a>/);
+  assert.match(b, /<dl class="studio-counts"><div data-status="pass"><dt>Passed<\/dt><dd>1<\/dd><\/div><div data-status="warn"><dt>Warnings<\/dt><dd>1<\/dd><\/div><div data-status="fail"><dt>Failing<\/dt><dd>1<\/dd><\/div><div data-status="manual"><dt>Needs you<\/dt><dd>1<\/dd><\/div><\/dl>/);
+  assert.match(b, /id="r-example-org-studio-example"/);
+  assert.match(b, /1 area needs attention: example-org\/example-repo \(1 failing\)\./);
+});
+
+test("POST re-check runs a fresh check and returns to the page it came from, keeping a valid filter", async () => {
+  const t = await token();
   const n = checkCalls().length;
-  const done = await postRecheck({ csrf: token });
+  const done = await postRecheck({ csrf: t, repo: REPO, status: "fail" });
   assert.equal(done.status, 303);
-  assert.equal(done.headers.location, "/repos?done=checked");
+  assert.equal(done.headers.location, `${PAGE}?done=checked&status=fail`);
   assert.equal(checkCalls().length, n + 1);
-  await Promise.all([postRecheck({ csrf: token }), postRecheck({ csrf: token })]);
-  assert.ok(checkCalls().length <= n + 3);
+  assert.equal((await postRecheck({ csrf: t, from: "overview" })).headers.location, "/health?done=checked");
+  assert.equal((await postRecheck({ csrf: t, repo: "example-org/not-managed", status: "<b>" })).headers.location, "/health?done=checked", "unknown repository and filter are dropped");
+  await Promise.all([postRecheck({ csrf: t }), postRecheck({ csrf: t })]);
+  assert.ok(checkCalls().length <= n + 5);
 });
 
 test("re-check needs CSRF, same origin and the right method", async () => {
-  const token = /name="csrf" value="([0-9a-f]+)"/.exec((await request("/repos")).body)[1];
+  const t = await token();
   const n = checkCalls().length;
   assert.equal((await postRecheck({})).status, 403);
   assert.equal((await postRecheck({ csrf: "0".repeat(64) })).status, 403);
-  assert.equal((await postRecheck({ csrf: token }, { Origin: "http://evil.example" })).status, 403);
-  assert.equal((await postRecheck({ csrf: token }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await postRecheck({ csrf: t }, { Origin: "http://evil.example" })).status, 403);
+  assert.equal((await postRecheck({ csrf: t }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal(checkCalls().length, n);
-  assert.equal((await request("/repos/recheck")).status, 405);
-  assert.equal((await request("/repos", { method: "POST", headers: { Origin: origin() }, body: "" })).status, 405);
-  assert.equal((await request("/repos", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal((await request("/health/repos/recheck")).status, 405);
+  assert.equal((await request(PAGE, { method: "POST", headers: { Origin: origin() }, body: "" })).status, 405);
+  assert.equal((await request(PAGE, { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
 });
 
-test("empty and broken results", async () => {
-  const token = /name="csrf" value="([0-9a-f]+)"/.exec((await request("/repos")).body)[1];
+test("empty, broken and missing results", async () => {
+  const t = await token();
   setScenario({ report: { at: "x", repos: [] }, code: 0 });
-  await postRecheck({ csrf: token });
-  let r = await request("/repos");
-  assert.match(r.body, /No repositories are managed yet/);
-  assert.match(r.body, /example-org\/example-repo/);
+  await postRecheck({ csrf: t });
+  let r = await request(PAGE);
+  assert.equal(r.status, 200, "a managed repository missing from the report is 'not checked yet', not an error");
+  assert.match(r.body, /Not checked yet/);
+  assert.match(r.body, /<code id="cmd-\d+">[^<]*bin\/studio repo check example-org\/example-repo<\/code>/);
   setScenario({ raw: "not json", code: 3 });
-  await postRecheck({ csrf: token });
-  r = await request("/repos");
+  await postRecheck({ csrf: t });
+  r = await request(PAGE);
   assert.equal(r.status, 502);
   assert.match(r.body, /Repository check failed/);
+  assert.match(r.body, /href="\/health\/repos\/example-org\/example-repo">Try again/);
   setScenario({ report: REPORT });
-  await postRecheck({ csrf: token });
-  assert.equal((await request("/repos")).status, 200);
+  await postRecheck({ csrf: t });
+  assert.equal((await request(PAGE)).status, 200);
 });
 
-test("timeout shows a timed-out message", async () => {
+test("helpers: timeout, catalogue, links, relative times, groups for every repository check id", async () => {
   const rh = createRepoHealth({ studio: async () => ({ code: -1, stdout: "", stderr: "", timedOut: true }) });
-  let out;
-  await rh.page((status, body) => (out = { status, body }));
-  assert.equal(out.status, 502);
-  assert.match(out.body, /timed out/);
-});
-
-test("helpers: unknown status, missing catalogue, counts, links", () => {
-  assert.match(statusIcon("nonsense"), /<svg class="ob-icon" aria-hidden="true"><use href="\/vendor\/design-system\/icons\.svg#ob-icon-info"\/><\/svg>/);
-  assert.equal(countsLine(), "0 passed, 0 warnings, 0 failed, 0 need you");
+  const out = await rh.get(false);
+  assert.equal(out.report, null);
+  assert.equal(out.timedOut, true);
+  assert.deepEqual(loadRepoCatalogue(join(dir, "missing.json")), {});
+  writeFileSync(join(dir, "array.json"), "[1]");
+  assert.deepEqual(loadRepoCatalogue(join(dir, "array.json")), {});
+  assert.ok(loadRepoCatalogue().access.what);
+  assert.match(statusIcon("nonsense"), /#ob-icon-info"/);
   assert.equal(externalLink("http://example.com", "x"), "");
   const ext = externalLink("https://github.com/example-org/example-repo/settings", "Open");
   assert.match(ext, /class="ob-link"[^>]*target="_blank" rel="noopener noreferrer">Open<svg class="ob-icon ob-icon--sm" aria-hidden="true"><use href="[^"]*#ob-icon-external"/);
-  assert.match(ext, /\(opens in a new tab\)/);
   const t0 = Date.parse("2026-01-01T12:00:00Z");
   const rel = (iso) => (/>([^<]*)<\/(?:time|span)>$/.exec(relativeTime(iso, t0)) || [])[1];
   assert.equal(rel("2026-01-01T11:59:50Z"), "just now");
   assert.equal(rel("2026-01-01T11:58:00Z"), "2 minutes ago");
-  assert.equal(rel("2026-01-01T11:30:00Z"), "30 minutes ago");
   assert.equal(rel("2026-01-01T11:00:00Z"), "1 hour ago");
   assert.equal(rel("2025-12-30T12:00:00Z"), "2 days ago");
-  assert.equal(rel("2026-01-02T12:00:00Z"), "just now"); // future times do not go negative
+  assert.equal(rel("2026-01-02T12:00:00Z"), "just now");
   assert.equal(rel("junk"), "at an unknown time");
   assert.equal(Object.keys(STATUS_LABEL).length, 5);
-  assert.match(checkDetails({ title: "t", status: "fail", fix: null }), /class="studio-check" data-status="fail"/);
-  assert.match(checkDetails({ title: "t", status: "info" }, {}, { open: true }), /<details open>/);
-  const html = checkList([chk("zzz-unknown", "fail"), chk("access", "info")], catalogue);
-  assert.match(html, /Needs attention/);
-  assert.match(checkList(undefined, null), /Nothing needs attention/);
-  assert.match(checkList([chk("a", "pass"), chk("b", "pass")], {}), /2 checks passed/);
-  const page = reposPage({ repos: [{ repo: "a/b", kind: "product", status: "weird", counts: null, checks: [] }] }, {}, "t");
-  assert.match(page, /1 repository &middot;/);
-  assert.match(reposPage({}, {}, "t"), /No repositories/);
+  for (const id of Object.keys(catalogue)) assert.notEqual(repoGroup(id), "other", `${id} has a named group`);
+  assert.equal(repoGroup("brand-new"), "other");
+  assert.equal(REPO_GROUPS.at(-1)[0], "other");
+  const [c] = normaliseChecks([{ id: "x", status: "fail", title: "t", fix: null }], "repo");
+  assert.match(checkRow(c), /class="studio-check" data-status="fail" data-key="x"/);
+  assert.match(checkRow(normaliseChecks([{ id: "y", status: "info", title: "t", fix: 5 }], "repo")[0]), /No further details/);
+  const page = repoPage("a/b", { repo: "a/b", kind: "harness", checks: [] }, {}, {});
+  assert.match(page, /Harness repository\./);
+  assert.match(page, /No checks reported/);
+  assert.match(repoParts(null, {}, {}, { repo: "a/b" }).list, /No checks reported/);
 });
 
 test("forced re-check is allowed once per minute: cached result and a notice otherwise", async () => {
   let t = 1000;
   let n = 0;
+  const seen = [];
   const studio = async () => ({ code: 1, stdout: JSON.stringify({ at: "x", repos: [{ repo: "a/b", kind: "product", status: "pass", counts: {}, checks: [] }] }), stderr: "", timedOut: false, n: ++n });
-  const rh = createRepoHealth({ studio, now: () => t });
+  const rh = createRepoHealth({ studio, now: () => t, onResult: (r) => seen.push(r) });
   assert.equal((await rh.get(true)).throttled, undefined);
   assert.equal(n, 1);
+  assert.equal(seen.length, 1, "every finished check is reported to the status board");
   t += 59_000;
   assert.equal((await rh.get(true)).throttled, true);
   assert.equal(n, 1);
@@ -220,16 +236,13 @@ test("forced re-check is allowed once per minute: cached result and a notice oth
   t += 2_000;
   assert.equal((await rh.get(true)).throttled, undefined);
   assert.equal(n, 2);
-  // a failed attempt counts too: no retry storm
   const bad = createRepoHealth({ studio: async () => ({ code: 3, stdout: "nope", stderr: "", timedOut: false }), now: () => t });
   assert.equal((await bad.get(true)).report, null);
   t += 5_000;
   const again = await bad.get(true);
   assert.equal(again.throttled, true);
   assert.equal(again.report, null);
-  let out;
-  await rh.page((status, body) => (out = body), {}, { throttled: true });
-  assert.match(out, /less than a minute old/);
+  assert.match(repoPage("a/b", null, {}, {}, { throttled: true }), /less than a minute old/);
 });
 
 test("with default timings the server answers a quick second re-check with a notice redirect", async () => {
@@ -246,16 +259,20 @@ test("with default timings the server answers a quick second re-check with a not
   });
   try {
     const login = await req2(`/?k=${s2.launchKey}`);
+    assert.equal(login.headers.location, "/health");
     const ck = login.headers["set-cookie"][0].split(";")[0];
     const before = checkCalls().length;
-    const page = await req2("/repos", { cookie: ck });
-    await req2("/repos", { cookie: ck });
+    const page = await req2(PAGE, { cookie: ck });
+    await req2(PAGE, { cookie: ck });
     assert.equal(checkCalls().length, before + 1, "second view is served from the 60 s cache");
-    const token = /name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
-    const re = await req2("/repos/recheck", { method: "POST", cookie: ck, body: `csrf=${token}` });
+    const t = /name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
+    const re = await req2("/health/repos/recheck", { method: "POST", cookie: ck, body: `csrf=${t}&repo=${encodeURIComponent(REPO)}` });
     assert.equal(re.status, 303);
-    assert.equal(re.headers.location, "/repos?notice=throttled");
-    assert.match((await req2("/repos?notice=throttled", { cookie: ck })).body, /less than a minute old/);
+    assert.equal(re.headers.location, `${PAGE}?notice=throttled`);
+    assert.match((await req2(`${PAGE}?notice=throttled`, { cookie: ck })).body, /less than a minute old/);
+    const fromOverview = await req2("/health/repos/recheck", { method: "POST", cookie: ck, body: `csrf=${t}&from=overview` });
+    assert.equal(fromOverview.headers.location, "/health?notice=throttled");
+    assert.match((await req2("/health?notice=throttled", { cookie: ck })).body, /Not checked again yet/);
   } finally {
     s2.close();
   }
@@ -275,21 +292,21 @@ test("one plural helper: 1 warning everywhere, never 1 warnings", () => {
   assert.equal(plural(2, "warning"), "2 warnings");
   assert.equal(plural(0, "warning"), "0 warnings");
   assert.equal(plural(1, "repository", "repositories"), "1 repository");
-  assert.equal(plural(3, "repository", "repositories"), "3 repositories");
-  assert.equal(countsLine({ warn: 1 }), "0 passed, 1 warning, 0 failed, 0 need you");
-  const one = { repo: "example-org/example-repo", kind: "product", status: "warn", counts: { pass: 2, warn: 1, fail: 0, manual: 0, info: 0 }, checks: [chk("workflows-current", "warn"), chk("rules-no-deletion", "pass")] };
-  const page = reposPage({ at: REPORT.at, repos: [one] }, catalogue, "t");
+  const one = { repo: REPO, kind: "product", checks: [chk("workflows-current", "warn"), chk("rules-no-deletion", "pass")] };
+  const page = repoPage(REPO, one, { csrf: "t" }, catalogue);
   assert.doesNotMatch(page, /\b1 warnings\b/);
-  assert.match(page, /1 repository &middot; 0 failing &middot; 1 warning &middot;/);
-  assert.equal((page.match(/1 warning\b/g) || []).length >= 3, true); // summary, card and per-repo line
+  assert.match(page, /1 warning\. Nothing needs you\. 1 passed\./);
   assert.doesNotMatch(layout({ title: "x", current: "", body: "" }), /1 warnings/);
 });
 
-test("the navigation is the design system's sidebar, which becomes a scrolling row on narrow screens", () => {
+test("the navigation is the design system's sidebar, which becomes a scrolling row on narrow screens; Health's areas stay in that row", () => {
   const html = layout({ title: "x", current: "architecture", body: "" });
   assert.match(html, /<aside class="ob-sidebar">/);
-  assert.match(html, /<nav aria-label="Console">[^]*<ul class="ob-nav">/);
-  for (const label of ["Health", "Repositories", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}</a>`));
+  assert.match(html, /<nav aria-label="Console" data-studio-nav>[^]*<ul class="ob-nav">/);
+  for (const label of ["Health", "Questions", "Settings", "Architecture", "Design system"]) assert.match(html, new RegExp(`</svg>${label}(<span class="studio-ind"|</a>)`));
+  assert.ok(!html.includes(">Repositories<"), "Repositories is now part of Health");
   const css = readFileSync(new URL("../dashboard/vendor/design-system/design-system.css", import.meta.url), "utf8");
   assert.match(css, /@container \(width < 760px\) \{[^@]*\.ob-sidebar \.ob-nav \{ display: flex;[^}]*overflow-x: auto/);
+  const own = readFileSync(new URL("../dashboard/console.css", import.meta.url), "utf8");
+  assert.match(own, /@container \(width < 760px\) \{\n {4}\.studio-nav-health, \.ob-sidebar \.studio-subnav \{ display: contents; \}/);
 });

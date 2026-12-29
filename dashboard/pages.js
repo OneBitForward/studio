@@ -1,30 +1,20 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
-import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, statusOf, STATUS, VENDOR } from "./ui.js";
+import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
+import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 
-export { esc, plural };
+export { esc, plural, fixParts, renderFix, catalogueEntry };
 
 export const APP = "Studio Console";
 
-const GROUPS = [
-  ["machine", "Machine"],
-  ["agents", "Agents"],
-  ["local-models", "Local models"],
-  ["secrets", "Secrets"],
-  ["channel", "Channel"],
-  ["github", "GitHub"],
-  ["settings", "Settings"],
-];
-
+// The menu after Health and its areas. Health's sub-entries come from the status board (data, not code).
 const NAV = [
-  ["/", "health", "Health", "pass"],
-  ["/repos", "repos", "Repositories", "check"],
   ["/questions", "questions", "Questions", "info"],
   ["/settings", "settings", "Settings", "menu"],
   ["/architecture", "architecture", "Architecture", "monitor"],
-  ["/design-system/", "design-system", "Design system", "mark"],
+  ["/design-system", "design-system", "Design system", "mark"],
 ];
 
 // shellQuote: a path as one shell word (only when it needs quoting).
@@ -35,10 +25,11 @@ export function shellQuote(s) {
 // cliCommand ARGS: a studio command that works when pasted into any terminal on this machine.
 export const cliCommand = (ctx, args) => `${(ctx && ctx.cli) || "bin/studio"} ${args}`;
 
-// The light / dark / system choice (the design system's segmented control). Shown once app.js runs.
+// The light / dark / system choice (the design system's segmented control), in the sidebar only.
+// Shown once app.js runs. On narrow screens the words are hidden and the icons stay (labels remain for screen readers).
 export function themeControl(name) {
   const opt = (value, label, ic) =>
-    `<label class="ob-segmented__option"><input type="radio" name="${name}" value="${value}"${value === "system" ? " checked" : ""}><span>${icon(ic, "sm")}${label}</span></label>`;
+    `<label class="ob-segmented__option"><input type="radio" name="${name}" value="${value}"${value === "system" ? " checked" : ""}><span>${icon(ic, "sm")}<span class="studio-theme__label">${label}</span></span></label>`;
   return `<fieldset class="ob-segmented studio-theme" data-theme-control hidden>
 <legend>Colour mode</legend>
 ${opt("light", "Light", "sun")}${opt("dark", "Dark", "moon")}${opt("system", "System", "monitor")}
@@ -64,6 +55,54 @@ export function versionText(harness) {
   return `Version ${harness.commit}, ${friendlyDate(harness.date)}`;
 }
 
+// ---------- the menu's status indicators ----------
+
+// Icon shape and hidden words carry the status, not colour alone. "Needs you" is amber (warn).
+const IND = {
+  pass: ["pass", "all good"],
+  warn: ["warn", "needs attention"],
+  fail: ["fail", "failing"],
+  unknown: ["info", "status unknown"],
+};
+const indStatus = (s) => (Object.hasOwn(IND, s) ? s : "unknown");
+
+// areaTitle: the status in words with the age of the result, for the indicator's title text.
+export function areaTitle(area, now = Date.now()) {
+  if (!area || area.state === "missing") return "Not checked yet";
+  const ago = agoText(area.at, now);
+  if (area.state === "error") return `The last check did not finish (${ago})`;
+  if (area.state === "stale") return `Out of date: last checked ${ago}`;
+  return `${IND[indStatus(area.status)][1].replace(/^./, (c) => c.toUpperCase())}, checked ${ago}`;
+}
+
+export function indicator(status, title) {
+  const s = indStatus(status);
+  return `<span class="studio-ind" data-status="${s}" title="${esc(title)}">${icon(IND[s][0], "sm")}<span class="ob-visually-hidden">, ${IND[s][1]}</span></span>`;
+}
+
+const DEFAULT_VIEW = { areas: [{ key: "machine", label: "This machine", href: "/health/machine", state: "missing", status: "unknown", at: null }], overall: "unknown", now: 0 };
+
+// navInner: the menu inside <nav>. app.js swaps it after a re-check, so the indicators update in place.
+export function navInner(current = "", view = DEFAULT_VIEW) {
+  const v = view && Array.isArray(view.areas) ? view : DEFAULT_VIEW;
+  const now = v.now || Date.now();
+  const cur = (key) => (current === key ? ' aria-current="page"' : "");
+  const known = v.areas.filter((a) => a.state !== "missing" && a.state !== "error");
+  const overallTitle = known.length ? `Whole system: ${IND[indStatus(v.overall)][1]}` : "Not checked yet";
+  const subs = v.areas
+    .map((a) => `<li><a class="ob-nav__link studio-subnav__link" href="${esc(a.href)}"${cur(`health:${a.key}`)} data-slow>${esc(a.label)}${indicator(a.status, areaTitle(a, now))}</a></li>`)
+    .join("\n");
+  const rest = NAV.map(([href, key, label, ic]) => `<li><a class="ob-nav__link" href="${href}"${cur(key)}>${icon(ic)}${label}</a></li>`).join("\n");
+  return `<p class="ob-nav__heading">Studio</p>
+<ul class="ob-nav">
+<li class="studio-nav-health"><a class="ob-nav__link" href="/health"${cur("health")}>${icon("check")}Health${indicator(v.overall, overallTitle)}</a>
+<ul class="ob-nav studio-subnav" aria-label="Health areas">
+${subs}
+</ul></li>
+${rest}
+</ul>`;
+}
+
 const LOADING = `<template id="studio-loading"><div class="studio-loading" aria-hidden="true">
 <span class="ob-skeleton ob-skeleton--text" aria-hidden="true"></span><span class="ob-skeleton ob-skeleton--block" aria-hidden="true"></span><span class="ob-skeleton ob-skeleton--block" aria-hidden="true"></span><span class="ob-skeleton ob-skeleton--text" aria-hidden="true"></span>
 </div></template>`;
@@ -79,17 +118,11 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 
 // layout: the app shell with the sidebar navigation. `css` adds page stylesheets (served files only).
 export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false }) {
-  const links = NAV.map(
-    ([href, key, label, ic]) => `<li><a class="ob-nav__link" href="${href}"${current === key ? ' aria-current="page"' : ""}${key === "health" || key === "repos" ? " data-slow" : ""}>${icon(ic)}${label}</a></li>`,
-  ).join("\n");
   const sidebar = nav
     ? `<aside class="ob-sidebar">
-<a class="ob-brand" href="/"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
-<nav aria-label="Console">
-<p class="ob-nav__heading">Studio</p>
-<ul class="ob-nav">
-${links}
-</ul>
+<a class="ob-brand" href="/health"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
+<nav aria-label="Console" data-studio-nav>
+${navInner(current, ctx.status)}
 </nav>
 ${themeControl("theme")}
 <p class="ob-sidebar__footer">${esc(versionText(ctx.harness))}</p>
@@ -122,6 +155,7 @@ ${body}
 </div>
 </div>
 <div class="ob-toast-region" role="status">${toast(ctx.toast)}</div>
+<p class="ob-visually-hidden" aria-live="polite" data-announce></p>
 ${LOADING}
 ${dialog ? CONFIRM_DIALOG : ""}
 </body>
@@ -129,165 +163,35 @@ ${dialog ? CONFIRM_DIALOG : ""}
 `;
 }
 
-// titlebar: the page heading and (trusted HTML) actions.
-export const titlebar = (title, actions = "", lead = "") =>
-  `<div class="studio-titlebar"><div class="studio-titlebar__text"><h1 class="studio-title">${esc(title)}</h1>${lead ? `<p class="ob-text-secondary">${esc(lead)}</p>` : ""}</div>${actions ? `<div class="ob-cluster">${actions}</div>` : ""}</div>`;
+// titlebar: the page heading and (trusted HTML) actions. `above` is trusted HTML before the heading (a breadcrumb).
+export const titlebar = (title, actions = "", lead = "", above = "") =>
+  `<div class="studio-titlebar"><div class="studio-titlebar__text">${above}<h1 class="studio-title">${esc(title)}</h1>${lead ? `<p class="ob-text-secondary">${esc(lead)}</p>` : ""}</div>${actions ? `<div class="ob-cluster studio-titlebar__actions">${actions}</div>` : ""}</div>`;
 
-// recheckForm: a protected POST with the CSRF token. app.js shows a spinner while it runs.
-export const recheckForm = (action, csrf) =>
-  `<form method="post" action="${action}" data-busy="Checking"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit" class="ob-button ob-button--primary">Re-check</button></form>`;
+// recheckForm: a protected POST with the CSRF token. app.js runs it in place (fetch) with a spinner;
+// without script it posts and the page reloads. `fields` are extra hidden fields (fixed names, escaped values).
+export const recheckForm = (action, csrf, { fields = {}, label = "Re-check", primary = true, inPlace = false } = {}) =>
+  `<form method="post" action="${esc(action)}" data-busy="Checking"${inPlace ? " data-recheck" : ""}><input type="hidden" name="csrf" value="${esc(csrf)}">${Object.entries(fields)
+    .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`)
+    .join("")}<button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
-// ---------- health ----------
-
-const COMMAND_START = /^(?:bin\/studio|studio|brew|gh|git|cd|chmod|npm|node|unset|printf|security|op|ollama|sudo|claude|codex|uv|tailscale|pmset|systemctl|loginctl|launchctl|rm|ln|mkdir|export)(?:\s|$)/;
-const CLIPBOARD = /pbpaste|pbcopy|wl-paste|wl-copy|xclip|xsel/;
-
-// fixParts: split a doctor fix hint into commands (shown with Copy) and plain advice.
-// "run: X", "X, then Y", "X (then Y)" and a trailing "(note)" are understood.
-export function fixParts(fix, ctx = {}) {
-  const s = String(fix ?? "").trim().replace(/^run:\s*/, "");
-  if (!s) return [];
-  const out = [];
-  for (let part of s.split(/,\s*then\s+|\s+\(then\s+/)) {
-    part = part.trim();
-    if (/^[^(]*\)$/.test(part)) part = part.slice(0, -1).trim(); // the end of "(then Y)"
-    let note = "";
-    const tail = /^(.*\S)\s+\(([^()]+)\)$/.exec(part);
-    if (tail && COMMAND_START.test(tail[2])) {
-      if (COMMAND_START.test(tail[1])) out.push({ type: "command", text: tail[1] });
-      else out.push({ type: "text", text: tail[1] });
-      out.push({ type: "command", text: tail[2] });
-      continue;
-    }
-    if (tail && COMMAND_START.test(tail[1])) {
-      part = tail[1];
-      note = tail[2];
-    }
-    if (COMMAND_START.test(part)) out.push({ type: "command", text: part, note });
-    else out.push({ type: "text", text: part });
-  }
-  return out.map((p) => (p.type === "command" && ctx.cli ? { ...p, text: p.text.replace(/^(?:bin\/)?studio(?=\s|$)/, ctx.cli) } : p));
-}
-
-// renderFix: commands as code blocks with Copy, advice as text.
-export function renderFix(fix, ctx = {}) {
-  return fixParts(fix, ctx)
-    .map((p) => {
-      if (p.type === "text") return `<p>${esc(p.text.charAt(0).toUpperCase() + p.text.slice(1))}.</p>`.replace(/\.\.<\/p>$/, ".</p>");
-      const note = CLIPBOARD.test(p.text)
-        ? "This command reads your clipboard: paste it into the terminal first, then copy the value it asks for."
-        : p.note;
-      return codeBlock(p.text, { label: "Fix", note });
-    })
-    .join("\n");
-}
-
-// catalogueEntry: the explanation for a check id; ids that end in a variable part match "prefix-*".
-export function catalogueEntry(catalogue, id) {
-  if (!catalogue || typeof id !== "string") return {};
-  if (Object.hasOwn(catalogue, id)) return catalogue[id];
-  let best = "";
-  for (const key of Object.keys(catalogue)) {
-    if (key.endsWith("-*") && id.startsWith(key.slice(0, -1)) && key.length > best.length) best = key;
-  }
-  return best ? catalogue[best] : {};
-}
-
-// Needs you: a warning or failure that only a person can fix (doctor marks it manual).
-const needsYou = (c) => c.manual === true && (c.status === "warn" || c.status === "fail");
-
-function healthCheck(c, catalogue, ctx) {
-  const s = statusOf(c.status);
-  const entry = catalogueEntry(catalogue, c.id);
-  const attention = s === "fail" || s === "warn" || needsYou(c);
-  const parts = [];
-  if (entry.what) parts.push(`<div><h3 class="studio-check__h">What this checks</h3><p>${esc(entry.what)}</p></div>`);
-  if (entry.why) parts.push(`<div><h3 class="studio-check__h">Why it matters</h3><p>${esc(entry.why)}</p></div>`);
-  if (c.detail) parts.push(`<div><h3 class="studio-check__h">Details</h3><p>${esc(c.detail)}</p></div>`);
-  const fix = c.fix ? renderFix(c.fix, ctx) : "";
-  if (attention && (entry.how || fix)) {
-    parts.push(`<div class="ob-stack"><h3 class="studio-check__h">How to fix it</h3>${entry.how ? `<p>${esc(entry.how)}</p>` : ""}${fix}</div>`);
-  } else if (fix && s === "info") {
-    parts.push(`<div class="ob-stack"><h3 class="studio-check__h">What you can do</h3>${fix}</div>`);
-  }
-  if (!parts.length) parts.push(`<p class="ob-text-secondary">No further details for this check.</p>`);
-  return `<li class="studio-check" data-status="${s}"><details>
-<summary class="studio-check__summary">${badge(s)}<span class="studio-check__title">${esc(c.title)}</span>${needsYou(c) ? badge("manual") : ""}${icon("chevron", "sm")}</summary>
-<div class="studio-check__body">${parts.join("\n")}</div>
-</details></li>`;
-}
-
-// summary: counts with icons and one sentence.
-export function healthSummary(checks) {
-  const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
-  for (const c of checks) counts[Object.hasOwn(counts, c.status) ? c.status : "info"]++;
-  const manual = checks.filter(needsYou).length;
-  const worst = counts.fail ? "fail" : counts.warn ? "warn" : manual ? "manual" : "pass";
-  let sentence;
-  if (!checks.length) sentence = "No checks were reported.";
-  else if (worst === "pass") sentence = `All ${plural(counts.pass, "check")} passed. Nothing needs you.`;
-  else {
-    const bits = [];
-    if (counts.fail) bits.push(`${counts.fail} failing`);
-    if (counts.warn) bits.push(plural(counts.warn, "warning"));
-    sentence = `${bits.length ? `${bits.join(" and ")}. ` : ""}${manual ? `${manual} ${manual === 1 ? "needs" : "need"} you.` : "Nothing needs you."} ${counts.pass} passed${counts.info ? `, ${counts.info} for information` : ""}.`;
-  }
-  const tile = (status, label, n) =>
-    `<div class="ob-card ob-card__body studio-stat" data-status="${status}">${badge(status, label)}<span class="studio-stat__number">${n}</span></div>`;
-  return `<section class="studio-summary" aria-labelledby="summary-h">
-<h2 class="ob-visually-hidden" id="summary-h">Summary</h2>
-<div class="ob-card ob-card__body studio-overall" data-status="${worst}">${badge(worst, { pass: "All good", warn: "Needs attention", fail: "Failing", manual: "Needs you" }[worst])}<p class="studio-overall__sentence">${esc(sentence)}</p></div>
-<div class="studio-stats">${tile("pass", "Passed", counts.pass)}${tile("warn", "Warnings", counts.warn)}${tile("fail", "Failing", counts.fail)}${tile("manual", "Needs you", manual)}</div>
-</section>`;
-}
-
-// versionCard: the friendly version line with the update state.
+// versionCard: the compact version line with the update state, for the title row of This machine:
+// version and date with an "Up to date" badge, or the update command with Copy.
 export function versionCard(harness, ctx = {}) {
   const v = esc(versionText(harness));
   let state;
+  let extra = "";
   if (!harness || harness.behind === null || harness.behind === undefined) {
-    state = `${badge("info", "Update status unknown")}<p class="ob-text-secondary">The Console could not compare this checkout with main.</p>`;
+    state = `<span title="The Console could not compare this checkout with main.">${badge("info", "Update status unknown")}</span>`;
   } else if (harness.behind > 0) {
-    state = `${badge("warn", "Update available")}<p>${plural(harness.behind, "newer commit")} on main, as of the last fetch. Run:</p>${codeBlock(cliCommand(ctx, "update"), { label: "Update the studio" })}`;
+    state = badge("warn", "Update available");
+    extra = `<p class="studio-version__more">${plural(harness.behind, "newer commit")} on main, as of the last fetch. Run:</p>${codeBlock(cliCommand(ctx, "update"), { label: "Update the studio" })}`;
   } else {
-    state = `${badge("pass", "Up to date")}<p class="ob-text-secondary">Matches main as of the last fetch.</p>`;
+    state = `<span title="Matches main as of the last fetch.">${badge("pass", "Up to date")}</span>`;
   }
-  return `<section class="ob-card studio-version" aria-labelledby="version-h">
-<header class="ob-card__header"><h2 class="ob-card__title" id="version-h">Studio version</h2></header>
-<div class="ob-card__body ob-stack"><p class="studio-version__line">${v}</p>${state}</div>
+  return `<section class="ob-card ob-card__body studio-version" aria-labelledby="version-h">
+<h2 class="ob-visually-hidden" id="version-h">Studio version</h2>
+<p class="studio-version__line">${v}</p>${state}${extra}
 </section>`;
-}
-
-export function healthPage(report, ctx = {}, catalogue = {}) {
-  const checks = Array.isArray(report.checks) ? report.checks.filter((c) => c && typeof c === "object") : [];
-  const known = new Set(GROUPS.map(([id]) => id));
-  const groups = [...GROUPS];
-  for (const c of checks) {
-    if (!known.has(c.group)) {
-      known.add(c.group);
-      groups.push([c.group, String(c.group)]);
-    }
-  }
-  const rank = (c) => (c.status === "fail" ? 0 : c.status === "warn" ? 1 : needsYou(c) ? 2 : c.status === "pass" ? 4 : 3);
-  const sections = groups
-    .map(([id, label]) => {
-      const items = checks.filter((c) => c.group === id).sort((a, b) => rank(a) - rank(b));
-      if (!items.length) return "";
-      const bad = items.filter((c) => c.status === "fail" || c.status === "warn").length;
-      const gid = `g-${String(id).replace(/[^A-Za-z0-9_-]/g, "-")}`;
-      return `<section class="studio-group" aria-labelledby="${esc(gid)}">
-<div class="studio-group__head"><h2 id="${esc(gid)}">${esc(label)}</h2><span class="ob-count">${items.length}</span>${bad ? `<span class="ob-text-secondary">${plural(bad, "needs attention", "need attention")}</span>` : ""}</div>
-<ul class="studio-checks">${items.map((c) => healthCheck(c, catalogue, ctx)).join("\n")}</ul>
-</section>`;
-    })
-    .filter(Boolean)
-    .join("\n");
-  const body = `${titlebar("Health", recheckForm("/recheck", ctx.csrf), "What studio doctor found on this machine.")}
-${healthSummary(checks)}
-${versionCard(ctx.harness, ctx)}
-${sections || emptyState("No checks reported", "studio doctor returned no checks. Run it in a terminal to see why.", codeBlock(cliCommand(ctx, "doctor")))}
-<p class="ob-text-tertiary studio-meta">${esc(report.version)} &middot; ${esc(report.os)}</p>`;
-  return layout({ title: "Health", current: "health", body, ctx });
 }
 
 // ---------- status and error pages ----------
@@ -302,12 +206,12 @@ ${callout("info", "This page needs a session", "Open the link printed in the ter
 export function statusPage(title, message, ctx = {}, extra = "") {
   const body = `${titlebar(title)}
 ${callout("danger", title, message, { role: "alert", extra })}
-<p><a class="ob-link" href="/">Back to Health</a></p>`;
+<p><a class="ob-link" href="/health">Back to Health</a></p>`;
   return layout({ title, current: "", body, ctx });
 }
 
 // errorPage: something the Console needs did not answer. `command` shows how to see why, with Copy.
-export function errorPage(title, message, ctx = {}, { command = "", retry = "/", current = "health" } = {}) {
+export function errorPage(title, message, ctx = {}, { command = "", retry = "/health/machine", current = "health:machine" } = {}) {
   const extra = command ? codeBlock(command, { label: "See why in a terminal" }) : "";
   const body = `${titlebar(title, `<a class="ob-button ob-button--secondary" href="${esc(retry)}">Try again</a>`)}
 ${callout("danger", title, message, { role: "alert", extra })}`;
@@ -367,10 +271,6 @@ ${editable.length ? `<ul class="studio-settings">${editable.map((r) => editableS
 <h2 id="locked-h">Set from the terminal</h2>
 <p class="ob-text-secondary">These settings are security-relevant, so they are changed only at this machine's terminal until the Console can verify who you are.</p>
 <ul class="studio-locked-list">${locked.map((r) => terminalSetting(r, ctx)).join("\n")}</ul>
-</section>
-<section class="ob-card studio-section" aria-labelledby="appearance-h">
-<header class="ob-card__header"><h2 class="ob-card__title" id="appearance-h">Appearance</h2></header>
-<div class="ob-card__body ob-stack"><p class="ob-text-secondary">Light, dark, or follow this computer. Saved in this browser only.</p>${themeControl("theme-settings")}<noscript><p class="ob-text-secondary">The colour mode follows this computer while JavaScript is off.</p></noscript></div>
 </section>`;
   return layout({ title: "Settings", current: "settings", body, ctx: { ...ctx, toast: result && result.ok ? result.message : ctx.toast }, dialog: true });
 }
@@ -421,3 +321,18 @@ ${content}`;
 }
 
 export { STATUS };
+
+// ---------- design system ----------
+
+export const GALLERY_URL = "/design-system/gallery";
+
+// designSystemPage: the gallery inside the Console shell, as a same-origin frame of the gallery route.
+// That route alone may be framed, and only by this origin (frame-ancestors 'self'; see server.js).
+export function designSystemPage(ctx = {}, vendor = {}) {
+  const commit = /^[0-9a-f]{40}$/.test(vendor.commit ?? "") ? vendor.commit.slice(0, 12) : "unknown";
+  const version = /^\d+\.\d+\.\d+$/.test(vendor.version ?? "") ? vendor.version : "unknown";
+  const body = `${titlebar("Design system", `<a class="ob-button ob-button--secondary" href="${GALLERY_URL}">Open full page</a>`)}
+<p class="ob-text-secondary">The Console uses design system ${esc(version)}, which shows platform commit <code>${esc(commit)}</code>. Every token and component, in every character, accent and colour mode.</p>
+<iframe class="studio-gallery" src="${GALLERY_URL}" title="Design system gallery" data-gallery></iframe>`;
+  return layout({ title: "Design system", current: "design-system", body, ctx });
+}

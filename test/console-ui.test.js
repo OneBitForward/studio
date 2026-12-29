@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "../dashboard/server.js";
-import { healthPage, fixParts, renderFix, catalogueEntry, checkoutBanner, versionCard, settingsPage, shellQuote, layout } from "../dashboard/pages.js";
+import { fixParts, renderFix, catalogueEntry, checkoutBanner, versionCard, settingsPage, shellQuote, layout } from "../dashboard/pages.js";
+import { machinePage } from "../dashboard/health-pages.js";
 import { codexModels, timezones, knownTimezone, readValue, control, readBounded, MAX_MODELS_FILE, confirmText } from "../dashboard/settings-controls.js";
 import { readStatus, createHarnessStatus, onCleanMain, friendlyDate, runGit } from "../dashboard/harness-status.js";
 import { icon, badge, codeBlock, callout, toast, select, externalLink, emptyState } from "../dashboard/ui.js";
@@ -214,7 +215,7 @@ const CONFIG = [
   { key: "STUDIO_QUIET_HOURS", kind: "timerange", value: "22:00-08:00", default: "", allowed: null, description: "Quiet hours", cliOnly: false },
   { key: "STUDIO_TIMEZONE", kind: "timezone", value: "Europe/Bucharest", default: "", allowed: null, description: "Time zone", cliOnly: false },
   { key: "STUDIO_SECRETS", kind: "enum", value: "keychain", default: "keychain", allowed: ["keychain"], description: "Secrets", cliOnly: true },
-  { key: "STUDIO_REPOS", kind: "repos", value: "", default: "", allowed: null, description: "Repos", cliOnly: true },
+  { key: "STUDIO_REPOS", kind: "repos", value: "example-org/example-repo", default: "", allowed: null, description: "Repos", cliOnly: true },
 ];
 const QUESTIONS = [
   { ref: "Q-1", project: "p", kind: "question", tier: "chat", summary: "Pick", options: ["a"], status: "open", ageSeconds: 300 },
@@ -282,17 +283,17 @@ async function post(path, fields) {
   return request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin() }, body });
 }
 
-const PAGES = ["/", "/repos", "/questions", "/settings", "/architecture", "/nope"];
+const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/design-system", "/nope"];
 async function renderAll() {
   const out = {};
   for (const p of PAGES) out[p] = (await request(p)).body;
-  out["/design-system/"] = (await request("/design-system/")).body;
-  out["401"] = (await request("/", { headers: { Cookie: undefined } })).body;
-  out["403"] = (await request("/", { headers: { "Sec-Fetch-Site": "cross-site" } })).body;
+  out["/design-system/gallery"] = (await request("/design-system/gallery")).body;
+  out["401"] = (await request("/health", { headers: { Cookie: undefined } })).body;
+  out["403"] = (await request("/health", { headers: { "Sec-Fetch-Site": "cross-site" } })).body;
   out["502"] = (await request("/questions-broken-is-404")).body;
   return out;
 }
-const consolePages = (all) => Object.entries(all).filter(([k]) => k !== "/design-system/");
+const consolePages = (all) => Object.entries(all).filter(([k]) => k !== "/design-system/gallery");
 
 // ---------- security of every rendered page ----------
 
@@ -307,19 +308,19 @@ test("every page: no inline script, no style attribute, no <style>, no event han
 });
 
 test("every page is served with the unchanged CSP and nosniff; every POST form carries the CSRF token", async () => {
-  for (const p of [...PAGES, "/design-system/", "/vendor/design-system/icons.svg", "/vendor/design-system/masks/1.svg"]) {
+  for (const p of [...PAGES, "/vendor/design-system/icons.svg", "/vendor/design-system/masks/1.svg"]) {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", p);
     assert.equal(r.headers["x-content-type-options"], "nosniff", p);
     assert.equal(r.headers["referrer-policy"], "same-origin", p);
   }
-  const csrf = /name="csrf" value="([0-9a-f]{64})"/.exec((await request("/")).body)[1];
+  const csrf = /name="csrf" value="([0-9a-f]{64})"/.exec((await request("/health/machine")).body)[1];
   for (const [p, html] of Object.entries(await renderAll())) {
     for (const form of html.match(/<form\b[^>]*method="post"[^>]*>[^]*?<\/form>/gi) || []) {
       assert.ok(form.includes(`<input type="hidden" name="csrf" value="${csrf}">`), `${p}: form without CSRF token`);
     }
   }
-  assert.ok(!(await request("/", { headers: { Cookie: undefined } })).body.includes(csrf), "the 401 page never carries the token");
+  assert.ok(!(await request("/health", { headers: { Cookie: undefined } })).body.includes(csrf), "the 401 page never carries the token");
 });
 
 // ---------- accessibility basics ----------
@@ -329,7 +330,7 @@ test("every page: one h1, landmarks, labelled controls, named buttons, tables wi
     assert.equal((html.match(/<h1\b/g) || []).length, 1, `${p}: one h1`);
     assert.match(html, /<html lang="en" data-character="crisp" data-accent="graphite">/, p);
     assert.match(html, /<main\b[^>]*id="main"/, `${p}: main landmark`);
-    if (p !== "401") assert.match(html, /<nav aria-label="Console">/, `${p}: navigation landmark`);
+    if (p !== "401") assert.match(html, /<nav aria-label="Console" data-studio-nav>/, `${p}: navigation landmark`);
     assert.match(html, /<script src="\/vendor\/design-system\/theme-init.js"><\/script>\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">/, `${p}: theme before first paint`);
     const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
     for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>/g)) {
@@ -405,17 +406,26 @@ test("static files: exact allowlist with types; no traversal, no listing, no unl
   assert.equal(sha(dots.body), RECORD.files["icons.svg"]);
 });
 
-test("the gallery is a signed-in page under /design-system/ with the same CSP", async () => {
-  assert.equal((await request("/design-system/", { headers: { Cookie: undefined } })).status, 401);
-  const r = await request("/design-system/");
+test("the gallery is a signed-in document at /design-system/gallery, shown inside the Console's Design system page", async () => {
+  assert.equal((await request("/design-system/gallery", { headers: { Cookie: undefined } })).status, 401);
+  const r = await request("/design-system/gallery");
   assert.equal(r.status, 200);
   assert.match(r.headers["content-type"], /^text\/html/);
   assert.match(r.body, /platform commit <code>[0-9a-f]{12}<\/code>/);
-  const redirect = await request("/design-system");
+  const redirect = await request("/design-system/");
   assert.equal(redirect.status, 308);
-  assert.equal(redirect.headers.location, "/design-system/");
-  assert.equal((await request("/design-system/", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
-  assert.equal((await request("/design-system/", { method: "POST", headers: { Origin: origin() } })).status, 405);
+  assert.equal(redirect.headers.location, "/design-system");
+  assert.equal((await request("/design-system/gallery", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal((await request("/design-system/gallery", { method: "POST", headers: { Origin: origin() } })).status, 405);
+  const shell = await request("/design-system");
+  assert.equal(shell.status, 200);
+  assert.match(shell.body, /<a class="ob-nav__link" href="\/design-system" aria-current="page">/);
+  assert.match(shell.body, /<h1 class="studio-title">Design system<\/h1>/);
+  assert.match(shell.body, new RegExp(`shows platform commit <code>${RECORD.commit.slice(0, 12)}</code>`));
+  assert.match(shell.body, /<iframe class="studio-gallery" src="\/design-system\/gallery" title="Design system gallery" data-gallery><\/iframe>/);
+  assert.match(shell.body, /<a class="ob-button ob-button--secondary" href="\/design-system\/gallery">Open full page<\/a>/);
+  // The gallery follows the Console's colour mode on load: both read the same saved choice.
+  assert.match(readFileSync(join(VENDOR_DIR, "gallery", "gallery.js"), "utf8"), /var THEME = 'ob-theme';[^]*mode: pick\(allowed\.mode, params\.get\('mode'\) \|\| read\(THEME\)/);
 });
 
 // ---------- rule (a): every command is copyable ----------
@@ -440,8 +450,10 @@ test("rule (a): every shell command on every page is a code block with a Copy bu
   const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
   const handler = /document\.addEventListener\("click", \(ev\) => \{\n {2}const btn = ev\.target instanceof Element && ev\.target\.closest\("button\[data-copy\]"\);[^]*?\n\}\);/.exec(app)[0];
   assert.match(handler, /navigator\.clipboard\.writeText\(text\)/, "clipboard write inside the click handler");
-  assert.match(handler, /selectText\(code\)/, "fallback: select the text");
-  assert.match(handler, /feedback\(btn, "Copied"\)/, "visible feedback");
+  assert.match(handler, /selectText\(code\);\n {4}show\("failed"\)/, "fallback: select the text");
+  assert.match(handler, /then\(\(\) => show\("copied"\), fallback\)/, "visible feedback");
+  assert.match(handler, /m\.applyCopyState\(btn, tip, state, SPRITE\)/, "feedback only through applyCopyState (icon, class, tooltip)");
+  assert.doesNotMatch(handler, /textContent\s*=|innerHTML|replaceChildren/, "the handler never rewrites the button");
 });
 
 test("rule (a): commands keep their Copy button when the checkout is not under HOME", async () => {
@@ -668,7 +680,7 @@ test("rule (c): every select sits directly in the system's ob-select wrapper; no
 // ---------- rule (d): Health summary and explained checks ----------
 
 test("rule (d): Health starts with the status summary, then grouped checks with explanations from the catalogue", async () => {
-  const html = (await request("/")).body;
+  const html = (await request("/health/machine")).body;
   const summary = html.indexOf('class="studio-summary"');
   assert.ok(summary > 0 && summary < html.indexOf('class="studio-group"'));
   assert.match(html, /2 failing and 2 warnings\. 2 need you\. 1 passed, 1 for information\./);
@@ -684,7 +696,7 @@ test("rule (d): Health starts with the status summary, then grouped checks with 
   assert.match(html, /model qwen3 installed[^]*?That one local model/, "prefix entries cover ids with a variable part");
   // An id the catalogue does not know renders its own text, escaped.
   const unknown = items.find((li) => li.includes("Unknown &lt;script&gt;"));
-  assert.match(unknown, /^ data-status="warn">/);
+  assert.match(unknown, /^ data-status="warn" data-key="brand-new-check">/);
   assert.match(unknown, /Own detail &lt;script&gt;/);
   assert.match(unknown, /chmod 600 &lt;script&gt;/);
   assert.ok(!unknown.includes("What this checks"));
@@ -712,11 +724,12 @@ test("rule (d): the catalogue explains every check id doctor can emit", () => {
 });
 
 test("rule (d): Health renders without a catalogue, with no checks, and with odd input", () => {
-  const html = healthPage({ version: "v", os: "o", checks: [null, { id: 3, group: "x", status: "weird", title: "t" }] }, { csrf: "c" }, null);
+  const html = machinePage({ version: "v", os: "o", checks: [null, { id: 3, group: "x", status: "weird", title: "t" }] }, { csrf: "c" }, null);
   assert.match(html, /No further details for this check/);
   assert.match(html, /<h2 id="g-x">x<\/h2>/);
-  assert.match(healthPage({ checks: [] }, { csrf: "c" }), /No checks reported/);
-  assert.match(healthPage({ checks: [{ id: "a", group: "machine", status: "pass", title: "ok" }] }, { csrf: "c" }), /All 1 check passed\. Nothing needs you\./);
+  assert.match(machinePage({ checks: [] }, { csrf: "c" }), /No checks reported/);
+  assert.match(machinePage({ checks: [{ id: "a", group: "machine", status: "pass", title: "ok" }] }, { csrf: "c" }), /All 1 check passed\. Nothing needs you\./);
+  assert.match(machinePage({ checks: "nope" }, {}), /No checks reported/);
 });
 
 // ---------- rule (e): warning when the checkout is not a clean main ----------
@@ -795,13 +808,15 @@ test("rule (f): version line says up to date, or how to update with a copyable c
   assert.match(up, /Version abc1234, 28 Dec 2026/);
   assert.match(up, /<\/svg>Up to date<\/span>/);
   const behind = versionCard({ commit: "abc1234", date: "2026-12-28", behind: 3 }, { cli: "~/s/bin/studio" });
-  assert.match(behind, /<\/svg>Update available<\/span><p>3 newer commits on main, as of the last fetch\. Run:<\/p>/);
+  assert.match(behind, /<\/svg>Update available<\/span><p class="studio-version__more">3 newer commits on main, as of the last fetch\. Run:<\/p>/);
   assert.match(behind, /data-copy="(cmd-\d+)"[^]*<code id="\1">~\/s\/bin\/studio update<\/code>/);
   assert.match(versionCard(null), /Version unknown[^]*Update status unknown/);
   harness = { ...harness, behind: 1 };
   try {
-    const html = (await request("/")).body;
+    const html = (await request("/health/machine")).body;
     assert.match(html, /1 newer commit on main/);
+    // The version card sits on the title row, next to Re-check.
+    assert.match(html, /<div class="ob-cluster studio-titlebar__actions"><section class="ob-card ob-card__body studio-version"[^]*?<form method="post" action="\/health\/machine\/recheck"/);
     assert.match(html, /<p class="ob-sidebar__footer">Version abc1234, 28 Dec 2026<\/p>/);
   } finally {
     harness = { ...harness, behind: 0 };
@@ -823,9 +838,9 @@ test("rule (g): every read-only setting says why, next to it, with the terminal 
 // ---------- toasts, theme, small helpers ----------
 
 test("toasts show only fixed messages; request text is never reflected", async () => {
-  const ok = (await request("/?done=checked")).body;
+  const ok = (await request("/health/machine?done=checked")).body;
   assert.match(ok, /<div class="ob-toast-region" role="status"><div class="ob-toast ob-toast--success" data-toast>[^]*Checked again just now\./);
-  for (const q of ["/?done=%3Cscript%3Ealert(1)%3C/script%3E", "/?done=__proto__", "/?done=constructor", "/repos?done=toString"]) {
+  for (const q of ["/health?done=%3Cscript%3Ealert(1)%3C/script%3E", "/health/machine?done=__proto__", "/health?done=constructor", "/health/repos/example-org/example-repo?done=toString"]) {
     const html = (await request(q)).body;
     assert.ok(!html.includes("<script>alert"), q);
     assert.match(html, /<div class="ob-toast-region" role="status"><\/div>/, q);
@@ -833,9 +848,13 @@ test("toasts show only fixed messages; request text is never reflected", async (
   assert.equal(toast(""), "");
 });
 
-test("light, dark and system: a three-way control, the saved choice applied before first paint; character and accent fixed", async () => {
+test("light, dark and system: a three-way control in the sidebar only, the saved choice applied before first paint; character and accent fixed", async () => {
   const html = (await request("/settings")).body;
-  assert.equal((html.match(/<fieldset class="ob-segmented studio-theme" data-theme-control hidden>/g) || []).length, 2, "sidebar and Settings");
+  assert.equal((html.match(/<fieldset class="ob-segmented studio-theme" data-theme-control hidden>/g) || []).length, 1, "sidebar only");
+  assert.ok(!html.includes("Appearance"), "no Appearance section on Settings");
+  assert.ok(!html.includes('name="theme-settings"'));
+  const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
+  assert.doesNotMatch(css, /\.studio-theme \{ display: none; \}/, "the sidebar control stays on narrow screens");
   for (const v of ["light", "dark", "system"]) assert.match(html, new RegExp(`<input type="radio" name="theme" value="${v}"`));
   assert.ok(!/data-theme="/.test(html), "the server never sets a theme");
   assert.ok(!/name="(character|accent)"/.test(html), "no character or accent switch");

@@ -1,0 +1,565 @@
+// Studio Console Health section: routes and redirects, hostile parameters, the menu's status
+// indicators (from cached results only), server-side filters, the in-place re-check (JSON), the
+// framing rule for the design system gallery, and the client helpers in console-client.js.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "../dashboard/server.js";
+import { createStatusBoard, countsOf, statusOfCounts, overallStatus, shortNames, cleanCounts } from "../dashboard/health-status.js";
+import { navInner, areaTitle, indicator } from "../dashboard/pages.js";
+import { machinePage, overviewPage, overviewSentence } from "../dashboard/health-pages.js";
+import { parseFilter as serverFilter, normaliseChecks, countChecks, summarySentence, catalogueEntry } from "../dashboard/health-ui.js";
+import * as client from "../dashboard/console-client.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const REPO = "example-org/example-repo";
+const DOCTOR = {
+  version: "studio abc1234 (2026-01-01)",
+  os: "linux",
+  checks: [
+    { id: "os", group: "machine", status: "info", title: "os: linux", detail: "", fix: "", manual: false },
+    { id: "gh-auth", group: "github", status: "fail", title: "gh not authenticated", detail: "", fix: "gh auth login", manual: true },
+    { id: "brew-bundle", group: "machine", status: "fail", title: "brew bundle not satisfied", detail: "", fix: "bin/studio update", manual: false },
+    { id: "tailscale", group: "machine", status: "warn", title: "Tailscale not connected", detail: "", fix: "open Tailscale and sign in", manual: true },
+    { id: "model-qwen3-coder-30b", group: "local-models", status: "pass", title: "model installed", detail: "", fix: "", manual: false },
+  ],
+};
+const repoReport = () => ({ at: new Date().toISOString(), repos: [{ repo: REPO, kind: "product", status: "warn", counts: {}, checks: [{ id: "workflows-current", status: "warn", title: "Workflows behind", detail: "", fix: { steps: ["Update"] } }, { id: "access", status: "pass", title: "Access", detail: "", fix: { steps: [] } }] }] });
+
+let dir, server, port, cookie;
+const spawns = [];
+const spy = (bin, args, opts) => {
+  spawns.push(args.join(" "));
+  return spawn(bin, args, opts);
+};
+
+function writeStub() {
+  const stub = join(dir, "studio");
+  writeFileSync(stub, `#!/usr/bin/env node
+const fs = require("node:fs");
+const s = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, "scenario.json"))}, "utf8"));
+const a = process.argv.slice(2);
+const out = (v, code = 0) => setTimeout(() => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exitCode = code; }, s.slowMs || 0);
+if (a[0] === "doctor") out(s.doctorBroken ? "nope" : s.doctor);
+else if (a[0] === "repo") out(s.repoBroken ? "nope" : s.repos);
+else if (a[0] === "config" && a[1] === "list") out([{ key: "STUDIO_REPOS", kind: "repos", value: s.managed, default: "", allowed: null, description: "Repos", cliOnly: true }]);
+else if (a[0] === "questions") out([]);
+else process.exit(9);
+`);
+  chmodSync(stub, 0o755);
+  return stub;
+}
+const scenario = (extra = {}) => writeFileSync(join(dir, "scenario.json"), JSON.stringify({ doctor: DOCTOR, repos: repoReport(), managed: REPO, ...extra }));
+
+function requester(p, ck) {
+  return (path, { method = "GET", headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const all = { Host: `127.0.0.1:${p}`, Cookie: ck(), ...headers };
+      for (const k of Object.keys(all)) if (all[k] === undefined) delete all[k];
+      const req = http.request({ host: "127.0.0.1", port: p, path, method, headers: all }, (res) => {
+        let data = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (data += c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: data, raw: res.rawHeaders }));
+      });
+      req.on("error", reject);
+      if (body !== undefined) req.write(body);
+      req.end();
+    });
+}
+let request;
+const origin = () => `http://127.0.0.1:${port}`;
+const csrfOf = (html) => /name="csrf" value="([0-9a-f]{64})"/.exec(html)[1];
+function postForm(req, path, fields, headers = {}, o = origin()) {
+  const body = new URLSearchParams(fields).toString();
+  return req(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: o, ...headers }, body });
+}
+async function startServer(opts = {}) {
+  const s = createServer({ studioBin: join(dir, "studio"), harnessStatus: async () => ({ branch: "main", clean: true, commit: "abc1234", date: "2026-12-28", ahead: 0, behind: 0 }), spawnProcess: spy, repoCacheMs: 0, repoRecheckMs: 0, ...opts });
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const p = s.address().port;
+  let ck;
+  const req = requester(p, () => ck);
+  const login = await req(`/?k=${s.launchKey}`);
+  ck = login.headers["set-cookie"][0].split(";")[0];
+  return { s, p, req, login };
+}
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "studio-health-"));
+  writeStub();
+  scenario();
+  const started = await startServer();
+  server = started.s;
+  port = started.p;
+  request = started.req;
+  cookie = started.login.headers["set-cookie"][0];
+});
+after(() => server.close());
+
+// ---------- routes, redirects, parameters ----------
+
+test("the launch link lands on the Health overview; old addresses answer 308 to the new pages", async () => {
+  assert.equal(cookie.split(";")[0].startsWith("studio_session="), true);
+  for (const [from, to] of [["/", "/health"], ["/repos", "/health"], ["/design-system/", "/design-system"]]) {
+    const r = await request(from);
+    assert.equal(r.status, 308, from);
+    assert.equal(r.headers.location, to, from);
+  }
+  for (const [from, to] of [["/recheck", "/health/machine/recheck"], ["/repos/recheck", "/health/repos/recheck"]]) {
+    const r = await request(from, { method: "POST", headers: { Origin: origin() }, body: "" });
+    assert.equal(r.status, 308, from);
+    assert.equal(r.headers.location, to);
+  }
+  // Without a session the old addresses are refused like every other page.
+  for (const p of ["/", "/repos", "/recheck", "/health", "/health/machine", `/health/repos/${REPO}`, "/design-system", "/design-system/gallery"]) {
+    assert.equal((await request(p, { headers: { Cookie: undefined } })).status, 401, p);
+  }
+});
+
+test("repository pages exist only for a managed repository, matched exactly", async () => {
+  assert.equal((await request(`/health/repos/${REPO}`)).status, 200);
+  const hostile = [
+    "/health/repos/", "/health/repos/example-org", `/health/repos/${REPO}/`, `/health/repos/${REPO}/x`, "/health/repos/example-org%2Fexample-repo",
+    "/health/repos/example-org/..%2f..%2fserver.js", "/health/repos/example-org/%2e%2e", "/health/repos/__proto__", "/health/repos/__proto__/x",
+    "/health/repos/constructor/prototype", "/health/repos/%3Cscript%3Ealert(1)%3C%2Fscript%3E/x", "/health/repos/EXAMPLE-ORG/example-repo",
+    `/health/repos/${REPO}%00`, `/health/repos/${REPO}%20`, "/health/repos/example-org/other", "/health/repos/x/../../server.js", "/health/repos//example-repo",
+  ];
+  for (const p of hostile) {
+    const r = await request(p);
+    assert.ok([404].includes(r.status), `${p}: ${r.status}`);
+    assert.ok(!r.body.includes("<script>alert"), p);
+    assert.ok(!/__proto__|constructor\/prototype|\.\.%2f/.test(r.body), `${p}: the address is never reflected`);
+  }
+  assert.equal((await request(`/health/repos/${REPO}`, { method: "DELETE" })).status, 405);
+});
+
+test("the status filter accepts only its fixed values; anything else shows every check and is never reflected", async () => {
+  for (const v of ["%3Cb%3Ex%3C%2Fb%3E", "__proto__", "constructor", "toString", "FAIL", "fail%20", "", "pass%00", "manual%22onclick%3D"]) {
+    const r = await request(`/health/machine?status=${v}`);
+    assert.equal(r.status, 200, v);
+    assert.ok(!r.body.includes('aria-pressed="true"'), v);
+    assert.ok(!/<li class="studio-check"[^>]* hidden>/.test(r.body), `${v}: nothing hidden`);
+    assert.ok(!r.body.includes("<b>x") && !r.body.includes("onclick"), v);
+  }
+  assert.equal(serverFilter(["fail"]), "");
+  assert.equal(serverFilter("manual"), "manual");
+});
+
+test("server-side filter per status: matching rows shown, the rest hidden, empty groups hidden, the card pressed", async () => {
+  const expected = { pass: ["model installed"], warn: ["Tailscale not connected"], fail: ["gh not authenticated", "brew bundle not satisfied"], manual: ["gh not authenticated", "Tailscale not connected"] };
+  for (const [status, titles] of Object.entries(expected)) {
+    const b = (await request(`/health/machine?status=${status}`)).body;
+    const rows = [...b.matchAll(/<li class="studio-check"[^>]*?( hidden)?><details>\n<summary[^]*?<span class="studio-check__title">([^<]*)</g)];
+    assert.deepEqual(rows.filter((m) => !m[1]).map((m) => m[2]).sort(), [...titles].sort(), status);
+    assert.equal(rows.length, 5, "every row is there, hidden or not, so the filter can change in place");
+    assert.match(b, new RegExp(`name="status" value="" aria-pressed="true" data-filter-value="${status}"`));
+    assert.equal((b.match(/aria-pressed="true"/g) || []).length, 1);
+    assert.match(b, /<div class="studio-filter-note" data-filter-note><p data-filter-text>Showing [^<]+ only\.<\/p><button type="submit" form="health-filter" name="status" value=""/);
+    assert.match(b, new RegExp(`<input type="hidden" name="status" value="${status}">`), "re-check keeps the filter");
+    if (status === "pass") assert.match(b, /<section class="studio-group" aria-labelledby="g-github" data-group hidden>/);
+    assert.match(b, /<div data-filter-empty hidden>/);
+  }
+  const all = (await request("/health/machine")).body;
+  assert.match(all, /<div class="studio-filter-note" data-filter-note hidden>/);
+  for (const s of ["pass", "warn", "fail", "manual"]) assert.match(all, new RegExp(`name="status" value="${s}" aria-pressed="false" data-filter-value="${s}"`));
+  // No match: a short empty state.
+  const none = machinePage({ checks: [{ id: "a", group: "machine", status: "fail", title: "f" }] }, { csrf: "c" }, {}, { filter: "pass" });
+  assert.match(none, /<div data-filter-empty>[^]*No checks match/);
+  assert.match(none, /<title>This machine: Passed - Studio Console<\/title>/);
+});
+
+// ---------- the menu's status indicators ----------
+
+test("status board: fresh, stale, missing and failed results; needs you is amber; unknown is grey", () => {
+  let t = 1_000_000;
+  const board = createStatusBoard({ now: () => t, freshMs: 1000 });
+  let v = board.view();
+  assert.equal(v.areas.length, 1);
+  assert.deepEqual([v.areas[0].state, v.areas[0].status], ["missing", "unknown"]);
+  assert.equal(v.overall, "unknown");
+  board.recordMachine(DOCTOR);
+  v = board.view();
+  assert.deepEqual([v.areas[0].state, v.areas[0].status], ["fresh", "fail"]);
+  assert.deepEqual(v.areas[0].counts, { pass: 1, warn: 1, fail: 2, manual: 2, info: 1 });
+  board.recordMachine({ checks: [{ status: "pass" }, { status: "info", manual: true }, { status: "warn", manual: true }].slice(0, 2) });
+  assert.equal(board.view().areas[0].status, "pass");
+  board.recordMachine({ checks: [{ status: "pass" }, { status: "needs-you" }] });
+  assert.equal(board.view().areas[0].status, "warn", "needs you counts as amber");
+  t += 1001;
+  v = board.view();
+  assert.deepEqual([v.areas[0].state, v.areas[0].status, v.areas[0].result], ["stale", "unknown", "warn"]);
+  board.recordMachine(null);
+  assert.equal(board.view().areas[0].state, "error");
+  // repositories: the list comes from the settings; results from the checks
+  board.setManaged(["a/b", "c/b", "bad name", "a/b", 7]);
+  assert.deepEqual(board.managed(), ["a/b", "c/b"]);
+  assert.ok(board.isManaged("a/b") && !board.isManaged("__proto__") && !board.isManaged(["a/b"]));
+  board.recordRepos({ at: new Date(t).toISOString(), repos: [{ repo: "a/b", checks: [{ status: "pass" }] }, { repo: "<x>", checks: [] }, null, { repo: "c/b", counts: { fail: "2" } }] });
+  v = board.view();
+  assert.deepEqual(v.areas.map((a) => [a.key, a.label, a.status]), [["machine", "This machine", "unknown"], ["repo:a/b", "a/b", "pass"], ["repo:c/b", "c/b", "fail"]], "same short name: the full name is shown");
+  assert.equal(v.overall, "fail");
+  board.recordRepos(null);
+  assert.ok(board.view().areas.slice(1).every((a) => a.state === "error"));
+  board.recordRepos({ at: "junk", repos: [{ repo: "a/b", checks: [] }] });
+  assert.equal(board.view().areas[1].status, "unknown", "no checks reported is unknown");
+  // the slim cache that `studio repo check` writes seeds the board once
+  const seeded = createStatusBoard({ now: () => t });
+  seeded.seedRepos({ at: new Date(t - 5000).toISOString(), repos: [{ repo: "a/b", counts: { warn: 1 } }, { repo: "../x" }] });
+  assert.deepEqual(seeded.managed(), ["a/b"]);
+  assert.equal(seeded.view().areas[1].status, "warn");
+  seeded.seedRepos(null);
+  seeded.seedRepos({ at: "junk", repos: [] });
+  assert.equal(seeded.known(), true);
+  assert.equal(createStatusBoard().known(), false);
+  // helpers
+  assert.deepEqual(countsOf("nope"), { pass: 0, warn: 0, fail: 0, manual: 0, info: 0 });
+  assert.equal(statusOfCounts({}), "unknown");
+  assert.equal(overallStatus([]), "unknown");
+  assert.equal(overallStatus([{ status: "pass" }, { status: "unknown" }]), "unknown");
+  assert.equal(overallStatus([{ status: "pass" }, { status: "warn" }]), "warn");
+  assert.equal(overallStatus([{ status: "pass" }]), "pass");
+  assert.deepEqual(shortNames(["a/x", "b/y"]), { "a/x": "x", "b/y": "y" });
+  assert.deepEqual(cleanCounts({ pass: -3, warn: "x", fail: 2.7 }), { pass: 0, warn: 0, fail: 2, manual: 0, info: 0 });
+});
+
+test("menu indicators: icon shape and hidden words, the age in the title, aria-current on the area", () => {
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  const view = {
+    now,
+    overall: "warn",
+    areas: [
+      { key: "machine", label: "This machine", href: "/health/machine", state: "fresh", status: "fail", at: now - 120_000 },
+      { key: "repo:a/b", repo: "a/b", label: "b", href: "/health/repos/a/b", state: "stale", status: "unknown", at: now - 7_200_000 },
+      { key: "repo:a/c", repo: "a/c", label: "c", href: "/health/repos/a/c", state: "missing", status: "unknown", at: null },
+      { key: "repo:a/d", repo: "a/d", label: "<d>", href: "/health/repos/a/d", state: "error", status: "unknown", at: now - 60_000 },
+    ],
+  };
+  const html = navInner("health:repo:a/b", view);
+  assert.match(html, /<a class="ob-nav__link" href="\/health"><svg[^>]*><use href="[^"]*#ob-icon-check"\/><\/svg>Health<span class="studio-ind" data-status="warn" title="Whole system: needs attention"><svg class="ob-icon ob-icon--sm" aria-hidden="true"><use href="[^"]*#ob-icon-warn"\/><\/svg><span class="ob-visually-hidden">, needs attention<\/span><\/span><\/a>/);
+  assert.match(html, /href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="fail" title="Failing, checked 2 minutes ago">[^]*?#ob-icon-fail"[^]*?, failing</);
+  assert.match(html, /href="\/health\/repos\/a\/b" aria-current="page" data-slow>b<span class="studio-ind" data-status="unknown" title="Out of date: last checked 2 hours ago">[^]*?#ob-icon-info"[^]*?, status unknown</);
+  assert.match(html, /href="\/health\/repos\/a\/c" data-slow>c<span class="studio-ind" data-status="unknown" title="Not checked yet">/);
+  assert.match(html, /&lt;d&gt;<span class="studio-ind" data-status="unknown" title="The last check did not finish \(1 minute ago\)">/);
+  assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
+  assert.match(navInner("health"), /href="\/health" aria-current="page">[^]*title="Not checked yet"/);
+  assert.match(navInner("", { areas: "nope" }), /This machine/);
+  assert.equal(areaTitle(null), "Not checked yet");
+  assert.match(indicator("bogus", "t"), /data-status="unknown"/);
+});
+
+test("rendering pages never starts a process: the menu and the overview read the cached summary only", async () => {
+  const { s, req } = await startServer();
+  try {
+    await new Promise((r) => setTimeout(r, 300)); // the start-up read of the managed list
+    const page = await req("/health/machine"); // runs doctor (cache empty): allowed, this page shows its results
+    assert.equal(page.status, 200);
+    const before = spawns.length;
+    for (let i = 0; i < 10; i++) {
+      for (const p of ["/health", "/health/machine", "/architecture", "/design-system", "/design-system/gallery", "/nope", "/health/machine?status=fail"]) assert.ok([200, 404].includes((await req(p)).status), p);
+    }
+    assert.deepEqual(spawns.slice(before), [], "no process was spawned while rendering pages");
+    const b = (await req("/architecture")).body;
+    assert.match(b, /href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="fail" title="Failing, checked just now">/, "the menu shows the cached doctor result on every page");
+    assert.match(b, /href="\/health\/repos\/example-org\/example-repo" data-slow>example-repo<span class="studio-ind" data-status="unknown" title="Not checked yet">/);
+    // The overview offers the check for areas never checked; it does not run one.
+    const o = (await req("/health")).body;
+    assert.match(o, /<form method="post" action="\/health\/repos\/recheck" data-busy="Checking"><input type="hidden" name="csrf" value="[0-9a-f]{64}"><input type="hidden" name="from" value="overview"><button type="submit" class="ob-button ob-button--secondary">Check now<\/button><\/form>/);
+    assert.match(o, /Not checked yet\./);
+    assert.deepEqual(spawns.slice(before), []);
+  } finally {
+    s.close();
+  }
+});
+
+test("stale results show grey with their age; the start-up warmup runs doctor once", async () => {
+  const { s, req } = await startServer({ statusFreshMs: 0 });
+  try {
+    await s.warmup();
+    await new Promise((r) => setTimeout(r, 5));
+    const b = (await req("/health")).body;
+    assert.match(b, /href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="unknown" title="Out of date: last checked just now">/);
+    assert.match(b, /<\/svg>Out of date<\/span>/);
+    assert.match(b, /Nothing has a recent result yet/);
+  } finally {
+    s.close();
+  }
+});
+
+test("overview: one sentence for the whole system and a card per area", () => {
+  const fresh = (key, counts, extra = {}) => ({ key, label: key, href: "/x", state: "fresh", counts, status: statusOfCounts(counts), at: 1, ...extra });
+  const view = (areas) => ({ areas, overall: overallStatus(areas), now: 2 });
+  assert.equal(overviewSentence(view([fresh("machine", { pass: 3 })])), "Everything is healthy.");
+  assert.equal(overviewSentence(view([fresh("machine", { pass: 3 }), { key: "repo:a/b", repo: "a/b", state: "missing", status: "unknown" }])), "Everything with a recent result is healthy. 1 area has no recent result.");
+  assert.equal(overviewSentence(view([fresh("machine", { warn: 2 }), fresh("repo:a/b", { manual: 1 }, { repo: "a/b" })])), "2 areas need attention: machine (2 warnings), a/b (1 needs you).");
+  const html = overviewPage(view([fresh("machine", { manual: 2 }), { key: "repo:a/b", repo: "a/b", label: "b", href: "/health/repos/a/b", state: "error", status: "unknown", at: 1 }]), { csrf: "c" });
+  assert.match(html, /<\/svg>Needs you<\/span>/);
+  assert.match(html, /Check did not finish/);
+  assert.match(html, /<h1 class="studio-title">Health<\/h1>/);
+  assert.ok(!html.includes("No repositories are managed yet"));
+  assert.match(overviewPage(view([fresh("machine", { pass: 1 })]), {}), /No repositories are managed yet[^]*repo add example-org\/example-repo/);
+});
+
+// ---------- the in-place re-check ----------
+
+const JSON_KEYS = ["list", "message", "nav", "notice", "ok", "summary"];
+
+test("re-check JSON: same CSRF and origin rules, a fixed shape, the filter kept, the menu updated", async () => {
+  const token = csrfOf((await request("/health/machine")).body);
+  const json = (fields, headers) => postForm(request, "/health/machine/recheck", fields, { Accept: "application/json", ...headers });
+  const r = await json({ csrf: token, status: "fail" });
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /^application\/json; charset=utf-8$/);
+  assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  const data = JSON.parse(r.body);
+  assert.deepEqual(Object.keys(data).sort(), JSON_KEYS);
+  assert.equal(data.ok, true);
+  assert.equal(data.message, "Checked again just now.");
+  assert.match(data.summary, /name="status" value="" aria-pressed="true" data-filter-value="fail"/);
+  assert.match(data.list, /^<div class="studio-checklist" data-health-list>/);
+  assert.match(data.nav, /href="\/health\/machine" aria-current="page" data-slow>This machine<span class="studio-ind" data-status="fail"/);
+  assert.ok(!r.body.includes(token), "the answer never carries the CSRF token");
+  assert.ok(client.readRecheck(data), "the client accepts the shape");
+  // refused exactly like the form
+  for (const [fields, headers] of [[{}, {}], [{ csrf: "0".repeat(64) }, {}], [{ csrf: token }, { Origin: "http://evil.example" }], [{ csrf: token }, { "Sec-Fetch-Site": "cross-site" }], [{ csrf: token }, { Origin: undefined }]]) {
+    const bad = await json(fields, headers);
+    assert.equal(bad.status, 403, JSON.stringify([fields, headers]));
+    assert.match(bad.headers["content-type"], /^text\/html/);
+  }
+  assert.equal((await request("/health/machine/recheck", { headers: { Accept: "application/json" } })).status, 405, "no state change on GET");
+  // without Accept: application/json the form still gets its redirect
+  assert.equal((await postForm(request, "/health/machine/recheck", { csrf: token })).status, 303);
+});
+
+test("re-check JSON: errors are a short message, never a blank page; concurrent clicks start one run", async () => {
+  const token = csrfOf((await request("/health/machine")).body);
+  const json = (path, fields) => postForm(request, path, fields, { Accept: "application/json" });
+  scenario({ doctorBroken: true });
+  let r = await json("/health/machine/recheck", { csrf: token });
+  assert.equal(r.status, 502);
+  assert.deepEqual(JSON.parse(r.body), { ok: false, message: "The health check did not return a valid result." });
+  scenario({ slowMs: 400 });
+  const before = spawns.filter((a) => a === "doctor --json").length;
+  const all = await Promise.all([1, 2, 3].map(() => json("/health/machine/recheck", { csrf: token })));
+  assert.ok(all.every((x) => x.status === 200));
+  assert.equal(spawns.filter((a) => a === "doctor --json").length - before, 1, "single flight");
+  scenario();
+  // repositories
+  r = await json("/health/repos/recheck", { csrf: token });
+  assert.equal(r.status, 400);
+  assert.deepEqual(JSON.parse(r.body), { ok: false, message: "This repository is not managed." });
+  assert.equal((await json("/health/repos/recheck", { csrf: token, repo: "__proto__" })).status, 400);
+  r = await json("/health/repos/recheck", { csrf: token, repo: REPO, status: "warn" });
+  assert.equal(r.status, 200);
+  const data = JSON.parse(r.body);
+  assert.deepEqual(Object.keys(data).sort(), JSON_KEYS);
+  assert.match(data.summary, /aria-pressed="true" data-filter-value="warn"/);
+  assert.match(data.nav, /aria-current="page" data-slow>example-repo<span class="studio-ind" data-status="warn"/);
+  scenario({ repos: { at: new Date().toISOString(), repos: [] } });
+  r = await json("/health/repos/recheck", { csrf: token, repo: REPO });
+  assert.equal(r.status, 409);
+  scenario({ repoBroken: true });
+  r = await json("/health/repos/recheck", { csrf: token, repo: REPO });
+  assert.equal(r.status, 502);
+  assert.equal(JSON.parse(r.body).ok, false);
+  scenario();
+});
+
+test("re-check JSON with the real one-per-minute limit: a notice, or a short error when there is no result", async () => {
+  const { s, req } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const token = csrfOf((await req(`/health/repos/${REPO}`)).body);
+    const r = await postForm(req, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${s.address().port}`);
+    const data = JSON.parse(r.body);
+    assert.equal(data.ok, true);
+    assert.equal(data.message, "");
+    assert.match(data.notice, /less than a minute old/);
+  } finally {
+    s.close();
+  }
+  scenario({ repoBroken: true });
+  const second = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const token = csrfOf((await second.req("/health")).body);
+    const page = await second.req(`/health/repos/${REPO}`);
+    assert.equal(page.status, 502);
+    const r = await postForm(second.req, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${second.p}`);
+    assert.equal(r.status, 429);
+    assert.match(JSON.parse(r.body).message, /try again in a minute/);
+    // a throttled page view with no result says so instead of failing
+    const again = await second.req(`/health/repos/${REPO}`);
+    assert.equal(again.status, 200);
+    assert.match(again.body, /Not checked yet[^]*less than a minute old|less than a minute old[^]*Not checked yet/);
+  } finally {
+    second.s.close();
+    scenario();
+  }
+});
+
+// ---------- framing (item E) ----------
+
+// The headers every response had before this change. Only the gallery's CSP differs now.
+const BASE = {
+  "content-security-policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+  "cache-control": "no-store",
+};
+const securityHeaders = (h) => Object.fromEntries(Object.keys(BASE).map((k) => [k, h[k]]));
+
+test("framing: only the gallery document may be framed, only by this origin; every other response keeps its headers exactly", async () => {
+  const gallery = await request("/design-system/gallery");
+  assert.equal(gallery.status, 200);
+  assert.deepEqual(securityHeaders(gallery.headers), { ...BASE, "content-security-policy": "default-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'" });
+  assert.equal(gallery.headers["x-frame-options"], undefined);
+  assert.equal(gallery.raw.filter((h, i) => i % 2 === 0 && h.toLowerCase() === "content-security-policy").length, 1, "one CSP header");
+  const token = csrfOf((await request("/health")).body);
+  const others = [
+    ["GET", "/health"], ["GET", "/health/machine"], ["GET", "/health/machine?status=fail"], ["GET", `/health/repos/${REPO}`], ["GET", "/design-system"], ["GET", "/settings"],
+    ["GET", "/questions"], ["GET", "/architecture"], ["GET", "/nope"], ["GET", "/"], ["GET", "/repos"], ["GET", "/design-system/"], ["GET", "/design-system/gallery/"],
+    ["GET", "/design-system/gallery?x=1"], ["GET", "/design-system/Gallery"], ["GET", "/design-system/gallery.js"], ["GET", "/app.js"], ["GET", "/console-client.js"], ["GET", "/vendor/design-system/icons.svg"],
+    ["POST", "/health/machine"], ["GET", "/health/machine/recheck"],
+  ];
+  for (const [method, p] of others) {
+    const r = await request(p, { method, headers: method === "POST" ? { Origin: origin() } : {}, body: method === "POST" ? "" : undefined });
+    const expect = p === "/design-system/gallery?x=1" ? { ...BASE, "content-security-policy": gallery.headers["content-security-policy"] } : BASE;
+    assert.deepEqual(securityHeaders(r.headers), expect, `${method} ${p}`);
+    assert.equal(r.headers["x-frame-options"], undefined, `${method} ${p}: no X-Frame-Options, as before`);
+  }
+  const anon = await request("/design-system/gallery", { headers: { Cookie: undefined } });
+  assert.equal(anon.status, 401, "the gallery still needs the session");
+  assert.deepEqual(securityHeaders(anon.headers), BASE, "the sign-in page is not frameable");
+  const cross = await request("/design-system/gallery", { headers: { "Sec-Fetch-Site": "cross-site" } });
+  assert.equal(cross.status, 403);
+  assert.deepEqual(securityHeaders(cross.headers), BASE);
+  for (const r of [await postForm(request, "/health/machine/recheck", { csrf: token }), await postForm(request, "/health/machine/recheck", { csrf: token }, { Accept: "application/json" })]) assert.deepEqual(securityHeaders(r.headers), BASE);
+  // The Console page that shows it is not frameable itself, and uses no sandbox escape hatch.
+  const shell = await request("/design-system");
+  assert.equal(shell.headers["content-security-policy"], BASE["content-security-policy"]);
+  assert.match(shell.body, /<iframe class="studio-gallery" src="\/design-system\/gallery" title="Design system gallery" data-gallery><\/iframe>/);
+});
+
+// ---------- accessibility of the new pages ----------
+
+test("Health pages: one h1, the active entry marked, pressed state on filters, labelled filter group, a live region", async () => {
+  const pages = { "/health": "health", "/health/machine": "health:machine", [`/health/repos/${REPO}`]: `health:repo:${REPO}` };
+  for (const [p] of Object.entries(pages)) {
+    const b = (await request(p)).body;
+    assert.equal((b.match(/<h1\b/g) || []).length, 1, p);
+    assert.equal((b.match(/aria-current="page"/g) || []).length, p === "/health" ? 1 : 2, `${p}: the menu entry (and the breadcrumb on subpages)`);
+    assert.match(b, new RegExp(`<a class="ob-nav__link[^"]*" href="${p.replace(/\//g, "\\/")}" aria-current="page"`), p);
+    assert.match(b, /<p class="ob-visually-hidden" aria-live="polite" data-announce><\/p>/, p);
+    assert.match(b, /<ul class="ob-nav studio-subnav" aria-label="Health areas">/, p);
+    if (p !== "/health") {
+      assert.match(b, /<form class="studio-stats" method="get" action="[^"]+" id="health-filter" aria-label="Show only checks with this status" data-filter>/, p);
+      assert.equal((b.match(/aria-pressed="(true|false)"/g) || []).length, 4, p);
+      assert.match(b, /<nav class="ob-breadcrumb" aria-label="Breadcrumb">/);
+    }
+  }
+});
+
+// ---------- the client ----------
+
+test("client: filter plan, URL and parsing", () => {
+  const groups = [[{ status: "fail", needsYou: true }, { status: "pass" }], [{ status: "pass" }], []];
+  assert.deepEqual(client.planFilter(groups, "fail"), { groups: [{ hidden: false, rows: [false, true] }, { hidden: true, rows: [true] }, { hidden: true, rows: [] }], shown: 1, total: 3, empty: false });
+  assert.equal(client.planFilter(groups, "manual").shown, 1);
+  assert.equal(client.planFilter(groups, "warn").empty, true);
+  assert.equal(client.planFilter(groups, "").shown, 3);
+  assert.equal(client.planFilter([], "warn").empty, false, "no checks at all is not a filter result");
+  assert.equal(client.filterUrl("http://127.0.0.1:1/health/machine?done=checked#g-github", "fail"), "/health/machine?status=fail#g-github");
+  assert.equal(client.filterUrl("http://127.0.0.1:1/health/machine?status=fail&notice=throttled", ""), "/health/machine");
+  for (const v of ["__proto__", "<b>", 1, null]) assert.equal(client.parseFilter(v), "");
+  assert.deepEqual(client.FILTERS, ["pass", "warn", "fail", "manual"]);
+  assert.equal(client.recheckError(401).includes("session"), true);
+  assert.equal(client.recheckError(403).includes("refused"), true);
+  assert.equal(client.recheckError(500).includes("did not answer as expected"), true);
+});
+
+test("client: the re-check answer must have its fixed shape", () => {
+  const good = { ok: true, message: "m", notice: "", summary: "<section data-health-summary>", list: "<div data-health-list>", nav: "<ul>" };
+  assert.deepEqual(client.readRecheck(good), good);
+  assert.deepEqual(client.readRecheck({ ok: false, message: "" }), { ok: false, message: "The check did not finish." });
+  for (const bad of [null, "x", { ok: "yes", message: "" }, { ok: true }, { ...good, nav: 1 }, { ...good, summary: "<p>" }, { ...good, list: "<p>" }]) assert.equal(client.readRecheck(bad), null);
+  assert.equal(client.readRecheck({ ...good, extra: "<script>" }).extra, undefined, "unknown fields are dropped");
+});
+
+// A fake element that records every write; the button's own text must never be written.
+function fakeCopyButton() {
+  const writes = [];
+  const use = { href: "", setAttribute: (k, v) => (use[k] = v) };
+  const classes = new Set();
+  const wrapper = { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } };
+  const button = {
+    querySelector: (sel) => (sel === "use" ? use : null),
+    classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) },
+    set textContent(v) { writes.push(["button.textContent", v]); },
+    set innerHTML(v) { writes.push(["button.innerHTML", v]); },
+  };
+  const tip = { parentElement: wrapper, textContent: "Copy to clipboard" };
+  return { button, tip, use, classes, writes };
+}
+
+test("client: Copy feedback swaps only the icon, a class and the tooltip; the button's text never changes", () => {
+  const f = fakeCopyButton();
+  const sprite = "/vendor/design-system/icons.svg";
+  let s = client.applyCopyState(f.button, f.tip, "copied", sprite);
+  assert.equal(f.use.href, `${sprite}#ob-icon-check`);
+  assert.ok(f.classes.has("studio-copied") && f.classes.has("studio-tip-show"));
+  assert.equal(f.tip.textContent, "Copied to clipboard");
+  assert.equal(s.announce, "Copied to clipboard");
+  s = client.applyCopyState(f.button, f.tip, "failed", sprite);
+  assert.equal(f.use.href, `${sprite}#ob-icon-copy`);
+  assert.equal(f.tip.textContent, "Select and copy manually");
+  assert.ok(!f.classes.has("studio-copied") && f.classes.has("studio-tip-show"));
+  client.applyCopyState(f.button, f.tip, "idle", sprite);
+  assert.equal(f.tip.textContent, "Copy to clipboard");
+  assert.ok(!f.classes.has("studio-tip-show"));
+  client.applyCopyState(f.button, null, "__proto__", sprite);
+  assert.equal(f.use.href, `${sprite}#ob-icon-copy`, "unknown states fall back to idle");
+  assert.deepEqual(f.writes, [], "the button's text and markup are never written");
+  assert.equal(client.COPY_RESET_MS, 2000);
+  const noIcon = { querySelector: () => null, classList: { toggle() {} } };
+  assert.equal(client.applyCopyState(noIcon, { textContent: "" }, "copied", sprite).icon, "check");
+  // The markup: a constant "Copy" label, the icon in a <use>, the tooltip bubble outside the layout.
+  const ui = readFileSync(join(ROOT, "dashboard", "ui.js"), "utf8");
+  assert.match(ui, /\$\{icon\("copy"\)\}<span>Copy<\/span><\/button><span class="ob-tooltip__bubble" role="tooltip" id="tip-\$\{id\}" data-copy-tip>Copy to clipboard<\/span>/);
+  const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
+  assert.match(css, /\.studio-copied > \.ob-icon \{ color: var\(--ob-color-success\); \}/, "design system token for success");
+  assert.match(css, /\.studio-copy > \.ob-tooltip__bubble \{ inset-block: 50% auto; inset-inline: auto calc\(100% \+ 6px\);/, "absolutely positioned beside the button");
+});
+
+test("client: the in-place re-check is a protected same-origin POST that asks for JSON, one run at a time, with progress", () => {
+  const app = readFileSync(join(ROOT, "dashboard", "app.js"), "utf8");
+  const fn = /async function recheckInPlace\(form\) \{[^]*?\n\}\n/.exec(app)[0];
+  assert.match(fn, /if \(rechecking\) return;\n {2}rechecking = true;/);
+  assert.match(fn, /fetch\(form\.action, \{ method: "POST", body: new URLSearchParams\(new FormData\(form\)\), headers: \{ Accept: "application\/json" \}, credentials: "same-origin", redirect: "error", cache: "no-store" \}\)/);
+  assert.match(fn, /btn\.disabled = true;\n {2}btn\.setAttribute\("aria-busy", "true"\);/);
+  assert.match(fn, /className = "ob-spinner"/);
+  assert.match(fn, /m\.readRecheck\(/);
+  assert.match(fn, /notice\.replaceChildren\(calloutEl\("danger", "Could not check again", err\.message\)\)/, "errors show a callout");
+  assert.match(fn, /rechecking = false;/);
+  assert.match(fn, /open\.has\(li\.dataset\.key\)/, "open details stay open");
+  assert.match(app, /if \(!\(form instanceof HTMLFormElement\) \|\| !form\.hasAttribute\("data-recheck"\) \|\| ev\.defaultPrevented \|\| typeof fetch !== "function"\) return;/);
+  assert.ok(app.indexOf("recheckInPlace(form);") < app.indexOf("// ---------- Busy state for slow actions"), "runs before the full-page busy handler");
+  // Messages are written as text, never as markup.
+  assert.doesNotMatch(app.replace(/tpl\.innerHTML = html;|nav\.innerHTML = data\.nav;/g, ""), /innerHTML/);
+});
+
+test("health helpers: needs you, sentences, catalogue lookups", () => {
+  const list = normaliseChecks([{ status: "warn", manual: true, group: "" }, { status: "manual" }, { status: "fail", manual: "yes" }, { status: "pass", group: 5 }], "machine");
+  assert.deepEqual(list.map((c) => [c.status, c.needsYou, c.group]), [["warn", true, "other"], ["manual", true, "other"], ["fail", false, "other"], ["pass", false, "5"]]);
+  assert.deepEqual(countChecks(list), { pass: 1, warn: 1, fail: 1, manual: 2, info: 0 });
+  assert.equal(summarySentence({ pass: 0, warn: 0, fail: 0, manual: 1, info: 0 }, 1), "1 needs you. 0 passed.");
+  assert.equal(summarySentence({}, 0), "No checks were reported.");
+  assert.deepEqual(catalogueEntry({ a: "text" }, "a"), {});
+  assert.deepEqual(catalogueEntry({ "a-*": null }, "a-b"), {});
+  assert.deepEqual(catalogueEntry([], 7), {});
+});

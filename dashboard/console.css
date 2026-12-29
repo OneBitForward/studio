@@ -11,6 +11,8 @@
     padding-block-end: var(--ob-space-16);
   }
   .studio-main:focus { outline: none; }
+  /* hidden always wins over a component's display (filtered checks and groups, empty notes) */
+  .studio-shell [hidden] { display: none !important; }
   .studio-skip {
     position: absolute;
     inset-inline-start: var(--ob-space-2);
@@ -25,13 +27,28 @@
   }
   .studio-skip:focus { transform: none; }
 
-  /* Sidebar: the colour-mode control sits above the version footer; on narrow screens it moves to Settings. */
+  /* Sidebar: the colour-mode control sits above the version footer. It is the only place to change it,
+     so on narrow screens it stays, as icons (the words remain for screen readers). */
   .ob-sidebar > .studio-theme { display: flex; align-self: stretch; }
   /* upstream candidate: a compact ob-segmented size for narrow containers such as the sidebar */
   .ob-sidebar > .studio-theme .ob-segmented__option > span { padding-inline: var(--ob-space-1); }
-  .ob-sidebar > .studio-theme[hidden] { display: none; }
   @container (width < 760px) {
-    .ob-sidebar > .studio-theme { display: none; }
+    .ob-sidebar > .studio-theme { align-self: flex-start; }
+    .ob-sidebar > .studio-theme .ob-segmented__option > span { padding-inline: var(--ob-space-3); }
+    .studio-theme__label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+
+  /* Menu: Health's areas under it, each with a status indicator (icon shape plus hidden words, never colour alone). */
+  .studio-subnav { margin-block-start: 2px; padding-inline-start: var(--ob-space-6); }
+  .studio-subnav__link { min-block-size: 30px; }
+  .studio-ind { display: inline-flex; flex: none; margin-inline-start: auto; color: var(--ob-color-text-tertiary); }
+  .studio-ind[data-status="pass"] { color: var(--ob-color-success); }
+  .studio-ind[data-status="warn"] { color: var(--ob-color-warning); }
+  .studio-ind[data-status="fail"] { color: var(--ob-color-danger); }
+  /* Narrow screens: the menu is one scrolling row; Health's areas join that row so they stay reachable. */
+  @container (width < 760px) {
+    .studio-nav-health, .ob-sidebar .studio-subnav { display: contents; }
+    .studio-ind { margin-inline-start: var(--ob-space-1); }
   }
   .studio-bare { border-block-end: var(--ob-size-border) solid var(--ob-color-border); }
 
@@ -39,6 +56,8 @@
   .studio-titlebar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--ob-space-3) var(--ob-space-6); }
   .studio-titlebar__text { display: grid; gap: var(--ob-space-1); min-inline-size: 0; }
   .studio-titlebar__text > p { margin: 0; }
+  .studio-titlebar__actions { align-items: center; justify-content: flex-end; }
+  .studio-titlebar__text > .ob-breadcrumb { margin-block-end: var(--ob-space-1); }
   .studio-title { margin: 0; font-family: var(--ob-font-display); font-size: var(--ob-font-size-2xl); font-weight: var(--ob-font-weight-display); letter-spacing: var(--ob-letter-spacing-display); line-height: var(--ob-line-height-tight); }
   .studio-main h2 { margin: 0; font-size: var(--ob-font-size-lg); font-weight: var(--ob-font-weight-heading); letter-spacing: var(--ob-letter-spacing-heading); }
   .studio-main p { margin: 0; }
@@ -50,16 +69,60 @@
   /* upstream candidate: an ob-code--wrap modifier, so long commands wrap instead of scrolling */
   .studio-code .ob-code__pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .studio-code__note { padding: 0 var(--ob-space-inset) var(--ob-space-3); color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
+  /* Copy feedback without layout shift: the label stays, the icon turns into a green check, and the
+     tooltip opens beside the button (the code block clips anything above it). */
+  .studio-copy > .ob-tooltip__bubble { inset-block: 50% auto; inset-inline: auto calc(100% + 6px); translate: 0 -50%; }
+  .studio-copy:is(:hover, :focus-within) > .ob-tooltip__bubble,
+  .studio-copy.studio-tip-show > .ob-tooltip__bubble { opacity: 1; visibility: visible; translate: 0 -50%; transition-delay: 0s; }
+  .studio-copied > .ob-icon { color: var(--ob-color-success); }
 
-  /* Health summary */
+  /* Health summary: the sentence and the four filter cards share one row on wide screens. */
   .studio-summary { display: grid; gap: var(--ob-space-gap); }
-  .studio-stats { display: grid; gap: var(--ob-space-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+  @container (width >= 1100px) {
+    .studio-summary { grid-template-columns: minmax(15rem, 1.2fr) minmax(0, 3fr); }
+  }
+  .studio-stats { display: grid; gap: var(--ob-space-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); margin: 0; }
   .studio-overall { display: grid; gap: var(--ob-space-2); align-content: start; justify-items: start; }
   .studio-overall__sentence { font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-semibold); }
-  .studio-stat { display: grid; gap: var(--ob-space-2); justify-items: start; }
+  .studio-overall__when { font-size: var(--ob-font-size-xs); }
+  /* The cards are buttons (aria-pressed): the count stays visible, the pressed one is outlined in the accent. */
+  .studio-stat {
+    display: grid;
+    gap: var(--ob-space-2);
+    align-content: start;
+    justify-items: start;
+    inline-size: 100%;
+    margin: 0;
+    color: var(--ob-color-text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: box-shadow var(--ob-duration-fast) var(--ob-easing-standard), border-color var(--ob-duration-fast) var(--ob-easing-standard);
+  }
+  .studio-stat:hover { box-shadow: var(--ob-shadow-2); }
+  .studio-stat:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
+  .studio-stat[aria-pressed="true"] { border-color: var(--ob-color-accent); background: var(--ob-color-accent-soft); box-shadow: inset 0 0 0 1px var(--ob-color-accent); }
+  @media (prefers-reduced-motion: reduce) { .studio-stat { transition: none; } }
   .studio-stat__number { font-size: var(--ob-font-size-3xl); font-weight: var(--ob-font-weight-semibold); line-height: var(--ob-line-height-tight); font-variant-numeric: tabular-nums; }
+  .studio-filter-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
+  .studio-checklist { display: grid; gap: var(--ob-space-6); }
+
+  /* Studio version: compact, on the title row of This machine; wraps below the title on narrow screens. */
+  .studio-version { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); max-inline-size: 34rem; padding-block: var(--ob-space-2); }
   .studio-version__line { font-weight: var(--ob-font-weight-semibold); }
-  .studio-version .ob-badge, .studio-setting .ob-badge { align-self: flex-start; justify-self: start; }
+  .studio-version__more { flex-basis: 100%; }
+  .studio-version > .studio-code { flex-basis: 100%; }
+  .studio-setting .ob-badge { align-self: flex-start; justify-self: start; }
+
+  /* Health overview: one card per area */
+  .studio-area-cards { display: grid; gap: var(--ob-space-gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); margin: 0; padding: 0; list-style: none; }
+  .studio-area { display: grid; grid-template-rows: auto 1fr auto; block-size: 100%; }
+  .studio-area .ob-card__header { flex-wrap: wrap; gap: var(--ob-space-2); }
+  .studio-area .ob-card__title { overflow-wrap: anywhere; }
+  .studio-area .ob-card__footer { justify-content: flex-start; }
+  .studio-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ob-space-2); margin: 0; }
+  .studio-counts dt { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); }
+  .studio-counts dd { margin: 0; font-size: var(--ob-font-size-xl); font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
 
   /* Groups of checks */
   .studio-group { display: grid; gap: var(--ob-space-3); }
@@ -82,7 +145,7 @@
   }
   .studio-check__summary::-webkit-details-marker { display: none; }
   .studio-check__summary:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); border-radius: var(--ob-radius-card); }
-  .studio-check__title { flex: 1 1 16rem; min-inline-size: 0; font-weight: var(--ob-font-weight-medium); overflow-wrap: anywhere; }
+  .studio-check__title { flex: 1 1 12rem; min-inline-size: 0; font-weight: var(--ob-font-weight-medium); overflow-wrap: anywhere; }
   .studio-check__detail { flex-basis: 100%; color: var(--ob-color-text-secondary); overflow-wrap: anywhere; }
   .studio-check__summary > .ob-icon:last-of-type { color: var(--ob-color-text-tertiary); transition: rotate var(--ob-duration-fast) var(--ob-easing-standard); }
   .studio-check details[open] > .studio-check__summary > .ob-icon:last-of-type { rotate: 180deg; }
@@ -96,19 +159,16 @@
   .studio-check__body > div { display: grid; gap: var(--ob-space-1); min-inline-size: 0; }
   .studio-check__h { margin: 0; color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
   .studio-steps { display: grid; gap: var(--ob-space-1); margin: 0; padding-inline-start: var(--ob-space-6); }
-  .studio-subhead { margin: 0; font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-heading); }
-  .studio-fold > summary { display: flex; align-items: center; gap: var(--ob-space-2); min-block-size: var(--ob-control-height); cursor: pointer; font-weight: var(--ob-font-weight-medium); }
-  .studio-fold > .studio-checks { margin-block-start: var(--ob-space-2); }
-  .studio-ok-line { display: flex; align-items: center; gap: var(--ob-space-2); color: var(--ob-color-success); }
 
-  /* Repositories */
-  .studio-repo-cards { display: grid; gap: var(--ob-space-gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); margin: 0; padding: 0; list-style: none; }
-  .studio-repo-card { display: block; block-size: 100%; color: var(--ob-color-text); }
-  .studio-repo-card .ob-badge { justify-self: start; }
-  .studio-repo-card__name { font-weight: var(--ob-font-weight-semibold); overflow-wrap: anywhere; }
-  .studio-kind { font-size: var(--ob-font-size-xs); letter-spacing: 0.04em; text-transform: uppercase; }
-  .studio-repo .ob-card__header { flex-wrap: wrap; gap: var(--ob-space-2); }
-  .studio-repo .ob-card__title { overflow-wrap: anywhere; }
+  /* Design system: the gallery in a frame that fills the content area */
+  .studio-gallery {
+    display: block;
+    inline-size: 100%;
+    block-size: max(32rem, calc(100dvh - 15rem));
+    border: var(--ob-size-border) solid var(--ob-color-border);
+    border-radius: var(--ob-radius-card);
+    background: var(--ob-color-background);
+  }
 
   /* Settings */
   .studio-section { display: grid; gap: var(--ob-space-3); }

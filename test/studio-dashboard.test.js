@@ -97,7 +97,7 @@ function post(fields, headers = {}) {
 }
 
 test("health page shows groups, statuses, summary and Needs you labels", async () => {
-  const r = await request("/");
+  const r = await request("/health/machine");
   assert.equal(r.status, 200);
   for (const g of ["Machine", "Agents", "Channel", "GitHub", "invented"]) assert.match(r.body, new RegExp(`<h2[^>]*>${g}</h2>`));
   assert.ok(!r.body.includes("Local models"), "empty groups are not shown");
@@ -112,14 +112,14 @@ test("health page shows groups, statuses, summary and Needs you labels", async (
 });
 
 test("health page escapes hostile strings", async () => {
-  const r = await request("/");
+  const r = await request("/health/machine");
   assert.ok(!r.body.includes("<script>alert"));
   const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;q&#39;";
   assert.ok(r.body.split(escaped).length - 1 >= 3, "title, detail and fix");
 });
 
 test("security headers are on every response", async () => {
-  for (const p of ["/", "/settings", "/console.css", "/vendor/design-system/icons.svg", "/nope"]) {
+  for (const p of ["/health", "/health/machine", "/settings", "/console.css", "/vendor/design-system/icons.svg", "/nope", "/design-system"]) {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     assert.equal(r.headers["x-content-type-options"], "nosniff");
@@ -200,7 +200,7 @@ test("oversized body is refused and other methods are not allowed", async () => 
   const csrf = await csrfToken();
   const r = await post({ key: "STUDIO_CODEX_MODEL", value: "x".repeat(20000), csrf });
   assert.equal(r.status, 413);
-  assert.equal((await request("/", { method: "POST", headers: { Origin: origin() } })).status, 405);
+  assert.equal((await request("/health/machine", { method: "POST", headers: { Origin: origin() } })).status, 405);
   assert.equal((await request("/settings", { method: "DELETE" })).status, 405);
 });
 
@@ -208,7 +208,7 @@ test("doctor failure shows the error state", async () => {
   const csrf = await csrfToken();
   setScenario({ doctor: DOCTOR, config: CONFIG, doctorBroken: true });
   assert.equal((await recheck(csrf)).status, 303);
-  const r = await request("/");
+  const r = await request("/health/machine");
   assert.equal(r.status, 502);
   assert.match(r.body, /Health check failed/);
   assert.match(r.body, /role="alert"/);
@@ -219,7 +219,7 @@ test("doctor failure shows the error state", async () => {
 const doctorRuns = () => calls().filter((c) => c[0] === "doctor").length;
 function recheck(csrf, headers = {}) {
   const body = new URLSearchParams({ csrf }).toString();
-  return request("/recheck", {
+  return request("/health/machine/recheck", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin(), ...headers },
     body,
@@ -277,8 +277,8 @@ test("doctor results are cached for a minute and single-flight; re-check bypasse
   const csrf = await csrfToken();
   await recheck(csrf);
   const base = doctorRuns();
-  await Promise.all([request("/"), request("/"), request("/")]);
-  await request("/");
+  await Promise.all([request("/health/machine"), request("/health/machine"), request("/health/machine")]);
+  await request("/health/machine");
   assert.equal(doctorRuns(), base, "served from cache");
   await recheck(csrf);
   assert.equal(doctorRuns(), base + 1, "re-check runs doctor once");
@@ -288,7 +288,7 @@ test("doctor results are cached for a minute and single-flight; re-check bypasse
   assert.ok(doctorRuns() - mid <= 2, "concurrent runs are joined");
   const redirect = await recheck(csrf);
   assert.equal(redirect.status, 303);
-  assert.equal(redirect.headers.location, "/?done=checked");
+  assert.equal(redirect.headers.location, "/health/machine?done=checked");
 });
 
 test("re-check is a protected POST", async () => {
@@ -296,16 +296,16 @@ test("re-check is a protected POST", async () => {
   const before = doctorRuns();
   assert.equal((await recheck("wrong")).status, 403);
   assert.equal((await recheck(csrf, { Origin: "http://evil.example" })).status, 403);
-  assert.equal((await request("/recheck")).status, 405);
+  assert.equal((await request("/health/machine/recheck")).status, 405);
   assert.equal(doctorRuns(), before);
-  assert.match((await request("/")).body, /action="\/recheck"/);
+  assert.match((await request("/health/machine")).body, /action="\/health\/machine\/recheck"/);
 });
 
 test("cross-site GET of a page is rejected, same-origin and direct navigation are allowed", async () => {
   for (const site of ["cross-site", "same-site"]) {
-    for (const p of ["/", "/settings"]) assert.equal((await request(p, { headers: { "Sec-Fetch-Site": site } })).status, 403, `${site} ${p}`);
+    for (const p of ["/health", "/health/machine", "/settings"]) assert.equal((await request(p, { headers: { "Sec-Fetch-Site": site } })).status, 403, `${site} ${p}`);
   }
-  for (const site of ["same-origin", "none"]) assert.equal((await request("/", { headers: { "Sec-Fetch-Site": site } })).status, 200);
+  for (const site of ["same-origin", "none"]) assert.equal((await request("/health/machine", { headers: { "Sec-Fetch-Site": site } })).status, 200);
 });
 
 test("error banner shows only the first line of an expected studio error", async () => {
@@ -325,7 +325,7 @@ test("error banner shows only the first line of an expected studio error", async
 test("fix hints that use the clipboard keep Copy and warn that copying replaces the clipboard", async () => {
   setScenario({ doctor: { ...DOCTOR, checks: [{ id: "t", group: "secrets", status: "fail", title: "t", detail: "", fix: 'printf x "$(pbpaste)" | security -i', manual: true }, DOCTOR.checks[3]] }, config: CONFIG });
   await recheck(await csrfToken());
-  const r = await request("/");
+  const r = await request("/health/machine");
   assert.match(r.body, /<code id="cmd-\d+">printf x &quot;\$\(pbpaste\)&quot; \| security -i<\/code><\/pre>\n<p class="studio-code__note">This command reads your clipboard/);
   assert.match(r.body, /data-copy="cmd-\d+"[^]*?<code id="cmd-\d+">gh auth login/);
   setScenario({ doctor: DOCTOR, config: CONFIG });
@@ -394,14 +394,14 @@ test("age labels", async () => {
 test("regression: Referrer-Policy lets browsers send the real Origin; Origin null is still refused, as a page", async () => {
   // With "no-referrer" browsers send "Origin: null" on same-origin form POSTs, so every Save and
   // Re-check failed with a bare "Forbidden". "same-origin" sends the real Origin.
-  const r = await request("/");
+  const r = await request("/health");
   assert.equal(r.headers["referrer-policy"], "same-origin");
   const csrf = await csrfToken();
   const refused = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: "null" });
   assert.equal(refused.status, 403);
   assert.match(refused.headers["content-type"], /^text\/html/);
   assert.match(refused.body, /<h1 class="studio-title">Request refused<\/h1>/);
-  assert.match(refused.body, /<a class="ob-link" href="\/">Back to Health<\/a>/);
+  assert.match(refused.body, /<a class="ob-link" href="\/health">Back to Health<\/a>/);
   const ok = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: origin(), "Sec-Fetch-Site": "same-origin" });
   assert.equal(ok.status, 200);
   const nf = await request("/nope");
@@ -410,7 +410,7 @@ test("regression: Referrer-Policy lets browsers send the real Origin; Origin nul
   const na = await request("/settings", { method: "DELETE" });
   assert.equal(na.status, 405);
   assert.match(na.body, /Method not allowed/);
-  const cross = await request("/", { headers: { "Sec-Fetch-Site": "cross-site" } });
+  const cross = await request("/health", { headers: { "Sec-Fetch-Site": "cross-site" } });
   assert.equal(cross.status, 403);
   assert.match(cross.body, /Back to Health/);
   const cli = await post({ key: "STUDIO_SECRETS", value: "keychain", csrf }, { Origin: origin() });

@@ -151,7 +151,8 @@ test("route: renders the page from the model file with the security headers", as
   // Every page links to it.
   const settingsNav = (await request("/architecture")).body;
   const links = [...settingsNav.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/", "/repos", "/questions", "/settings", "/architecture", "/design-system/"]);
+  assert.deepEqual(links, ["/health", "/questions", "/settings", "/architecture", "/design-system"]);
+  assert.match(settingsNav, /<a class="ob-nav__link studio-subnav__link" href="\/health\/machine" data-slow>This machine<span class="studio-ind" data-status="unknown"/);
 });
 
 test("route: only GET, only same-origin page loads", async () => {
