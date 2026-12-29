@@ -118,8 +118,11 @@ export function knownTimezone(v) {
   }
 }
 
+const MINUTES = (list) => Object.fromEntries(list.map((m) => [m, m % 60 ? `Every ${m} minutes` : m === 60 ? "Every hour" : `Every ${m / 60} hours`]));
 const ENUM_LABELS = {
   STUDIO_SKIP_MODELS: { "": "No, pull the local models", 1: "Yes, skip model pulls" },
+  STUDIO_HEALTH_MACHINE_MINUTES: MINUTES([15, 30, 60, 120, 240]),
+  STUDIO_HEALTH_REPOS_MINUTES: MINUTES([60, 180, 360, 720, 1440]),
 };
 const enumLabel = (key, v) => ENUM_LABELS[key]?.[v] ?? (v === "" ? "Not set" : v);
 

@@ -1,13 +1,20 @@
 // Studio Console client logic that app.js uses: filters, the gallery frame's address and the shape of
 // a re-check answer (copy buttons are the design system's copy.js). No DOM access of its own (elements are passed in), so it is unit-tested in Node.
 
-export const FILTERS = ["pass", "warn", "fail", "manual"];
+export const FILTERS = ["pass", "warn", "fail", "manual", "confirmed"];
 export const parseFilter = (value) => (typeof value === "string" && FILTERS.includes(value) ? value : "");
 
-// rowMatches: a check row's status and needs-you flag against the filter ("" shows everything).
-export const rowMatches = (row, filter) => !filter || (filter === "manual" ? Boolean(row.needsYou) : row.status === filter);
+// rowMatches: a check row's status and needs-you and confirmed flags against the filter ("" shows everything).
+// A check the Director confirmed is not "passed": it has its own filter.
+export function rowMatches(row, filter) {
+  if (!filter) return true;
+  if (filter === "manual") return Boolean(row.needsYou);
+  if (filter === "confirmed") return Boolean(row.confirmed);
+  if (filter === "pass") return row.status === "pass" && !row.confirmed;
+  return row.status === filter;
+}
 
-// planFilter GROUPS FILTER: GROUPS is a list of groups, each a list of rows ({status, needsYou}).
+// planFilter GROUPS FILTER: GROUPS is a list of groups, each a list of rows ({status, needsYou, confirmed}).
 // Returns which rows and groups to hide, and how many rows stay visible.
 export function planFilter(groups, filter) {
   let shown = 0;
@@ -67,3 +74,30 @@ export function recheckError(status) {
   if (status === 403) return "The Console refused the request. Reload the page and try again.";
   return "The Console did not answer as expected. Reload the page and try again.";
 }
+
+// ---------- waiting for the first result ----------
+// A page without a result yet carries data-health-pending="machine" (or "repos", or both on the overview).
+// app.js asks /health/status, which answers {machine, repos}: {state, running, checkedAt, failedAt} only.
+
+export const POLL_MS = 2_000;
+export const POLL_LIMIT_MS = 10 * 60_000;
+const KINDS = ["machine", "repos"];
+const STATES = ["ready", "checking", "failed", "waiting"];
+
+// pendingKinds: the kinds named in the attribute, known ones only.
+export const pendingKinds = (attr) => [...new Set(String(attr ?? "").split(/\s+/).filter((k) => KINDS.includes(k)))];
+
+// readStatus: the status answer, checked for its fixed shape; anything else is null.
+export function readStatus(data) {
+  if (!data || typeof data !== "object") return null;
+  const out = {};
+  for (const k of KINDS) {
+    const v = data[k];
+    if (!v || typeof v !== "object" || !STATES.includes(v.state) || typeof v.running !== "boolean") return null;
+    out[k] = { state: v.state, running: v.running };
+  }
+  return out;
+}
+
+// pendingDone: every kind the page waits for has finished a run (with a result or not).
+export const pendingDone = (status, kinds) => Boolean(status) && kinds.length > 0 && kinds.every((k) => status[k] && !status[k].running && status[k].state !== "waiting");
