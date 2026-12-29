@@ -79,6 +79,7 @@ export function treeRoutes(repo, files, commit = HEAD) {
     return sha;
   };
   const rootSha = build(root, "");
+  routes[`repos/${repo}/git/trees/${commit}?recursive=1`] = ok({ sha: rootSha, truncated: false, tree: Object.keys(files).map((path) => ({ path, type: "blob", mode: "100644" })) });
   routes[`repos/${repo}/git/commits/${commit}`] = ok({ sha: commit, tree: { sha: rootSha } });
   return routes;
 }
@@ -95,6 +96,7 @@ export function fakeGh(routes, calls = []) {
 }
 
 export const HARNESS = "example-org/studio-example";
+export const NPMRC_OK = "ignore-scripts=true\nmin-release-age=14\n";
 export const PRODUCT = "example-org/example-repo";
 
 // Routes for a healthy repository of the given kind; override pieces by spreading.
@@ -130,7 +132,7 @@ export function healthyRoutes(repo, kind, over = {}) {
     [`repos/${HARNESS}/compare/${SHA_A}...main`]: ok({ ahead_by: 0, behind_by: 0, status: "identical", merge_base_commit: { sha: SHA_A } }),
   };
   for (const f of workflows) r[`repos/${repo}/contents/${f.path}?ref=main`] = ok(f);
-  Object.assign(r, treeRoutes(repo, { "README.md": "# example\n", ...Object.fromEntries(workflows.map((f) => [f.path, Buffer.from(f.content, "base64")])) }));
+  Object.assign(r, treeRoutes(repo, { "README.md": "# example\n", "package.json": '{ "name": "example" }\n', ".npmrc": NPMRC_OK, ...Object.fromEntries(workflows.map((f) => [f.path, Buffer.from(f.content, "base64")])) }));
   r[`repos/${repo}/actions/permissions/workflow`] = ok({ default_workflow_permissions: "read", can_approve_pull_request_reviews: false });
   return { ...r, ...over };
 }

@@ -23,9 +23,12 @@ on:
         type: string
         default: .nvmrc
       install-command:
-        description: Command that installs dependencies.
+        description: >
+          Command that installs dependencies, from the lockfile only. It runs with
+          npm_config_ignore_scripts=true; packages approved in .studio/dependencies.json
+          allowInstallScripts are rebuilt explicitly (npm rebuild --ignore-scripts=false <name>).
         type: string
-        default: npm ci
+        default: npm ci --ignore-scripts --no-audit --no-fund
       test-command:
         description: Command that runs the tests and writes an lcov file to lcov-path.
         type: string
@@ -62,8 +65,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # Only these events. Others (pull_request_target, workflow_run, issue_comment, ...) can run with
+          # the base repository's privileges on code or input from someone else.
+          case "$EVENT_NAME" in
+            pull_request|push|merge_group|workflow_dispatch|schedule) ;;
+            *) echo "::error::the studio gates do not run on '$EVENT_NAME' events"; exit 1 ;;
+          esac
           gh api "repos/$RUN_REPO/actions/runs/$RUN_ID" --jq '.referenced_workflows // []' > "$RUNNER_TEMP/ref.json"
           jq -r '.[] | "\(.path) \(.sha)"' "$RUNNER_TEMP/ref.json"
           n=$(jq '[.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@"))] | length' "$RUNNER_TEMP/ref.json")
@@ -72,7 +84,21 @@ jobs:
           sha=$(jq -r '.[] | select(.path | test("/\\.github/workflows/reusable-quality.yml@")) | .sha' "$RUNNER_TEMP/ref.json")
           repo=$(printf '%s' "$path" | cut -d/ -f1,2)
           [ "$repo" = "OneBitForward/studio" ]
-          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then echo "::error::the studio ref is not a 40-character commit SHA"; exit 1; fi
+          # The studio commit must be on studio's main history (an ancestor of main, or main itself), so a
+          # caller cannot pin a commit that never passed review. Only studio's own runs (the self-test) may
+          # use the commit of the run itself: its push, dispatch or merge commit, or the pull request head.
+          if [ "$RUN_REPO" = "OneBitForward/studio" ] && { [ "$sha" = "$RUN_SHA" ] || [ "$sha" = "$PR_HEAD_SHA" ]; }; then
+            echo "studio self-test: the workflow comes from this run's own commit"
+          else
+            if ! status=$(timeout 60 gh api "repos/OneBitForward/studio/compare/${sha}...main?per_page=1" --jq '.status'); then
+              echo "::error::could not confirm that studio commit $sha is on studio main"; exit 1
+            fi
+            case "$status" in
+              ahead|identical) echo "studio commit is on main ($status)" ;;
+              *) echo "::error::studio commit $sha is not on studio main (compare says '$status'); pin a commit from studio main"; exit 1 ;;
+            esac
+          fi
           echo "studio scripts: $repo@$sha"
           echo "repository=$repo" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -99,7 +125,10 @@ jobs:
           case "$LCOV_PATH" in
             ""|/*|*..*) echo "::error::lcov-path must be a relative path without '..'"; exit 1 ;;
           esac
+      # Install scripts stay off unless the command switches them on for a named, approved package.
       - name: Install dependencies
+        env:
+          npm_config_ignore_scripts: "true"
         run: bash -c "$INSTALL_COMMAND"
       - name: Run tests with coverage collection
         run: bash -c "$TEST_COMMAND"
@@ -147,7 +176,7 @@ jobs:
           STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
-          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+          if ! [[ $STUDIO_SHA =~ ^[0-9a-f]{40}$ ]]; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -219,7 +248,7 @@ jobs:
           STUDIO_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           if [ "$STUDIO_REPO" != "OneBitForward/studio" ]; then echo "::error::unexpected studio repository"; exit 1; fi
-          if ! printf '%s' "$STUDIO_SHA" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
+          if ! [[ $STUDIO_SHA =~ ^[0-9a-f]{40}$ ]]; then echo "::error::studio sha is not a 40-char SHA"; exit 1; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -242,7 +271,7 @@ jobs:
         continue-on-error: true
         run: |
           case "$LCOV_PATH" in ""|/*|*..*) exit 1 ;; esac
-          bash -c "$INSTALL_COMMAND"
+          npm_config_ignore_scripts=true bash -c "$INSTALL_COMMAND"
           bash -c "$TEST_COMMAND"
           if [ -s "$LCOV_PATH" ] && [ ! -L "$LCOV_PATH" ]; then cp -- "$LCOV_PATH" "$GITHUB_WORKSPACE/base-lcov.info"; fi
       - name: Clear the studio checkout directory

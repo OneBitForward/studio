@@ -111,7 +111,7 @@ test("a package with its own nested node_modules fails", () => {
   }
 });
 
-const ENTRY = { version: "2.9.1", resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz", integrity: "sha512-3NxN8+78OdzbT7C/WjGs==" };
+const ENTRY = { version: "2.9.1", resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz", integrity: `sha512-${"A".repeat(86)}==` };
 const APPROVED = { name: "yaml", version: "2.9.1", reason: "parse workflow files", approvedBy: "Product Director", approved: "2026-12-28", integrity: ENTRY.integrity };
 function policyDir(packages, allow = { packages: [APPROVED] }, lockfileVersion = 3) {
   const d = mkdtempSync(join(tmpdir(), "harness-policy-"));
@@ -143,7 +143,7 @@ test("the dependency policy refuses anything the installer does not support or n
     [{ "node_modules/yaml": { ...ENTRY, resolved: "https://registry.npmjs.org/evil/-/evil-2.9.1.tgz" } }, undefined, /resolved URL must be exactly https:\/\/registry.npmjs.org\/yaml\/-\/yaml-2.9.1.tgz/],
     [{ "node_modules/yaml": { ...ENTRY, resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.0.tgz" } }, undefined, /resolved URL must be exactly/],
     [{ "node_modules/yaml": { ...ENTRY, version: "latest" } }, { packages: [{ ...APPROVED, version: "2.9.1" }] }, /needs an exact version in package-lock.json/],
-    [{ "node_modules/yaml": { ...ENTRY, integrity: "sha512-OTHERhash==" } }, undefined, /integrity does not match the one approved/],
+    [{ "node_modules/yaml": { ...ENTRY, integrity: `sha512-${"B".repeat(86)}==` } }, undefined, /integrity does not match the one approved/],
     [{ "node_modules/yaml": ENTRY }, { packages: [{ ...APPROVED, integrity: undefined }] }, /needs the approved sha512 integrity hash/],
     [{ "node_modules/yaml": { ...ENTRY, version: "2.9.2" } }, undefined, /lockfile has 2.9.2, config\/dependencies.json approves 2.9.1/],
     [{}, undefined, /listed in config\/dependencies.json but not in package-lock.json/],

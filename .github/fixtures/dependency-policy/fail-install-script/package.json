@@ -1,0 +1,13 @@
+{
+  "name": "fixture",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "@studio-fixture/alpha": "1.0.0"
+  },
+  "devDependencies": {
+    "@studio-fixture/native": "1.0.0"
+  }
+}
