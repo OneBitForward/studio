@@ -363,7 +363,7 @@
       "name": "Health check (doctor)",
       "short": "Health check",
       "purpose": "A read-only check of everything the studio needs, with a fix for each problem.",
-      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules, that the harness's own packages match its lockfile by name and version, and that Node is new enough. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
+      "description": "studio doctor checks tools, sign-ins, local models, secrets, the channel and GitHub rules, that the harness's own packages match its lockfile by name and version, and that Node is new enough. It also checks that an always-on machine does not sleep, restarts after a power failure, can reach GitHub and Telegram, and has the two web-browsing tools agents are allowed to use. Each result is pass, warning, fail or info, with a fix hint, and steps only a person can do are marked Needs you. The dashboard Health page shows the same results.",
       "status": "live",
       "evidence": [
         {
@@ -377,6 +377,10 @@
         {
           "type": "file",
           "value": "lib/harness-deps.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/agent-web-tools.js"
         }
       ],
       "try": [
