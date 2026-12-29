@@ -606,6 +606,32 @@ doctor_agent_web_tools() {
   fi
 }
 
+# doctor_web_guidance: the pinned Modern Web Guidance skill is linked, its cached package matches the sha512 in
+# config/agent-tools.json, and no upstream auto-updating install sits next to it. Read-only (lib/web-guidance.js check).
+doctor_web_guidance() {
+  if ! have node; then
+    info web-guidance agents "Modern Web Guidance not checked: node is not installed"
+    return 0
+  fi
+  local out st title fix manual detail
+  out="$(STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/web-guidance.js" check "$CLAUDE_HOME" 2>/dev/null)" || {
+    warn web-guidance agents "Modern Web Guidance could not be checked" "bin/studio web-guidance fetch"
+    return 0
+  }
+  st="$(printf '%s\n' "$out" | sed -n 's/^status //p')"
+  title="$(printf '%s\n' "$out" | sed -n 's/^title //p')"
+  fix="$(printf '%s\n' "$out" | sed -n 's/^fix //p')"
+  manual="$(printf '%s\n' "$out" | sed -n 's/^manual //p')"
+  detail="$(printf '%s\n' "$out" | sed -n 's/^detail //p')"
+  [ "$manual" = true ] || manual=false
+  case "$st" in
+    pass) pass web-guidance agents "$title" "$detail" ;;
+    warn) warn web-guidance agents "$title" "$fix" "$manual" "$detail" ;;
+    fail) fail web-guidance agents "$title" "$fix" "$manual" "$detail" ;;
+    *) warn web-guidance agents "Modern Web Guidance could not be checked" "bin/studio web-guidance fetch" ;;
+  esac
+}
+
 doctor_machine_autologin() {
   os_is_macos && have defaults || return 0
   if defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
@@ -715,6 +741,7 @@ doctor_collect() {
     doctor_models
   fi
   doctor_links
+  doctor_web_guidance
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"
   else

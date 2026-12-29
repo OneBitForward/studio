@@ -482,3 +482,22 @@ test("settings file cannot set a test-only variable: doctor fails it, readonly a
   const ok = sandbox({ env: "# nothing\n" }).json();
   assert.match(byId(ok, "network-online").title, /skipped/);
 });
+
+test("web-guidance: fails until the skill is linked, then warns until fetched; an upstream plugin fails", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  let c = byId(sb.json(), "web-guidance");
+  assert.equal(c.status, "fail");
+  assert.equal(c.group, "agents");
+  assert.equal(c.fix, "bin/studio link");
+  mkdirSync(join(sb.dir, "claude", "skills"), { recursive: true });
+  symlinkSync(resolve("claude/skills/modern-web-guidance"), join(sb.dir, "claude", "skills", "modern-web-guidance"));
+  c = byId(sb.json(), "web-guidance");
+  assert.equal(c.status, "warn");
+  assert.match(c.title, /not fetched yet/);
+  assert.equal(c.fix, "bin/studio web-guidance fetch");
+  writeFileSync(join(sb.dir, "claude", "settings.json"), JSON.stringify({ enabledPlugins: { "modern-web-guidance@googlechrome": true } }));
+  c = byId(sb.json(), "web-guidance");
+  assert.equal(c.status, "fail");
+  assert.equal(c.manual, true);
+  assert.match(c.title, /auto-updating/);
+});

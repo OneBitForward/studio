@@ -47,6 +47,7 @@ flowchart TB
       second_reviewer["Second reviewer"]
       brain["Lead agent"]
       implementers["Builders"]
+      web_guidance["Web guidance"]
     end
   end
   subgraph zone_github["GitHub"]
@@ -86,6 +87,7 @@ flowchart TB
   studio_cli -->|"studio ask and answer"| director_inbox
   secrets -->|"reads one secret when needed"| onepassword
   implementers -->|"routine drafts and summaries"| local_models
+  harness_checkout -->|"bootstrap and update fetch the pinned package"| web_guidance
   implementers -->|"open pull requests"| product_repos
   implementers -->|"open pull requests"| harness_repo
   harness_repo -->|"studio update pulls main"| harness_checkout
@@ -153,6 +155,7 @@ The AI agents that plan, build and review.
 | Second reviewer | A different AI model that reviews every pull request. | Live |
 | Lead agent (the brain) | The top-tier model that plans, decides and reviews. | Live |
 | Builders (Opus and Sonnet) | Agents that write the code, chosen by how hard the task is. | Live |
+| Web guidance (pinned) | Current HTML, CSS and browser JavaScript practice that agents look up before they change web UI. | Live |
 
 ### Code and gates
 
