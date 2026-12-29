@@ -1,15 +1,15 @@
-// studio confirm (lib/confirm-cli.js): in-process with an injected terminal, GitHub and notice, and end to end
-// through bin/studio (no terminal, agent session, and a real pseudo-terminal). Temporary HOME and state only.
+// studio confirm (lib/confirm-cli.js): in-process with an injected GitHub, clock and notice, and end to end
+// through bin/studio (no terminal, agent session). No confirmation code. Temporary HOME and state only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, USAGE } from "../lib/confirm-cli.js";
+import { attestation, confirmRepoCheck, main, USAGE } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
 import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS } from "./repo-fixtures.js";
-import { withoutAgentMarkers } from "./tty-env.js";
+import { withoutAgentMarkers } from "./agent-env.js";
 
 const T0 = Date.parse("2026-12-01T12:00:00.000Z");
 const DAY = 86_400_000;
@@ -23,29 +23,15 @@ const state = () => {
 };
 const info = (over = {}) => ok({ id: REPO_ID, owner: { id: OWNER_ID }, default_branch: "main", visibility: "public", private: false, security_and_analysis: null, delete_branch_on_merge: true, ...over });
 const routes = (over = {}) => healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info(), ...over });
-const term = (line) => {
-  const t = { written: [], opened: 0 };
-  t.open = () => {
-    t.opened++;
-    return { write: (s) => t.written.push(s), readLine: () => line, close: () => {} };
-  };
-  t.text = () => t.written.join("");
-  return t;
-};
-
-// cli: run main in-process; `line` is what the person types on the (fake) terminal; the code is AAAAAA.
-function cli(dir, { line = "AAAAAA", env = {}, gh, now = T0, notify, terminal } = {}) {
+// cli: run main in-process with a fixed clock (or NOW as a function) and no agent markers in its env.
+function cli(dir, { env = {}, gh, now = T0, notify } = {}) {
   const o = { out: "", err: "", notices: [], calls: [] };
-  const t = terminal === undefined ? term(line) : terminal;
-  o.term = t;
   o.run = (...argv) =>
     main(argv, {
-      env: { STUDIO_STATE_DIR: dir, STUDIO_REPOS: PRODUCT, ...env },
+      env: withoutAgentMarkers({ STUDIO_STATE_DIR: dir, STUDIO_REPOS: PRODUCT, ...env }),
       out: (s) => (o.out += s),
       err: (s) => (o.err += s),
-      openTerminal: t ? t.open : () => null,
-      pick: () => 0,
-      now: () => now,
+      now: typeof now === "function" ? now : () => now,
       notify: notify ?? ((text) => { o.notices.push(text); return 0; }),
       gh: gh ?? fakeGh(routes(), o.calls),
       rules,
@@ -72,7 +58,6 @@ test("usage and input errors: nothing is read from GitHub, nothing is written", 
     assert.equal(await c.run(...argv), 2, argv.join(" "));
     assert.match(c.err, re, argv.join(" "));
     assert.deepEqual(c.calls, [], argv.join(" "));
-    assert.equal(c.term.opened, 0);
   }
   assert.match(USAGE, /--list \[--json\]/);
   assert.equal(existsSync(join(dir, "director")), false);
@@ -84,33 +69,33 @@ test("usage and input errors: nothing is read from GitHub, nothing is written", 
   assert.match(unmanaged.err, /not a managed repository/);
 });
 
-test("agent and CI sessions are refused before GitHub is read or the terminal is opened", async () => {
+test("agent and CI sessions are refused before GitHub is read or anything is written", async () => {
   const dir = state();
-  for (const marker of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "STUDIO_AGENT", "CI", "GITHUB_ACTIONS"]) {
+  for (const marker of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "AI_AGENT", "STUDIO_AGENT", "CI", "GITHUB_ACTIONS"]) {
     for (const argv of [["repo", PRODUCT, "secret-scanning"], ["--clear", ID], ["--prune"]]) {
-      const c = cli(dir, { env: { [marker]: "1" } });
-      assert.equal(await c.run(...argv), 2, `${marker} ${argv[0]}`);
+      const c = cli(dir);
+      const run = () => main(argv, { env: { STUDIO_STATE_DIR: dir, STUDIO_REPOS: PRODUCT, [marker]: "1" }, out: (s) => (c.out += s), err: (s) => (c.err += s), now: () => T0, notify: () => 0, gh: fakeGh(routes(), c.calls), rules, catalogue, harness: HARNESS });
+      assert.equal(await run(), 2, `${marker} ${argv[0]}`);
       assert.match(c.err, new RegExp(`agent or CI session \\(${marker} set\\)`));
       assert.deepEqual(c.calls, []);
-      assert.equal(c.term.opened, 0);
     }
   }
   assert.equal(existsSync(join(dir, "director", "confirmations")), false);
 });
 
-test("confirm repo: live re-check, the attestation and code on the terminal only, then the record, audit and notice", async () => {
+test("confirm repo: live re-check, the attestation shown, then the record, audit and notice; no code", async () => {
   const dir = state();
   const c = cli(dir);
   assert.equal(await c.run("repo", PRODUCT, "secret-scanning"), 0, c.err);
   assert.ok(c.calls.includes(`repos/${PRODUCT}`) && c.calls.includes("rate_limit"), "a live check of the repository");
-  const shown = c.term.text();
+  const shown = c.out;
   assert.match(shown, /^Confirm for example-org\/example-repo: Secret scanning \(secret-scanning\)\nWhat: GitHub secret scanning is enabled\./);
   assert.match(shown, /\nWhy: It finds committed credentials/);
   assert.match(shown, /\nNow: Secret scanning is not visible to this account/);
   assert.match(shown, /\nCheck it here: https:\/\/github.com\/example-org\/example-repo\/settings\/security_analysis\n/);
-  assert.match(shown, /\nI checked on GitHub on 2026-12-01 that secret scanning is enabled holds for example-org\/example-repo, and I will re-check by 2027-03-01\.\nType AAAAAA to confirm/);
-  assert.doesNotMatch(c.out + c.err, /AAAAAA|I checked on GitHub/, "the code and the prompt never reach stdout or stderr");
-  assert.equal(c.out, `confirmed ${ID}: ${PRODUCT} secret-scanning until 2027-03-01. studio repo check now shows it as confirmed by you.\n`);
+  assert.match(shown, /\n\nI checked on GitHub on 2026-12-01 that secret scanning is enabled holds for example-org\/example-repo, and I will re-check by 2027-03-01\.\n\n/);
+  assert.doesNotMatch(shown, /Type [A-Z0-9]{6}|code/i, "no confirmation code");
+  assert.ok(shown.endsWith(`confirmed ${ID}: ${PRODUCT} secret-scanning until 2027-03-01. studio repo check now shows it as confirmed by you.\n`));
   assert.equal(c.err, "");
   assert.deepEqual(c.notices, [`${PRODUCT}: Secret scanning confirmed by the Director until 2027-03-01`]);
   const [r] = C.loadValid(dir, T0);
@@ -125,23 +110,28 @@ test("confirm repo: live re-check, the attestation and code on the terminal only
   // Confirming again (here for longer) says what it replaces.
   const again = cli(dir, { now: T0 + DAY });
   assert.equal(await again.run("repo", PRODUCT, "secret-scanning", "--days", "180"), 0, again.err);
-  assert.match(again.term.text(), /This replaces the confirmation that runs until 2027-03-01\./);
+  assert.match(again.out, /This replaces the confirmation that runs until 2027-03-01\./);
   assert.equal(C.loadValid(dir, T0 + DAY)[0].expiresAt, new Date(T0 + DAY + 180 * DAY).toISOString());
   const one = cli(state());
   assert.equal(await one.run("repo", PRODUCT, "dependabot-alerts", "--days", "1"), 3, "dependabot alerts are readable in this fixture");
   assert.match(one.err, /is pass for example-org\/example-repo now, not "needs you"; there is nothing to confirm/);
 });
 
-test("confirm repo: a wrong code or no terminal writes nothing", async () => {
+test("confirmRepoCheck: the function the Console calls; validates its own input and writes nothing on refusal", async () => {
   const dir = state();
-  const wrong = cli(dir, { line: "AAAAAB" });
-  assert.equal(await wrong.run("repo", PRODUCT, "secret-scanning"), 2);
-  assert.match(wrong.err, /Confirming not confirmed: the code typed did not match. Nothing was changed/);
-  const none = cli(dir, { terminal: null });
-  assert.equal(await none.run("repo", PRODUCT, "secret-scanning"), 2);
-  assert.match(none.err, /no terminal to confirm on/);
-  assert.deepEqual(wrong.notices.concat(none.notices), []);
+  const base = { repo: PRODUCT, checkId: "secret-scanning", stateDir: dir, managed: [PRODUCT], gh: fakeGh(routes()), rules, catalogue, harness: HARNESS, now: () => T0 };
+  for (const [over, re] of [
+    [{ repo: "bad name" }, /not a valid repository name/], [{ checkId: "nope" }, /unknown check/], [{ days: 0 }, /--days/], [{ days: 181 }, /--days/], [{ days: 1.5 }, /--days/],
+    [{ stateDir: "relative" }, /absolute path/], [{ stateDir: undefined }, /absolute path/], [{ managed: [] }, /not a managed repository/], [{ managed: undefined }, /not a managed repository/],
+  ]) await assert.rejects(confirmRepoCheck({ ...base, ...over }), re, JSON.stringify(over));
+  await assert.rejects(confirmRepoCheck({ ...base, checkId: "dependabot-alerts" }), (e) => e.code === 3);
   assert.equal(existsSync(join(dir, "director", "confirmations")), false);
+  const { rec, entry, text } = await confirmRepoCheck(base);
+  assert.equal(rec.id, ID);
+  assert.equal(rec.expiresAt, new Date(T0 + 90 * DAY).toISOString(), "90 days by default");
+  assert.equal(entry.title, "Secret scanning");
+  assert.ok(text.endsWith(attestation(entry, PRODUCT, T0, T0 + 90 * DAY)));
+  assert.equal(C.loadValid(dir, T0).length, 1);
 });
 
 test("confirm repo: only a check that needs you now, for a reason GitHub hides, can be confirmed", async () => {
@@ -150,7 +140,6 @@ test("confirm repo: only a check that needs you now, for a reason GitHub hides, 
     const c = cli(dir, { gh });
     assert.equal(await c.run("repo", PRODUCT, ...argv), 3, argv.join(" "));
     assert.match(c.err, re);
-    assert.equal(c.term.opened, 0, "nothing to confirm: the terminal is never opened");
   };
   const sa = { secret_scanning: { status: "enabled" } };
   await refuse(["secret-scanning"], fakeGh(routes({ [`repos/${PRODUCT}`]: info({ security_and_analysis: sa }) })), /secret-scanning is pass for .* now, not "needs you"/);
@@ -165,7 +154,7 @@ test("confirm repo: only a check that needs you now, for a reason GitHub hides, 
   // An admin-only reason is confirmable even when the record would be its first one for the repository.
   const ok1 = cli(dir, { gh: fakeGh(routes({ [`repos/${PRODUCT}/actions/permissions/workflow`]: err("forbidden", 403) })) });
   assert.equal(await ok1.run("repo", PRODUCT, "workflows-token-permissions", "--days", "30"), 0, ok1.err);
-  assert.match(ok1.term.text(), /that the default workflow token is read-only and GitHub Actions cannot create or approve pull requests holds for/);
+  assert.match(ok1.out, /that the default workflow token is read-only and GitHub Actions cannot create or approve pull requests holds for/);
 });
 
 test("the notice never fails the command", async () => {
@@ -215,19 +204,16 @@ test("--list: valid, expired and invalid records, text and JSON; a bad folder is
   assert.match(JSON.parse(badJ.out).problem, /mode 777/);
 });
 
-test("--clear: needs the code; removes the record, audits and tells the Director", async () => {
+test("--clear: removes the record at once (no code), audits and tells the Director", async () => {
   const dir = state();
   await cli(dir).run("repo", PRODUCT, "secret-scanning");
   const missing = cli(dir);
   assert.equal(await missing.run("--clear", "r1-secret-scanning"), 4);
   assert.match(missing.err, /no confirmation r1-secret-scanning/);
-  const wrong = cli(dir, { line: "nope" });
-  assert.equal(await wrong.run("--clear", ID), 2);
-  assert.match(wrong.term.text(), new RegExp(`Clear the Director confirmation ${ID} \\(${PRODUCT} secret-scanning, valid 2027-03-01\\)\\? The check will need you again\\.`));
   assert.equal(C.loadValid(dir, T0).length, 1);
   const right = cli(dir);
   assert.equal(await right.run("--clear", ID), 0);
-  assert.equal(right.out, `cleared ${ID}\n`);
+  assert.equal(right.out, `cleared ${ID} (${PRODUCT} secret-scanning); the check needs you again\n`);
   assert.deepEqual(right.notices, [`${PRODUCT}: the Director confirmation of secret-scanning was cleared`]);
   assert.equal(C.loadValid(dir, T0).length, 0);
   // An invalid file can be cleared too.
@@ -235,11 +221,12 @@ test("--clear: needs the code; removes the record, audits and tells the Director
   writeFileSync(join(cp.dir, "r7-coverage.json"), "{", { mode: 0o600 });
   const inv = cli(dir);
   assert.equal(await inv.run("--clear", "r7-coverage"), 0);
-  assert.match(inv.term.text(), /invalid: not valid JSON/);
+  assert.equal(inv.out, "cleared r7-coverage (an invalid record); the check needs you again\n");
   assert.deepEqual(inv.notices, ["a repository: the Director confirmation of coverage was cleared"]);
-  // Gone between the question and the removal: said, not crashed.
+  // Gone between the lookup and the removal: said, not crashed.
   writeFileSync(join(cp.dir, "r8-coverage.json"), "{", { mode: 0o600 });
-  const raced = cli(dir, { terminal: { open: () => ({ write: () => {}, readLine: () => { readdirSync(cp.dir).forEach((n) => n === "r8-coverage.json" && spawnSync("rm", [join(cp.dir, n)])); return "AAAAAA"; }, close: () => {} }) } });
+  let reads = 0;
+  const raced = cli(dir, { now: () => { if (++reads === 2) spawnSync("rm", [join(cp.dir, "r8-coverage.json")]); return T0; } });
   assert.equal(await raced.run("--clear", "r8-coverage"), 4);
   const actions = readFileSync(cp.audit, "utf8").trim().split("\n").map((l) => JSON.parse(l).action);
   assert.deepEqual(actions, ["confirm", "clear", "clear"]);
@@ -281,7 +268,7 @@ test("--clear and --prune drop the removed confirmations from the cached summary
   }
 });
 
-test("--prune: removes what no longer counts, without a code; tells the Director only when something went", async () => {
+test("--prune: removes what no longer counts; tells the Director only when something went", async () => {
   const dir = state();
   const none = cli(dir);
   assert.equal(await none.run("--prune"), 0);
@@ -292,7 +279,6 @@ test("--prune: removes what no longer counts, without a code; tells the Director
   writeFileSync(join(C.confirmationPaths(dir).dir, "junk"), "x", { mode: 0o600 });
   const p = cli(dir, { now: T0 + 6 * DAY });
   assert.equal(await p.run("--prune"), 0);
-  assert.equal(p.term.opened, 0);
   assert.match(p.out, /removed junk \(invalid: unexpected file name\)\nremoved r4242-secret-scanning.json \(expired\)\n2 expired or invalid confirmation files removed\n/);
   assert.deepEqual(p.notices, ["2 expired or invalid Director confirmations removed"]);
   assert.equal(C.loadValid(dir, T0 + 6 * DAY).length, 1);
@@ -322,7 +308,6 @@ const which = (cmd) => {
   const r = spawnSync("sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
 };
-const python = which("python3");
 
 // A sandbox: temporary HOME (so the default state dir is inside it), its own settings, a fake gh that answers
 // like GitHub does for a non-admin account (repository readable, admin-only settings hidden).
@@ -365,16 +350,12 @@ function runDetached(args, env, input = "") {
   });
 }
 
-test("bin/studio confirm, production path: refused without a controlling terminal (stdin is never read) and in an agent session", async () => {
+test("bin/studio confirm, production path: refused in an agent session; the Director's run records without a terminal", async () => {
   const sb = sandbox();
-  const r = await runDetached(["confirm", "repo", PRODUCT, "secret-scanning"], sb.env, "AAAAAA\n");
-  assert.equal(r.code, 2, r.out + r.err);
-  assert.match(r.err, /Confirming refused: there is no terminal to confirm on/);
-  assert.doesNotMatch(r.out + r.err, /Type [A-Z2-9]{6}/);
-  assert.equal(existsSync(join(sb.stateDir, "director", "confirmations")), false);
   const agent = await runDetached(["confirm", "repo", PRODUCT, "secret-scanning"], { ...sb.env, CLAUDECODE: "1" });
   assert.equal(agent.code, 2);
   assert.match(agent.err, /agent or CI session \(CLAUDECODE set\)/);
+  assert.equal(existsSync(join(sb.stateDir, "director", "confirmations")), false);
   const dry = await runDetached(["--dry-run", "confirm", "--list"], sb.env);
   assert.equal(dry.code, 2);
   assert.match(dry.err, /no --dry-run/);
@@ -393,7 +374,7 @@ test("bin/studio answer and confirm start node without the caller's NODE_OPTIONS
   assert.equal(a.code, 4, a.err);
   const c = await runDetached(["confirm", "--list"], env);
   assert.equal(c.code, 0, c.err);
-  // questions (it carries `questions withdraw`, the Director's terminal confirmation) is clean too.
+  // questions (it carries `questions withdraw`, the Director's command) is clean too.
   const q = await runDetached(["questions"], env);
   assert.equal(q.code, 0, q.err);
   assert.equal(existsSync(marks), false, "the probe never loaded");
@@ -402,38 +383,12 @@ test("bin/studio answer and confirm start node without the caller's NODE_OPTIONS
   assert.ok(existsSync(marks), "the probe works where NODE_OPTIONS is kept");
 });
 
-test("bin/studio confirm on a real pseudo-terminal: the code shown on the terminal confirms; repo check and doctor show it", { skip: !python }, async () => {
+test("bin/studio confirm: the Director's run (no terminal, stdin never read) records; repo check and doctor show it", async () => {
   const sb = sandbox();
-  const driver = `
-import os, pty, re, sys, time, select
-pid, fd = pty.fork()
-if pid == 0:
-    os.execve(sys.argv[1], sys.argv[1:], dict(os.environ))
-out = b""
-deadline = time.time() + 30
-sent = False
-while time.time() < deadline:
-    r, _, _ = select.select([fd], [], [], 0.2)
-    if r:
-        try:
-            chunk = os.read(fd, 4096)
-        except OSError:
-            break
-        if not chunk:
-            break
-        out += chunk
-        m = re.search(rb"Type ([A-Z0-9]{6}) to confirm", out)
-        if not sent and m and b"cancels): " in out:
-            time.sleep(0.2)
-            os.write(fd, m.group(1).lower() + b"\\r")
-            sent = True
-_, status = os.waitpid(pid, 0)
-sys.stdout.write(out.decode("utf8", "replace"))
-sys.exit(os.waitstatus_to_exitcode(status))
-`;
   const env = withoutAgentMarkers(sb.env);
-  const r = spawnSync(python, ["-c", driver, studio, "confirm", "repo", PRODUCT, "secret-scanning", "--days", "7"], { env, encoding: "utf8", timeout: 60_000 });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const r = await runDetached(["confirm", "repo", PRODUCT, "secret-scanning", "--days", "7"], env, "no\n");
+  r.stdout = r.out;
+  assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.stdout, /I checked on GitHub on \d{4}-\d{2}-\d{2} that secret scanning is enabled holds for example-org\/example-repo, and I will re-check by \d{4}-\d{2}-\d{2}\./);
   assert.match(r.stdout, /confirmed r4242-secret-scanning: example-org\/example-repo secret-scanning until/);
   const files = readdirSync(join(sb.stateDir, "director", "confirmations"));

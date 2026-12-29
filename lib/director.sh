@@ -49,7 +49,7 @@ director_exec() {
       # own option parsing.
       exec "$REPO/lib/clean-exec.sh" director "$REPO/bin/studio" _director_token -- "$@"
     else
-      # studio answer: no NODE_OPTIONS from the caller (a --require could stand in for the terminal confirmation).
+      # studio answer: no NODE_OPTIONS from the caller (a --require could change what the Director's command does).
       if [ "${DIRECTOR_CLEAN_NODE:-0}" = 1 ]; then exec env -u NODE_OPTIONS node "$REPO/lib/director-cli.js" "$@"; fi
       exec node "$REPO/lib/director-cli.js" "$@"
     fi
@@ -178,7 +178,7 @@ cmd_ask() {
 
 cmd_answer() { DIRECTOR_CLEAN_NODE=1 director_exec answer "$@"; }
 
-# questions withdraw: the Director's terminal confirmation, so no NODE_OPTIONS from the caller (as for answer).
+# questions withdraw: the Director's command, so no NODE_OPTIONS from the caller (as for answer).
 cmd_questions() { DIRECTOR_CLEAN_NODE=1 director_exec questions "$@"; }
 
 # notify --retry: after fixing the cause of a rejected bot (see doctor), clear the channel-broken mark,

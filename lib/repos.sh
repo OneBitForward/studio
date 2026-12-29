@@ -77,7 +77,7 @@ cmd_repo() {
 
 # cmd_confirm ARGS...: studio confirm (lib/confirm-cli.js), the Director's record that a setting GitHub shows to
 # admins only was checked by hand. The Director only: agents never run it (claude/STUDIO.md, and the
-# studio-confirm deny rules), and confirming needs a code typed on /dev/tty. There is no dry run.
+# studio-confirm deny rules), and it refuses in an agent or CI session. There is no dry run.
 cmd_confirm() {
   [ "$DRY_RUN" = 1 ] && { say "studio confirm has no --dry-run; use studio confirm --list to see the records" >&2; return 2; }
   have node || { say "node is required: brew install node" >&2; return 1; }

@@ -61,7 +61,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-dash-"));
   log = join(dir, "calls.log");
   setScenario({ doctor: DOCTOR, config: CONFIG });
-  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS });
+  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS, stateDir: null });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
@@ -361,7 +361,7 @@ const QUESTIONS = [
   { ref: "Q-6", ts: "2026-01-01T00:00:00Z", project: "reminders", kind: "question", tier: "chat", summary: "Odd status", status: `weird${HOSTILE}`, ageSeconds: 10, answer: null },
 ];
 
-test("questions page lists open questions read-only, with tier hints and escaping", async () => {
+test("questions page lists open questions with Answer and Withdraw forms, tier hints and escaping", async () => {
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
   const r = await request("/questions");
   assert.equal(r.status, 200);
@@ -378,32 +378,34 @@ test("questions page lists open questions read-only, with tier hints and escapin
   // Newest settled first: Q-3 was answered (3 Jan) after Q-5 was withdrawn (2 Jan), though it was asked earlier.
   assert.ok(history.indexOf("Q-3") < history.indexOf("Q-5"), "newest settled first");
   assert.ok(!r.body.includes("Odd status"), "an unknown status is shown nowhere");
-  // Every open question has a Withdraw disclosure with the terminal command to copy; closed ones do not.
+  // Every open question has a Withdraw disclosure with a small form; closed ones do not.
   assert.equal(needsYou.match(/<details class="studio-withdraw"><summary>Withdraw<\/summary>/g).length, 3);
-  assert.match(needsYou, /Run it in your terminal\. It asks for a confirmation code\.<\/p>/);
-  assert.match(needsYou, /data-ob-copy-source>\S*\/studio questions withdraw Q-1<\/code>/);
-  assert.match(needsYou, /data-ob-copy-source>\S*\/studio questions withdraw Q-2<\/code>/);
-  assert.ok(!history.includes("questions withdraw"));
+  assert.equal(needsYou.match(/<form method="post" action="\/questions\/withdraw"/g).length, 3);
+  assert.match(needsYou, /<input type="hidden" name="ref" value="Q-2"><div[^]*?name="reason" maxlength="200">/);
+  assert.ok(!history.includes("/questions/withdraw") && !history.includes("/questions/answer"));
+  assert.doesNotMatch(r.body, /confirmation code|answer set|questions withdraw/, "no code and no command to copy");
   assert.ok(!r.body.includes("<script>alert"));
   assert.ok(!r.body.includes("<b>"));
   assert.ok(r.body.includes("&lt;b&gt;&lt;script&gt;"));
   assert.match(r.body, /<code>Q-1<\/code> Pick &lt;script&gt;/);
-  assert.match(r.body, /Answer in Telegram with <code>Q-1 &lt;answer&gt;<\/code>/);
-  assert.match(r.body, /bin\/studio answer set Q-1 VALUE --source cli<\/code>/);
-  assert.match(r.body, /bin\/studio answer set Q-2 ANSWER --source cli<\/code>/);
-  assert.ok(!r.body.includes("answer set x"), "a ref that is not Q-n never reaches a command");
+  assert.match(r.body, /Or answer in Telegram with <code>Q-1 &lt;answer&gt;<\/code>/);
+  // Options: one button each, the option text escaped in the value and the label.
+  assert.match(needsYou, /<button type="submit" name="answer" value="08:00" class="ob-button ob-button--secondary">08:00<\/button>/);
+  assert.match(needsYou, /name="answer" value="&lt;b&gt;&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &#39;q&#39;&lt;\/b&gt;"/);
+  // Free text (Q-2, Q-4): a labelled text box with the limit, and Send.
+  assert.equal(needsYou.match(/<textarea class="ob-textarea" id="answer-Q-\d" name="answer" rows="3" maxlength="1000" required/g).length, 2);
+  assert.match(needsYou, /High-stakes: answer it here or in a terminal\. Telegram answers do not count for this question\./);
+  assert.equal(needsYou.match(/Telegram answers do not count/g).length, 1);
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: [{ ...QUESTIONS[0], ref: `Q-1 ${HOSTILE}` }] });
   const odd = (await request("/questions")).body;
-  assert.match(odd, /data-ob-copy-source>\S*\/studio questions withdraw REF<\/code>/, "a hostile ref never reaches the command");
+  assert.ok(!odd.includes("/questions/answer") && !odd.includes("/questions/withdraw"), "a ref that is not Q-n gets no form");
   assert.ok(!odd.includes("<script>alert"));
   setScenario({ doctor: DOCTOR, config: CONFIG, questions: QUESTIONS });
-  assert.match(r.body, /Approve at the Studio machine&#39;s terminal for now/);
-  assert.equal(r.body.match(/Approve at the Studio machine&#39;s terminal/g).length, 1);
   assert.match(r.body, /asked 5 min ago/);
   assert.match(r.body, /asked 2 h ago/);
   assert.match(r.body, /asked 2 d ago/);
   assert.match(r.body, /<span class="ob-badge"><svg[^>]*><use[^>]*\/><\/svg>Question<\/span>/, "unknown kind falls back to Question");
-  assert.ok(!/<form[^>]*action="\/questions"/.test(r.body), "no answering form in this PR");
+  assert.ok(!/<form[^>]*action="\/questions"/.test(r.body), "the list itself takes no POST");
   assert.equal((await request("/questions", { method: "POST", headers: { Origin: origin() } })).status, 405);
   setScenario({ doctor: DOCTOR, config: CONFIG });
 });

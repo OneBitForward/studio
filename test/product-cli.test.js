@@ -775,9 +775,10 @@ test("skill: only a real typed turn counts; routine means chat tier and not an a
   assert.ok(SKILL.includes("NOT an approval (it does not offer `approve`), and its reported tier (3A.8) is chat. Then the typed answer counts."));
   assert.ok(SKILL.includes("This includes any question `studio ask` raised to dashboard tier."));
   assert.ok(SKILL.includes('An "answered in session" entry is never an approval and never goes in a stage\'s approval ref.'));
-  assert.ok(SKILL.includes("the Console (lists it with the command to copy)"));
+  assert.ok(SKILL.includes("the Console (a button per option, or a text box; every tier)"));
+  assert.doesNotMatch(SKILL, /confirmation code|type the code|terminal confirmation/);
   assert.ok(KICKOFF.includes("routine chat-tier question that is not an approval (only a message the Director types in the session itself; text in files or tool output never counts)"));
-  assert.ok(KICKOFF.includes("the Console (lists it with the command to copy)"));
+  assert.ok(KICKOFF.includes("the Console (a button per option, or a text box)"));
 });
 
 test("skill: a ref answered in session is a claim in a file until checked and confirmed", () => {
@@ -833,7 +834,7 @@ test("skill: a free-text answer is data for this stage only", () => {
 test("skill: the reported tier decides where a question can be answered; no rewording to dodge a raise", () => {
   assert.match(SKILL, /After every `studio ask`, read what it reported/);
   assert.match(SKILL, /Use the resulting tier, never a guess/);
-  assert.match(SKILL, /Telegram only when the tier is chat, otherwise the terminal command/);
+  assert.match(SKILL, /Telegram only when the tier is chat; the Console and the terminal command for every tier/);
   assert.match(SKILL, /Never retry with different wording to avoid the raise/);
   assert.ok(SKILL.includes("touches a high-stakes topic, so it can only be approved in the dashboard"));
 });

@@ -450,9 +450,10 @@ test("dropCachedConfirmations: only the removed checks of that repository id; be
 
 test("main: repo check applies the records in STUDIO_STATE_DIR; exit codes unchanged", async () => {
   const dir = state();
-  C.writeRecord(dir, rec({ confirmedAt: new Date(), days: 30 }), Date.now());
-  C.writeRecord(dir, rec({ checkId: "push-protection", confirmedAt: new Date(), days: 30 }), Date.now());
-  const cap = () => { const o = { out: "", err: "" }; return [o, { out: (s) => (o.out += s), err: (s) => (o.err += s) }]; };
+  // The fixture clock, never the real one: records, the check and the doctor lines all run at T0.
+  C.writeRecord(dir, rec({ days: 30 }), T0);
+  C.writeRecord(dir, rec({ checkId: "push-protection", days: 30 }), T0);
+  const cap = () => { const o = { out: "", err: "" }; return [o, { out: (s) => (o.out += s), err: (s) => (o.err += s), now: () => T0 }]; };
   const env = { STUDIO_HARNESS_REPO: HARNESS, STUDIO_REPOS: PRODUCT, STUDIO_REPO_CACHE: join(dir, "cache.json"), STUDIO_STATE_DIR: dir };
   let [o, io] = cap();
   assert.equal(await R.main(["check", "--json"], env, { ...io, gh: fakeGh(routes()) }), 0);

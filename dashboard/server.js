@@ -1,7 +1,10 @@
 // Studio Console (started with `studio console` or `studio dashboard`): local, loopback-only admin UI.
 // Node built-ins only. Pages use the vendored OneBit Forward design system (dashboard/vendor/design-system).
 // Data comes from `studio doctor --json` and `studio config list --json`;
-// changes go through `studio config set KEY VALUE`. No shell is ever used.
+// changes go through `studio config set KEY VALUE`. No shell is ever used. The Director's own actions
+// (answering and withdrawing questions, confirming a repository check) call the same lib functions as
+// the CLI, with the Console's provenance; only a signed-in, same-origin POST with the CSRF token reaches
+// them (docs/threat-model.md: other websites are in scope, same-user processes are not).
 //
 // Access: the server prints a launch link with a random key on start. Opening it
 // sets a session cookie; every other request needs that cookie (static assets excepted).
@@ -32,7 +35,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { createRepoHealth, loadRepoCatalogue } from "./repos-route.js";
-import { HISTORY_MAX, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
+import { HISTORY_MAX, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage } from "./pages.js";
 import { overviewPage, machinePage, repoPage, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -41,6 +44,10 @@ import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
 import { createStudioCommand } from "./studio-command.js";
+import { DirectorError, LIMITS, WITHDRAWN, cleanReason, findQuestion, record, withdraw } from "../lib/director.js";
+import { queueWithdrawNotice } from "../lib/notify.js";
+import { ConfirmError } from "../lib/confirmations.js";
+import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
 import { autoOpen, createTicketCheck, identifyProof, isNonce, pruneLaunchFiles, removeBootstrap, removeLaunchFile, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -129,7 +136,14 @@ try {
 const GALLERY = join(HERE, "vendor", "design-system", "gallery", "index.html");
 
 // Toasts after a redirect: a fixed code in the URL picks a fixed message; request text is never shown.
-const TOASTS = { checked: "Checked again just now." };
+const TOASTS = {
+  checked: "Checked again just now.",
+  answered: "Answer recorded.",
+  withdrawn: "Question withdrawn.",
+  "withdrawn-unsent": "Question withdrawn, but its Telegram notice could not be queued. Run studio questions withdraw for it again in a terminal to finish.",
+  confirmed: "Confirmed. The check shows as confirmed by you after the next re-check.",
+};
+const QREF = /^Q-[1-9][0-9]{0,8}$/;
 
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
 const MOVED = { "/": "/health", "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
@@ -162,6 +176,12 @@ export function createServer({
   statusFreshMs,
   repoStatusFile = null,
   studioCommand = null,
+  // The Director's question store and confirmations (bin/studio passes STUDIO_STATE_DIR). Without it the
+  // answer, withdraw and confirm routes refuse; there is no fallback to a default folder.
+  stateDir = process.env.STUDIO_STATE_DIR || null,
+  now = Date.now,
+  // confirmRepoCheck from lib/confirm-cli.js; replaceable only so tests can give it a fake GitHub.
+  repoConfirm = confirmRepoCheck,
 } = {}) {
   const csrf = randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
@@ -372,6 +392,9 @@ export function createServer({
         "/health/repos/recheck": "POST",
         "/settings": "GET, POST",
         "/questions": "GET",
+        "/questions/answer": "POST",
+        "/questions/withdraw": "POST",
+        "/repos/confirm": "POST",
         "/design-system": "GET",
         "/design-system/gallery": "GET",
       };
@@ -403,6 +426,9 @@ export function createServer({
       const json = req.headers.accept === "application/json";
       const filter = parseFilter(form.get("status"));
       const fromOverview = form.get("from") === "overview";
+      if (url.pathname === "/questions/answer") return await answerQuestion(html, send, form);
+      if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form);
+      if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form);
       if (url.pathname === MACHINE_RECHECK) {
         const [{ report, timedOut }] = await Promise.all([doctor(true), board.known() ? null : refreshManaged()]);
         if (json) return machineJson(send, report, timedOut, filter);
@@ -595,8 +621,7 @@ export function createServer({
     return null;
   }
 
-  // questions: read-only list of open questions and the history (answered, withdrawn). Answering and
-  // withdrawing happen at the terminal; the Console only shows the commands.
+  // questions: the open questions (with Answer and Withdraw forms) and the history (answered, withdrawn).
   async function questions(html, ctx) {
     const r = await studio(["questions", "--json", "--history", String(HISTORY_MAX)], QUESTIONS_TIMEOUT_MS);
     let list = null;
@@ -608,6 +633,107 @@ export function createServer({
     }
     if (!list) return html(502, errorPage("Questions unavailable", "Could not read the Director questions.", ctx, { command: cliCommand(ctx, "questions"), retry: "/questions", current: "questions" }));
     return html(200, questionsPage(list, ctx));
+  }
+
+  const redirect = (send, location) => send(303, "text/plain; charset=utf-8", "", { Location: location });
+  const stamp = () => new Date(now());
+  // consoleProvenance: what a Console answer or withdrawal records (director.js directorConfirmed).
+  const consoleProvenance = () => ({ method: "console", at: stamp().toISOString() });
+
+  // openQuestion FORM: the open question the form names, or {refused: [status, title, message]}.
+  function openQuestion(form) {
+    if (!stateDir) return { refused: [503, "Questions unavailable", "This Console was started without its state folder. Start it with studio console."] };
+    const ref = form.get("ref") ?? "";
+    if (!QREF.test(ref)) return { refused: [400, "Not recorded", "That is not a question reference."] };
+    const q = findQuestion(stateDir, ref);
+    if (!q) return { refused: [404, "Not recorded", `There is no question ${ref}.`] };
+    return { q, ref };
+  }
+
+  // answerQuestion: the Director's answer from the Questions page. Options: exactly one of them; free text:
+  // 1 to 1000 characters. High-stakes questions (needsConfirmStep) first show the confirm page; only its
+  // second POST (step=confirm) records. Recorded with source "console" and the Console's provenance.
+  async function answerQuestion(html, send, form) {
+    const ctx = await context();
+    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx));
+    const { q, ref, refused } = openQuestion(form);
+    if (refused) return refuse(...refused);
+    if (q.status !== "open") return refuse(409, "Not recorded", `${ref} is already ${q.status === "withdrawn" ? "withdrawn" : "answered"}, so it cannot be answered again.`);
+    // A text box sends line breaks as CRLF; the store keeps plain LF.
+    const answer = (form.get("answer") ?? "").replace(/\r\n?/g, "\n");
+    if (Array.isArray(q.options) && q.options.length) {
+      if (!q.options.includes(answer)) return refuse(400, "Not recorded", `That answer is not one of the options of ${ref}.`);
+    } else if (!answer.trim()) {
+      return refuse(400, "Not recorded", "Type an answer first.");
+    } else if (answer.length > LIMITS.answer) {
+      return refuse(400, "Not recorded", `The answer is longer than ${LIMITS.answer} characters.`);
+    }
+    if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, ctx));
+    let r;
+    try {
+      r = record(stateDir, { ref, answer, source: "console", by: "console", confirm: consoleProvenance() }, stamp());
+    } catch (e) {
+      if (e instanceof DirectorError) return refuse(e.code === WITHDRAWN ? 409 : 400, "Not recorded", e.message);
+      throw e;
+    }
+    if (r.reason) return refuse(409, "Not accepted", `${ref}: ${r.reason}.`);
+    return redirect(send, "/questions?done=answered");
+  }
+
+  // channelOn: the Telegram notice of a withdrawal is queued only when STUDIO_CHANNEL is telegram (the default).
+  async function channelOn() {
+    const rows = await loadSettings();
+    const row = rows && rows.find((x) => x && x.key === "STUDIO_CHANNEL");
+    return !row || typeof row.value !== "string" || row.value === "" || row.value === "telegram";
+  }
+
+  // withdrawQuestion: the Director retires an open question (any tier), with an optional reason; then the
+  // Telegram notice step, as `studio questions withdraw` does. A withdrawn question whose notice step did not
+  // finish only gets that step.
+  async function withdrawQuestion(html, send, form) {
+    const ctx = await context();
+    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx));
+    const { q, ref, refused } = openQuestion(form);
+    if (refused) return refuse(...refused);
+    if (q.status === "answered") return refuse(409, "Not withdrawn", `${ref} is already answered, so it is settled and cannot be withdrawn.`);
+    if (q.status === "withdrawn" && q.withdrawn.noticeDone) return refuse(409, "Not withdrawn", `${ref} was already withdrawn.`);
+    const raw = form.get("reason") ?? "";
+    if (raw.length > LIMITS.reason) return refuse(400, "Not withdrawn", `The reason is longer than ${LIMITS.reason} characters.`);
+    let question = q;
+    try {
+      const reason = cleanReason(raw);
+      if (q.status === "open") question = withdraw(stateDir, { ref, reason, by: "console", confirm: consoleProvenance() }, stamp()).question;
+    } catch (e) {
+      if (e instanceof DirectorError) return refuse(400, "Not withdrawn", e.message);
+      throw e;
+    }
+    try {
+      queueWithdrawNotice(stateDir, question, stamp(), { channel: await channelOn() });
+    } catch {
+      return redirect(send, "/questions?done=withdrawn-unsent");
+    }
+    return redirect(send, "/questions?done=withdrawn");
+  }
+
+  // confirmCheck: the Director confirms a repository check by hand (POST repo, check, days 1-180, default
+  // 90). The same function as `studio confirm repo`: a live re-check, then the record only when the check
+  // is "needs you" for an allowlisted reason. The Repositories page wires its button to this route.
+  async function confirmCheck(html, send, form) {
+    const ctx = await context();
+    const refuse = (status, message) => html(status, statusPage("Not confirmed", message, ctx));
+    if (!stateDir) return refuse(503, "This Console was started without its state folder. Start it with studio console.");
+    const repo = form.get("repo") ?? "";
+    if (!board.isManaged(repo)) return refuse(400, "That repository is not managed.");
+    let rec;
+    try {
+      const days = parseDays(form.get("days") || undefined);
+      ({ rec } = await repoConfirm({ repo, checkId: form.get("check") ?? "", days, stateDir, managed: [repo], env: process.env, now }));
+    } catch (e) {
+      if (e instanceof ConfirmError) return refuse(e.code === 3 ? 409 : 400, e.message);
+      throw e;
+    }
+    studio(["notify", "--project", "studio", "--kind", "info", `${repo}: ${rec.checkId} confirmed by the Director in the Console until ${rec.expiresAt.slice(0, 10)}`], CONFIG_TIMEOUT_MS);
+    return redirect(send, `${repoHref(repo)}?done=confirmed`);
   }
 
   const unavailable = (html, ctx) =>

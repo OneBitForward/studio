@@ -65,7 +65,6 @@ flowchart TB
     subgraph layer_planned["Planned"]
       setup_wizard["Setup wizard (Planned)"]
       remote_access["Remote access (Planned)"]
-      passkey_approvals["Passkey approvals (Planned)"]
       costs["Costs (Planned)"]
       learning_loop["The Loop (Planned)"]
     end
@@ -74,7 +73,7 @@ flowchart TB
   telegram <-->|"your replies reach the front desk"| front_desk
   front_desk -->|"writes your answer as a reply file"| director_inbox
   director_desk -->|"you open Studio Console in a browser"| dashboard
-  director_desk -->|"you approve high-stakes questions at the terminal"| studio_cli
+  director_desk -->|"you answer high-stakes questions in the Console or at the terminal"| studio_cli
   dashboard -->|"every page calls the studio command"| studio_cli
   brain -->|"asks you, runs reviews, reads secrets"| studio_cli
   brain -->|"hands out tasks"| implementers
@@ -99,7 +98,7 @@ flowchart TB
   brain -->|"follows the planner's stages"| product_kickoff
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class setup_wizard,remote_access,passkey_approvals,costs,learning_loop planned
+  class setup_wizard,remote_access,costs,learning_loop planned
 ```
 
 ## Parts, layer by layer
@@ -181,7 +180,6 @@ Agreed pieces that are not built yet.
 | --- | --- | --- |
 | Setup wizard | A guided first-time setup in Studio Console, starting with this tour. | Planned |
 | Remote access (Tailscale) | Open Studio Console from your phone or laptop over a private network. | Planned |
-| Passkey approvals | Approve high-stakes decisions in Studio Console with your passkey. | Planned |
 | Costs | A view of subscription usage, so spend stays visible. | Planned |
 | The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
 
@@ -208,7 +206,7 @@ Leaves the machine:
 
 ### Decisions that need you
 
-Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer confirmed at the machine's terminal. That confirmation stops accidents, not a misbehaving program: anything running as the same user on this machine could forge it, so the agreement never to answer is what holds until passkey-signed approval, which is planned. _Enforced in code and by working agreement._
+Agents may merge a pull request on their own once every required check passes and the agent reviews are addressed. Production deploys, schema migrations, spending, public publishing, security exceptions and changes to the harness's own rules always need you. The working agreement is backed by refusals in code: high-stakes questions only accept an answer you recorded in Studio Console or at the terminal, never a Telegram one, and the commands refuse in agent and CI sessions. Those refusals stop accidents; a program running as your user that sets out to forge your actions is out of scope by your decision of 2026-12-29 (docs/threat-model.md), so the agreement that agents never answer is what holds. _Enforced in code and by working agreement._
 
 ### Third-party code in the harness
 
@@ -224,12 +222,11 @@ Stays on the machine:
 | Decision | Who | Where | How it is enforced | Status |
 | --- | --- | --- | --- | --- |
 | Merging a reviewed pull request | Agents | GitHub, after the required checks pass | Enforced by GitHub and by working agreement | Live |
-| Routine choices and feedback | You | Telegram, or the terminal | Enforced in code | Live |
+| Routine choices and feedback | You | Telegram, Studio Console, or the terminal | Enforced in code | Live |
 | Deploys, migrations, spending, publishing, security exceptions, harness rules | You | Wherever you answer the question | By working agreement | Live |
-| Telegram answers never count for high-stakes questions | You | The machine's terminal | Enforced in code | Live |
-| Passkey-signed approvals | You | Studio Console, with your passkey | Enforced in code | Planned |
+| Telegram answers never count for high-stakes questions | You | Studio Console or the machine's terminal | Enforced in code | Live |
 | GitHub branch rules and admin settings | You | GitHub repository settings | Enforced by GitHub | Live |
-| Confirming a repository setting GitHub hides from the automation account | You | The Studio machine's terminal | Enforced in code and by working agreement | Live |
+| Confirming a repository setting GitHub hides from the automation account | You | The Studio machine's terminal (the Console's Repositories page next) | Enforced in code and by working agreement | Live |
 | Adding a harness dependency | You, on an agent's proposal | The pull request that adds the package | By working agreement and enforced in code | Live |
 | Install scripts and new releases in product repos | You, on an agent's proposal | The pull request that changes the product's lockfile or .studio/dependencies.json | Enforced in code and by working agreement | Live |
 
@@ -255,7 +252,7 @@ Agents ask only through the studio.
 2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. **Enforced in code.** _(Questions for you)_
 3. The studio fetches the bot token for that one send and pings you in Telegram. **Enforced in code.** _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
 4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. **Enforced in code.** _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
-5. High-stakes question: the harness does not accept a Telegram answer. You confirm at the machine's terminal by typing the question's reference. **Enforced in code.** _(You, at the Studio machine, The studio command, Questions for you)_
+5. High-stakes question: the harness does not accept a Telegram answer. You answer on the Console's Questions page (one extra click to confirm) or at the machine's terminal. **Enforced in code.** _(You, at the Studio machine, Studio Console, The studio command, Questions for you)_
 6. The harness checks the answer, records it and sends you a receipt. **Enforced in code.** _(Questions for you, Telegram, You, on your phone)_
 7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent (the brain))_
 

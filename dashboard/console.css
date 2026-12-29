@@ -180,6 +180,12 @@
   .studio-withdraw > summary { cursor: pointer; color: var(--ob-color-text-secondary); width: fit-content; }
   .studio-withdraw[open] { display: grid; gap: var(--ob-space-2); }
   .studio-withdraw p { margin: 0; }
+  .studio-withdraw__form { display: grid; gap: var(--ob-space-3); max-inline-size: 36rem; }
+  .studio-answer { display: grid; gap: var(--ob-space-3); max-inline-size: 48rem; }
+  .studio-answer__options { display: flex; flex-wrap: wrap; gap: var(--ob-space-2); }
+  .studio-confirm .ob-card__title { overflow-wrap: anywhere; }
+  .studio-confirm__answer { overflow-wrap: anywhere; white-space: pre-wrap; }
+  .studio-confirm__actions { display: flex; flex-wrap: wrap; gap: var(--ob-space-2); }
   .studio-history { display: grid; gap: var(--ob-space-3); margin: 0; padding: 0; list-style: none; }
   .studio-history__item { overflow-wrap: anywhere; }
 
