@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, generatorEnv, GIT_SAFE, Refusal } from "../lib/product.js";
+import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
 import { ask, record } from "../lib/director.js";
 import { monorepo, g, use, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
@@ -300,6 +300,23 @@ test("new: git never runs the checkout's hooks or fsmonitor; odd default branch 
   assert.equal((await run(m, ["new", "pantry", "--accent", "violet"])).code, 0);
   assert.equal(existsSync(probe), false, "no hook and no fsmonitor ran");
   assert.deepEqual(GIT_SAFE, ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null"]);
+  const caller = { PATH: "/bin", HOME: "/h", TMPDIR: "/t", LANG: "C", LC_ALL: "C", XDG_CONFIG_HOME: "/x", SSH_AUTH_SOCK: "/s", GIT_DIR: "/evil", GIT_SSH_COMMAND: "sh", GIT_CONFIG_GLOBAL: "/evil", GIT_CONFIG_COUNT: "1", GIT_EXEC_PATH: "/evil", http_proxy: "p", HTTPS_PROXY: "p", All_Proxy: "p", NO_PROXY: "*", SSL_CERT_FILE: "/c", SSL_CERT_DIR: "/c", GH_TOKEN: "t", NODE_OPTIONS: "--x" };
+  assert.deepEqual(gitEnv(caller), { PATH: "/bin", HOME: "/h", TMPDIR: "/t", LANG: "C", LC_ALL: "C", XDG_CONFIG_HOME: "/x", SSH_AUTH_SOCK: "/s", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1" });
+  assert.equal(gitEnv({}).PATH, "/usr/bin:/bin");
+  // Every setting that runs a program, reroutes or weakens a fetch is flagged; ordinary ones are not.
+  const cfg = monorepo();
+  const risky = [
+    ["http.proxy", "http://p"], ["https.proxy", "http://p"], ["http.https://github.com.proxy", "http://p"], ["http.sslVerify", "false"], ["http.sslCAInfo", "/c"], ["https.sslCAPath", "/c"], ["http.sslBackend", "schannel"],
+    ["remote.origin.proxy", "http://p"], ["remote.origin.vcs", "evil"], ["protocol.file.allow", "always"], ["protocol.allow", "always"], ["remote.origin.uploadpack", "sh"], ["core.gitProxy", "sh"], ["includeIf.onbranch:main.path", "/x"],
+  ];
+  for (const [k] of risky) g(cfg.dir, "config", k, "x");
+  for (const [k, v] of risky) g(cfg.dir, "config", "--replace-all", k, v);
+  const found = riskyGitConfig(cfg.dir);
+  assert.deepEqual(found.sort(), ["core.gitproxy", "http.<...>.proxy", "http.proxy", "http.sslbackend", "http.sslcainfo", "http.sslverify", "https.proxy", "https.sslcapath", "includeif.<...>.path", "protocol.<...>.allow", "protocol.allow", "remote.<...>.proxy", "remote.<...>.uploadpack", "remote.<...>.vcs"].sort());
+  for (const [k] of risky) g(cfg.dir, "config", "--unset-all", k);
+  g(cfg.dir, "config", "http.postBuffer", "1048576");
+  g(cfg.dir, "config", "credential.helper", "osxkeychain");
+  assert.deepEqual(riskyGitConfig(cfg.dir), []);
   for (const ok of ["main", "master", "release/2027", "trunk-1.x"]) assert.equal(validBranch(ok), true, ok);
   for (const bad of ["-x", "--upload-pack=x", "a..b", "a//b", "a/.b", "x.lock", "x/", "x.", "a@{1}", "a b", "", "a\\nb", "a".repeat(101)]) assert.equal(validBranch(bad), false, bad);
 });
@@ -327,7 +344,11 @@ test("new: runs the monorepo's product generator, and undoes the worktree when i
   assert.equal(readFileSync(join(wtOf(m, "pantry"), "products/pantry/README.md"), "utf8"), "# pantry");
   for (const [code, re] of [[1, /refused for larder/], [2, /usage error/], [null, /failed to run/], [7, /exit 7/]]) {
     const failing = async () => ({ ok: false, code, output: "Name larder is taken by a draft.\nsecond line" });
+    let shownWhileThere = null;
     const f = await run(m, ["new", "larder", "--accent", "teal"], { runGenerator: failing });
+    const lines = [];
+    await main(["new", "larder", "--accent", "teal"], { env: m.env, cwd: m.root, err: () => {}, runGenerator: failing, out: (l) => (lines.push(l), / {8}Name larder is taken/.test(l) && (shownWhileThere = existsSync(wtOf(m, "larder")))) });
+    assert.equal(shownWhileThere, true, "the generator's message is printed before the worktree is removed");
     assert.equal(f.code, 1);
     assert.match(f.err, re);
     assert.match(f.err, /The worktree was removed again/);
@@ -335,6 +356,18 @@ test("new: runs the monorepo's product generator, and undoes the worktree when i
     assert.equal(existsSync(wtOf(m, "larder")), false);
     assert.equal(g(m.dir, "branch", "--list", "product/larder-kickoff"), "");
   }
+  // A worktree this run did not create is never removed: a failing resume keeps it.
+  const wt = wtOf(m, "pantry");
+  unlinkSync(join(g(wt, "rev-parse", "--path-format=absolute", "--git-dir"), "studio-product-generated"));
+  rmSync(join(wt, "products/pantry"), { recursive: true });
+  rmSync(join(wt, "docs/products/pantry"), { recursive: true });
+  const r2 = await run(m, ["new", "pantry"], { runGenerator: async () => ({ ok: false, code: 1, output: "no\u001b[2J way" }) });
+  assert.equal(r2.code, 1);
+  assert.match(r2.out, / {8}no.* way/);
+  assert.ok(!r2.out.includes("\u001b"), "cleaned");
+  assert.match(r2.err, /Nothing was removed/);
+  assert.ok(existsSync(wt));
+  assert.notEqual(g(m.dir, "branch", "--list", "product/pantry-kickoff"), "");
 });
 
 test("new: a hostile generator output cannot rewrite the terminal", async () => {
@@ -446,7 +479,7 @@ test("preview: checks first, serves /ds/ from origin's commit (not the worktree)
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, /Prototype of pantry: http:\/\/127\.0\.0\.1:\d+\/index.html/);
   assert.match(r.out, /as committed on origin\/main/);
-  assert.match(r.out, /wrote {3}16 screenshots and index.md/);
+  assert.match(r.out, /wrote {3}16 screenshots, index.md and shots.json/);
   assert.equal(dsBody, "/* theme-init.js */\n", "origin's file, not the worktree's");
   assert.equal(dsDirs(), before, "the design system is served from memory, never extracted to disk");
   assert.match(r.out, /as it was when this command started and checked it; changes appear only after a restart/);

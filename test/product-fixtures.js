@@ -14,10 +14,13 @@ const globalFor = (dir) => {
   return process.env.GIT_CONFIG_GLOBAL ?? "/dev/null";
 };
 export const g = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...GIT_ENV, GIT_CONFIG_GLOBAL: globalFor(dir) }, stdio: ["ignore", "pipe", "pipe"] }).trim();
-/** use(m): in-process studio code runs git with process.env, so point it at this fixture's global config. */
+/**
+ * use(m): in-process studio code runs git with an allowlisted environment (no GIT_* of the caller), so its global
+ * config is $HOME/.gitconfig: point HOME (and XDG_CONFIG_HOME) at this fixture.
+ */
 export const use = (m) => {
-  process.env.GIT_CONFIG_GLOBAL = m.env.GIT_CONFIG_GLOBAL;
-  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  process.env.HOME = m.root;
+  process.env.XDG_CONFIG_HOME = join(m.root, ".config");
   return m;
 };
 
@@ -55,7 +58,7 @@ export function monorepo({ packageJson = { name: "fixture", private: true, scrip
   const checkouts = join(root, "checkouts");
   const dir = join(checkouts, "platform");
   const bare = join(root, "origin.git");
-  const gitconfig = join(root, "gitconfig");
+  const gitconfig = join(root, ".gitconfig");
   writeFileSync(gitconfig, `[url "${bare}"]\n\tinsteadOf = https://github.com/acme/platform.git\n[user]\n\tname = Test\n\temail = test@example.com\n`);
   GLOBALS.set(root, gitconfig);
   mkdirSync(dir, { recursive: true });

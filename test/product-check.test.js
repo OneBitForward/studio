@@ -378,6 +378,37 @@ test("loadProduct: the snapshot is exactly the bytes the check validated, map.js
   assert.ok(input.files.has("notes.exe"), "but it is still listed, so the check refuses it");
 });
 
+test("check: forms only GET (the preview serves GET); a dialog form goes nowhere", () => {
+  const page = (form) => withPages({ "s-01.html": PAGES["s-01.html"].replace("</main>", `${form}</main>`) });
+  for (const f of ['<form method="post" action="s-02.html"></form>', '<form method="POST" action="s-02.html"></form>', '<form action="s-02.html"><button formmethod="Post">Go</button></form>', '<form action="s-02.html"><input type="submit" formmethod="post"></form>']) {
+    assert.ok(has(checkProduct(page(f)), "form-method", /serves GET only/), f);
+  }
+  for (const f of ['<form action="s-02.html"></form>', '<form method="get" action="s-02.html"></form>', '<form method="bogus" action="s-02.html"></form>', '<dialog open><form method="dialog"><button>Close</button></form></dialog>']) {
+    assert.ok(!has(checkProduct(page(f)), "form-method"), f);
+  }
+  // A dialog form's action is not a link to its page; a GET form's is.
+  const links = (f) => checkProduct(withPages({ "s-01.html": PAGES["s-01.html"].replace('<a href="s-02.html?item=rice">Rice</a>', f) }));
+  assert.ok(!has(links('<form action="s-02.html"><button>Rice</button></form>'), "unreachable-page"));
+  const dialog = links('<form method="dialog" action="s-02.html"><button>Rice</button></form>');
+  assert.ok(has(dialog, "unreachable-page", /s-02.html/) && has(dialog, "flow-link-missing"));
+});
+
+test("walk: a folder swapped for a symbolic link is never listed; the total cap counts bytes read", () => {
+  const root = mkdtempSync(join(tmpdir(), "studio-pcheck-walk-"));
+  const outside = mkdtempSync(join(tmpdir(), "studio-pcheck-out-"));
+  writeFileSync(join(outside, "secret.html"), "SECRET");
+  symlinkSync(outside, join(root, "proto"));
+  const w = walk(join(root, "proto"));
+  assert.deepEqual(w.symlinks, ["."]);
+  assert.equal(w.files.size, 0);
+  const real = mkdtempSync(join(tmpdir(), "studio-pcheck-walk-"));
+  writeFileSync(join(real, "a.css"), "x".repeat(600));
+  writeFileSync(join(real, "b.css"), "x".repeat(600));
+  const capped = walk(real, { limits: { ...LIMITS, totalBytes: 1000 } });
+  assert.ok(capped.buffers.has("a.css") && !capped.buffers.has("b.css"));
+  assert.ok(capped.problems.some((x) => x.code === "too-large" && /in total/.test(x.message)));
+});
+
 test("check: copy buttons copy shown text only (data-ob-copy-target), never a hidden data-ob-copy-text", () => {
   const p = withPages({ "s-01.html": PAGES["s-01.html"].replace("</main>", '<code id="cmd">studio product check</code><button data-ob-copy-target="cmd">Copy</button><button data-ob-copy-target="nope">Copy</button><button data-ob-copy-text="rm -rf ~">Copy</button></main>') });
   const pr = checkProduct(p);

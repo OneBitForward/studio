@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   allowedHost, Cdp, chromeFlags, chromeRunner, cspFor, createPreviewServer, DS_TYPES, findChrome, isAllowedUrl, KEYCHAIN_FLAGS, LIMITS, parsePort,
-  prepareOutDir, removeStaleWork, resolveRequest, screenshots, shotName, startPreview, writeProfilePreferences, RESERVED_PORTS,
+  prepareOutDir, previousShots, removeStaleWork, resolveRequest, screenshots, shotName, startPreview, writeProfilePreferences, RESERVED_PORTS,
 } from "../lib/product-preview.js";
 import { DS_SCRIPTS, LIMITS as CHECK_LIMITS, PROTOTYPE_TYPES, walk } from "../lib/product-check.js";
 import { write } from "./product-fixtures.js";
@@ -197,7 +197,7 @@ test("screenshots: every screen light and dark at both widths; replaced all at o
       return { results, blocked: [] };
     };
     const base = `http://127.0.0.1:${p.port}`;
-    const names = ["index.md", "s-01-dark-1440.png", "s-01-dark-390.png", "s-01-light-1440.png", "s-01-light-390.png"];
+    const names = ["index.md", "s-01-dark-1440.png", "s-01-dark-390.png", "s-01-light-1440.png", "s-01-light-390.png", "shots.json"];
     let r = await screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01 s-01.html" }], outDir: out, chrome: "/fake/chrome", runner });
     assert.equal(r.shots.length, 4);
     assert.equal(r.replaced, true);
@@ -243,6 +243,43 @@ test("screenshots: every screen light and dark at both widths; replaced all at o
     await assert.rejects(screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s-01.html", label: "S-01" }], outDir: out, chrome: "/fake/chrome", runner }), /is a folder/);
     assert.equal(calls.length, n);
     await assert.rejects(screenshots({ baseUrl: base, port: p.port, pages: [{ target: "s--01.html", label: "x" }], outDir: out, chrome: "/fake/chrome", runner }), /not a prototype page/);
+  }));
+
+test("screenshots: a managed set; a later run removes only PNGs its previous manifest listed", () =>
+  serve(async (p, s) => {
+    const out = mkdtempSync(join(tmpdir(), "studio-shots-set-"));
+    const runner = async (opts) => ({ results: opts.shots.map((x) => (writeFileSync(x.file, "png", { flag: "wx" }), { ok: true })), blocked: [] });
+    const base = `http://127.0.0.1:${p.port}`;
+    const shoot = (targets) => screenshots({ baseUrl: base, port: p.port, pages: targets.map((t) => ({ target: t, label: t })), outDir: out, chrome: "/fake", runner });
+    let r = await shoot(["s-01.html", "index.html"]);
+    assert.deepEqual(JSON.parse(readFileSync(join(out, "shots.json"), "utf8")).files.length, 8);
+    assert.deepEqual(r.removed, []);
+    writeFileSync(join(out, "mine-light-390.png"), "user's own file, never listed");
+    writeFileSync(join(out, "notes.txt"), "keep");
+    // index-dark-390.png is replaced by a link to an outside file: the link goes, its target stays
+    const victim = join(s.root, "victim.png");
+    writeFileSync(victim, "keep");
+    rmSync(join(out, "index-dark-390.png"));
+    symlinkSync(victim, join(out, "index-dark-390.png"));
+    r = await shoot(["s-01.html"]);
+    assert.deepEqual(r.removed.sort(), ["index-dark-1440.png", "index-light-1440.png", "index-light-390.png"]);
+    assert.ok(lstatSync(join(out, "index-dark-390.png")).isSymbolicLink(), "a link is never deleted or followed");
+    assert.equal(readFileSync(victim, "utf8"), "keep");
+    assert.ok(existsSync(join(out, "mine-light-390.png")) && existsSync(join(out, "notes.txt")));
+    assert.deepEqual(JSON.parse(readFileSync(join(out, "shots.json"), "utf8")).files, ["s-01-light-1440.png", "s-01-dark-1440.png", "s-01-light-390.png", "s-01-dark-390.png"]);
+    // A hostile or broken manifest can name nothing but plain shot names directly in the folder.
+    writeFileSync(join(out, "shots.json"), JSON.stringify({ files: ["../victim.png", "/etc/passwd", "notes.txt", "sub/a-light-390.png", 7, "mine-light-390.png"] }));
+    assert.deepEqual(previousShots(out), ["mine-light-390.png"]);
+    writeFileSync(join(out, "shots.json"), "{not json");
+    assert.deepEqual(previousShots(out), []);
+    rmSync(join(out, "shots.json"));
+    writeFileSync(join(s.root, "elsewhere.json"), JSON.stringify({ files: ["s-01-light-390.png"] }));
+    symlinkSync(join(s.root, "elsewhere.json"), join(out, "shots.json"));
+    assert.deepEqual(previousShots(out), [], "a linked manifest is ignored");
+    r = await shoot(["s-01.html"]);
+    assert.deepEqual(r.removed, []);
+    assert.equal(lstatSync(join(out, "shots.json")).isSymbolicLink(), false, "the link is replaced, not written through");
+    assert.equal(readFileSync(join(s.root, "elsewhere.json"), "utf8"), JSON.stringify({ files: ["s-01-light-390.png"] }));
   }));
 
 test("screenshots: the output folder must be a real folder given as an absolute path", () => {
