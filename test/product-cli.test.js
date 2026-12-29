@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
+import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
 import { ask, record } from "../lib/director.js";
 import { monorepo, g, use, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
@@ -194,12 +194,11 @@ test("new: refusals say exactly how to fix them", async (t) => {
     g(m.dir, "config", `url.${join(m.root, "gone.git")}.insteadOf`, "https://github.com/acme/platform.git");
     await refuse(m, ["new", "pantry", "--accent", "violet"], /git settings that run programs or rewrite where git fetches from \(url\.<\.\.\.>\.insteadof\)/);
     g(m.dir, "config", "--unset", `url.${join(m.root, "gone.git")}.insteadOf`);
-    for (const [key, value] of [["filter.lfs.clean", "sh -c evil"], ["core.sshCommand", "sh evil"], ["credential.helper", "!sh evil"], ["credential.helper", `${m.dir}/helper.sh`], ["include.path", join(m.root, "inc")]]) {
+    for (const [key, value] of [["filter.lfs.clean", "sh -c evil"], ["core.sshCommand", "sh evil"], ["credential.helper", "!sh evil"], ["credential.helper", `${m.dir}/helper.sh`], ["credential.helper", "evil"], ["credential.https://github.com.helper", "osxkeychain"], ["include.path", join(m.root, "inc")]]) {
       g(m.dir, "config", key, value);
       await refuse(m, ["new", "pantry", "--accent", "violet"], new RegExp(`git settings that run programs.*\\(${key.split(".")[0]}\\.(<\\.\\.\\.>\\.)?${key.split(".").at(-1).toLowerCase()}\\)`));
       g(m.dir, "config", "--unset-all", key);
     }
-    g(m.dir, "config", "credential.helper", "osxkeychain"); // a named helper is a normal setting
     writeFileSync(m.env.GIT_CONFIG_GLOBAL, readFileSync(m.env.GIT_CONFIG_GLOBAL, "utf8").replace(m.bare, join(m.root, "gone.git")));
     await refuse(m, ["new", "pantry", "--accent", "violet"], /could not fetch origin/);
   });
@@ -315,8 +314,16 @@ test("new: git never runs the checkout's hooks or fsmonitor; odd default branch 
   assert.deepEqual(found.sort(), ["core.gitproxy", "http.<...>.proxy", "http.proxy", "http.sslbackend", "http.sslcainfo", "http.sslverify", "https.proxy", "https.sslcapath", "includeif.<...>.path", "protocol.<...>.allow", "protocol.allow", "remote.<...>.proxy", "remote.<...>.uploadpack", "remote.<...>.vcs"].sort());
   for (const [k] of risky) g(cfg.dir, "config", "--unset-all", k);
   g(cfg.dir, "config", "http.postBuffer", "1048576");
-  g(cfg.dir, "config", "credential.helper", "osxkeychain");
   assert.deepEqual(riskyGitConfig(cfg.dir), []);
+  // Any credential helper in the checkout's own config is refused (a bare name runs git-credential-<name>
+  // from PATH); the same helper in the user's global config is trusted.
+  g(cfg.dir, "config", "credential.helper", "osxkeychain");
+  g(cfg.dir, "config", "credential.https://example.com.helper", "");
+  assert.deepEqual(riskyGitConfig(cfg.dir).sort(), ["credential.<...>.helper", "credential.helper"]);
+  g(cfg.dir, "config", "--unset-all", "credential.helper");
+  g(cfg.dir, "config", "--unset-all", "credential.https://example.com.helper");
+  execFileSync("git", ["config", "--file", join(cfg.root, ".gitconfig"), "credential.helper", "osxkeychain"]);
+  assert.deepEqual(riskyGitConfig(cfg.dir), [], "global scope is trusted");
   for (const ok of ["main", "master", "release/2027", "trunk-1.x"]) assert.equal(validBranch(ok), true, ok);
   for (const bad of ["-x", "--upload-pack=x", "a..b", "a//b", "a/.b", "x.lock", "x/", "x.", "a@{1}", "a b", "", "a\\nb", "a".repeat(101)]) assert.equal(validBranch(bad), false, bad);
 });
@@ -412,6 +419,20 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   r = await run(m, ["status", "nothing"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /no product nothing.*studio product new nothing/);
+  // Merged into the main checkout while the kickoff worktree is still around: the main checkout's copy wins,
+  // and the worktree is reported as a leftover.
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry") });
+  r = await run(m, ["list"]);
+  assert.match(r.out, /^pantry\tSpec and prototype\tmain checkout$/m);
+  assert.match(r.out, /leftover kickoff worktree at .*product-pantry \(product\/pantry-kickoff\); remove with git -C .* worktree remove .*product-pantry/);
+  r = await run(m, ["status", "pantry"]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`product pantry at ${m.dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`));
+  assert.match(r.out, /note {4}leftover kickoff worktree at .*product-pantry/);
+  assert.match(r.out, /current Spec and prototype/);
+  use(m);
+  const doc = doctorLine({ env: m.env });
+  assert.match(doc, /^warn\tproducts: leftover kickoff worktree for pantry\t.*the main checkout's copy is used\tgit -C .* worktree remove .*product-pantry/);
   const empty = monorepo();
   rmSync(join(empty.dir, "docs"), { recursive: true });
   assert.match((await run(empty, ["list"])).out, /no products yet in acme\/platform/);

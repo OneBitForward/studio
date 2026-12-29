@@ -276,6 +276,14 @@ test("screenshots: a managed set; a later run removes only PNGs its previous man
     writeFileSync(join(s.root, "elsewhere.json"), JSON.stringify({ files: ["s-01-light-390.png"] }));
     symlinkSync(join(s.root, "elsewhere.json"), join(out, "shots.json"));
     assert.deepEqual(previousShots(out), [], "a linked manifest is ignored");
+    rmSync(join(out, "shots.json"));
+    writeFileSync(join(out, "shots.json"), JSON.stringify({ files: ["s-01-light-390.png"], pad: "x".repeat(256 * 1024) }));
+    assert.deepEqual(previousShots(out), [], "a manifest over 256 KB is ignored");
+    rmSync(join(out, "shots.json"));
+    mkdirSync(join(out, "shots.json"));
+    assert.deepEqual(previousShots(out), [], "a folder is not a manifest");
+    rmSync(join(out, "shots.json"), { recursive: true });
+    symlinkSync(join(s.root, "elsewhere.json"), join(out, "shots.json"));
     r = await shoot(["s-01.html"]);
     assert.deepEqual(r.removed, []);
     assert.equal(lstatSync(join(out, "shots.json")).isSymbolicLink(), false, "the link is replaced, not written through");

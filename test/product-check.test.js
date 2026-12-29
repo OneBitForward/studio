@@ -284,6 +284,36 @@ test("check: CSS outside @layer product, remote CSS, escapes and SVG scripts", (
     ["a{background:URL( '//evil.example/y' )}", "bad-link"],
   ]) assert.ok(has(css(t), code), t);
   assert.deepEqual(cssUrls("a{b:url(/*x*/)} /* url(//hidden) */ c{d:url( 'q.png' )}").urls, ["/*x*/", "q.png"]);
+  // Text inside an ordinary string is not a URL; real url() tokens and @import strings are.
+  assert.deepEqual(cssUrls('a::before{content:"url(https://example.com) @import \'x\'"} b{c:url(ok.png)}').urls, ["ok.png"]);
+  assert.deepEqual(cssUrls('@import "a.css"; @import url(b.css); a{content:"x"}').urls, ["a.css", "b.css"]);
+  assert.deepEqual(cssUrls("a{content:'@import \"//e\"'}").urls, []);
+  for (const [t, re] of [
+    ['a{content:"open', /unterminated string/],
+    ["a{content:'x\n'}", /unterminated string/],
+    ["/* open", /unterminated comment/],
+    ["a{b:url(a b)}", /not a plain url/],
+    ["a{b:url(a\"b)}", /not a plain url/],
+    ["a{b:url(a(b))}", /not a plain url/],
+    ["a{b:url(a", /not a plain url/],
+    ["a{b:url('a' x)}", /not closed right after its string/],
+  ]) assert.ok(cssUrls(t).issues.some((m) => re.test(m)), t);
+  // Every rule sits inside @layer product { ... }, read from the tokens.
+  const layer = (t) => checkProduct(withPages({ "prototype.css": t })).filter((x) => x.code === "css-layer").map((x) => x.message);
+  for (const ok of ['@charset "utf-8";\n@layer product;\n@layer product {\n a { b: c; }\n @media (width > 1px) { a { d: e; } }\n}\n', "@layer product{a{}}@layer product{b{}}", "/* note */ @layer   PRODUCT { a { content: '}' } }"]) assert.deepEqual(layer(ok), [], ok);
+  for (const [bad, re] of [
+    ["/* @layer product */ a { b: c; }", /no @layer product .* block/],
+    ['a { content: "@layer product {" }', /no @layer product/],
+    ["@layer product { a{} }\nb { c: d; }", /"b" \{ \.\.\. \} is outside|b \{ \.\.\. \} is outside/],
+    ["@layer product { a{} }\n@media print { b{} }", /@media print .*outside/],
+    ["@layer product { a{} }\n@layer other { b{} }", /@layer other .*outside/],
+    ["@layer product, other;\n@layer product { a{} }", /@layer product, other; is outside/],
+    ["@layer product { a{} }\n@import url(x.css);", /@import url\(\); is outside/],
+    ["@layer product { a{} }}", /unmatched \}/],
+    ["@layer product { a{}", /never closed/],
+    ["@layer product { a{} } stray", /stray is outside/],
+  ]) assert.ok(layer(bad).some((m) => re.test(m)), `${bad}: ${layer(bad).join(" | ")}`);
+  assert.equal(layer(`@layer product{}${"a{}".repeat(20)}`).length, 6, "at most five, then a count");
   // SVG files: the XML declaration is fine; other processing instructions, DOCTYPE subsets and prefixes are not
   const svg = (text) => checkProduct(withPages({ "art.svg": text }));
   assert.deepEqual(svg('<?xml version="1.0" encoding="utf-8"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'), []);
