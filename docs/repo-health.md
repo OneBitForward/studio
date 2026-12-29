@@ -1,6 +1,7 @@
 # Repository health
 
-`studio repo check` and the dashboard page **Repositories** show, for every managed
+`studio repo check` and Studio Console's **Health** section (one page per repository, under
+`/health/repos/<owner>/<name>`) show, for every managed
 GitHub repository, whether it meets the harness rules, and what the Product Director
 has to fix by hand.
 
@@ -48,8 +49,14 @@ What can and cannot be read with a non-admin account:
 `studio doctor` adds one line per managed repository from the result of the last
 `studio repo check` (no network access of its own).
 
-The dashboard page is rendered by `dashboard/health-ui.js`, which is meant to be reused by
-other health screens.
+The Console renders each repository page with `dashboard/health-ui.js`, the same renderer as
+the This machine page: summary cards that filter the list, checks grouped by area (access,
+branch rules, workflows and CI, security features, upkeep), problems first. One `studio repo
+check` covers every managed repository; the Console caches it for a minute and starts at most
+one per minute, because GitHub's rate limit is shared. Opening the Health overview or any other
+page never starts a check: the menu's status comes from the last result (grey when there is none
+or it is more than an hour old). When the Console starts it reads the summary `studio repo check`
+last wrote (`.repo-health.json` next to the settings file), so the menu has a status at once.
 
 ## What counts as a pass
 
