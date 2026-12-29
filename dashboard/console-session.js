@@ -358,14 +358,33 @@ export function openers(file, { stateDir, platform = process.platform, env = pro
   return [];
 }
 
+// openerEnv: the environment an opener runs with, built from scratch. xdg-open is a shell script that
+// honours BROWSER and finds its helpers through PATH, so neither the caller's PATH nor BROWSER (nor
+// LD_*, DYLD_*, NODE_OPTIONS, BASH_ENV, ENV) may reach it. Only the names that locate the desktop
+// session are copied, and only plain strings. WSL_DISTRO_NAME and WSL_INTEROP let wslview and cmd.exe
+// reach Windows; WSLENV is not needed for that, so it is not passed.
+const OPENER_ENV = [
+  "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP",
+  "XDG_SESSION_TYPE", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DBUS_SESSION_BUS_ADDRESS",
+  "DESKTOP_SESSION", "KDE_FULL_SESSION", "GNOME_DESKTOP_SESSION_ID", "WSL_DISTRO_NAME", "WSL_INTEROP",
+];
+export function openerEnv(env = process.env, platform = process.platform) {
+  const out = { PATH: platform === "darwin" ? "/usr/bin:/bin" : "/usr/bin:/bin:/usr/local/bin" };
+  for (const k of OPENER_ENV) {
+    const v = env[k];
+    if (typeof v === "string" && !/[\0\r\n]/.test(v)) out[k] = v;
+  }
+  return out;
+}
+
 // runOpener: start one opener and wait for its exit status (open, xdg-open, wslview and start return
 // quickly). Exit 0: opened. A failure to start or another status: not opened. Still running after
 // waitMs: it is the browser itself in the foreground (some xdg-open fallbacks), so it counts as opened.
-function runOpener(spawnFn, cmd, args, waitMs) {
+export function runOpener(spawnFn, cmd, args, waitMs, env) {
   return new Promise((done) => {
     let child;
     try {
-      child = spawnFn(cmd, args, { stdio: "ignore", detached: true, shell: false });
+      child = spawnFn(cmd, args, { stdio: "ignore", detached: true, shell: false, env });
     } catch {
       return done(false);
     }
@@ -386,14 +405,15 @@ function runOpener(spawnFn, cmd, args, waitMs) {
 }
 
 // openBrowser: try each opener until one succeeds. Never throws; resolves { ok, command }.
-export async function openBrowser(file, { stateDir, platform, env, read, winPath, exists, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
+export async function openBrowser(file, { stateDir, platform = process.platform, env = process.env, read, winPath, exists, spawnFn = spawn, waitMs = OPENER_WAIT_MS } = {}) {
   let list;
   try {
     list = openers(file, { stateDir, platform, env, read, winPath, exists });
   } catch {
     return { ok: false, command: null };
   }
-  for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs)) return { ok: true, command: basename(cmd) };
+  const childEnv = openerEnv(env, platform);
+  for (const [cmd, args] of list) if (await runOpener(spawnFn, cmd, args, waitMs, childEnv)) return { ok: true, command: basename(cmd) };
   return { ok: false, command: null };
 }
 

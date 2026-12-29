@@ -3,12 +3,13 @@
 // in the private folder; the opener gets only that file's path, checked against a strict pattern.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const CMD = "/mnt/c/Windows/System32/cmd.exe";
-import { autoOpen, launchHtml, launchPathOk, makeTicket, openBrowser, openers, pruneLaunchFiles, removeLaunchFile, signInFile, signInLink, writeBootstrap, writeLaunchFile } from "../dashboard/console-session.js";
+import { autoOpen, launchHtml, launchPathOk, makeTicket, openBrowser, openerEnv, openers, runOpener, pruneLaunchFiles, removeLaunchFile, signInFile, signInLink, writeBootstrap, writeLaunchFile } from "../dashboard/console-session.js";
 
 const KEY = "a1".repeat(24);
 let base;
@@ -148,7 +149,7 @@ test("openBrowser: waits for the exit status, tries the next opener on failure; 
   };
   let [r, calls] = await run(["ok"], { platform: "darwin", env: {} });
   assert.deepEqual(r, { ok: true, command: "open" });
-  assert.deepEqual(calls, [{ cmd: "/usr/bin/open", args: [file], opts: { stdio: "ignore", detached: true, shell: false } }]);
+  assert.deepEqual(calls, [{ cmd: "/usr/bin/open", args: [file], opts: { stdio: "ignore", detached: true, shell: false, env: { PATH: "/usr/bin:/bin" } } }]);
   [r] = await run(["fail"], { platform: "darwin", env: {} });
   assert.deepEqual(r, { ok: false, command: null }, "open exited 1: not opened");
   [r] = await run(["ok"], { platform: "linux", env: {}, read: () => "Linux", exists: () => true });
@@ -172,7 +173,8 @@ test("openBrowser: waits for the exit status, tries the next opener on failure; 
   assert.ok(all.length >= 7);
   for (const c of all) {
     for (const a of [c.cmd, ...c.args]) assert.doesNotMatch(a, SECRET, a);
-    assert.equal(c.opts.env, undefined);
+    assert.equal(JSON.stringify(c.opts.env).includes(KEY), false);
+    assert.ok(c.opts.env.PATH && !("BROWSER" in c.opts.env));
     assert.equal(c.opts.shell, false);
   }
   assert.doesNotMatch(JSON.stringify(process.env), SECRET);
@@ -241,4 +243,49 @@ test("openers: absolute system paths only; a hostile PATH or BROWSER is never us
   const bad = fakeSpawn([]);
   assert.deepEqual(await openBrowser(file, { stateDir: d, platform: "linux", env: {}, read: () => "Linux", exists: none, spawnFn: bad.fn }), { ok: false, command: null });
   assert.equal(bad.calls.length, 0);
+});
+
+test("openerEnv: exactly the allowlist with a fixed PATH; BROWSER, the caller's PATH and loader or shell hooks never pass", () => {
+  const hostile = { PATH: "/evil", BROWSER: "/evil/b", DEFAULT_BROWSER: "x", LD_PRELOAD: "x", LD_LIBRARY_PATH: "x", DYLD_INSERT_LIBRARIES: "x", NODE_OPTIONS: "--require x", BASH_ENV: "x", ENV: "x", WSLENV: "x", SECRET: "s" };
+  assert.deepEqual(openerEnv(hostile, "darwin"), { PATH: "/usr/bin:/bin" });
+  assert.deepEqual(openerEnv(hostile, "linux"), { PATH: "/usr/bin:/bin:/usr/local/bin" });
+  const names = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DBUS_SESSION_BUS_ADDRESS", "DESKTOP_SESSION", "KDE_FULL_SESSION", "GNOME_DESKTOP_SESSION_ID", "WSL_DISTRO_NAME", "WSL_INTEROP"];
+  const all = Object.fromEntries(names.map((n) => [n, `v-${n}`]));
+  assert.deepEqual(openerEnv({ ...hostile, ...all }, "linux"), { PATH: "/usr/bin:/bin:/usr/local/bin", ...all });
+  // Non-strings and values with NUL or a line break are dropped.
+  assert.deepEqual(openerEnv({ HOME: "a\nb", USER: "a\0b", LANG: "x\ry", DISPLAY: 5, LC_ALL: undefined, LOGNAME: "ok" }, "linux"), { PATH: "/usr/bin:/bin:/usr/local/bin", LOGNAME: "ok" });
+  assert.equal(openerEnv(undefined, "linux").PATH, "/usr/bin:/bin:/usr/local/bin");
+});
+
+test("runOpener: a real stand-in opener sees only the minimal environment", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "standin-"));
+  try {
+    const out = join(dir, "env.txt");
+    const script = join(dir, "opener.sh");
+    writeFileSync(script, `#!/bin/sh\n/usr/bin/env > "${out}"\n`, { mode: 0o755 });
+    const env = openerEnv({ PATH: "/evil", BROWSER: "/evil/b", LD_PRELOAD: "x", NODE_OPTIONS: "--x", HOME: "/h" }, process.platform);
+    assert.equal(await runOpener(spawn, script, [], 5000, env), true);
+    const lines = readFileSync(out, "utf8").split("\n").filter((l) => l && !l.startsWith("_=") && !l.startsWith("PWD=") && !l.startsWith("SHLVL=") && !l.startsWith("NODE_V8_COVERAGE="));
+    assert.deepEqual(lines.sort(), ["HOME=/h", `PATH=${env.PATH}`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("xdg-open for real (Linux, when installed): a BROWSER script and a hostile PATH are never run", { skip: process.platform !== "linux" || !existsSync("/usr/bin/xdg-open") }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "xdg-"));
+  try {
+    const marker = join(dir, "ran");
+    const evil = join(dir, "evil");
+    writeFileSync(evil, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    for (const n of ["xdg-mime", "xdg-settings", "gio", "firefox", "chromium", "google-chrome", "sensible-browser", "x-www-browser"]) writeFileSync(join(dir, n), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    const home = join(dir, "home");
+    mkdirSync(home);
+    const env = openerEnv({ HOME: home, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_DIRS: home, XDG_CONFIG_DIRS: home, BROWSER: evil, PATH: `${dir}:/usr/bin` }, "linux");
+    const r = spawnSync("/usr/bin/xdg-open", [join(dir, "nothing.html")], { env, stdio: "ignore", timeout: 10000 });
+    assert.ok(r.status !== undefined);
+    assert.equal(existsSync(marker), false, "nothing from BROWSER or the caller's PATH ran");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
