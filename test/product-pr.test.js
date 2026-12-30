@@ -197,13 +197,18 @@ function fakeGitHub(m, { me = ME } = {}) {
   // A reviewer: findings per kind as the test sets them; each posts a review (and a thread per finding) as the gh account.
   S.findings = { code: [], security: [] };
   S.reviewed = [];
-  const runReview = async ({ pr, sha, kind }) => {
+  S.posted = [];
+  const runReview = async ({ pr, sha, kind, marker, post = true }) => {
     S.reviewed.push([kind, sha]);
+    if (!post) S.rerun = [...(S.rerun ?? []), kind];
     const fs = typeof S.findings[kind] === "function" ? S.findings[kind](sha) : S.findings[kind];
     if (fs === "fail") return { ok: false, error: "the codex reviewer did not complete" };
+    if (!post) return reviewResult({ v: 1, pr, sha, prompt: kind, confined: true, results: [{ reviewer: "claude", ok: true, parsed: true, posted: false, reviewId: null, findings: fs }] }, sha, { posted: false });
     const id = S.ids++;
-    S.reviews.set(pr, [...(S.reviews.get(pr) ?? []), { id, user: { login: me, id: 1 }, state: "COMMENTED" }]);
+    S.posted.push([kind, sha, id]);
+    S.reviews.set(pr, [...(S.reviews.get(pr) ?? []), { id, user: { login: me, id: 1 }, state: "COMMENTED", body: `Review by the harness\n\n<!-- ${marker} -->` }]);
     S.threads.set(pr, [...(S.threads.get(pr) ?? []), ...fs.map((f, i) => ({ id: `T${id}-${i}`, isResolved: false, reviewId: id, author: me }))]);
+    if (S.crashAfterPost && S.crashAfterPost-- > 0) throw new Error("the worker died after posting");
     return reviewResult({ v: 1, pr, sha, prompt: kind, confined: true, results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: id, findings: fs }] }, sha);
   };
   S.asked = [];
@@ -242,7 +247,10 @@ const tokenOf = (k) => {
   return s.worker.token;
 };
 const current = (k) => readSlices(k.state, NAME).slices.at(-1);
-const work = (k, fake, extra) => runWorker(NAME, tokenOf(k), fake.deps(k, extra));
+const work = (k, fake, extra) => {
+  use(k.m);
+  return runWorker(NAME, tokenOf(k), fake.deps(k, extra));
+};
 
 const DOCS = { [`docs/products/${NAME}/brief.md`]: "# Pantry: brief\n\nFamilies waste food.\n", [`docs/products/${NAME}/architecture.md`]: "# Architecture\n" };
 
@@ -1267,4 +1275,100 @@ test("ship: a push that cannot be recorded (the worker merged meanwhile) leaves 
       assert.equal(there, h2);
     }
   }
+});
+
+test("worker: after the merge the branch is deleted only with a lease on the merged head; one that moved is kept and said", async () => {
+  const k = await kickoff();
+  const head = commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  const branch = `product/${NAME}/01-kickoff-docs`;
+  let late = null;
+  const send = async (method, path, body) => {
+    const r = await fake.send(method, path, body);
+    if (method === "PUT" && r.ok) {
+      // Someone pushes to the branch right after the merge.
+      late = g(k.m.bare, "commit-tree", "-p", head, "-m", "late", `${head}^{tree}`);
+      g(k.m.bare, "update-ref", `refs/heads/${branch}`, late);
+    }
+    return r;
+  };
+  assert.equal(await work(k, fake, { send }), "merged");
+  assert.equal(g(k.m.bare, "rev-parse", `refs/heads/${branch}`), late, "the late commit is kept");
+  assert.match(current(k).lastError, /moved after the merge .* the harness left it/);
+  assert.equal(fake.S.calls.some((c) => c[0] === "DELETE"), false, "never the API's unconditional delete");
+});
+
+test("worker: a crash after a review was posted adopts it by its marker and nonce, never posts it twice", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  fake.S.findings = { code: [{ path: `docs/products/${NAME}/brief.md`, line: 1, severity: "low", title: "Terse", body: "x" }], security: [] };
+  fake.S.crashAfterPost = 1;
+  assert.equal(await work(k, fake), "error");
+  assert.match(current(k).reviewNonce, /^[0-9a-f]{32}$/);
+  // A review with the right head and kind but another nonce (anyone could write that) is not adopted.
+  fake.S.reviews.set(1, [{ id: 4, user: { login: ME, id: 1 }, state: "COMMENTED", body: `<!-- studio-review:security:${current(k).pushedSha}:${"0".repeat(32)} -->` }, ...fake.S.reviews.get(1)]);
+  await work(k, fake, { maxSteps: 4 });
+  assert.deepEqual(fake.S.posted.map((p) => p[0]), ["code", "security"], "each kind posted once");
+  assert.deepEqual(fake.S.rerun, ["code"], "the code review ran again without posting");
+  assert.deepEqual(current(k).reviews.code.reviewIds, [fake.S.posted[0][2]], "the first review's id was adopted");
+  // The forged one is not the harness's: it is foreign, and the Director is asked about it.
+  assert.equal(current(k).question.reason, "foreign");
+  assert.deepEqual(current(k).question.ack, [4]);
+  // Without it, the slice merges, the first review's threads resolved as the harness's own.
+  fake.S.reviews.set(1, fake.S.reviews.get(1).filter((r) => r.id !== 4));
+  const r2 = readSlices(k.state, NAME);
+  Object.assign(r2.slices.at(-1), { question: null, state: "reviewing" });
+  writeSlices(k.state, NAME, r2.slices);
+  assert.equal(await work(k, fake), "merged");
+  assert.deepEqual(fake.S.posted.map((p) => p[0]), ["code", "security"]);
+  assert.ok(fake.S.threads.get(1).every((t) => t.isResolved), "its threads were the harness's own");
+});
+
+test("worker: a crash between asking and recording the ref finds the question by its request key, never asks twice", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, { ...DOCS, [`products/${NAME}/Dockerfile`]: "FROM scratch\n" });
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  const store = [];
+  let crash = true;
+  const ask = async (q) => {
+    fake.S.asked.push(q);
+    store.push({ ref: `Q-${50 + store.length}`, requestKey: q.requestKey });
+    if (crash) throw new Error("the worker died after studio ask");
+    return store.at(-1).ref;
+  };
+  const findRequest = (key) => store.filter((x) => x.requestKey === key).at(-1) ?? null;
+  assert.equal(await work(k, fake, { ask, findRequest }), "error");
+  assert.match(current(k).asking.requestKey, /^studio-pr:pantry:1:[0-9a-f]{40}$/);
+  crash = false;
+  await work(k, fake, { ask, findRequest, maxSteps: 3 });
+  assert.equal(fake.S.asked.length, 1, "asked once");
+  assert.equal(current(k).question.ref, "Q-50");
+  assert.equal(current(k).asking, null);
+  // The question store keeps the key, and finds the question by it.
+  const D = await import("../lib/director.js");
+  const dir = join(k.m.root, "director-state");
+  mkdirSync(dir, { mode: 0o700 });
+  const { question } = D.ask(dir, { project: NAME, action: "deploy", summary: "s", options: ["merge", "hold"], requestKey: "studio-pr:pantry:1:abc12345" });
+  assert.equal(D.findByRequestKey(dir, NAME, "studio-pr:pantry:1:abc12345").ref, question.ref);
+  assert.equal(D.findByRequestKey(dir, "other", "studio-pr:pantry:1:abc12345"), null);
+  assert.throws(() => D.ask(dir, { project: NAME, action: "question", summary: "s", requestKey: "Bad Key" }), /request-key/);
+});
+
+test("ship: a raced push whose pull request was closed without a merge keeps the branch", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  assert.equal((await ship(k)).ok, true);
+  const h2 = commitIn(k.wt, { [`docs/products/${NAME}/more.md`]: "x\n" });
+  const beforeRecord = async () => {
+    const r = readSlices(k.state, NAME);
+    Object.assign(r.slices.at(-1), { state: "closed", worker: null });
+    writeSlices(k.state, NAME, r.slices);
+  };
+  const r = await ship(k, {}, { ctx: { beforeRecord, send: async () => ({ ok: true, status: 200, data: [] }) } });
+  refusedWith(r, /closed without a merge, and reopening it needs the branch/);
+  assert.equal(g(k.m.bare, "rev-parse", `refs/heads/product/${NAME}/01-kickoff-docs`), h2);
 });

@@ -338,9 +338,10 @@ test("--sha, --prompt security and --json-out: bound to the exact head, the secu
   assert.match(moved.stdout + moved.stderr, /nothing was reviewed/);
   assert.equal(existsSync(join(f.root, "x.json")), false);
   assert.equal(f.payloads().length, 0, "nothing posted");
-  for (const bad of [["--sha", "abc"], ["--prompt", "other"], ["--json-out", "relative.json"]]) assert.equal(f.review("7", ...bad).status, 2, bad.join(" "));
+  for (const bad of [["--sha", "abc"], ["--prompt", "other"], ["--json-out", "relative.json"], ["--marker", "studio-review:code:abc:x"], ["--marker", `studio-review:security:${f.head}:${"a".repeat(32)} -->`]]) assert.equal(f.review("7", ...bad).status, 2, bad.join(" "));
   const out = join(f.root, "result.json");
-  const r = f.review("7", "--sha", f.head, "--prompt", "security", "--json-out", out);
+  const marker = `studio-review:security:${f.head}:${"a".repeat(32)}`;
+  const r = f.review("7", "--sha", f.head, "--prompt", "security", "--json-out", out, "--marker", marker);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(f.read("codex.prompt"), /Security Reviewer/);
   const j = JSON.parse(readFileSync(out, "utf8"));
@@ -351,6 +352,7 @@ test("--sha, --prompt security and --json-out: bound to the exact head, the secu
   assert.deepEqual([j.results[0].reviewer, j.results[0].ok, j.results[0].parsed, j.results[0].posted, j.results[0].reviewId], ["codex", true, true, true, 4242]);
   assert.deepEqual(j.results[0].counts, { high: 1, medium: 1, low: 2 });
   assert.match(f.payloads()[0].body, /^Security review by Codex/);
+  assert.ok(f.payloads()[0].body.includes(`\n\n<!-- ${marker} -->`), "the hidden marker is in the posted body");
 });
 
 // A stub Claude that tries to read planted fake credentials and private files outside the reviewed tree (the test's
@@ -421,4 +423,23 @@ test("--confined refuses where there is no OS sandbox, and reviews nothing", { s
   assert.equal(existsSync(join(f.log, "probe")), false);
   assert.equal(f.payloads().length, 0);
   rmSync(f.other, { recursive: true, force: true });
+});
+
+test("the confined profile reads a Claude binary in a broad folder alone, and a version folder whole", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "studio-review-bin-")));
+  try {
+    const line = (dir) => {
+      mkdirSync(join(home, dir), { recursive: true });
+      writeFileSync(join(home, dir, "claude"), "#!/bin/sh\n");
+      chmodSync(join(home, dir, "claude"), 0o755);
+      const out = execFileSync("bash", ["-c", `source "${resolve("lib/review.sh")}"; review_profile /tmp`], { env: { HOME: home, PATH: `${join(home, dir)}:/usr/bin:/bin` }, encoding: "utf8" });
+      return out.split("\n").find((l) => l.includes("login.keychain-db") && l.startsWith("(allow file-read*"));
+    };
+    assert.ok(line("bin").includes(`(subpath "${home}/bin/claude")`), "a bin folder: the binary only");
+    assert.ok(line("tool").includes(`(subpath "${home}/tool/claude")`), "a folder just below home: the binary only");
+    assert.ok(line(".local/share/claude/versions").includes(`(subpath "${home}/.local/share/claude/versions")`), "its own install folder");
+    assert.ok(line("x/lib/node_modules").includes(`(subpath "${home}/x/lib/node_modules/claude")`), "node_modules: the binary only");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

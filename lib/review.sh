@@ -4,6 +4,9 @@
 # Bash 3.2 compatible.
 #
 #   studio review <pr> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE] [--confined]
+#                      [--marker studio-review:<kind>:<sha>:<nonce>]
+#     --marker    a hidden line (an HTML comment) in the posted review's body, so studio product pr can find a review
+#                 it posted before a crash kept its id: fixed format only (the kind, the head, a 32-hex nonce)
 #     --sha       review only when the PR head is exactly this commit (exit 5 otherwise; nothing is run or posted)
 #     --prompt    code (review/prompt.md, the default) or security (review/security-prompt.md); same output format
 #     --json-out  also write the result as JSON to FILE (studio product pr stores the findings by severity):
@@ -113,7 +116,10 @@ review_profile() {
   for p in "$home" "$bindir" "$tree"; do
     case "$p" in *[!A-Za-z0-9_./@+-]*) return 1 ;; esac
   done
-  case "$bindir" in / | /usr | /usr/bin | /bin | "$home" | /opt | /opt/homebrew | /opt/homebrew/bin | /usr/local | /usr/local/bin) bindir="$bin" ;; esac
+  # Claude Code's own install folder (a Homebrew cask's version folder, the native installer's versions folder). A
+  # binary in a broad folder (a bin folder, the home folder or one just below it) gets only itself, not its neighbours.
+  case "$bindir" in / | /usr | /usr/local | /usr/lib | /usr/share | /bin | /sbin | /opt | /opt/homebrew | /opt/homebrew/lib | */bin | */sbin | */lib | */node_modules | */Caskroom | "$home" | "$home"/.local | "$home"/.local/share) bindir="$bin" ;; esac
+  case "${bindir#"$home"/}" in */*) ;; *) [ "$bindir" != "${bindir#"$home"/}" ] && bindir="$bin" ;; esac
   printf '(version 1)\n(allow default)\n(deny file-read* file-write*)\n'
   printf '(allow file-read* (literal "/") (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/etc/ssl") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone"))\n'
   printf '(allow file-read* (subpath "%s") (subpath "%s") (literal "%s/Library/Keychains/login.keychain-db"))\n' "$bindir" "$tree" "$home"
@@ -213,16 +219,17 @@ review_result() {
 }
 
 cmd_review() {
-  local pr="" post=1 a reviewer reason rc=0 info sha base basesha wt label model header want="" kind=code jsonout="" promptfile confined=0 tree=""
-  local usage="usage: studio review <pr-number> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE] [--confined]"
+  local pr="" post=1 a reviewer reason rc=0 info sha base basesha wt label model header want="" kind=code jsonout="" promptfile confined=0 tree="" marker=""
+  local usage="usage: studio review <pr-number> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE] [--confined] [--marker MARKER]"
   while [ $# -gt 0 ]; do
     a="$1"
     case "$a" in
       --no-post) post=0 ;;
       --confined) confined=1 ;;
-      --sha | --prompt | --json-out)
+      --sha | --prompt | --json-out | --marker)
         [ $# -ge 2 ] || { say "$usage"; return 2; }
         case "$a" in
+          --marker) marker="$2" ;;
           --sha) want="$2" ;;
           --prompt) kind="$2" ;;
           --json-out) jsonout="$2" ;;
@@ -247,6 +254,10 @@ cmd_review() {
     security) promptfile="$REPO/review/security-prompt.md" ;;
     *) say "--prompt is code or security"; return 2 ;;
   esac
+  if [ -n "$marker" ] && ! printf '%s' "$marker" | grep -Eq '^studio-review:(code|security):[0-9a-f]{40}:[0-9a-f]{32}$'; then
+    say "--marker is studio-review:<code|security>:<40-hex sha>:<32-hex nonce>"
+    return 2
+  fi
   case "$jsonout" in
     "" | /*) ;;
     *) say "--json-out needs an absolute path"; return 2 ;;
@@ -326,6 +337,7 @@ cmd_review() {
       header="Second review by Claude (model: $model) — automated, posted by studio review"
     fi
     [ "$kind" = security ] && header="${header/Second review/Security review}"
+    [ -n "$marker" ] && header="$header"$'\n\n'"<!-- $marker -->"
     local out="$REVIEW_TMP/$label.out" payload="$REVIEW_TMP/$label.json" findings summary
     if [ "$label" = claude ]; then
       [ "$confined" = 1 ] || cp "$REVIEW_TMP/pr.diff" "$wt/.studio-pr.diff"
