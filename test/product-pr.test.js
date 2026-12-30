@@ -198,15 +198,14 @@ function fakeGitHub(m, { me = ME } = {}) {
   S.findings = { code: [], security: [] };
   S.reviewed = [];
   S.posted = [];
-  const runReview = async ({ pr, sha, kind, marker, post = true }) => {
+  const runReview = async ({ pr, sha, kind, marker }) => {
     S.reviewed.push([kind, sha]);
-    if (!post) S.rerun = [...(S.rerun ?? []), kind];
     const fs = typeof S.findings[kind] === "function" ? S.findings[kind](sha) : S.findings[kind];
     if (fs === "fail") return { ok: false, error: "the codex reviewer did not complete" };
-    if (!post) return reviewResult({ v: 1, pr, sha, prompt: kind, confined: true, results: [{ reviewer: "claude", ok: true, parsed: true, posted: false, reviewId: null, findings: fs }] }, sha, { posted: false });
     const id = S.ids++;
     S.posted.push([kind, sha, id]);
-    S.reviews.set(pr, [...(S.reviews.get(pr) ?? []), { id, user: { login: me, id: 1 }, state: "COMMENTED", body: `Review by the harness\n\n<!-- ${marker} -->` }]);
+    const stamp = S.stamp ? S.stamp(fs) : `ok:${Buffer.from(JSON.stringify(fs)).toString("base64")}`;
+    S.reviews.set(pr, [...(S.reviews.get(pr) ?? []), { id, user: { login: me, id: 1 }, state: "COMMENTED", body: `Review by the harness\n\n<!-- ${marker} -->\n<!-- studio-findings:v1:${stamp} -->` }]);
     S.threads.set(pr, [...(S.threads.get(pr) ?? []), ...fs.map((f, i) => ({ id: `T${id}-${i}`, isResolved: false, reviewId: id, author: me }))]);
     if (S.crashAfterPost && S.crashAfterPost-- > 0) throw new Error("the worker died after posting");
     return reviewResult({ v: 1, pr, sha, prompt: kind, confined: true, results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: id, findings: fs }] }, sha);
@@ -1299,32 +1298,75 @@ test("worker: after the merge the branch is deleted only with a lease on the mer
   assert.equal(fake.S.calls.some((c) => c[0] === "DELETE"), false, "never the API's unconditional delete");
 });
 
-test("worker: a crash after a review was posted adopts it by its marker and nonce, never posts it twice", async () => {
+test("worker: a crash after a review was posted adopts it by its marker and nonce and reads its findings back, never runs it again", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  const high = [{ path: `docs/products/${NAME}/brief.md`, line: 1, severity: "high", title: "Broken", body: "x" }];
+  // The first run finds a high defect and posts it; any later run would find nothing.
+  fake.S.findings = { code: () => (fake.S.posted.length ? [] : high), security: [] };
+  fake.S.crashAfterPost = 1;
+  assert.equal(await work(k, fake), "error");
+  assert.match(current(k).reviewNonce, /^[0-9a-f]{32}$/);
+  // A review with the right head and kind but another nonce (anyone could write that) is not adopted.
+  fake.S.reviews.set(1, [{ id: 4, user: { login: ME, id: 1 }, state: "COMMENTED", body: `<!-- studio-review:code:${current(k).pushedSha}:${"0".repeat(32)} -->` }, ...fake.S.reviews.get(1)]);
+  assert.equal(await work(k, fake), "changes-needed", "never merged over the posted defect");
+  assert.deepEqual(fake.S.reviewed.map((r) => r[0]), ["code", "security"], "the code review never ran again");
+  assert.deepEqual(current(k).reviews.code.reviewIds, [fake.S.posted[0][2]], "the first review's id was adopted");
+  assert.equal(current(k).reviews.code.high, 1);
+  assert.equal(current(k).reviews.code.findings[0].title, "Broken");
+  assert.ok(!current(k).reviewIds.includes(4));
+});
+
+test("worker: an adopted review whose findings cannot be read back exactly counts as a high finding", async () => {
+  const { postedResult } = await import("../lib/product-pr-worker.js");
+  const enc = (v) => Buffer.from(JSON.stringify(v)).toString("base64");
+  const r = (stamp) => postedResult([{ id: 9, body: stamp === null ? "no stamp" : `<!-- studio-findings:v1:${stamp} -->` }]);
+  assert.deepEqual(r(`ok:${enc([])}`).counts, { high: 0, medium: 0, low: 0 });
+  assert.deepEqual(r(`ok:${enc([{ severity: "low", title: "t", path: "a", line: 1, body: "b" }])}`).counts, { high: 0, medium: 0, low: 1 });
+  for (const bad of [null, "omitted:", "unparsed:", "ok:@@", `ok:${enc({ a: 1 })}`, `ok:${Buffer.from("{").toString("base64")}`]) {
+    const x = r(bad);
+    assert.equal(x.ok, true, String(bad));
+    assert.equal(x.counts.high, 1, String(bad));
+    assert.equal(x.findings.at(-1).title, "Findings unknown");
+  }
+  assert.equal(postedResult([{ id: 9, body: `<!-- studio-findings:v1:ok:${enc([])} --> <!-- studio-findings:v1:ok:${enc([])} -->` }]).counts.high, 1, "two stamps: unknown");
+  assert.equal(r("secret:").secret, true);
+  // Through the worker: an unstamped adopted review blocks the merge.
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  fake.S.findings = { code: [], security: [] };
+  fake.S.stamp = () => "omitted:";
+  fake.S.crashAfterPost = 1;
+  assert.equal(await work(k, fake), "error");
+  assert.equal(await work(k, fake), "changes-needed");
+  assert.equal(current(k).reviews.code.findings[0].title, "Findings unknown");
+});
+
+test("worker: a review that comes in just before the merge, with no thread, stops it and asks the Director", async () => {
   const k = await kickoff();
   commitIn(k.wt, DOCS);
   await ship(k);
   const fake = fakeGitHub(k.m);
   fake.S.findings = { code: [{ path: `docs/products/${NAME}/brief.md`, line: 1, severity: "low", title: "Terse", body: "x" }], security: [] };
-  fake.S.crashAfterPost = 1;
-  assert.equal(await work(k, fake), "error");
-  assert.match(current(k).reviewNonce, /^[0-9a-f]{32}$/);
-  // A review with the right head and kind but another nonce (anyone could write that) is not adopted.
-  fake.S.reviews.set(1, [{ id: 4, user: { login: ME, id: 1 }, state: "COMMENTED", body: `<!-- studio-review:security:${current(k).pushedSha}:${"0".repeat(32)} -->` }, ...fake.S.reviews.get(1)]);
-  await work(k, fake, { maxSteps: 4 });
-  assert.deepEqual(fake.S.posted.map((p) => p[0]), ["code", "security"], "each kind posted once");
-  assert.deepEqual(fake.S.rerun, ["code"], "the code review ran again without posting");
-  assert.deepEqual(current(k).reviews.code.reviewIds, [fake.S.posted[0][2]], "the first review's id was adopted");
-  // The forged one is not the harness's: it is foreign, and the Director is asked about it.
+  let late = false;
+  const send = async (method, path, body) => {
+    // While the harness resolves its own low thread (after step 5 read the reviews), someone posts a body-only review.
+    if (!late && method === "POST" && path === "graphql" && body.variables && body.variables.id) {
+      late = true;
+      fake.S.reviews.set(1, [...fake.S.reviews.get(1), { id: 31, user: { login: "someone", id: 9 }, state: "COMMENTED", body: "Please wait" }]);
+    }
+    return fake.send(method, path, body);
+  };
+  await work(k, fake, { send, maxSteps: 4 });
+  assert.equal(late, true);
+  assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false, "not merged");
+  assert.equal(current(k).state, "needs-director");
   assert.equal(current(k).question.reason, "foreign");
-  assert.deepEqual(current(k).question.ack, [4]);
-  // Without it, the slice merges, the first review's threads resolved as the harness's own.
-  fake.S.reviews.set(1, fake.S.reviews.get(1).filter((r) => r.id !== 4));
-  const r2 = readSlices(k.state, NAME);
-  Object.assign(r2.slices.at(-1), { question: null, state: "reviewing" });
-  writeSlices(k.state, NAME, r2.slices);
-  assert.equal(await work(k, fake), "merged");
-  assert.deepEqual(fake.S.posted.map((p) => p[0]), ["code", "security"]);
-  assert.ok(fake.S.threads.get(1).every((t) => t.isResolved), "its threads were the harness's own");
+  assert.deepEqual(current(k).question.ack, [31]);
 });
 
 test("worker: a crash between asking and recording the ref finds the question by its request key, never asks twice", async () => {

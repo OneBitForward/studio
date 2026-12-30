@@ -210,6 +210,20 @@ review_payload_fixed() {
   jq -n --arg header "$1" --arg sha "$2" --arg text "$3" '{commit_id: $sha, event: "COMMENT", body: ($header + "\n\n" + $text), comments: []}'
 }
 
+# review_stamp FILE STATE FINDINGS: with --marker, append to the review body what the harness kept of this review, as
+# one hidden fixed-format line: studio-findings:v1:<ok|secret|unparsed|omitted>:<base64 of the cleaned findings>, so
+# studio product pr can read back exactly what was posted after a crash (never by running the reviewer again). A
+# body that would pass GitHub's size limit carries "omitted" and no findings: the harness then fails closed.
+review_stamp() {
+  local file="$1" state="$2" f="$3"
+  [ -n "$marker" ] || return 0
+  jq --arg st "$state" --argjson f "$f" '
+    ($f | tojson | @base64) as $b
+    | if $st == "ok" and ((.body | length) + ($b | length)) > 60000 then .body += "\n<!-- studio-findings:v1:omitted: -->"
+      elif $st == "ok" then .body += "\n<!-- studio-findings:v1:ok:\($b) -->"
+      else .body += "\n<!-- studio-findings:v1:\($st): -->" end' "$file" >"$file.stamped" && mv "$file.stamped" "$file"
+}
+
 # review_post PR PAYLOAD_FILE FALLBACK_FILE: post one review. Only when GitHub rejects the
 # inline positions (HTTP 422) retry once with the FALLBACK_FILE, which has every finding in the body.
 # The new review's id lands in PAYLOAD_FILE.id (empty when GitHub did not say).
@@ -399,6 +413,7 @@ cmd_review() {
     findings="$(printf '%s' "$guard" | jq -c '.findings')"
     if [ "$(printf '%s' "$guard" | jq -r '.secret')" = true ]; then
       review_payload_fixed "$header" "$sha" "The reviewer's output looked like it held a credential, so none of it is posted or kept. The Product Director decides what happens next." >"$payload"
+      review_stamp "$payload" secret "[]" || return 1
       cp "$payload" "$payload.plain"
       summary="held: the output looked like it held a credential ($(printf '%s' "$guard" | jq -r '.kind'))"
       secret=true
@@ -407,9 +422,11 @@ cmd_review() {
     elif [ "$(printf '%s' "$guard" | jq -r '.parsed')" = true ]; then
       review_payload "$header" "$sha" "$findings" "$valid" >"$payload"
       review_payload "$header" "$sha" "$findings" "[]" >"$payload.plain"
+      review_stamp "$payload" ok "$findings" && review_stamp "$payload.plain" ok "$findings" || return 1
       summary="$(printf '%s' "$guard" | jq -r '"\(.counts.high) high, \(.counts.medium) medium, \(.counts.low) low"')"
     else
       review_payload_fixed "$header" "$sha" "**unparsed**: the reviewer's output was not exactly one JSON array of findings, so none of it is posted." >"$payload"
+      review_stamp "$payload" unparsed "[]" || return 1
       cp "$payload" "$payload.plain"
       summary="unparsed output"
       parsed=false

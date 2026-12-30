@@ -330,7 +330,7 @@ test("a missing merge base refuses to review and posts nothing", opts, () => {
   assert.equal(git(f.work, "worktree", "list").split("\n").length, 1);
 });
 
-test("--sha, --prompt security and --json-out: bound to the exact head, the security prompt, a machine-readable result", opts, () => {
+test("--sha, --prompt security and --json-out: bound to the exact head, the security prompt, a machine-readable result", opts, async () => {
   const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
   const other = "0".repeat(40);
   const moved = f.review("7", "--sha", other, "--json-out", join(f.root, "x.json"));
@@ -353,6 +353,12 @@ test("--sha, --prompt security and --json-out: bound to the exact head, the secu
   assert.deepEqual(j.results[0].counts, { high: 1, medium: 1, low: 2 });
   assert.match(f.payloads()[0].body, /^Security review by Codex/);
   assert.ok(f.payloads()[0].body.includes(`\n\n<!-- ${marker} -->`), "the hidden marker is in the posted body");
+  const stamp = /<!-- studio-findings:v1:ok:([A-Za-z0-9+/=]+) -->/.exec(f.payloads()[0].body);
+  assert.ok(stamp, "the cleaned findings are stamped next to it");
+  const back = JSON.parse(Buffer.from(stamp[1], "base64").toString("utf8"));
+  assert.deepEqual(back.map((x) => x.severity), JSON.parse(readFileSync(out, "utf8")).results[0].findings.map((x) => x.severity));
+  const { postedResult } = await import("../lib/product-pr-worker.js");
+  assert.deepEqual(postedResult([{ id: 1, body: f.payloads()[0].body }]).counts, { high: 1, medium: 1, low: 2 });
 });
 
 // A stub Claude that tries to read planted fake credentials and private files outside the reviewed tree (the test's
