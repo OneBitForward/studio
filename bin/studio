@@ -112,6 +112,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 . "$REPO/lib/director.sh"
 # shellcheck source=../lib/channel.sh
 . "$REPO/lib/channel.sh"
+# shellcheck source=../lib/console-service.sh
+. "$REPO/lib/console-service.sh"
 # shellcheck source=../lib/doctor.sh
 . "$REPO/lib/doctor.sh"
 
@@ -570,8 +572,16 @@ cmd_update() {
 }
 
 cmd_dashboard() {
-  local port open=1 usage="usage: studio console [--port N] [--no-open] | studio console open | studio console remote on|off|status  (same as: studio dashboard)"
+  local port open=1 usage="usage: studio console [--port N] [--no-open] | studio console open | studio console install|uninstall|start|stop|restart|status|logs | studio console remote on|off|status  (same as: studio dashboard)"
   port="$(config_effective STUDIO_DASHBOARD_PORT)"
+  # The Console service (lib/console-service.sh); install, uninstall and stop are the Director's own.
+  case "${1:-}" in
+    install | uninstall | start | stop | restart | status | logs | run)
+      [ $# -eq 1 ] || { say "$usage"; return 2; }
+      cmd_console_service "$1"
+      return
+      ;;
+  esac
   # remote: the Director's own command (lib/console-remote.js; it refuses in an agent or CI session).
   if [ "${1:-}" = remote ]; then
     shift
@@ -638,6 +648,8 @@ Commands:
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
   console     Studio Console, the local web app (health, repositories, questions, settings): console [--port N] [--no-open]
               Opens your browser signed in when run in a terminal. console open: sign a browser in to the running Console
+              As a service (runs at login, restarts by itself): console start | restart | status | logs
+              The Director only: console install | uninstall | stop
               The Director only: console remote on [--device NAME]... | off | status [--check]  (your phone over Tailscale)
   dashboard   Same as console (the original name)
   bench       Benchmark local models: bench embed|prose|concurrency MODEL... | list | compare [files] [--json]

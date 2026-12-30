@@ -923,6 +923,49 @@ $out
 REMOTE
 }
 
+# doctor_console_service: the Console service (studio console install): installed, running, and on the
+# checkout's code (the service records the HEAD it started from; after a merge it runs the old code until
+# it restarts). With phone access on, a Console that runs only while a terminal runs it is a warning.
+doctor_console_service() {
+  local st head remote=0
+  console_paths
+  if [ -f "$CS_DIR/remote.json" ] && [ ! -L "$CS_DIR/remote.json" ]; then remote=1; fi
+  if ! console_installed; then
+    if [ "$remote" = 1 ]; then
+      warn console-service machine "phone access is on, but the Console only runs while a terminal runs it" "bin/studio console install" true \
+        "Your phone reaches the Console only while it runs. The Console service runs it at login and restarts it by itself."
+    else
+      info console-service machine "Console service not installed: the Console runs only while studio console runs in a terminal" "" "bin/studio console install" true
+    fi
+    return 0
+  fi
+  if st="$(service_last_exit "$CONSOLE_LABEL" "$CONSOLE_UNIT")" && [ -n "$st" ]; then
+    # shellcheck disable=SC2034 # read by console_status (lib/console-service.sh) to print the service log
+    CONSOLE_SERVICE_EXIT="$st"
+    warn console-service machine "Console service keeps failing (last exit status $st)" "bin/studio console logs" false \
+      "The service is loaded but its last run exited with status $st and it is not running. A Console started in a terminal on the same port stops it from starting (stop that one); status 126 with \"Operation not permitted\" means the checkout is in a folder macOS keeps background services out of."
+    return 0
+  fi
+  if ! console_loaded; then
+    warn console-service machine "Console service installed but not running" "bin/studio console start"
+    return 0
+  fi
+  if ! console_record; then
+    warn console-service machine "Console service loaded but not answering yet" "bin/studio console logs" false \
+      "It may still be starting. If this stays, its log says why."
+    return 0
+  fi
+  head="$(git -C "$REPO" rev-parse --verify -q HEAD 2>/dev/null)" || head=""
+  if [ -z "$CS_REC_HEAD" ] || [ -z "$head" ]; then
+    info console-service machine "Console service running on port $CS_REC_PORT (code version unknown)"
+  elif [ "$CS_REC_HEAD" != "$head" ]; then
+    warn console-service machine "the Console service runs older code than this checkout: restart to pick up changes" "bin/studio console restart" false \
+      "It started from ${CS_REC_HEAD:0:12}; the checkout is now at ${head:0:12}."
+  else
+    pass console-service machine "Console service running on port $CS_REC_PORT, on this checkout's code" "Started from ${head:0:12}$( [ -n "$(console_uptime)" ] && printf ', running for %s' "$(console_uptime)")."
+  fi
+}
+
 doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
@@ -980,6 +1023,7 @@ doctor_collect() {
     warn tailscale machine "Tailscale not installed" "$(os_brew_install_hint tailscale tailscale-app)"
   fi
   doctor_console_remote
+  doctor_console_service
   doctor_secrets
   doctor_github
   doctor_repos

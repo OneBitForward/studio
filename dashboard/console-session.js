@@ -23,7 +23,7 @@
 //   private folder and match the generated name (on WSL, a Windows path of a fixed character set).
 // Residual: any process running as this user can read these files (as it could read the terminal's
 // output).
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, realpathSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeSync, fsyncSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -76,23 +76,29 @@ const sessionDir = (stateDir, create) => {
   return privateDir(join(stateDir, "console"), { create });
 };
 
-// validRecord: the file's fixed shape, or null.
+// validRecord: the file's fixed shape, or null. The Console service (studio console install) also records
+// service: true, the checkout's HEAD it started from and when it started (studio doctor compares them).
+const HEAD = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 export function validRecord(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return null;
   const ok = r.v === 1 && Number.isInteger(r.port) && r.port >= 1 && r.port <= 65535 && typeof r.key === "string" && KEY.test(r.key) && Number.isInteger(r.pid) && r.pid > 1;
-  return ok ? { v: 1, port: r.port, key: r.key, pid: r.pid } : null;
+  if (!ok) return null;
+  if (r.service !== undefined && r.service !== true) return null;
+  if (r.head !== undefined && !(typeof r.head === "string" && HEAD.test(r.head))) return null;
+  if (r.started !== undefined && !(Number.isInteger(r.started) && r.started > 0)) return null;
+  const extra = { ...(r.service ? { service: true } : {}), ...(r.head ? { head: r.head } : {}), ...(r.started ? { started: r.started } : {}) };
+  return { v: 1, port: r.port, key: r.key, pid: r.pid, ...extra };
 }
 
-// writeBootstrap: write the file atomically (fresh temporary file, then rename over the old one).
-export function writeBootstrap(stateDir, { port, key, pid = process.pid }) {
-  const record = validRecord({ v: 1, port, key, pid });
-  if (!record) throw new SessionError("refusing to write an invalid session record");
+// writePrivate STATE NAME TEXT: write console/NAME atomically (a fresh 0600 temporary file, O_EXCL |
+// O_NOFOLLOW, then renamed over the old one) in the private folder.
+function writePrivate(stateDir, name, text) {
   const dir = sessionDir(stateDir, true);
-  const file = join(dir, SESSION_FILE);
+  const file = join(dir, name);
   const tmp = join(dir, `.session-${randomBytes(8).toString("hex")}.tmp`);
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    writeSync(fd, `${JSON.stringify(record)}\n`);
+    writeSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -106,11 +112,12 @@ export function writeBootstrap(stateDir, { port, key, pid = process.pid }) {
   return file;
 }
 
-// readBootstrap: { record } or { missing: true }; throws SessionError for anything unsafe or malformed.
-export function readBootstrap(stateDir) {
+// readPrivate STATE NAME MAX: { parsed } (the JSON, or null when it does not parse) or { missing: true };
+// throws SessionError for a symbolic link, another owner, a loose mode, a non-file or a file over MAX bytes.
+function readPrivate(stateDir, name, max) {
   const dir = sessionDir(stateDir, false);
   if (!dir) return { missing: true };
-  const file = join(dir, SESSION_FILE);
+  const file = join(dir, name);
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -124,20 +131,79 @@ export function readBootstrap(stateDir) {
     if (!st.isFile()) throw new SessionError(`${file} is not a regular file`);
     if (uid() !== null && st.uid !== uid()) throw new SessionError(`${file} is not owned by this user`);
     if ((st.mode & 0o077) !== 0) throw new SessionError(`${file} can be read by other users; expected mode 600`);
-    if (st.size > MAX_FILE) throw new SessionError(`${file} is too large`);
-    const buf = Buffer.alloc(MAX_FILE + 1);
+    if (st.size > max) throw new SessionError(`${file} is too large`);
+    const buf = Buffer.alloc(max + 1);
     const n = readSync(fd, buf, 0, buf.length, 0);
-    let parsed = null;
     try {
-      parsed = JSON.parse(buf.subarray(0, n).toString("utf8"));
+      return { parsed: JSON.parse(buf.subarray(0, n).toString("utf8")), file };
     } catch {
-      parsed = null;
+      return { parsed: null, file };
     }
-    const record = validRecord(parsed);
-    if (!record) throw new SessionError(`${file} is not a Studio Console session file`);
-    return { record };
   } finally {
     closeSync(fd);
+  }
+}
+
+// writeBootstrap: write the session file (writePrivate).
+export function writeBootstrap(stateDir, { port, key, pid = process.pid, service, head, started }) {
+  const record = validRecord({ v: 1, port, key, pid, service, head, started });
+  if (!record) throw new SessionError("refusing to write an invalid session record");
+  return writePrivate(stateDir, SESSION_FILE, `${JSON.stringify(record)}\n`);
+}
+
+// readBootstrap: { record } or { missing: true }; throws SessionError for anything unsafe or malformed.
+export function readBootstrap(stateDir) {
+  const r = readPrivate(stateDir, SESSION_FILE, MAX_FILE);
+  if (r.missing) return r;
+  const record = validRecord(r.parsed);
+  if (!record) throw new SessionError(`${r.file} is not a Studio Console session file`);
+  return { record };
+}
+
+// ---------- signed-in sessions that survive a restart of the Console service ----------
+// Only the service keeps them (console/sessions.json, 0600 in the 0700 folder, never a symbolic link): a
+// foreground Console keeps them in memory only, as before. The file holds the CSRF token and, per session,
+// only the SHA-256 of its cookie value (the cookie itself is never written), its absolute expiry (it is not
+// extended by a restart or by use) and, for a remote session, the Tailscale login, device ID and the
+// `remote on` time it is bound to. Anything unreadable or out of shape is ignored: the Console then starts
+// with no sessions and a new CSRF token (everyone signs in again), never with a partial store.
+export const SESSIONS_FILE = "sessions.json";
+export const SESSION_MS = 7 * 24 * 60 * 60_000;
+export const MAX_STORED = 50;
+const MAX_STORE = 64 * 1024;
+const HEX64 = /^[0-9a-f]{64}$/;
+export const sessionHash = (sid) => createHash("sha256").update(String(sid)).digest("hex");
+const plain = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
+
+// validStore R NOW: { csrf, local: [{h, exp}], remote: [{h, exp, login, id, at}] } with expired entries
+// dropped (and any expiry further away than SESSION_MS refused), or null.
+export function validStore(r, now = Date.now()) {
+  if (!r || typeof r !== "object" || Array.isArray(r) || r.v !== 1 || typeof r.csrf !== "string" || !HEX64.test(r.csrf)) return null;
+  if (!Array.isArray(r.local) || !Array.isArray(r.remote) || r.local.length > MAX_STORED || r.remote.length > MAX_STORED) return null;
+  const live = (s) => s && typeof s === "object" && typeof s.h === "string" && HEX64.test(s.h) && Number.isInteger(s.exp) && s.exp <= now + SESSION_MS;
+  if (!r.local.every(live) || !r.remote.every((s) => live(s) && plain(s.login, 320) && plain(s.id, 128) && plain(s.at, 64))) return null;
+  return {
+    csrf: r.csrf,
+    local: r.local.filter((s) => s.exp > now).map(({ h, exp }) => ({ h, exp })),
+    remote: r.remote.filter((s) => s.exp > now).map(({ h, exp, login, id, at }) => ({ h, exp, login, id, at })),
+  };
+}
+
+// saveSessions STATE STORE: write the store (expired entries dropped). Throws on an unsafe folder.
+export function saveSessions(stateDir, { csrf, local, remote }, now = Date.now()) {
+  const keep = (list) => list.filter((s) => s.exp > now).slice(-MAX_STORED);
+  const store = validStore({ v: 1, csrf, local: keep(local), remote: keep(remote) }, now);
+  if (!store) throw new SessionError("refusing to write an invalid session store");
+  return writePrivate(stateDir, SESSIONS_FILE, `${JSON.stringify({ v: 1, ...store })}\n`);
+}
+
+// loadSessions STATE: the stored sessions, or null (none, unsafe or malformed). Never throws.
+export function loadSessions(stateDir, now = Date.now()) {
+  try {
+    const r = readPrivate(stateDir, SESSIONS_FILE, MAX_STORE);
+    return r.missing ? null : validStore(r.parsed, now);
+  } catch {
+    return null;
   }
 }
 
