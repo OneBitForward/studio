@@ -26,8 +26,8 @@ flowchart LR
   s_build -->|"Review loop"| s_build
   s_maintain -->|"Review loop"| s_maintain
   director(["You, the Product Director"])
-  s_spec -.->|"asks you to approve: Telegram or Console"| director
-  s_architecture -.->|"asks you to approve: Telegram or Console"| director
+  s_spec -.->|"asks you to approve: Telegram, Console or terminal"| director
+  s_architecture -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_launch -.->|"asks you to approve: Console or terminal"| director
   classDef partly stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
@@ -39,7 +39,7 @@ flowchart LR
 | Role | What they do |
 | --- | --- |
 | Product Director | You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code. |
-| planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network, no reading of passwords or logins, and no writing outside the product's working copy. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
+| planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PLANNER\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
 | implementers | Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time. |
 | security gate | A read-only Claude agent that reviews every change for security problems. It never edits. |
 | architecture gate | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. |
@@ -50,7 +50,7 @@ flowchart LR
 
 ### 1. Brief
 
-You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. The planner works inside a sandbox: no network, no access to your credentials, and no writing outside the product's working copy. **Live.**
+You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. The planner works inside a sandbox: no network (local ports for tests are off unless you switch them on), no access to your credentials, and writes only inside the product's working copy and the test tooling's own temporary folders. **Live.**
 
 Who: you, planner session.
 
@@ -328,7 +328,7 @@ Inside Build and Maintain, for every pull request. No change is merged before th
 Between the planner and you, in every stage. The planner never guesses about something only you can decide: it asks, waits for your answer and writes the decision down. **Live.**
 
 1. The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(planner session)_
-2. If you turned on Remote Control (off by default), the planner asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts. _(planner session, you)_
+2. If you turned on Remote Control (off by default), the planner asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Such a question has no number, so it does not appear in Needs you or on the Questions page: only numbered questions do. The Telegram ping tells you the planner is waiting in the Claude app. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts. _(planner session, you)_
 3. You get the question in Telegram. It is also in Needs you, the Console's home page, and listed on the Questions page, which you can open from your phone. _(you)_
 4. You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. The Console needs no code, and the Questions page also lets you withdraw a question. After asking, the planner reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
 5. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_

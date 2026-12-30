@@ -3,7 +3,7 @@
   "intro": "Every product goes through the same six stages, in this order. Agents do the work; you describe what you want, answer questions and give the approvals that matter. This page shows who does what in each stage, what you personally do, which files come out of it, and what has to happen before the next stage starts.",
   "roles": {
     "Product Director": "You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code.",
-    "planner session": "A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network, no reading of passwords or logins, and no writing outside the product's working copy. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself.",
+    "planner session": "A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO_PLANNER_LOCAL_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself.",
     "implementers": "Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time.",
     "security gate": "A read-only Claude agent that reviews every change for security problems. It never edits.",
     "architecture gate": "A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits.",
@@ -15,7 +15,7 @@
       "id": "brief",
       "title": "Brief",
       "short": "Brief",
-      "summary": "You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. The planner works inside a sandbox: no network, no access to your credentials, and no writing outside the product's working copy.",
+      "summary": "You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. The planner works inside a sandbox: no network (local ports for tests are off unless you switch them on), no access to your credentials, and writes only inside the product's working copy and the test tooling's own temporary folders.",
       "who": [
         "Product Director",
         "planner session"
@@ -554,7 +554,7 @@
           ]
         },
         {
-          "text": "If you turned on Remote Control (off by default), the planner asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts.",
+          "text": "If you turned on Remote Control (off by default), the planner asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Such a question has no number, so it does not appear in Needs you or on the Questions page: only numbered questions do. The Telegram ping tells you the planner is waiting in the Claude app. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts.",
           "who": [
             "planner session",
             "Product Director"

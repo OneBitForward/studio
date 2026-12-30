@@ -25,7 +25,7 @@ export function lcBadge(status) {
 }
 
 // gateLabel: where your approval for a stage counts, in two words.
-export const gateLabel = (gate) => (gate && gate.kind === "approval" ? (gate.telegram ? "Telegram or Console" : "Console or terminal") : "");
+export const gateLabel = (gate) => (gate && gate.kind === "approval" ? (gate.telegram ? "Telegram, Console or terminal" : "Console or terminal") : "");
 
 // layoutLifecycle: node positions, the review loops and the approval connectors.
 export function layoutLifecycle(model, g = LC_GEOMETRY) {
@@ -94,7 +94,7 @@ export function renderLifecycleSvg(model, layout = layoutLifecycle(model)) {
     .map((gt) => {
       const y = (g.nodeY + g.nodeH + g.laneY) / 2;
       return `<path class="edge lc-gate${gt.telegram ? "" : " lc-gate--terminal"}" data-both="1" d="${roundedPath(gt.points)}"/>
-<text class="lc-gate-title" x="${gt.cx + 9}" y="${y - 3}">You approve</text><text class="lc-gate-sub" x="${gt.cx + 9}" y="${y + 13}">${gt.telegram ? "Telegram or Console" : "Console or terminal"}</text>`;
+<text class="lc-gate-title" x="${gt.cx + 9}" y="${y - 3}">You approve</text><text class="lc-gate-sub" x="${gt.cx + 9}" y="${y + 13}">${gt.telegram ? "Telegram, Console or terminal" : "Console or terminal"}</text>`;
     })
     .join("\n");
   const ln = layout.lane;
