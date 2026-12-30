@@ -150,6 +150,17 @@
   .studio-overall { display: grid; gap: var(--ob-space-2); align-content: start; justify-items: start; }
   .studio-overall__sentence { font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-semibold); }
   .studio-overall__when { font-size: var(--ob-font-size-xs); }
+  /* A grouped check is one card: the design system's check, then what to look for and its button. */
+  .studio-page-group__header > form { margin-inline-start: auto; }
+  .studio-page-check { border: var(--ob-size-border) solid var(--ob-card-border); border-radius: var(--ob-radius-card); background: var(--ob-color-surface); box-shadow: var(--ob-card-shadow); }
+  .studio-page-check > .ob-check { border: 0; box-shadow: none; background: transparent; }
+  .studio-page-check__act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); padding: var(--ob-space-2) var(--ob-space-inset) var(--ob-space-3); border-top: var(--ob-size-border) solid var(--ob-card-border); }
+  .studio-page-check__look { margin: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
+  .studio-page-check__act > form { margin-inline-start: auto; }
+  @media (max-width: 40rem) {
+    .studio-page-group__header > form, .studio-page-check__act > form { flex: 1 1 100%; margin-inline-start: 0; }
+    .studio-page-group__header > form .ob-button, .studio-page-check__act > form .ob-button { inline-size: 100%; }
+  }
   .studio-filter-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
   .studio-checklist { display: grid; gap: var(--ob-space-6); }
   /* A check's own result line, under its title (the design system's check row has no slot for it).
