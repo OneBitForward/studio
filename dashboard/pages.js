@@ -5,7 +5,7 @@ import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 import { effectiveTier } from "../lib/director.js";
-import { GATE_DEFS, bindingProblem } from "../lib/approval-record.js";
+import { GATE_DEFS, bindingProblem, shortFingerprint } from "../lib/approval-record.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -502,6 +502,8 @@ function withdrawForm(ref, ctx, from) {
 // coverageBlock: for a gate approval question (it carries the harness's binding, lib/approval-record.js), what an
 // approve covers, in plain words: the files and the commit. Nothing for any other question or a malformed binding.
 // drifted: false, or why the open question drifted ("files", "commits"; true reads as "files").
+const refOf = (q) => (REF.test(String(q.ref)) ? String(q.ref) : "Q-n");
+
 export function coverageBlock(q, drifted = false) {
   if (!q || q.approval === undefined || bindingProblem(q.approval)) return "";
   const b = q.approval;
@@ -520,7 +522,11 @@ export function coverageBlock(q, drifted = false) {
     : drifted
       ? callout("warning", "The files changed after this question was asked", "What you see in a preview may not be what you approve. Ask the planner to request approval again.", { role: "status" })
       : "";
-  return `<div class="studio-coverage"><p><strong>What you approve (${esc(GATE_DEFS[b.gate].stage)}):</strong> ${what}</p>${warn}${list}</div>`;
+  const fp = esc(shortFingerprint(b.fingerprint));
+  const match = b.gate === "spec"
+    ? ` The prototype preview prints <q>This preview shows exactly what ${esc(refOf(q))} asks you to approve (fingerprint ${fp})</q> when it shows exactly these files; anything else means it does not.`
+    : "";
+  return `<div class="studio-coverage"><p><strong>What you approve (${esc(GATE_DEFS[b.gate].stage)}):</strong> ${what}</p><p class="small">Fingerprint <code class="studio-coverage__fp">${fp}</code>.${match}</p>${warn}${list}</div>`;
 }
 
 function questionItem(q, ctx, from) {

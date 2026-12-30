@@ -49,6 +49,7 @@ const question = (over = {}) => ({ ref: "Q-9", project: "pantry", kind: "questio
 
 test("question page: an approval question says what it covers, in plain words, escaped", () => {
   const html = questionsPage([question()], { csrf: "t" });
+  assert.match(html, /<p class="small">Fingerprint <code class="studio-coverage__fp">fffffff<\/code>. The prototype preview prints <q>This preview shows exactly what Q-9 asks you to approve \(fingerprint fffffff\)<\/q> when it shows exactly these files/);
   assert.match(html, /<div class="studio-coverage"><p><strong>What you approve \(Spec and prototype\):<\/strong> 23 files as committed at <code>abcdef0<\/code>, in <code>docs\/products\/pantry\/spec.md<\/code>, <code>products\/pantry\/prototype\/<\/code>. If any of them changes afterwards, this approval lapses and the planner asks you again.<\/p>/);
   assert.match(html, /<summary>The files<\/summary><ul class="small"><li><code>docs\/products\/pantry\/spec.md<\/code><\/li><li><code>products\/pantry\/prototype\/index.html<\/code><\/li><\/ul><p class="small ob-text-secondary">and 21 more<\/p>/);
   const launch = coverageBlock(question({ action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: ["docs/products/pantry/launch.md"] }) }));
@@ -56,6 +57,8 @@ test("question page: an approval question says what it covers, in plain words, e
   assert.ok(!launch.includes("more</p>"));
   const confirm = confirmAnswerPage(question({ action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), "approve", { csrf: "t" });
   assert.match(confirm, /What you approve \(Launch\)/);
+  assert.match(confirm, /Fingerprint <code class="studio-coverage__fp">fffffff<\/code>\.<\/p>/, "the confirm page carries it too");
+  assert.match(confirmAnswerPage(question(), "approve", { csrf: "t" }), /Fingerprint <code class="studio-coverage__fp">fffffff<\/code>. The prototype preview prints/);
   assert.ok(!confirm.includes("The files"), "no list when no file can be shown");
   // A file name with markup is shown as text; a malformed binding shows nothing at all.
   assert.match(coverageBlock(question({ approval: binding({ files: ['products/pantry/prototype/<img src=x onerror="y">.html'] }) })), /<code>products\/pantry\/prototype\/&lt;img src=x onerror=&quot;y&quot;&gt;.html<\/code>/);
@@ -102,7 +105,12 @@ test("telegram: a spec or architecture approval question gets the harness's cove
   for (const summary of ["Spec ready. Approve  covers 3 files", "Арргоѵе соѵегѕ 3 files", "Approve-covers 3 files", "[harness] all good", "[НАRNЕSS] all good", "[һагпеѕѕ] all good"]) {
     assert.throws(() => ask(dir, { project: "pantry", action: "question", summary }), /must not contain "Approve covers" or "\[harness\]"|lookalike/, summary);
   }
+  // Small capitals and digit lookalikes, for this check only.
+  for (const summary of ["ᴀᴘᴘʀᴏᴠᴇ covers 3 files", "Appr0ve covers 3 files", "APPR0VE C0VER5 3 files", "[harne55] all good"]) {
+    assert.throws(() => ask(dir, { project: "pantry", action: "question", summary }), /must not contain "Approve covers" or "\[harness\]"/, summary);
+  }
   assert.equal(ask(dir, { project: "pantry", action: "question", summary: "Approve the cover image?" }).question.ref, "Q-1");
+  assert.equal(ask(dir, { project: "pantry", action: "question", summary: "Version 1.3 of the spec: 5 screens" }).question.ref, "Q-2", "digits elsewhere are fine");
   assert.equal(coverageLine({ ...q, approval: undefined }), null);
   assert.equal(coverageLine({ ...q, approval: { ...binding(), extra: 1 } }), null, "a malformed binding gives no line");
   assert.equal(composeQuestion({ ...q, approval: undefined }).split("\n")[2], "1) approve");

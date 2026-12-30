@@ -4,13 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { loadProduct } from "../lib/product-check.js";
 import { join } from "node:path";
 import { approvalProblems, main } from "../lib/product.js";
 import { main as directorMain } from "../lib/director-cli.js";
 import { ask, findQuestion, record, withdraw } from "../lib/director.js";
-import { approvalSummary, bindingOf, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords, withGitCache } from "../lib/approvals.js";
+import { approvalSummary, bindingOf, commitWarnings, coverage, diskEntries, fingerprintOf, gatePaths, gateStatus, loadApprovals, previewMatch, readRecords, shortFingerprint, withGitCache } from "../lib/approvals.js";
 import { approvalRecordFor, bindingProblem, recordPayload, recordProblem, sha256, viaOf } from "../lib/approval-record.js";
 import { STATUS, g, monorepo, productFiles, write } from "./product-fixtures.js";
 
@@ -771,4 +771,126 @@ test("special entries and renames: links, submodules, case-only renames and spar
   r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /commit first: \d+ covered files have uncommitted changes/);
+});
+
+// ---------- the preview and the question it is for ----------
+
+const shoot = async ({ shots }) => {
+  for (const s of shots) writeFileSync(s.file, "png");
+  return { results: shots.map(() => ({ ok: true })), blocked: [] };
+};
+
+test("preview: opens while a newer spec request is open over an earlier approval STATUS.md names, says the earlier one no longer counts, and says it shows exactly what the open question covers (the fingerprint the Console shows, also in the screenshots index)", async () => {
+  const { m, state, request, approve, run, commit } = setup();
+  const first = await request("spec");
+  approve(first);
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", first], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  commit({ [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }), [SPEC_FILE]: readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nRevised.\n" }, "revise the spec");
+  const again = await request("spec");
+  const out = join(m.root, "shots");
+  const r = await run(["preview", NAME, "--screenshots", out], { STUDIO_CHROME: process.execPath }, { chromeRunner: shoot });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, new RegExp(`^warning STATUS.md stage Spec and prototype: approval ref ${first} no longer counts: ${again} asks for this approval again and is still open.* \\(the earlier approval no longer counts\\)$`, "m"));
+  const fp = shortFingerprint(findQuestion(state, again).approval.fingerprint);
+  const line = `This preview shows exactly what ${again} asks you to approve (fingerprint ${fp})`;
+  assert.ok(r.out.split("\n").includes(line), r.out);
+  assert.ok(readFileSync(join(out, "index.md"), "utf8").includes(line), "the screenshots index carries it");
+  assert.equal((await run(["status", NAME])).code, 1, "status and check still report it");
+});
+
+test("preview: a loud warning when what it serves is not what the open question covers, or (none open) not the last commit; it matches the commit otherwise", async () => {
+  const { m, request, run } = setup();
+  const index = join(m.dir, PROTO, "index.html");
+  const original = readFileSync(index, "utf8");
+  const preview = () => run(["preview", NAME, "--screenshots", join(m.root, "shots")], { STUDIO_CHROME: process.execPath }, { chromeRunner: shoot });
+  // None open, clean: it matches HEAD, with the fingerprint a request would bind.
+  let r = await preview();
+  assert.equal(r.code, 0, r.out + r.err);
+  const head = g(m.dir, "rev-parse", "HEAD");
+  assert.ok(r.out.includes(`No spec approval question is open. This preview shows exactly the spec and prototype committed at ${head.slice(0, 7)} (fingerprint ${shortFingerprint(coverage(m.dir, NAME, "spec").fingerprint)})`), r.out);
+  // None open, an uncommitted edit: warned against HEAD.
+  writeFileSync(index, original.replace("</body>", "<p>edited</p></body>"));
+  r = await preview();
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, new RegExp(`^WARNING: This preview does NOT match the last commit ${head.slice(0, 7)}: 1 file differ`, "m"));
+  // A question asked while clean, then the same edit: warned against the question.
+  writeFileSync(index, original);
+  const ref = await request("spec");
+  writeFileSync(index, original.replace("</body>", "<p>edited</p></body>"));
+  writeFileSync(join(m.dir, SPEC_FILE), readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nOne more line.\n");
+  r = await preview();
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, new RegExp(`^WARNING: This preview does NOT match what ${ref} covers \\(fingerprint [0-9a-f]{7}\\): 2 files differ. Do not approve from this preview`, "m"));
+  assert.match(readFileSync(join(m.root, "shots", "index.md"), "utf8"), /does NOT match/);
+  // The snapshot the preview serves is its own copy: changing the bytes previewMatch was given would be the only
+  // way to change what it serves, and the comparison is over exactly those bytes.
+  writeFileSync(index, original);
+  g(m.dir, "checkout", "--quiet", "--", SPEC_FILE);
+  const snap = loadProduct(m.dir, NAME).snapshot;
+  const env = { root: m.dir, name: NAME, snapshot: snap, stateDir: join(m.root, "state") };
+  assert.equal(previewMatch(env).match, true);
+  snap.set("index.html", Buffer.from("<p>other</p>"));
+  assert.deepEqual([previewMatch(env).match, previewMatch(env).differ], [false, 1]);
+});
+
+// ---------- disk reads ----------
+
+test("disk reads: a file swapped for a named pipe after the listing is special (never read, never blocks); an oversized file refuses with too-large and lapses an approval; deep or wide trees of empty folders are refused", async () => {
+  const { m, request, approve, status, run } = setup();
+  const fifo = join(m.dir, PROTO, "late.html");
+  execFileSync("mkfifo", [fifo]);
+  // Injected lstat: the listing sees a regular file; the open (O_NONBLOCK, fstat) sees the pipe.
+  const lie = (p, o) => {
+    const st = lstatSync(p, o);
+    return String(p).endsWith("late.html") ? { ...st, isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false, size: 1 } : st;
+  };
+  const d = diskEntries(m.dir, gatePaths(NAME, "spec"), "sha1", { lstat: lie });
+  assert.deepEqual(d.special, [`${PROTO}/late.html`]);
+  unlinkSync(fifo);
+  // Oversized (sparse, so the test stays small on disk): refused before anything is asked; after an approval, changed.
+  approve(await request("spec"));
+  const big = join(m.dir, PROTO, "big.png");
+  writeFileSync(big, "");
+  truncateSync(big, 17 * 1024 * 1024);
+  const r = await run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, new RegExp(`${PROTO}/big.png is larger than the preview serves \\(16 MB for one file, 64 MB in total\\)`));
+  const s = await status("spec");
+  assert.equal(s.gates[0].state, "changed");
+  assert.deepEqual(s.gates[0].uncommitted, [`${PROTO}/big.png`]);
+  unlinkSync(big);
+  // Folders count toward the limit, and nesting is capped.
+  let deep = join(m.dir, PROTO);
+  for (let i = 0; i < 40; i++) deep = join(deep, "d");
+  mkdirSync(deep, { recursive: true });
+  assert.throws(() => diskEntries(m.dir, gatePaths(NAME, "spec"), "sha1"), (e) => e.code === "too-deep");
+  assert.throws(() => diskEntries(m.dir, gatePaths(NAME, "spec"), "sha1", { max: 30 }), (e) => e.code === "too-many" && /more than 30 files and folders/.test(e.message));
+  rmSync(join(m.dir, PROTO, "d"), { recursive: true });
+  mkdirSync(join(m.dir, PROTO, "wide"));
+  for (let i = 0; i < 40; i++) mkdirSync(join(m.dir, PROTO, "wide", `e${i}`));
+  assert.throws(() => diskEntries(m.dir, gatePaths(NAME, "spec"), "sha1", { max: 30 }), (e) => e.code === "too-many");
+});
+
+test("disk reads: a covered path whose parent folder is a symbolic link is special and refused", async () => {
+  const { m, run } = setup();
+  const real = join(m.root, "elsewhere");
+  renameSync(join(m.dir, "products", NAME), real);
+  symlinkSync(real, join(m.dir, "products", NAME));
+  const d = diskEntries(m.dir, gatePaths(NAME, "spec"), "sha1");
+  assert.deepEqual(d.special, [`${PROTO}`]);
+  assert.ok(![...d.entries.keys()].some((k) => k.startsWith(`${PROTO}/`)), "nothing read through the link");
+  const r = await run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+});
+
+test("preview: when the open question's bound commit is gone from the working copy, it warns that the files cannot be compared", async () => {
+  const { m, request, run, commit } = setup();
+  commit({ [SPEC_FILE]: readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nA line that will be dropped.\n" }, "to be dropped");
+  const ref = await request("spec");
+  g(m.dir, "reset", "--quiet", "--hard", "HEAD~1");
+  g(m.dir, "reflog", "expire", "--expire=now", "--all");
+  g(m.dir, "gc", "--quiet", "--prune=now");
+  const r = await run(["preview", NAME, "--screenshots", join(m.root, "shots")], { STUDIO_CHROME: process.execPath }, { chromeRunner: shoot });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, new RegExp(`^WARNING: This preview does NOT match what ${ref} covers \\(fingerprint [0-9a-f]{7}\\): its files cannot be compared`, "m"));
 });
