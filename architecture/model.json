@@ -1548,6 +1548,10 @@
           "value": "/repos/confirm"
         },
         {
+          "type": "route",
+          "value": "/repos/confirm-group"
+        },
+        {
           "type": "file",
           "value": "lib/agent-markers.js"
         },
