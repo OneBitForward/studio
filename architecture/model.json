@@ -988,7 +988,7 @@
       "name": "Code Reviewer",
       "short": "Code Reviewer",
       "purpose": "A different AI model that reviews every pull request.",
-      "description": "Codex by default (STUDIO_REVIEWER). It reads the change in a throwaway copy, with read-only access, and posts its findings as comments on the pull request. Before anything is posted, a guard checks what the reviewer wrote: only a clean list of findings is posted, and output that is not one, or that looks like it holds a password or key, is replaced by a fixed line. A product's pull requests are reviewed by Claude only, shut inside a throwaway copy of the code, because that code was written by an agent. It never approves or blocks by itself. By working agreement, the lead agent addresses what it finds before merging.",
+      "description": "Codex by default (STUDIO_REVIEWER). It reads the change in a throwaway copy, with read-only access, and posts its findings as comments on the pull request. Before anything is posted, a guard checks what the reviewer wrote: only a clean list of findings is posted, and output that is not one, or that looks like it holds a password or key, is replaced by a fixed line. A product's pull requests are reviewed by Claude only, never by Codex, shut inside a throwaway copy of the code: that code was written by an agent, and Codex's read-only mode still lets it read the rest of the machine and run the code. It never approves or blocks by itself. By working agreement, the lead agent addresses what it finds before merging.",
       "status": "live",
       "evidence": [
         {

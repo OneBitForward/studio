@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync, chmodSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync, chmodSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -353,51 +353,64 @@ test("--sha, --prompt security and --json-out: bound to the exact head, the secu
   assert.match(f.payloads()[0].body, /^Security review by Codex/);
 });
 
-// A stub Claude that tries to read planted fake credentials outside the reviewed tree (the test's own HOME, the
-// state folder, the checkout) and a file inside it; it records what it could read.
+// A stub Claude that tries to read planted fake credentials and private files outside the reviewed tree (the test's
+// own HOME and a transcript under its Claude home, the state folder, the checkout, another session's temp folder,
+// /Users/Shared, /Volumes) and files inside it. The sandbox lets it write nothing outside the tree, so it reports
+// what it could read as its one finding, which the test reads back from --json-out.
 const PROBE = `#!/bin/sh
-echo "claude $*" >> "$STUB_LOG/claude.log"
-pwd -P > "$STUB_LOG/claude.cwd"
 cat > /dev/null
-for f in "$HOME/.config/fake/credentials" "$STUB_STATE/secret.txt" "$STUB_WORK/a.txt" "./a.txt" "./.studio-pr.diff"; do
-  if cat "$f" > /dev/null 2>&1; then echo "read $f" >> "$STUB_LOG/probe"; else echo "denied $f" >> "$STUB_LOG/probe"; fi
+r=""
+# Labels only: long temp paths would look like credentials to the output guard.
+for pair in "credentials=$HOME/.config/fake/credentials" "transcript=$HOME/.claude/projects/x/transcript.jsonl" "claude-json=$HOME/.claude.json" "state=$STUB_STATE/secret.txt" "checkout=$STUB_WORK/a.txt" "other-session=$STUB_OTHER/scratch.txt" "tree-file=./a.txt" "tree-diff=./.studio-pr.diff"; do
+  if cat "\${pair#*=}" > /dev/null 2>&1; then r="$r read:\${pair%%=*}"; else r="$r denied:\${pair%%=*}"; fi
 done
-[ -e ./.git ] && echo "git present" >> "$STUB_LOG/probe"
-echo '[]'
+for d in /Users/Shared /Volumes; do
+  if ls "$d" > /dev/null 2>&1; then r="$r listed:$d"; else r="$r denied:$d"; fi
+done
+if echo x > "$STUB_OTHER/written.txt" 2>/dev/null; then r="$r wrote:other"; else r="$r denied-write:other"; fi
+[ -e ./.git ] && r="$r git-present"
+case "$(pwd -P)" in /private/tmp/studio-review-tree.*/src) r="$r cwd:tree-src" ;; *) r="$r cwd:elsewhere" ;; esac
+pwd -P > "$STUB_CWD_OUT" 2>/dev/null || r="$r denied-write:cwd-out"
+printf '[{"path":"a.txt","line":1,"severity":"low","title":"probe","body":"args:%s%s"}]\n' "$*" "$r"
 `;
 
 function confinedFixture() {
   const f = fixture("STUDIO_REVIEWER=codex\n");
   const home = realpathSync(mkdtempSync(join(tmpdir(), "studio-review-home-")));
   const state = realpathSync(mkdtempSync(join(tmpdir(), "studio-review-state-")));
+  // Another session's temp folder, where reviews' trees are made too.
+  const other = realpathSync(mkdtempSync("/tmp/studio-review-other-"));
   mkdirSync(join(home, ".config", "fake"), { recursive: true });
   writeFileSync(join(home, ".config", "fake", "credentials"), "fake credential\n");
+  mkdirSync(join(home, ".claude", "projects", "x"), { recursive: true });
+  writeFileSync(join(home, ".claude", "projects", "x", "transcript.jsonl"), "{}\n");
+  writeFileSync(join(home, ".claude.json"), "{}\n");
   writeFileSync(join(state, "secret.txt"), "fake state secret\n");
+  writeFileSync(join(other, "scratch.txt"), "another session\n");
   const stub = join(f.root, "stubs", "claude");
   writeFileSync(stub, PROBE);
   chmodSync(stub, 0o755);
-  Object.assign(f.env, { HOME: home, STUDIO_STATE_DIR: state, STUB_STATE: state, STUB_WORK: realpathSync(f.work) });
-  return f;
+  Object.assign(f.env, { HOME: home, STUDIO_STATE_DIR: state, STUB_STATE: state, STUB_WORK: realpathSync(f.work), STUB_OTHER: other, STUB_CWD_OUT: join(f.log, "cwd") });
+  return { ...f, other };
 }
 
-test("--confined: the Claude reviewer only, in an exported tree, denied the home folder, the state folder and the checkout", { skip: (!hasJq && "jq not installed") || (process.platform !== "darwin" && "sandbox-exec is macOS only") }, () => {
+test("--confined: the Claude reviewer only, in an exported tree; every file read outside it denied but the system and its install", { skip: (!hasJq && "jq not installed") || (process.platform !== "darwin" && "sandbox-exec is macOS only") }, () => {
   const f = confinedFixture();
   const r = f.review("7", "--confined", "--json-out", join(f.root, "r.json"));
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(existsSync(join(f.log, "codex.log")), false, "never Codex, whatever STUDIO_REVIEWER says");
-  const args = f.read("claude.log");
-  for (const flag of ["--restricted", "--safe-mode", "--strict-mcp-config", "--tools Read,Grep,Glob", "--permission-mode dontAsk", "--no-session-persistence", "--settings"]) assert.ok(args.includes(flag), flag);
-  const probe = f.read("probe");
-  assert.match(probe, /denied .*\.config\/fake\/credentials/);
-  assert.match(probe, /denied .*secret\.txt/);
-  assert.match(probe, /denied .*\/work\/a\.txt/);
-  assert.match(probe, /read \.\/a\.txt/);
-  assert.match(probe, /read \.\/\.studio-pr\.diff/);
-  assert.doesNotMatch(probe, /git present/);
-  assert.match(f.read("claude.cwd"), /^\/private\/tmp\/studio-review-tree\.[A-Za-z0-9]+\/src$/m);
-  assert.equal(JSON.parse(readFileSync(join(f.root, "r.json"), "utf8")).confined, true);
-  // The throwaway tree is gone afterwards.
-  assert.equal(existsSync(f.read("claude.cwd").trim()), false);
+  const j = JSON.parse(readFileSync(join(f.root, "r.json"), "utf8"));
+  assert.equal(j.confined, true);
+  const probe = j.results[0].findings[0].body;
+  for (const flag of ["--restricted", "--safe-mode", "--strict-mcp-config", "--tools Read,Grep,Glob", "--permission-mode dontAsk", "--no-session-persistence", "--settings"]) assert.ok(probe.includes(flag), flag);
+  for (const denied of ["credentials", "transcript", "claude-json", "state", "checkout", "other-session", "/Users/Shared", "/Volumes"]) assert.ok(probe.includes(`denied:${denied}`), `${denied}: ${probe}`);
+  assert.match(probe, /denied-write:other/);
+  assert.match(probe, /denied-write:cwd-out/, "no write outside the tree's temp folder");
+  assert.match(probe, /read:tree-file/);
+  assert.match(probe, /read:tree-diff/);
+  assert.match(probe, /cwd:tree-src/);
+  assert.doesNotMatch(probe, /git-present/);
+  rmSync(f.other, { recursive: true, force: true });
 });
 
 test("--confined refuses where there is no OS sandbox, and reviews nothing", { skip: (!hasJq && "jq not installed") || (process.platform === "darwin" && "macOS has sandbox-exec") }, () => {
@@ -407,4 +420,5 @@ test("--confined refuses where there is no OS sandbox, and reviews nothing", { s
   assert.match(r.stdout + r.stderr, /a confined review needs macOS's sandbox-exec/);
   assert.equal(existsSync(join(f.log, "probe")), false);
   assert.equal(f.payloads().length, 0);
+  rmSync(f.other, { recursive: true, force: true });
 });

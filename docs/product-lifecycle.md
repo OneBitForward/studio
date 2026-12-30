@@ -46,7 +46,7 @@ flowchart LR
 | Market Analyst | A locked-down Claude session that does the Validation market research (studio product research). It can only search the web and read pages, writes one research document into the studio state folder, and decides nothing. |
 | Senior Engineer | A Claude agent (Opus) that writes the code for hard or security-sensitive work, one small slice at a time. Inside a product it runs as a subagent of the Product Lead, in the same sandbox. Part of the Software Factory. |
 | Engineer | A Claude agent (Sonnet) that writes the code for routine, well-scoped work and fixes review comments, one small slice at a time. Inside a product it runs as a subagent of the Product Lead, in the same sandbox. Part of the Software Factory. |
-| Code Reviewer | An independent reviewer of every pull request (Codex by default), run with studio review outside the Product Lead's session. Part of the Software Factory. |
+| Code Reviewer | An independent reviewer of every pull request, run with studio review outside the Product Lead's session: Codex by default for the studio's own pull requests; for a product's pull requests always Claude, shut inside a throwaway copy of the code, because Codex cannot be kept from reading the rest of the machine. Part of the Software Factory. |
 | Security Reviewer | A read-only Claude agent that reviews every change for security problems. It never edits. Part of the Software Factory. |
 | Architecture Reviewer | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. Part of the Software Factory. |
 | CI | The automatic checks on GitHub (tests, coverage and security checks) that run on every pull request. |
@@ -259,7 +259,7 @@ The Software Factory: The build machinery: the Senior Engineer and the Engineer 
 3. Security and Architecture Reviewers: subagents in the same session review the committed change, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer. _(Security Reviewer, Architecture Reviewer)_
 4. Open the pull request: studio product pr ship checks the slice first (the product's own folders only, its size, the approvals, a secret scan of every added line), then pushes it to its own branch product/NAME/NN-slug and opens the pull request. Nothing is ever force-pushed or pushed to main. _(Product Lead)_
 5. Checks: CI runs the tests, the coverage check and the security checks on the pull request. _(CI)_
-6. Code Reviewer and a security review: the harness runs both on the exact commit of the pull request, outside the session. A high or medium finding goes back to the Product Lead (studio product pr findings) for a fix; after three rounds it asks you. _(Code Reviewer, Security Reviewer)_
+6. Code Reviewer and a security review: the harness runs both on the exact commit of the pull request, outside the session, with the Claude reviewer only (never Codex), shut inside a throwaway copy of that commit. A high or medium finding goes back to the Product Lead (studio product pr findings) for a fix; after three rounds it asks you. _(Code Reviewer, Security Reviewer)_
 7. Merge: once every required check is green on that commit, both reviews found nothing high or medium and nobody else left an open thread, the harness checks the pull request again and squash-merges exactly that commit. Database migrations, deploy settings and new dependencies wait for your answer first. _(Product Lead)_
 
 What you do:

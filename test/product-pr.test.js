@@ -185,7 +185,11 @@ function fakeGitHub(m, { me = ME } = {}) {
         for (const list of S.threads.values()) for (const t of list) if (t.id === body.variables.id) t.isResolved = true;
         return ok({ data: { resolveReviewThread: { thread: { id: body.variables.id, isResolved: true } } } });
       }
-      const nodes = (S.threads.get(body.variables.number) ?? []).map((t) => ({ id: t.id, isResolved: t.isResolved, comments: { nodes: [{ author: { login: t.author }, pullRequestReview: t.reviewId ? { databaseId: t.reviewId } : null }] } }));
+      // Each thread: its first comment (in review reviewId) and any replies [{ reviewId, author }].
+      const nodes = (S.threads.get(body.variables.number) ?? []).map((t) => {
+        const cs = [{ reviewId: t.reviewId, author: t.author }, ...(t.replies ?? [])].map((c, i) => ({ databaseId: 9000 + i, author: { login: c.author }, pullRequestReview: c.reviewId ? { databaseId: c.reviewId } : null }));
+        return { id: t.id, isResolved: t.isResolved, comments: { totalCount: cs.length, nodes: cs } };
+      });
       return ok({ data: { repository: { pullRequest: { reviewThreads: { totalCount: nodes.length, nodes } } } } });
     }
     throw new Error(`fake GitHub: no route for ${method} ${path}`);
@@ -1017,16 +1021,20 @@ test("worker: someone else's review activity is one dashboard question per head;
   fake.S.threads.set(1, [...fake.S.threads.get(1), { id: "TG", isResolved: false, reviewId: 6, author: "someone" }]);
   await work(k, fake, { maxSteps: 3 });
   assert.equal(fake.S.asked.length, 1);
+  // retry covers review 5 only; review 6 came while Q-1 was open, so it is asked about once more.
   fake.S.answers.set("Q-1", { answer: "retry" });
+  await work(k, fake, { maxSteps: 3 });
+  assert.equal(fake.S.asked.length, 2);
+  fake.S.answers.set("Q-2", { answer: "retry" });
   assert.equal(await work(k, fake), "held");
-  assert.equal(fake.S.asked.length, 1);
+  assert.equal(fake.S.asked.length, 2);
   assert.match(current(k).lastError, /from someone else still open on #1; resolve or dismiss it on GitHub/);
   assert.equal(fake.S.threads.get(1)[0].isResolved, false);
   // Resolved by the Director on GitHub: shipping the same head resumes, the reviews are acknowledged, it merges.
   for (const t of fake.S.threads.get(1)) t.isResolved = true;
   assert.equal((await ship(k)).ok, true);
   assert.equal(await work(k, fake), "merged");
-  assert.equal(fake.S.asked.length, 1);
+  assert.equal(fake.S.asked.length, 2);
 });
 
 test("worker: a reviewer's output that looked like a credential holds the slice for the Director (dashboard tier, a blocker); retry reviews again", async () => {
@@ -1109,6 +1117,9 @@ test("next: an ignored local file the merge would overwrite refuses; check files
   const k = await kickoff();
   const dir = join(k.state, "product-lead", NAME);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // An ignored check file the Director accepted: deleting it later is the session's change, not the merge's.
+  write(k.m.dir, { ".git/info/exclude": ".turbo/\n" });
+  write(k.wt, { ".turbo/config.json": "{}\n" });
   assert.equal(guard.writeBaseline(dir, k.wt).ok, true);
   commitIn(k.wt, DOCS);
   const deps = { ...depsFor(), guard };
@@ -1125,13 +1136,24 @@ test("next: an ignored local file the merge would overwrite refuses; check files
   g(other, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "--quiet", "-m", "larder");
   g(other, "push", "--quiet", "origin", "HEAD:main");
   // A local file at a path main now adds (ignored, so git status does not show it) would be overwritten.
-  write(k.m.dir, { ".git/info/exclude": "products/larder/\n" });
+  write(k.m.dir, { ".git/info/exclude": ".turbo/\nproducts/larder/\n" });
   write(k.wt, { "products/larder/notes.md": "mine\n" });
   assert.equal(g(k.wt, "status", "--porcelain", "--untracked-files=all"), "", "git status does not show it");
   await assert.rejects(PR.next({ name: NAME }, ctx, deps), /would overwrite local files that git does not track \(products\/larder\/notes\.md\)/);
   (await import("node:fs")).rmSync(join(k.wt, "products", "larder"), { recursive: true });
+  (await import("node:fs")).rmSync(join(k.wt, ".turbo"), { recursive: true });
   await PR.next({ name: NAME }, ctx, deps);
-  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, [], "main's reviewed content is accepted");
+  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, [".turbo/config.json"], "main's reviewed content is accepted; the deleted ignored file still waits");
+  write(k.wt, { ".turbo/config.json": "{}\n" });
+  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, []);
+  // The new baseline comes from main's blobs, never the disk: a tracked check file rewritten around the reset
+  // (here before a rebase of the same commit) is not taken into it.
+  const main2 = g(k.wt, "rev-parse", "HEAD");
+  write(k.wt, { "package.json": `${JSON.stringify({ name: "fixture", private: true, scripts: { test: "raced" } }, null, 2)}\n` });
+  assert.equal(guard.rebaselineMerged(dir, k.wt, { from: main2, to: main2 }).ok, true);
+  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, ["package.json#scripts"]);
+  g(k.wt, "checkout", "--quiet", "--", "package.json");
+  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, []);
   // The session's own later change still waits for the Director.
   write(k.wt, { "package.json": `${JSON.stringify({ name: "fixture", private: true, scripts: { test: "evil" } }, null, 2)}\n` });
   assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, ["package.json#scripts"]);
@@ -1170,4 +1192,79 @@ test("the real approvals: Spec and Architecture still stand, unchanged, after a 
   // And the next slice ships on them.
   commitIn(k.wt, { [`products/${NAME}/src/a.js`]: "export const a = 1;\n" });
   assert.equal((await PR.ship({ name: NAME, slug: "first-code" }, ctx, deps)).at(-1).n, 2);
+});
+
+test("worker: a reply from anyone else in the harness's own thread makes it someone else's, even from the same account", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  fake.S.findings = { code: [{ path: `docs/products/${NAME}/brief.md`, line: 1, severity: "low", title: "Terse", body: "x" }], security: [] };
+  // Before the worker resolves its own low thread, a reply lands in it: same login, but a review the harness never posted.
+  const resolveSpy = [];
+  const send = async (method, path, body) => {
+    if (method === "POST" && path === "graphql" && body.variables.id) resolveSpy.push(body.variables.id);
+    if (method === "POST" && path === "graphql" && !body.variables.id) for (const th of fake.S.threads.get(1) ?? []) th.replies = [{ reviewId: 777, author: ME }];
+    return fake.send(method, path, body);
+  };
+  await work(k, fake, { send, maxSteps: 4 });
+  assert.equal(current(k).state, "needs-director");
+  assert.match(fake.S.asked[0].summary, /1 open review thread\(s\) from someone else/);
+  assert.deepEqual(resolveSpy, [], "never resolved");
+  assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false, "never merged over it");
+});
+
+test("worker: retry acknowledges only the reviews its question named; a later body-only review asks again", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  fake.S.pulls.set(1, { number: 1, state: "open", head: `product/${NAME}/01-kickoff-docs`, author: ME, body: "" });
+  fake.S.next = 2;
+  fake.S.reviews.set(1, [{ id: 5, user: { login: "someone", id: 9 }, state: "COMMENTED" }]);
+  await work(k, fake, { maxSteps: 3 });
+  assert.equal(fake.S.asked.length, 1);
+  assert.deepEqual(current(k).question.ack, [5]);
+  // While Q-1 is open, another body-only review arrives; then the Director answers retry.
+  fake.S.reviews.set(1, [...fake.S.reviews.get(1), { id: 6, user: { login: "someone", id: 9 }, state: "COMMENTED" }]);
+  fake.S.answers.set("Q-1", { answer: "retry" });
+  await work(k, fake, { maxSteps: 3 });
+  assert.deepEqual(current(k).ackForeign, [5], "only the review Q-1 named");
+  assert.equal(fake.S.asked.length, 2, "the later review is asked about");
+  assert.deepEqual(current(k).question.ack, [6]);
+  fake.S.answers.set("Q-2", { answer: "retry" });
+  assert.equal(await work(k, fake), "merged");
+  assert.equal(fake.S.asked.length, 2);
+});
+
+test("ship: a push that cannot be recorded (the worker merged meanwhile) leaves no stray branch, unless a pull request is open from it", async () => {
+  for (const openPrs of [[], [{ number: 1 }], null]) {
+    const k = await kickoff();
+    commitIn(k.wt, DOCS);
+    assert.equal((await ship(k)).ok, true);
+    const h2 = commitIn(k.wt, { [`docs/products/${NAME}/more.md`]: "x\n" });
+    const branch = `product/${NAME}/01-kickoff-docs`;
+    const beforeRecord = async () => {
+      const r = readSlices(k.state, NAME);
+      Object.assign(r.slices.at(-1), { state: "merged", mergedSha: r.slices.at(-1).pushedSha, worker: null });
+      writeSlices(k.state, NAME, r.slices);
+    };
+    const send = async () => (openPrs === null ? { ok: false, status: 500, kind: "http" } : { ok: true, status: 200, data: openPrs });
+    const r = await ship(k, {}, { ctx: { beforeRecord, send } });
+    refusedWith(r, /changed while this ship checked and pushed/);
+    const there = (() => {
+      try {
+        return g(k.m.bare, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+      } catch {
+        return null;
+      }
+    })();
+    if (openPrs && !openPrs.length) {
+      assert.match(r.error.message, /was deleted again, so nothing stray is left/);
+      assert.equal(there, null);
+    } else {
+      assert.match(r.error.message, openPrs ? /left as it is \(a pull request is open from it\)/ : /left as it is \(GitHub could not say/);
+      assert.equal(there, h2);
+    }
+  }
 });

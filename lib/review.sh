@@ -12,7 +12,8 @@
 #     --confined  for code nobody here wrote (studio product pr): the Claude reviewer only, in a throwaway export of
 #                 the reviewed tree (no .git, links as plain files), with file tools confined to it (claude
 #                 --restricted, Read/Grep/Glob only, no MCP, no web) and, on macOS, under sandbox-exec, which denies
-#                 reading the home folder (except Claude's own login and settings), the state folder and the checkout.
+#                 every file read but the system, Claude Code's install, the tree and the login keychain
+#                 (review_profile).
 #                 Codex is never used here: its read-only sandbox still reads the whole disk and runs commands.
 #
 # Every reviewer's output goes through lib/review-guard.js before anything is posted or stored: only exactly one
@@ -92,31 +93,32 @@ review_run() {
   return "$rc"
 }
 
-# review_profile TREE: the sandbox-exec profile of a confined review (macOS). Reads in the home folder are denied
-# except what Claude Code itself needs to start and sign in (its settings and login, the keychain, its install);
-# the state folder and the reviewed checkout are denied wherever they are; writes in the home folder are denied
-# except Claude's own settings. The network stays open (Claude's model endpoint): the reviewer has no network tool.
+# review_profile TREE: the sandbox-exec profile of a confined review (macOS). File reads and writes are denied by
+# default. Reads are allowed only for what the reviewer needs to run: the system (/System, /usr, /bin, /sbin, /dev,
+# public TLS certificates, hosts, resolv.conf, localtime, time zones), Claude Code's own install folder, the
+# throwaway tree (its exported files, its settings, its temp folder) and the one file of the home folder its login
+# needs (the login keychain; without it Claude Code says "Not logged in"). Metadata only (that the folder exists,
+# never its listing or files) for /, /private, /tmp, /etc, /var (without /var its requests to the model endpoint
+# hang), the home folder, ~/Library and ~/Library/Keychains. Nothing else of the home folder (no
+# ~/.claude: no transcripts, history or other settings), no other folder of /private/tmp or /var/folders, no
+# /Users/Shared, no /Volumes. Writes: /dev and the tree's temp folder only. The network stays open (Claude's model
+# endpoint): the reviewer has no network tool. Checked against Claude Code 2.1.352.
 review_profile() {
-  local tree="$1" home cdir bin bindir p state=""
+  local tree="$1" home bin bindir p
   # The sandbox matches real paths (/tmp is /private/tmp on macOS): every path is resolved first.
   home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 1
-  cdir="${CLAUDE_CONFIG_DIR:-$home/.claude}"
-  [ -d "$cdir" ] && cdir="$(cd "$cdir" && pwd -P)"
-  if [ -n "${STUDIO_STATE_DIR:-}" ]; then state="$(cd "$STUDIO_STATE_DIR" 2>/dev/null && pwd -P)" || state="$STUDIO_STATE_DIR"; fi
   bin="$(command -v claude)" || return 1
   bin="$(realpath "$bin" 2>/dev/null || printf '%s' "$bin")"
   bindir="$(dirname "$bin")"
-  for p in "$home" "$cdir" "$bindir" "$tree" "$REVIEW_TOP" "$state"; do
+  for p in "$home" "$bindir" "$tree"; do
     case "$p" in *[!A-Za-z0-9_./@+-]*) return 1 ;; esac
   done
-  printf '(version 1)\n(allow default)\n'
-  printf '(deny file-read* (subpath "%s"))\n' "$home"
-  printf '(deny file-write* (subpath "%s"))\n' "$home"
-  printf '(allow file-read* (literal "%s") (subpath "%s") (literal "%s.json") (literal "%s/.claude.json") (subpath "%s/Library/Keychains") (subpath "%s/Library/Preferences") (subpath "%s/.local/share/claude") (subpath "%s"))\n' "$home" "$cdir" "$cdir" "$home" "$home" "$home" "$home" "$bindir"
-  printf '(allow file-write* (subpath "%s") (literal "%s/.claude.json") (regex #"^%s/\\.claude\\.json\\..*"))\n' "$cdir" "$home" "$(printf '%s' "$home" | sed 's/[.+]/\\&/g')"
-  printf '(deny file-read* (subpath "%s"))\n' "$REVIEW_TOP"
-  [ -n "$state" ] && printf '(deny file-read* (subpath "%s"))\n' "$state"
-  printf '(allow file-read* (subpath "%s"))\n(allow file-write* (subpath "%s/tmp"))\n' "$tree" "$tree"
+  case "$bindir" in / | /usr | /usr/bin | /bin | "$home" | /opt | /opt/homebrew | /opt/homebrew/bin | /usr/local | /usr/local/bin) bindir="$bin" ;; esac
+  printf '(version 1)\n(allow default)\n(deny file-read* file-write*)\n'
+  printf '(allow file-read* (literal "/") (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/etc/ssl") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone"))\n'
+  printf '(allow file-read* (subpath "%s") (subpath "%s") (literal "%s/Library/Keychains/login.keychain-db"))\n' "$bindir" "$tree" "$home"
+  printf '(allow file-read-metadata (literal "/private") (literal "/private/tmp") (literal "/tmp") (literal "/private/etc") (literal "/etc") (literal "/var") (literal "/private/var") (literal "%s") (literal "%s/Library") (literal "%s/Library/Keychains"))\n' "$home" "$home" "$home"
+  printf '(allow file-write* (subpath "/dev") (subpath "%s/tmp"))\n' "$tree"
 }
 
 # review_export TREE: the PR head's files, from the index of that commit, into TREE/src: no .git, symbolic links as
@@ -140,13 +142,15 @@ review_run_confined() {
   model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
   [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] || { say "a confined review needs macOS's sandbox-exec; this machine has none, so nothing was reviewed"; return 1; }
   review_profile "$tree" >"$REVIEW_TMP/claude.sb" || { say "could not write the review sandbox profile"; return 1; }
-  printf '%s\n' '{"permissions":{"deny":["Read(~/**)","Bash","WebFetch","WebSearch","Edit","Write"]},"disableAllHooks":true}' >"$REVIEW_TMP/claude.settings.json"
+  # Inside the tree (the profile lets the reviewer read nothing else), outside src (its file tools' folder).
+  printf '%s\n' '{"permissions":{"deny":["Read(~/**)","Bash","WebFetch","WebSearch","Edit","Write","NotebookEdit"]},"disableAllHooks":true}' >"$tree/claude.settings.json"
   bin="$(command -v claude)"
   bin="$(realpath "$bin" 2>/dev/null || printf '%s' "$bin")"
-  (cd "$tree/src" && env "${REVIEW_UNSET[@]}" STUDIO_AGENT=1 TMPDIR="$tree/tmp" /usr/bin/sandbox-exec -f "$REVIEW_TMP/claude.sb" "$bin" -p \
+  # CLAUDE_CODE_TMPDIR: Claude Code's own temp folder (by default /tmp/claude-<uid>, shared with other sessions).
+  (cd "$tree/src" && env "${REVIEW_UNSET[@]}" -u ANTHROPIC_BASE_URL STUDIO_AGENT=1 TMPDIR="$tree/tmp" CLAUDE_CODE_TMPDIR="$tree/tmp" /usr/bin/sandbox-exec -f "$REVIEW_TMP/claude.sb" "$bin" -p \
     --model "$model" --restricted --safe-mode --strict-mcp-config \
     --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob" \
-    --settings "$REVIEW_TMP/claude.settings.json" \
+    --settings "$tree/claude.settings.json" \
     --permission-mode dontAsk --no-session-persistence \
     <"$prompt" >"$out" 2>"$out.log") || rc=$?
   return "$rc"
