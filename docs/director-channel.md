@@ -22,7 +22,7 @@ The Product Director gets a Telegram message whenever an agent needs input, and 
 
 - Refs are allocated by creating `director/refs/Q-n` exclusively, so two concurrent asks never share a ref.
 - Question: `{ref, ts, project, kind: question|blocker|approval, action, tier: chat|dashboard, summary, options?, link?, status}`.
-- Answer: `{ref, ts, source: telegram|dashboard|cli|console, answer, by, note?, confirm?, replyId?}`.
+- Answer: `{v, ref, ts, source: telegram|dashboard|cli|console, answer, by, note?, confirm?, replyId?}`. `v` is the line's version (2 since the Director's Changes; absent on older lines): on a free-text question, the Changes rule (a note, never from Telegram) applies to lines of version 2 or later, so an answer stored earlier keeps its status.
 - Only reply files whose name the concierge is allowed to write (`REPLY_NAME_RE` in `lib/concierge-hook.js`) and that are at least 2 seconds old are ingested, so a file still being written is never read half-done. Other files are left in place, not removed.
 - Reply files stay on disk (renamed to `.claimed-...`) until their answer is recorded. A file left behind by a crash is picked up on the next ingest, and is recorded at most once.
 - The first accepted answer closes a question. When a question has options, the answer must be one of them (text or number).

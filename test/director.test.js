@@ -53,7 +53,8 @@ test("question and answer records have the documented shape, files are private",
   assert.equal(question.action, "question");
   assert.equal(question.status, "open");
   const r = record(dir, { ref: "Q-1", answer: "09:00", source: "cli", by: "cli:test" }, T0);
-  assert.deepEqual(Object.keys(r.answer), ["ref", "ts", "source", "answer", "by"]);
+  assert.deepEqual(Object.keys(r.answer), ["v", "ref", "ts", "source", "answer", "by"]);
+  assert.equal(r.answer.v, 2, "the answer line's version (ANSWER_VERSION)");
   assert.equal(r.reason, null);
   const lines = readFileSync(p.questions, "utf8").trim().split("\n");
   assert.deepEqual(JSON.parse(lines[0]), question);
@@ -648,7 +649,7 @@ test("note: cleaned like other Director text; empty means none; refused notes wr
   // Accepted: the answer stays the option, the note is its own field, and a blank note is no field at all.
   const r = record(dir, { ref: "Q-1", answer: "CHANGES", note: "Rename the screen.\r\nKeep the colours.", source: "cli" }, T0);
   assert.deepEqual([r.reason, r.answer.answer, r.answer.note], [null, "changes", "Rename the screen.\nKeep the colours."]);
-  assert.deepEqual(Object.keys(r.answer), ["ref", "ts", "source", "answer", "by", "note"]);
+  assert.deepEqual(Object.keys(r.answer), ["v", "ref", "ts", "source", "answer", "by", "note"]);
   assert.deepEqual(findQuestion(dir, "Q-1").answer.note, "Rename the screen.\nKeep the colours.");
   ask(dir, { project: "p", summary: "Again", options: ["approve", "changes"] }, T0);
   assert.ok(!("note" in record(dir, { ref: "Q-2", answer: "approve", note: "   ", source: "cli" }, T0).answer));
@@ -827,4 +828,27 @@ test("changes: tier rules unchanged; agents cannot give it; answer get returns i
   c.reset();
   await c.run("questions", "--json");
   assert.deepEqual(JSON.parse(c.out()).find((q) => q.ref === "Q-2").directorOptions, ["changes"]);
+});
+
+test("changes: the read-time rule matches record() on free-text questions for lines of this version; older lines keep their status", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  for (const s of ["One", "Two", "Three", "Four", "Five"]) ask(dir, { project: "p", summary: s }, T0);
+  const line = (ref, extra) => appendLine(p.answers, { ref, ts: T0.toISOString(), source: "cli", answer: "changes", by: "x", ...extra });
+  line("Q-1", {}); // written before the reserved changes existed: no version, ordinary text, still counts
+  line("Q-2", { source: "telegram" }); // the same, from Telegram
+  line("Q-3", { v: 2 }); // this version without a note: never counts (record() refuses to write it)
+  line("Q-4", { v: 2, source: "telegram", note: "x" }); // this version from Telegram: never counts
+  line("Q-5", { v: 2, note: "Ask again after the brief." }); // this version with a note: counts
+  const st = state(dir, T0);
+  assert.deepEqual(st.map((q) => [q.ref, q.status, q.rejected]), [["Q-1", "answered", 0], ["Q-2", "answered", 0], ["Q-3", "open", 1], ["Q-4", "open", 1], ["Q-5", "answered", 0]]);
+  const free = { ref: "Q-9", tier: "chat" };
+  assert.equal(rejectReason(free, { v: 2, source: "cli", answer: "changes" }), "changes needs the Director's note: what should change");
+  assert.equal(rejectReason(free, { v: 2, source: "telegram", answer: "changes", note: "x" }), "changes is answered in the Console or at a terminal, with a note");
+  assert.equal(rejectReason(free, { source: "telegram", answer: "changes" }), null, "an old line keeps its status");
+  assert.equal(rejectReason(free, { v: 2, source: "telegram", answer: "something else" }), null, "other free text is unchanged");
+  // And record() writes the version, so whatever it accepts the reader accepts, and the other way round.
+  const r = record(dir, { ref: "Q-3", answer: "x", source: "cli" }, T0);
+  assert.equal(r.reason, null);
+  assert.equal(readLines(p.answers).at(-1).v, 2);
 });

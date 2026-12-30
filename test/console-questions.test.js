@@ -106,7 +106,7 @@ test("answer by option (chat tier): one click; labels with a capital first lette
   assert.equal(r.status, 303, r.body);
   assert.equal(r.headers.location, "/questions?done=answered");
   const [a] = answers(ref);
-  assert.deepEqual(a, { ref, ts: new Date(T0).toISOString(), source: "console", answer: "approve", by: "console", confirm: { method: "console", at: new Date(T0).toISOString() } });
+  assert.deepEqual(a, { v: 2, ref, ts: new Date(T0).toISOString(), source: "console", answer: "approve", by: "console", confirm: { method: "console", at: new Date(T0).toISOString() } });
   assert.equal(findQuestion(stateDir, ref).answer.answer, "approve");
   assert.match((await request("/questions?done=answered")).body, /Answer recorded\./);
   // A plain approve (no fingerprint from studio product approval request) never satisfies a gate, wherever it was
