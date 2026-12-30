@@ -354,6 +354,10 @@
           "value": "STUDIO_HEALTH_REPOS_MINUTES"
         },
         {
+          "type": "config",
+          "value": "STUDIO_REPO_AUTOFIX"
+        },
+        {
           "type": "file",
           "value": "dashboard/health-refresh.js"
         },
@@ -910,7 +914,7 @@
       "name": "Shared gates and templates",
       "short": "Shared gates",
       "purpose": "The studio's checks, packaged so every product repo uses the same standard.",
-      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A self-test proves the shared workflows against a tiny sample project. The security gate also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
+      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A few repository checks fix themselves: the harness opens a pull request for the outdated pin, a missing caller or missing .npmrc lines, and merges it, like Dependabot's pin upgrades, once every required check passes and no review thread is open. A self-test proves the shared workflows against a tiny sample project. The security gate also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
       "status": "live",
       "evidence": [
         {
@@ -940,6 +944,14 @@
         {
           "type": "file",
           "value": "lib/npm-registry.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/repo-fix.js"
+        },
+        {
+          "type": "command",
+          "value": "repo"
         },
         {
           "type": "file",

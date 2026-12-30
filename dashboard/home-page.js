@@ -11,7 +11,7 @@
 // Sections without anything in them are left out; when none of the first three has anything, one calm
 // empty state says so. Every dynamic value goes through esc().
 import { esc, plural, badge, callout, codeBlock, emptyState } from "./ui.js";
-import { layout, titlebar, questionCards, cliCommand, HISTORY_ID } from "./pages.js";
+import { layout, titlebar, questionCards, DRAFT_SCOPE, cliCommand, HISTORY_ID } from "./pages.js";
 import { relativeTime } from "./health-ui.js";
 import { repoHref, statusOfCounts } from "./health-status.js";
 import { isValidRepo } from "../lib/repos.js";
@@ -162,7 +162,7 @@ export function homePage({ questions = [], sessions = [], view = null, waiting =
     ? ""
     : `<div class="ob-card studio-home__section">${emptyState("Nothing needs you right now.", "Questions from agents, planners waiting at their terminal and repository checks only you can do appear here.", `<p><a class="ob-link" href="/questions#${HISTORY_ID}">Past questions</a></p>`, "pass")}</div>`;
   const body = `${titlebar("Needs you", "", "What is waiting for you comes first. Health is summed up at the end.")}
-${needs.join("\n")}${empty}
+${questions === null ? "" : DRAFT_SCOPE}${needs.join("\n")}${empty}
 ${healthSection(view, Array.isArray(waiting) ? waiting : [], now)}`;
   return layout({ title: "Needs you", current: "home", body, ctx });
 }

@@ -157,11 +157,20 @@ export function repoParts(entry, ctx = {}, catalogue = {}, { repo, filter = "", 
 }
 
 // repoPage: `entry` is this repository's part of the last report, or null when it was not checked yet.
+// What "Fix now" can end with, as fixed text (the address carries only the code, never text).
+export const FIX_NOTICES = Object.freeze({
+  "fix-error": "The fix could not run: GitHub did not answer or refused a request. It is tried again with the next background check.",
+  "fix-skipped": "The harness did not change anything for this check. The check below says why (Not fixed by itself yet).",
+  "fix-deferred": "This fix waits until the studio pin is current: the pin pull request goes first.",
+  "fix-timeout": "The fix took too long and was stopped. It is tried again with the next background check.",
+});
+
 export function repoPage(repo, entry, ctx = {}, catalogue = {}, opts = {}) {
   const filter = opts.filter || "";
   const kind = entry && entry.kind === "harness" ? "Harness" : "Product";
   const form = recheckForm(REPOS_RECHECK, ctx.csrf, { fields: { status: filter, repo }, inPlace: Boolean(entry) });
-  const notice = `${opts.throttled ? callout("warning", THROTTLED_TITLE, THROTTLED, { role: "status" }) : ""}${staleNotice(opts.failure, opts.at, opts.now)}`;
+  const fixed = Object.hasOwn(FIX_NOTICES, opts.fixNotice || "") ? callout("warning", "Not fixed", FIX_NOTICES[opts.fixNotice], { role: "status" }) : "";
+  const notice = `${fixed}${opts.throttled ? callout("warning", THROTTLED_TITLE, THROTTLED, { role: "status" }) : ""}${staleNotice(opts.failure, opts.at, opts.now)}`;
   const head = `${titlebar(repo, form, entry ? `${kind} repository. Whether it follows the harness rules.` : "Whether this repository follows the harness rules.", breadcrumb(repo))}
 <div data-recheck-notice>${notice}</div>`;
   let content;

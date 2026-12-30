@@ -275,6 +275,9 @@
   .studio-brief__summary:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
   .studio-brief__output { margin-block-start: var(--ob-space-3); }
   .studio-brief__output pre { max-block-size: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* The note after a draft was restored (app.js): one quiet line at the top of its form. */
+  .studio-draft { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-1) var(--ob-space-3); margin: 0; }
+  .studio-draft:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
   .studio-brief__next { gap: var(--ob-space-3); }
 
   /* Settings */

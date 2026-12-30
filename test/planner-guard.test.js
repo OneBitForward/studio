@@ -1006,7 +1006,7 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   assert.doesNotMatch(card0(page, "meals"), /Accept these changes|name="expect"/, "no button unless the whole list is shown");
   assert.ok(!page.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
   // Accept these changes: the labels listed above a POST form with the token, on the card and the Needs you row.
-  const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|$)`).exec(page)[0];
+  const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|<section|<\/section>|$)`).exec(page)[0];
   assert.match(card("pantry"), /<ul class="small"><li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li><\/ul>\n<form method="post" action="\/products\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><button[^>]*>Accept these changes<\/button><\/form>/);
   // The listing could not compare in time: the terminal command, no button.
   const unk = productsPage(model, products, { csrf: "t" }, readSessions(out([{ name: "pantry", state: "running", pending: { unknown: true } }])), readGuards(out([{ name: "pantry", state: "running", pending: { unknown: true } }])));

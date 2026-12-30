@@ -53,8 +53,8 @@ import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
+import { repoCheckRun, repoFixRun, FIXABLE_CHECKS, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, savedNote, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -86,6 +86,8 @@ const PRODUCTS_TIMEOUT_MS = 15_000;
 const NEW_PRODUCT_MAX_BODY = 192 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
+// The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
+const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" } }));
 const CREATED_MS = 60 * 60 * 1000;
 const MAX_CREATED = 20;
 const MINUTE = 60_000;
@@ -232,6 +234,7 @@ const QREF = /^Q-[1-9][0-9]{0,8}$/;
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
 const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
 const REPO_PAGE = "/health/repos/";
+const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
 const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products"];
 
@@ -414,6 +417,7 @@ export function createServer({
     return { value, error: value ? "" : doctorFailure(r.timedOut), timedOut: Boolean(r.timedOut) };
   };
   const reposRun = repoCheckRun(studio);
+  const repoFix = repoFixRun(studio);
   const machineCheck = createRefresher({
     run: doctorRun,
     intervalMs: intervalMinutes("machine", "") * MINUTE,
@@ -636,7 +640,7 @@ export function createServer({
           // (mayMintRemote: never a prefetch, a subresource or a POST).
           if (managedLoad) await managedLoad; // repository pages are known pages once the list is read
           const to = remotePage(url);
-          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage());
+          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage({ back: req.method === "POST" ? DRAFT_FORMS[url.pathname] : "" }));
           const sid = mintRemote(remote);
           if (!sid) return html(503, remoteSignInPage({ full: true }));
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
@@ -648,7 +652,7 @@ export function createServer({
           // Served at once only when the address asked for is exactly the rebuilt one (no dropped notice or key).
           if (to === null || to !== url.pathname + url.search || !navigationSite(req)) return html(200, remoteSessionPage(to ?? HOME));
         }
-      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
+      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }, req.method === "POST" ? DRAFT_FORMS[url.pathname] : ""));
       signedIn = true;
       const fromConsole = () => sameOrigin(req, ownOrigin, Boolean(remote));
       // A prefetch or prerender (Sec-Purpose, Purpose) is served only for the pages above, without a query:
@@ -676,6 +680,7 @@ export function createServer({
         "/health/status": "GET", // STATUS_PATH
         "/health/machine/recheck": "POST",
         "/health/repos/recheck": "POST",
+        [REPOS_FIX]: "POST",
         "/settings": "GET, POST",
         "/questions": "GET",
         "/questions/answer": "POST",
@@ -711,10 +716,12 @@ export function createServer({
       }
 
       // POST: same-origin, bounded body, CSRF token.
-      if (!fromConsole()) return await page(403, ...FORBIDDEN);
+      // A refused POST from a form that keeps a draft says the text is saved and links back (savedNote).
+      const refused = async () => html(403, statusPage(FORBIDDEN[0], FORBIDDEN[1], await context(), savedNote(DRAFT_FORMS[url.pathname])));
+      if (!fromConsole()) return await refused();
       const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : MAX_BODY);
       if (!form) return;
-      if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...FORBIDDEN);
+      if (!safeEqual(form.get("csrf"), csrf)) return await refused();
       if (url.pathname === NEW_PRODUCT) return createProduct(html, send, form);
       // A re-check started by app.js asks for JSON and updates the page in place; a plain form gets a redirect.
       const json = req.headers.accept === "application/json";
@@ -730,6 +737,19 @@ export function createServer({
         const done = snap.failure ? "" : "done=checked";
         const query = [done, filter && !fromOverview ? `status=${filter}` : ""].filter(Boolean).join("&");
         return send(303, "text/plain; charset=utf-8", "", { Location: `${fromOverview ? "/health" : "/health/machine"}${query ? `?${query}` : ""}` });
+      }
+      if (url.pathname === REPOS_FIX) {
+        // "Fix now": the same function as the periodic run, for one managed repository and one check of the
+        // fixed list; then a re-check (it joins a running one), so the page shows the pull request.
+        const target = board.isManaged(form.get("repo")) ? form.get("repo") : null;
+        const check = form.get("check");
+        if (!target || !FIXABLE_CHECKS.includes(check)) return await page(400, "Cannot fix this", "This repository is not managed, or this check does not fix itself.");
+        const fixed = await repoFix(target, check);
+        await repoCheck.refresh({ manual: true });
+        // The re-check above is throttled (one a minute) or may have started before the fix: fold the pull
+        // request the fix opened into the kept report, so the page shows it at once.
+        repoCheck.patch((report) => withFix(report, target, fixed.actions));
+        return send(303, "text/plain; charset=utf-8", "", { Location: `${repoHref(target)}?${fixed.ok ? "done=checked" : `notice=${fixed.code}`}` });
       }
       if (url.pathname === REPOS_RECHECK) {
         const filter = parseFilter(form.get("status"), REPO_FILTERS);
@@ -1085,12 +1105,13 @@ export function createServer({
     if (!snap.result) snap = firstView(repoCheck);
     const ctx = await context(url);
     const notice = url.searchParams.get("notice") === "throttled";
+    const fixNotice = url.searchParams.get("notice") || "";
     if (!snap.result) {
       if (snap.running || !snap.failure) return html(200, repoPending(repo, ctx));
       return html(502, repoFailed(repo, snap.failure.error, ctx));
     }
     const entry = snap.result.repos.find((r) => r && r.repo === repo) ?? null;
-    return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at: snap.at, throttled: notice, failure: snap.failure, verify }));
+    return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at: snap.at, throttled: notice, failure: snap.failure, verify, fixNotice }));
   }
 
   // waitingKinds: checks with no result and no failure yet (the first run is running or about to start).
@@ -1323,6 +1344,30 @@ export function createServer({
 
   // withConfirmation REPORT REC: the kept repository report with REC applied to its check (same repository
   // id, still "needs you" for the reason REC was recorded for), counts and status recomputed by lib/repos.js.
+  // withFix: mark each check the fix run opened, updated or found a pull request for as fixing itself.
+  function withFix(report, repo, actions) {
+    if (!report || !Array.isArray(report.repos) || !Array.isArray(actions)) return null;
+    const prs = new Map();
+    for (const a of actions) {
+      if (!a || a.repo !== repo || !FIXABLE_CHECKS.includes(a.id) || !["opened", "updated", "open"].includes(a.action) || !a.pr) continue;
+      const n = Number(a.pr.number);
+      const href = `https://github.com/${repo}/pull/${n}`;
+      if (Number.isSafeInteger(n) && n > 0 && a.pr.url === href) prs.set(a.id, { number: n, url: href });
+    }
+    if (!prs.size) return null;
+    let changed = false;
+    const repos = report.repos.map((r) => {
+      if (!r || r.repo !== repo || !Array.isArray(r.checks)) return r;
+      const checks = r.checks.map((c) => {
+        if (!c || !prs.has(c.id) || (c.status !== "warn" && c.status !== "fail") || c.review) return c;
+        changed = true;
+        return { ...c, fixing: prs.get(c.id) };
+      });
+      return { ...r, ...summariseRepo(checks), checks };
+    });
+    return changed ? { ...report, repos } : null;
+  }
+
   function withConfirmation(report, rec) {
     if (!report || !Array.isArray(report.repos)) return null;
     let changed = false;
