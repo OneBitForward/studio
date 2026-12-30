@@ -13,6 +13,7 @@ import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/product-lead-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
+import { costLines } from "./product-costs.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -385,6 +386,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 ${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
+${costLines(ctx.costs, p.name)}
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
 ${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}
 ${productLeadBlock(p, sessions, ctx, guards, remote)}
