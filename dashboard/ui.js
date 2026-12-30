@@ -12,7 +12,12 @@ export const VENDOR = "/vendor/design-system";
 
 // The icon sprite, pasted once into every page (the design system's renderers point at #ob-icon-<name>
 // in the same document). It is the vendored, hash-pinned icons.svg: markup only, no script or style.
-export const SPRITE_HTML = readFileSync(fileURLToPath(new URL("./vendor/design-system/icons.svg", import.meta.url)), "utf8").trim();
+// The Console adds one symbol of its own (a box, for Products) in the same 24px stroke style, so the vendored
+// file stays exactly as pinned: it is not in the design system's icon list, so only navMenu uses it.
+export const PRODUCTS_ICON = "ob-icon-products";
+const OWN_SYMBOLS = `  <symbol id="${PRODUCTS_ICON}" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></symbol>\n`;
+const VENDORED_SPRITE = readFileSync(fileURLToPath(new URL("./vendor/design-system/icons.svg", import.meta.url)), "utf8").trim();
+export const SPRITE_HTML = VENDORED_SPRITE.replace(/<\/svg>$/, `${OWN_SYMBOLS}</svg>`);
 
 export function esc(value) {
   return String(value ?? "")

@@ -181,3 +181,24 @@ test("Accept these changes: POST with the CSRF token runs accept-check-files fro
     assert.ok(!page.body.includes("<script>"), "the refusal text never reaches the page");
   }
 });
+
+test("the old /lifecycle/planner/* names are the same routes: same action, same refusals", async () => {
+  const post = (path, { headers = origin(), body = `csrf=${csrf}&name=pantry` } = {}) => request(path, { method: "POST", headers, body });
+  writeFileSync(join(dir, "stop.code"), "0");
+  const ok = await post("/lifecycle/planner/stop");
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers.location, "/products?done=planner-stopped#planner-pantry");
+  assert.deepEqual(calls().at(-1), ["product", "stop", "pantry", "--source", "console"]);
+  const before = calls().length;
+  for (const name of ["start", "stop", "accept"]) {
+    const p = `/lifecycle/planner/${name}`;
+    assert.equal((await post(p, { headers: { ...origin(), Cookie: undefined } })).status, 401, p);
+    assert.equal((await post(p, { headers: { Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site" } })).status, 403, p);
+    assert.equal((await post(p, { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 403, `${p}: no Origin`);
+    assert.equal((await post(p, { body: "csrf=wrong&name=pantry" })).status, 403, p);
+    assert.equal((await post(p, { body: "name=pantry" })).status, 403, `${p}: no token`);
+    assert.equal((await post(p, { body: `csrf=${csrf}&name=x;y` })).status, 400, p);
+    assert.equal((await request(p)).status, 405, `${p}: GET`);
+  }
+  assert.equal(calls().length, before, "no refusal ran anything");
+});

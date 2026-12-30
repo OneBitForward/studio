@@ -46,7 +46,7 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, productsPage, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_OLD, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
 import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
@@ -665,7 +665,9 @@ export function createServer({
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text, "lifecycle");
       if (url.pathname === "/products") return lifecycle(req, url, html, text, "products");
-      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP || url.pathname === PLANNER_ACCEPT) return plannerAction(req, res, url, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
+      // The old /lifecycle/planner/* names are the same routes (one code path, so the same checks).
+      const plannerPath = Object.hasOwn(PLANNER_OLD, url.pathname) ? PLANNER_OLD[url.pathname] : url.pathname;
+      if (plannerPath === PLANNER_START || plannerPath === PLANNER_STOP || plannerPath === PLANNER_ACCEPT) return plannerAction(req, res, { pathname: plannerPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !fromConsole() : !navigationSite(req)) return await page(403, ...FORBIDDEN);

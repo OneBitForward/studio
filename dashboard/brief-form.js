@@ -341,7 +341,7 @@ ${callout("info", "This result is no longer here", "The Console keeps the result
 ${callout("success", "Product created", `The working copy of ${result.name} is ready, with your brief in docs/products/${result.name}/brief.md. Nothing was committed or pushed.`, { role: "status" })}
 <section class="ob-card ob-card__body ob-stack studio-brief__next" aria-labelledby="next-h">
 <h2 id="next-h">Next: start the planner</h2>
-<p>Start planning runs the planner in the background, in the product's working copy, with the studio's permission allowlist; the planner reads your brief and sends you its questions. A new working copy first asks Claude Code's folder-trust question: attach once and answer it (the product's card on the Product lifecycle page shows the command).</p>
+<p>Start planning runs the planner in the background, in the product's working copy, with the studio's permission allowlist; the planner reads your brief and sends you its questions. A new working copy first asks Claude Code's folder-trust question: attach once and answer it (the product's card on the Products page shows the command).</p>
 <form method="post" action="${PLANNER_START}"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(result.name)}"><button type="submit" class="ob-button ob-button--primary">Start planning</button></form>
 <p>Or start it in a terminal on this machine, attached to it:</p>
 ${codeBlock(plannerCommand(ctx, result), { label: "Start the planner" })}

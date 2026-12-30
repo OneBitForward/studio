@@ -1,6 +1,6 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
-import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
+import { PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
@@ -15,7 +15,7 @@ export const APP = "Studio Console";
 // code). "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
 export const HOME = "/";
 const WORK_BEFORE_HEALTH = [
-  ["/products", "products", "Products", "copy"],
+  ["/products", "products", "Products", "info"],
   ["/questions", "questions", "Questions", "info"],
 ];
 // LESSONS SLOT: the Lessons page goes here, right after Health, as the last item of the Work group.
@@ -143,7 +143,9 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
   // pushed to the bottom of the menu by console.css) closes it.
   const top = ds.nav({ label: "Console", heading: "Work", items: work });
   const reference = `<div class="studio-nav__ref"><p class="ob-nav__heading">Reference</p><ul class="ob-nav">${REFERENCE.map((r) => ds.navItem(item(r))).join("")}</ul></div>`;
-  return withCount(top.replace(/<\/nav>$/, `${reference}</nav>`), needsCount(needs));
+  // Products: the Console's own box symbol (ui.js); the renderer only knows the design system's icons, so it is swapped in here.
+  const own = top.replace(/(<a class="ob-nav__link" href="\/products"[^>]*><svg class="ob-icon" aria-hidden="true"><use href=")#ob-icon-info"/, `$1#${PRODUCTS_ICON}"`);
+  return withCount(own.replace(/<\/nav>$/, `${reference}</nav>`), needsCount(needs));
 
   function item([href, key, label, ic]) {
     return { href, label, icon: ic, current: current === key };

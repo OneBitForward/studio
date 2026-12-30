@@ -166,6 +166,8 @@ export function waitingFor(p) {
 export const PLANNER_START = "/products/planner/start";
 export const PLANNER_STOP = "/products/planner/stop";
 export const PLANNER_ACCEPT = "/products/planner/accept";
+// The routes before the Products page existed: same handler, so a Console tab opened before the update still works.
+export const PLANNER_OLD = { "/lifecycle/planner/start": PLANNER_START, "/lifecycle/planner/stop": PLANNER_STOP, "/lifecycle/planner/accept": PLANNER_ACCEPT };
 const SESSION_STATES = ["running", "waiting for input", "ended"];
 const REMOTE_STATES = ["requested", "off"];
 
