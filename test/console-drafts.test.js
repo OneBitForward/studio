@@ -142,14 +142,15 @@ test("a restart of a Console that keeps nothing (a terminal Console): the POST i
   s = await listen({}, port);
   const r = await req(port, "/products/new", { method: "POST", cookie, form: { csrf, ...FIELDS } });
   assert.equal(r.status, 401);
-  assert.match(r.body, /What you wrote is saved in this browser\. Nothing was sent\./);
-  assert.match(r.body, /<a class="ob-button ob-button--secondary" href="\/products\/new">Go back to the form/);
+  assert.match(r.body, /<div data-draft-refused="\/products\/new"><p data-draft-text>Nothing was sent\. Go back to the form &mdash; if this browser saved a draft, it is restored there\.<\/p>/, "without script: only what is certain");
+  assert.ok(!r.body.includes("What you wrote is saved"), "the server never claims a saved draft");
+  assert.match(r.body, /<p data-draft-back><a class="ob-button ob-button--secondary" href="\/products\/new">Go back to the form/);
   assert.ok(!r.body.includes("A pantry tracker"), "nothing of the request is echoed");
   // An answer POST goes back to the Questions page; a page that keeps no draft says nothing of it.
   const a = await req(port, "/questions/answer", { method: "POST", cookie, form: { csrf, ref: "Q-1", answer: "x" } });
-  assert.match(a.body, /href="\/questions">Go back to the form/);
-  assert.ok(!(await req(port, "/settings", { method: "POST", cookie, form: { csrf } })).body.includes("saved in this browser"));
-  assert.ok(!(await req(port, "/products/new", { cookie })).body.includes("saved in this browser"), "a GET gets the plain sign-in page");
+  assert.match(a.body, /data-draft-refused="question:"[\s\S]*href="\/questions">Go back to the form/);
+  assert.ok(!(await req(port, "/settings", { method: "POST", cookie, form: { csrf } })).body.includes("data-draft-refused"));
+  assert.ok(!(await req(port, "/products/new", { cookie })).body.includes("data-draft-refused"), "a GET gets the plain sign-in page");
 });
 
 test("a wrong CSRF token on a signed-in session: refused with the same note", async () => {
@@ -158,6 +159,6 @@ test("a wrong CSRF token on a signed-in session: refused with the same note", as
   const cookie = (await req(port, `/?k=${s.launchKey}`)).headers["set-cookie"][0].split(";")[0];
   const r = await req(port, "/products/new", { method: "POST", cookie, form: { csrf: "0".repeat(64), ...FIELDS } });
   assert.equal(r.status, 403);
-  assert.match(r.body, /saved in this browser/);
+  assert.match(r.body, /data-draft-refused="\/products\/new"/);
   assert.match(r.body, /href="\/products\/new"/);
 });

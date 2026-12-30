@@ -92,27 +92,38 @@ if (a[0] === "product" && a[1] === "new") {
       if (r.exceptionDetails) throw new Error(`page script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
       return r.result?.value;
     };
-    const settle = async (expr, what, ms = 20_000) => {
+    // call(fn, ...args): run a fixed function in the page with the arguments passed as CDP values, never spliced into code.
+    const call = async (fn, ...args) => {
+      const globalId = (await S("Runtime.evaluate", { expression: "globalThis" })).result.objectId; // fresh: a navigation ends the old one
+      const r = await S("Runtime.callFunctionOn", { objectId: globalId, functionDeclaration: String(fn), arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+      if (r.exceptionDetails) throw new Error(`page script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+      return r.result?.value;
+    };
+    const poll = async (check, what, ms = 20_000) => {
       for (const end = Date.now() + ms; Date.now() < end; ) {
-        if (await value(expr).catch(() => false)) return true;
+        if (await check().catch(() => false)) return true;
         await wait(100);
       }
       assert.fail(`timed out waiting for: ${what}`);
     };
+    const settle = (expr, what, ms) => poll(() => value(expr), what, ms); // expr is fixed text, no values in it
+    const waitCall = (what, fn, ...args) => poll(() => call(fn, ...args), what);
+    const saved_ = (key, text) => waitCall(`${key} holds ${text}`, (k, t) => (localStorage.getItem(k) || "").includes(t), key, text);
+    const removed_ = (key) => waitCall(`${key} is removed`, (k) => localStorage.getItem(k) === null, key);
     await S("Runtime.enable");
     await S("Log.enable");
     await S("Page.enable");
     const go = async (path) => {
       await S("Page.navigate", { url: `http://127.0.0.1:${port}${path}` });
-      await settle(`location.pathname === ${JSON.stringify(path.split("?")[0])} && document.readyState === "complete" && !!document.querySelector("main")`, `${path} loaded`);
+      await waitCall(`${path} loaded`, (p) => location.pathname === p && document.readyState === "complete" && !!document.querySelector("main"), path.split("?")[0]);
     };
     const reload = async () => {
       await S("Page.reload");
       await settle(`document.readyState === "complete" && !!document.querySelector("main")`, "reloaded");
     };
-    const stored = (k = KEY) => value(`localStorage.getItem(${JSON.stringify(k)})`);
+    const stored = (k = KEY) => call((key) => localStorage.getItem(key), k);
     // fill: set a field's value the way typing does (an input event), after focusing it.
-    const fill = (sel, text) => value(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    const fill = (sel, text) => call((q, t) => { const el = document.querySelector(q); el.focus(); el.value = t; el.dispatchEvent(new Event("input", { bubbles: true })); return true; }, sel, text);
     const note = () => value(`document.querySelector(".studio-draft")?.textContent ?? null`);
 
     await S("Page.navigate", { url: `http://127.0.0.1:${port}/?k=${launchKey}` });
@@ -126,7 +137,7 @@ if (a[0] === "product" && a[1] === "new") {
     await fill("#f-what", "A pantry tracker for two people.");
     await fill("#f-c_collect", "email addresses");
     await value(`(() => { document.getElementById("f-platform-web").click(); document.getElementById("f-platform-ios").click(); const c = document.getElementById("f-character"); c.value = "soft"; c.dispatchEvent(new Event("change", { bubbles: true })); const m = document.getElementById("f-c_currency"); m.value = "GBP"; m.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
-    await settle(`(localStorage.getItem(${JSON.stringify(KEY)}) || "").includes("pantry tracker")`, "the draft is saved");
+    await saved_(KEY, "pantry tracker");
     const saved = JSON.parse(await stored());
     assert.equal(saved.v, 1);
     assert.deepEqual(saved.f.platform, ["web", "ios"]);
@@ -148,7 +159,7 @@ if (a[0] === "product" && a[1] === "new") {
       for (const [w, h, mobile] of [[1440, 900, false], [390, 844, true]]) {
         await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile });
         for (const theme of ["light", "dark"]) {
-          await value(`localStorage.setItem("ob-theme", ${JSON.stringify(theme)}), document.documentElement.setAttribute("data-theme", ${JSON.stringify(theme)}), window.scrollTo(0, 0)`);
+          await call((t) => { localStorage.setItem("ob-theme", t); document.documentElement.setAttribute("data-theme", t); window.scrollTo(0, 0); }, theme);
           await settle(`!!document.querySelector(".studio-draft") && document.fonts.status === "loaded" && document.getAnimations().length === 0 && !document.documentElement.matches(":active-view-transition")`, "fonts, animations and note for the screenshot");
           const { data } = await S("Page.captureScreenshot", { format: "png" });
           save(join(SHOTS, `restored-note-${w}-${theme}.png`), Buffer.from(data, "base64"));
@@ -166,7 +177,7 @@ if (a[0] === "product" && a[1] === "new") {
 
     // ---- Discard ----
     await value(`[...document.querySelectorAll(".studio-draft button")].find((b) => b.textContent === "Discard draft").click()`);
-    await settle(`localStorage.getItem(${JSON.stringify(KEY)}) === null`, "the draft is removed");
+    await removed_(KEY);
     assert.equal(await note(), "Draft discarded.");
     assert.equal(await value(`document.getElementById("f-name").value === "" && document.getElementById("f-what").value === "" && !document.getElementById("f-platform-web").checked && document.getElementById("f-character").value === ""`), true, "the form is back to what the server rendered");
     await reload();
@@ -177,7 +188,7 @@ if (a[0] === "product" && a[1] === "new") {
     // ---- a failed create keeps the draft, and the server's values win over it ----
     await fill("#f-name", "fail-me");
     await fill("#f-what", "Server values win.");
-    await settle(`(localStorage.getItem(${JSON.stringify(KEY)}) || "").includes("Server values win")`, "saved before the submit");
+    await saved_(KEY, "Server values win");
     await value(`document.querySelector("form.studio-brief button[type=submit]").click()`);
     await settle(`location.pathname === "/products/new" && !!document.querySelector(".ob-callout--danger") && document.readyState === "complete"`, "the refusal page");
     assert.equal(await value(`document.getElementById("f-name").value`), "fail-me");
@@ -186,28 +197,58 @@ if (a[0] === "product" && a[1] === "new") {
 
     // ---- a created product clears it ----
     await fill("#f-name", "pantry");
-    await settle(`(localStorage.getItem(${JSON.stringify(KEY)}) || "").includes('"pantry"')`, "saved again");
+    await saved_(KEY, '"pantry"');
     await value(`document.querySelector("form.studio-brief button[type=submit]").click()`);
     await settle(`location.pathname === "/products/created" && document.readyState === "complete"`, "the created page");
-    await settle(`localStorage.getItem(${JSON.stringify(KEY)}) === null`, "the draft is cleared once the product exists");
+    await removed_(KEY);
+
+    // ---- the created page's clear marker works once: a page left open cannot erase a newer draft ----
+    await call(() => localStorage.setItem("studio.draft.v1:/products/new", JSON.stringify({ v: 1, at: Date.now(), f: { name: "newer-from-another-tab" } })));
+    const survived = await call(async () => {
+      document.body.append(document.createElement("div")); // a change of the page: the observer runs
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await new Promise((r) => setTimeout(r, 50));
+      return localStorage.getItem("studio.draft.v1:/products/new") !== null;
+    });
+    assert.equal(survived, true, "a later change of the created page does not clear a newer draft");
+    await call(() => localStorage.removeItem("studio.draft.v1:/products/new"));
+
+    // ---- a refused POST: the page says only what is true about the draft ----
+    const refuse = () => call(() => { const f = document.querySelector("form.studio-brief"); f.querySelector("input[name=csrf]").value = "0".repeat(64); f.noValidate = true; f.submit(); return true; });
+    await go("/products/new");
+    await fill("#f-name", "typed-text");
+    await saved_(KEY, "typed-text");
+    await refuse();
+    await settle(`document.readyState === "complete" && !!document.querySelector("[data-draft-refused]")`, "the refusal page");
+    await settle(`document.querySelector("[data-draft-text]").textContent === "What you wrote is saved in this browser. Nothing was sent."`, "the note is upgraded when a draft is found");
+    assert.equal(await value(`document.querySelector("[data-draft-back] a").getAttribute("href")`), "/products/new");
+    await call(() => localStorage.removeItem("studio.draft.v1:/products/new"));
+    await go("/products/new");
+    await refuse();
+    await settle(`document.readyState === "complete" && !!document.querySelector("[data-draft-refused]")`, "the second refusal page");
+    await settle(`document.querySelector("[data-draft-text]").textContent === "Nothing was sent. Go back with the browser's Back button to keep what you typed."`, "with no draft: the Back button");
+    assert.equal(await value(`!!document.querySelector("[data-draft-back]")`), false, "and no link that would lead to an empty form");
 
     // ---- a question's answer ----
     await go("/questions");
-    const AK = "studio.draft.v1:question:Q-1";
     await settle(`!!document.getElementById("answer-Q-1")`, "the answer box");
+    // The key names the question and when it was asked, so a reused ref after a reset never gets old text.
+    const AK = `studio.draft.v1:${await value(`document.getElementById("answer-Q-1").form.dataset.draft`)}`;
+    assert.match(AK, /^studio\.draft\.v1:question:Q-1:\d{13}$/);
     await fill("#answer-Q-1", "Call it pantry.");
-    await settle(`(localStorage.getItem(${JSON.stringify(AK)}) || "").includes("Call it pantry")`, "the answer is saved");
-    await value(`localStorage.setItem("studio.draft.v1:question:Q-99", JSON.stringify({ v: 1, at: Date.now(), f: { answer: "for a question that is gone" } })), localStorage.setItem("studio.draft.v1:/old", JSON.stringify({ v: 1, at: Date.now() - 31 * 86400000, f: { a: "old" } }))`);
+    await saved_(AK, "Call it pantry");
+    await value(`localStorage.setItem("studio.draft.v1:question:Q-1:1000", JSON.stringify({ v: 1, at: Date.now(), f: { answer: "from before a state reset" } })), localStorage.setItem("studio.draft.v1:question:Q-99", JSON.stringify({ v: 1, at: Date.now(), f: { answer: "for a question that is gone" } })), localStorage.setItem("studio.draft.v1:/old", JSON.stringify({ v: 1, at: Date.now() - 31 * 86400000, f: { a: "old" } }))`);
     await reload();
     await settle(`document.getElementById("answer-Q-1")?.value === "Call it pantry." && !!document.querySelector(".studio-draft")`, "the answer is back");
-    await settle(`localStorage.getItem("studio.draft.v1:question:Q-99") === null && localStorage.getItem("studio.draft.v1:/old") === null`, "a draft of a question that is not open, and an old draft, are dropped");
+    await waitCall("a draft of a question that is not open, one of a reused ref, and an old draft, are dropped", () => ["studio.draft.v1:question:Q-99", "studio.draft.v1:question:Q-1:1000", "studio.draft.v1:/old"].every((k) => localStorage.getItem(k) === null));
+    assert.equal(await call(() => document.getElementById("answer-Q-1").value), "Call it pantry.", "and the reused ref's old text never reached the box");
     assert.ok(await stored(AK), "the open question's draft stays");
     await value(`document.querySelector("form.studio-answer button[type=submit]").click()`);
     await settle(`location.pathname === "/questions" && location.search === "?done=answered" && document.readyState === "complete"`, "the answer is recorded");
-    await settle(`localStorage.getItem(${JSON.stringify(AK)}) === null`, "the answered question's draft is dropped");
+    await removed_(AK);
 
     // ---- no console error or CSP violation anywhere ----
-    const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "") && !/status of 422/.test(e.params.entry.text)) || e.method === "Runtime.exceptionThrown");
+    const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "") && !/status of (422|403)/.test(e.params.entry.text)) || e.method === "Runtime.exceptionThrown");
     assert.deepEqual(bad.map((e) => e.params.entry?.text ?? e.params.exceptionDetails?.text), []);
     ws.close();
   } finally {

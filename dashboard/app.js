@@ -764,11 +764,36 @@ function startLifecycle(m, page) {
       for (const k of M.staleDraftKeys(entries, Date.now(), scopes)) s.removeItem(k);
     });
   }
+  // The clear marker is acted on once, when the page first loads: a page left open must never erase a newer
+  // draft (another tab) on a later change of the page.
+  let first = true;
   function init() {
     if (!M) return;
-    for (const el of document.querySelectorAll("[data-draft-clear]")) {
-      const sk = M.draftStorageKey(el.dataset.draftClear);
-      if (sk) store((s) => s.removeItem(sk)); // the thing was created: its draft is done
+    if (first) {
+      first = false;
+      for (const el of document.querySelectorAll("[data-draft-clear]")) {
+        const sk = M.draftStorageKey(el.dataset.draftClear);
+        if (sk) store((s) => s.removeItem(sk)); // the thing was created: its draft is done
+      }
+    }
+    // A refused POST page: say what is true about the draft in this browser.
+    for (const box of document.querySelectorAll("[data-draft-refused]")) {
+      if (ready.has(box)) continue;
+      ready.add(box);
+      const prefix = M.draftStorageKey(box.dataset.draftRefused) ?? "";
+      const found = prefix && store((s) => {
+        for (let i = 0; i < s.length; i++) {
+          const k = s.key(i);
+          if (k && k.startsWith(prefix) && M.parseDraft(s.getItem(k), Date.now())) return true;
+        }
+        return false;
+      });
+      const text = box.querySelector("[data-draft-text]");
+      if (found && text) text.textContent = "What you wrote is saved in this browser. Nothing was sent.";
+      else if (text) {
+        text.textContent = "Nothing was sent. Go back with the browser's Back button to keep what you typed.";
+        box.querySelector("[data-draft-back]")?.remove();
+      }
     }
     for (const form of document.querySelectorAll("form[data-draft]")) setup(form);
   }

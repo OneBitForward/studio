@@ -261,9 +261,11 @@ export function versionUpdate(harness, ctx = {}) {
 
 // ---------- status and error pages ----------
 
-// savedNote: shown on a refusal of a form that keeps a draft in the browser (app.js): the text is not lost.
-export const savedNote = (back, label = "Go back to the form") =>
-  back ? `<p>What you wrote is saved in this browser. Nothing was sent.</p><p><a class="ob-button ob-button--secondary" href="${esc(back)}">${esc(label)}</a></p>` : "";
+// savedNote: shown on a refusal of a form that keeps a draft in the browser (app.js). Without script it claims
+// only what is certain; app.js checks the browser's storage (the draft key or key prefix in `draft`) and then says
+// that the text is saved, or, with no draft found, that the Back button is the way to keep what was typed.
+export const savedNote = ({ back, draft } = {}, label = "Go back to the form") =>
+  back ? `<div data-draft-refused="${esc(draft)}"><p data-draft-text>Nothing was sent. Go back to the form &mdash; if this browser saved a draft, it is restored there.</p><p data-draft-back><a class="ob-button ob-button--secondary" href="${esc(back)}">${esc(label)}</a></p></div>` : "";
 
 // unauthorizedPage: no session. The one thing to do is a command: `studio console open` opens this
 // browser signed in to the Console that is running (and says how to start it when none is).
@@ -451,7 +453,7 @@ const fromField = (from) => (returnFrom(from) === "questions" ? "" : hidden("fro
 // secondary, because the confirm step carries its primary button. A plain form POST (works without script);
 // the server checks the answer against the question again.
 function answerForm(q, ref, ctx, headId, from) {
-  const draft = Array.isArray(q.options) && q.options.length ? "" : ` data-draft="question:${esc(ref)}"`;
+  const draft = Array.isArray(q.options) && q.options.length ? "" : ` data-draft="question:${esc(ref)}:${Number.isFinite(Date.parse(q.ts)) ? Date.parse(q.ts) : 0}"`;
   const base = `<form method="post" action="/questions/answer" class="studio-answer"${draft} aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
   if (Array.isArray(q.options) && q.options.length) {
     const twice = needsConfirmStep(q);

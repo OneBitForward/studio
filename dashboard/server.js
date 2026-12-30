@@ -87,7 +87,7 @@ const NEW_PRODUCT_MAX_BODY = 192 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
 // The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
-const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: NEW_PRODUCT, "/questions/answer": "/questions" }));
+const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" } }));
 const CREATED_MS = 60 * 60 * 1000;
 const MAX_CREATED = 20;
 const MINUTE = 60_000;
