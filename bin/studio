@@ -660,6 +660,8 @@ Commands:
                 product looks [--json] | list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
                 product start <name> [--detach] | attach <name> | stop <name> | sessions [--json]
                   (the planner session in its own tmux server, with the harness permission allowlist)
+                product commit <name> -m <message> | install <name>
+                  (how a planner commits on its kickoff branch and installs from the checked lockfile)
   confirm     The Director only: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help

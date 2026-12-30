@@ -17,6 +17,12 @@ Files of the product, relative to the worktree:
 
 [prototype.md](prototype.md), next to this file, has the exact rules for the prototype and `map.json`. Read it before stage 2.
 
+Your commands run in a sandbox: no network, and no writes outside the worktree (git's own files included). So:
+
+- Commit only with `studio product commit <name> -m '<message>'`. It stages every change in the worktree and commits on the kickoff branch (no hooks, not pushed). Give the message as plain quoted text, line breaks inside the quotes are fine; no `$(…)`, here-document or other option, or the command runs inside the sandbox and fails. A plain `git add` or `git commit` cannot write git's files.
+- Install dependencies only with `studio product install <name>`. It runs `npm ci --ignore-scripts` after checking that the lockfile names only the npm registry; it refuses otherwise, and then you ask the Director.
+- `git status`, `git diff`, `git log` and `git show` work as usual.
+
 ## 0. Every session starts here
 
 1. Run `studio product status <name>`. It prints the stages, the current stage and any problem in `STATUS.md`.
@@ -123,7 +129,7 @@ For the architecture ask about "the architecture", for Launch about "the launch 
 - the goal and the scope (what is in, what is out);
 - the files to read first (spec, architecture, prototype screens, AGENT-GUIDE.md);
 - what is already decided or ruled out;
-- the rules that bind: dependency policy (exact pins, releases at least 14 days old, install scripts off, lockfile-only installs `npm ci --ignore-scripts`, no allowlist or age exception without the Director), no secrets or real personal data in code or tests, migrations, deploys and spend need the Director;
+- the rules that bind: dependency policy (exact pins, releases at least 14 days old, install scripts off, lockfile-only installs `npm ci --ignore-scripts` (in this session `studio product install <name>`), no allowlist or age exception without the Director), no secrets or real personal data in code or tests, migrations, deploys and spend need the Director;
 - adding a dependency to one product: `npm install --workspace @onebitforward/<name> --save-exact --ignore-scripts <pkg>@<version>`, a release at least 14 days old, the reason in the PR; never at the root, never without a pin;
 - CI runs the full `npm run test:ci` on every PR, so a change must keep every product's tests green, not only its own;
 - "attack your own work before reporting";

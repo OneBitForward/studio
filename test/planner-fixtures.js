@@ -46,6 +46,14 @@ export function sandbox({ max } = {}) {
   mkdirSync(dump);
   stubClaude(bin, dump);
   for (const b of ["tmux", "git"]) symlinkSync(which(b), join(bin, b));
+  // Linux (a CI runner has no bubblewrap): stand-ins that succeed, so start's own sandbox check passes in a start
+  // that runs as a child process too. macOS runs its real sandbox-exec check.
+  if (process.platform === "linux") {
+    for (const b of ["bwrap", "socat"]) {
+      writeFileSync(join(bin, b), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(bin, b), 0o755);
+    }
+  }
   symlinkSync(process.execPath, join(bin, "node"));
   writeFileSync(join(dump, "auth.json"), JSON.stringify(SUBSCRIPTION));
   const socket = `studio-products-test-${randomBytes(6).toString("hex")}`;
@@ -80,7 +88,8 @@ export function sandbox({ max } = {}) {
     const out = [];
     const err = [];
     use(m);
-    const code = await main(argv, { env: { ...env, ...(extra.env ?? {}) }, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), ...extra, ...(extra.env ? { env: { ...env, ...extra.env } } : {}) });
+    // sandboxCheck: Claude Code's sandbox counts as available (a CI runner has no bubblewrap); a test passes its own.
+    const code = await main(argv, { env: { ...env, ...(extra.env ?? {}) }, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), sandboxCheck: () => null, ...extra, ...(extra.env ? { env: { ...env, ...extra.env } } : {}) });
     return { code, out: out.join("\n"), err: err.join("\n") };
   }
   async function product(name, { brief = true } = {}) {
