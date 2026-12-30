@@ -547,9 +547,9 @@ test("status endpoint: GET with the session only, same-origin, states and times 
 test("confirmations end to end: repository page, menu and overview; forged and missing records stay needs you", async () => {
   await server.health.repos.refresh();
   const b = (await request(`/health/repos/${REPO}`)).body;
-  assert.match(b, /<li data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">[^]*?Confirmed by the Director<\/span>/);
-  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
-  assert.match(b, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts">/, "a forged record is ignored");
+  assert.match(b, /<li class="studio-page-check" data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">[^]*?Confirmed by the Director<\/span>/);
+  assert.match(b, /<li class="studio-page-check" data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
+  assert.match(b, /<li class="studio-page-check" data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts">/, "a forged record is ignored");
   assert.match(b, /1 warning\. 1 needs you\. 1 passed, 2 confirmed by you\./);
   // the menu: amber (one needs you, one expiring); the overview card counts it apart
   assert.match(b, /example-repo<span class="ob-nav__status ob-nav__status--warn" role="img" aria-label="Needs attention, checked just now">/);
@@ -559,7 +559,7 @@ test("confirmations end to end: repository page, menu and overview; forged and m
   C.clearRecord(confirmations, soon0.id, Date.now());
   await sleep(2100); // the reader reads the records at most every 2 seconds
   const after2 = (await request(`/health/repos/${REPO}`)).body;
-  assert.match(after2, /<li data-status="manual" data-needs-you data-key="push-protection" id="check-push-protection">/);
+  assert.match(after2, /<li class="studio-page-check" data-status="manual" data-needs-you data-key="push-protection" id="check-push-protection">/);
   assert.match(after2, /2 need you\. 1 passed, 1 confirmed by you\./);
   C.writeRecord(confirmations, soon0, now0);
 });

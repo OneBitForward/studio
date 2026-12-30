@@ -3,11 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { attestation, confirmRepoCheck, confirmRepoChecks, main, USAGE } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
+import { writeAtomic } from "../lib/director.js";
 import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS } from "./repo-fixtures.js";
 import { withoutAgentMarkers } from "./agent-env.js";
 
@@ -423,6 +424,17 @@ test("confirmRepoChecks: several checks after one live check, all or nothing, on
   // The caller can refuse a check too (the Console refuses one that is already confirmed).
   await assert.rejects(confirmRepoChecks({ ...base, only: (c) => { if (c.id === "push-protection") throw new C.ConfirmError("no", 3); } }), /no/);
   assert.equal(C.loadValid(dir, T0).length, 0);
+  // A write fails on the second check: the first is rolled back (here to its earlier record), and the audit says so.
+  await confirmRepoChecks({ ...base, checkIds: ["secret-scanning"], via: "cli", device: undefined });
+  const earlier = readFileSync(join(dir, "director", "confirmations", ID + ".json"), "utf8");
+  let writes = 0;
+  const failing = (file, text, mode) => { if (++writes === 2) throw Object.assign(new Error("disk"), { code: "EIO" }); return writeAtomic(file, text, mode); };
+  await assert.rejects(confirmRepoChecks({ ...base, now: () => T0 + DAY, write: failing }), /disk/);
+  assert.equal(readFileSync(join(dir, "director", "confirmations", ID + ".json"), "utf8"), earlier, "the first record is back as it was");
+  assert.equal(C.loadValid(dir, T0 + DAY).length, 1, "the second was never written");
+  assert.deepEqual(readFileSync(C.confirmationPaths(dir).audit, "utf8").trim().split("\n").map((l) => JSON.parse(l).action).slice(1), ["confirm", "confirm", "confirm-failed", "confirm-rolled-back"]);
+  for (const f of C.loadValid(dir, T0)) C.clearRecord(dir, f.id, T0);
+  rmSync(C.confirmationPaths(dir).audit);
   const out = await confirmRepoChecks(base);
   assert.deepEqual(out.map((x) => x.rec.checkId), ["secret-scanning", "push-protection"]);
   assert.equal(C.loadValid(dir, T0).length, 2);

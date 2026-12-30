@@ -361,16 +361,19 @@ function groupedRow(c, entry, ctx, hidden) {
   const look = typeof entry.attest === "string" && entry.attest ? `<p class="studio-page-check__look">Check that ${esc(entry.attest)}.</p>` : "";
   const act = needsConfirming(c) && canConfirm(c, ctx) ? confirmButton(c, ctx, c.confirmed ? "Renew" : "Mark as checked") : "";
   const row = checkRow(c, entry, { ...ctx, grouped: true }, { hidden });
-  return row.replace(/<\/li>$/, `${look || act ? `<div class="studio-page-check__act">${look}${act}</div>` : ""}</li>`);
+  return row.replace(/^<li /, '<li class="studio-page-check" ').replace(/<\/li>$/, `${look || act ? `<div class="studio-page-check__act">${look}${act}</div>` : ""}</li>`);
 }
 
 function pageGroupSection(g, catalogue, ctx, filter) {
   const gid = `g-page-${g.key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
   const visible = g.items.filter((c) => matches(c, filter)).length;
+  // "Mark all" covers exactly what the Director can see: the checks shown under the filter that still need him.
+  // The others stay in the form disabled, so app.js can include them when another filter shows them.
   const todo = g.items.filter(needsConfirming);
+  const shown = todo.filter((c) => matches(c, filter));
   const all =
     todo.length >= 2 && ctx.csrf && ctx.repo && todo.every((c) => CHECK_ID.test(c.id))
-      ? `<form method="post" action="/repos/confirm-group" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="page" value="${esc(g.key)}">${todo.map((c) => `<input type="hidden" name="check" value="${esc(c.id)}">`).join("")}<input type="hidden" name="status" value="${esc(filter)}"><button type="submit" class="ob-button ob-button--primary">Mark all ${todo.length} as checked</button></form>`
+      ? `<form method="post" action="/repos/confirm-group" class="ob-cluster studio-confirm-form studio-page-group__all" data-confirm-group${shown.length >= 2 ? "" : " hidden"}><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="page" value="${esc(g.key)}">${todo.map((c) => `<input type="hidden" name="check" value="${esc(c.id)}" data-check="${esc(c.id)}"${matches(c, filter) ? "" : " disabled"}>`).join("")}<input type="hidden" name="status" value="${esc(filter)}"><button type="submit" class="ob-button ob-button--primary"><span>Mark all <span data-count>${shown.length}</span> as checked</span></button></form>`
       : "";
   const link = externalLink(g.url, "Open the settings page");
   const rows = g.items
@@ -380,8 +383,7 @@ function pageGroupSection(g, catalogue, ctx, filter) {
   return {
     visible,
     html: `<section class="ob-check-group studio-page-group" aria-labelledby="${esc(gid)}" data-group${visible ? "" : " hidden"}>
-<div class="ob-check-group__header"><h2 class="ob-check-group__title" id="${esc(gid)}">${esc(g.page)}</h2><span class="ob-count">${g.items.length}<span class="ob-visually-hidden"> ${g.items.length === 1 ? "check" : "checks"}</span></span></div>
-<p class="ob-cluster studio-page-group__open">${link}${all}</p>
+<div class="ob-check-group__header studio-page-group__header"><h2 class="ob-check-group__title" id="${esc(gid)}">${esc(g.page)}</h2><span class="ob-count">${g.items.length}<span class="ob-visually-hidden"> ${g.items.length === 1 ? "check" : "checks"}</span></span>${link}${all}</div>
 <ul class="ob-check-list">${rows}</ul>
 </section>`,
   };

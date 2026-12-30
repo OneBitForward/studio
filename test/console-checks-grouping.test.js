@@ -107,18 +107,25 @@ test("a repository page puts the checks that share a GitHub settings page into o
   assert.equal(g.split("Open the settings page").length, 2, "one link for the page");
   assert.match(g, /href="https:\/\/github.com\/example-org\/example-repo\/settings\/security_analysis" target="_blank"/);
   for (const id of IDS) {
-    assert.match(g, new RegExp(`<li data-status="manual" data-needs-you data-key="${id}" id="check-${id}">`));
+    assert.match(g, new RegExp(`<li class="studio-page-check" data-status="manual" data-needs-you data-key="${id}" id="check-${id}">`));
     assert.match(g, new RegExp(`name="check" value="${id}"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">Mark as checked</button></form>`));
   }
   assert.match(g, /<p class="studio-page-check__look">Check that secret scanning is enabled\.<\/p>/);
   assert.doesNotMatch(g, /Check it on GitHub first/, "the per-check paragraph and link are replaced by the group's");
-  assert.match(g, /<form method="post" action="\/repos\/confirm-group" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="[0-9a-f]{64}"><input type="hidden" name="repo" value="example-org\/example-repo"><input type="hidden" name="page" value="\/settings\/security_analysis"><input type="hidden" name="check" value="secret-scanning"><input type="hidden" name="check" value="push-protection"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">Mark all 2 as checked<\/button>/);
+  // The heading row holds the name, the count, the link and the button; the button's ids are the visible checks.
+  assert.match(g, /<div class="ob-check-group__header studio-page-group__header"><h2[^]*?<\/h2><span class="ob-count">2[^]*?<\/span><a class="ob-link"[^]*?<form method="post" action="\/repos\/confirm-group" class="ob-cluster studio-confirm-form studio-page-group__all" data-confirm-group><input type="hidden" name="csrf" value="[0-9a-f]{64}"><input type="hidden" name="repo" value="example-org\/example-repo"><input type="hidden" name="page" value="\/settings\/security_analysis"><input type="hidden" name="check" value="secret-scanning" data-check="secret-scanning"><input type="hidden" name="check" value="push-protection" data-check="push-protection"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary"><span>Mark all <span data-count>2<\/span> as checked<\/span><\/button>/);
+  assert.match(g, /<div class="studio-page-check__act"><p class="studio-page-check__look">Check that secret scanning is enabled\.<\/p><form[^]*?<\/form><\/div><\/li>/, "the sentence and the button are inside the check's card");
   // The cards still count single checks, and the rows are not repeated outside the group.
   assert.match(html, /2 need you\./);
   assert.equal(html.split('data-key="secret-scanning"').length, 2);
   // On a filtered page the group's forms carry the filter.
   const filtered = group((await request(`${PAGE}?status=manual`)).body);
   assert.equal(filtered.split('name="status" value="manual"').length - 1, 3);
+  // Mark all N covers only what is shown: under a filter that shows one of the two, the button is hidden, and
+  // the other check's id is disabled so a filter change in the page can enable it again.
+  const none = group((await request(`${PAGE}?status=confirmed`)).body);
+  assert.match(none, /data-confirm-group hidden>/);
+  assert.equal(none.split(" disabled>").length - 1, 2, "no check is shown under Confirmed");
 });
 
 test("Mark all: records every listed check on its own, keeps the filter, one notice; the audit has one line per check", async () => {
@@ -184,4 +191,18 @@ test("Mark all refusals: another page, unknown, duplicate, one check, not manage
   confirmRoutes = null;
   assert.ok([409, 400].includes(mixed.status), `${mixed.status}`);
   assert.equal(C.loadValid(stateDir, T0).length, 0, "all or nothing");
+});
+
+test("the group route refuses another website: foreign Origin or cross-site fetch is 403 and nothing is written", async () => {
+  for (const c of C.loadValid(stateDir, T0)) C.clearRecord(stateDir, c.id, T0);
+  const body = new URLSearchParams({ csrf, repo: PRODUCT, page: "/settings/security_analysis" });
+  for (const id of IDS) body.append("check", id);
+  const text = body.toString();
+  const base = { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(text) };
+  assert.equal((await request("/repos/confirm-group", { method: "POST", headers: { ...base, Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" }, body: text })).status, 403);
+  assert.equal((await request("/repos/confirm-group", { method: "POST", headers: { ...base, Origin: "https://evil.example" }, body: text })).status, 403);
+  assert.equal((await request("/repos/confirm-group", { method: "POST", headers: { ...base, Origin: origin(), "Sec-Fetch-Site": "cross-site" }, body: text })).status, 403);
+  assert.equal((await request("/repos/confirm-group", { method: "POST", headers: { ...base, Cookie: undefined, Origin: origin() }, body: text })).status, 401);
+  assert.equal((await request("/repos/confirm-group")).status, 405);
+  assert.equal(C.loadValid(stateDir, T0).length, 0);
 });

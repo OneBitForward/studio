@@ -344,7 +344,7 @@ test("POST /repos/confirm: Mark as checked on the repository page; the CLI's con
   await server.health.repos.refresh();
   const pageUrl = `/health/repos/${PRODUCT}`;
   const before = (await request(pageUrl)).body;
-  const row = (html, id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}" id="check-${id}">[^]*?</details>[^]*?</li>`).exec(html)[0];
+  const row = (html, id) => new RegExp(`<li class="studio-page-check" data-status="[^"]*"[^>]* data-key="${id}" id="check-${id}">[^]*?</details>[^]*?</li>`).exec(html)[0];
   assert.match(row(before, "secret-scanning"), /<button type="submit" class="ob-button ob-button--primary">Mark as checked<\/button><\/form>/);
   assert.match(row(before, "secret-scanning"), /data-needs-you/);
   assert.doesNotMatch(before, /confirmed by you/);
