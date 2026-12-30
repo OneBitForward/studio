@@ -25,7 +25,7 @@ elif [ "$1" = api ]; then
     if [ "$1" = --input ]; then cp "$2" "$STUB_LOG/payload-$n.json"; fi
     shift
   done
-  echo '{"html_url":"https://example.test/review/1"}'
+  echo '{"html_url":"https://example.test/review/1","id":4242}'
 fi
 `,
   codex: `#!/bin/sh
@@ -290,4 +290,27 @@ test("a missing merge base refuses to review and posts nothing", opts, () => {
   assert.equal(f.payloads().length, 0);
   assert.deepEqual(readdirSync(f.root).filter((n) => n.startsWith("studio-review.")), []);
   assert.equal(git(f.work, "worktree", "list").split("\n").length, 1);
+});
+
+test("--sha, --prompt security and --json-out: bound to the exact head, the security prompt, a machine-readable result", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  const other = "0".repeat(40);
+  const moved = f.review("7", "--sha", other, "--json-out", join(f.root, "x.json"));
+  assert.equal(moved.status, 5, moved.stdout + moved.stderr);
+  assert.match(moved.stdout + moved.stderr, /nothing was reviewed/);
+  assert.equal(existsSync(join(f.root, "x.json")), false);
+  assert.equal(f.payloads().length, 0, "nothing posted");
+  for (const bad of [["--sha", "abc"], ["--prompt", "other"], ["--json-out", "relative.json"]]) assert.equal(f.review("7", ...bad).status, 2, bad.join(" "));
+  const out = join(f.root, "result.json");
+  const r = f.review("7", "--sha", f.head, "--prompt", "security", "--json-out", out);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(f.read("codex.prompt"), /Security Reviewer/);
+  const j = JSON.parse(readFileSync(out, "utf8"));
+  assert.equal(j.v, 1);
+  assert.equal(j.sha, f.head);
+  assert.equal(j.prompt, "security");
+  assert.equal(j.results.length, 1);
+  assert.deepEqual([j.results[0].reviewer, j.results[0].ok, j.results[0].parsed, j.results[0].posted, j.results[0].reviewId], ["codex", true, true, true, 4242]);
+  assert.deepEqual(j.results[0].counts, { high: 1, medium: 1, low: 2 });
+  assert.match(f.payloads()[0].body, /^Security review by Codex/);
 });

@@ -1,6 +1,6 @@
 {
   "description": "The harness allowlist of a Product Lead session started with studio product start (lib/product-lead.js). The session runs with --permission-mode default and a generated --settings file: Read and Edit inside the product's kickoff worktree, plus exactly the Bash rules in allow; everything else makes Claude Code ask the Director at the session's terminal. deny is added on top of the user-level harness rules (config/claude-permissions.json). Every allow rule is exact or ends in a space and * (never <word>*, which would also match git difftool or git show-branch), and must match one of the allow families in lib/product-lead.js (a closed list), so an edit here cannot add a broad rule such as Bash(*), Bash(git *), Bash(npm *) or Bash(studio *). Change this file only in a pull request the Product Director approved (a harness rule).",
-  "approved": "Product Director, 2026-12-29: planner sessions use a harness allowlist (studio questions, product read commands, the monorepo's checks, read-only git, git add and commit on the kickoff branch); no push, no SSH agent, the Director's web search and fetch servers stay available. Security gate, 2026-12-29: exact or space-star allow rules only; git diff exact forms; git commit -m only; denies for file-reading git options, git -C/-c, gh api, studio config set and re-enabling npm install scripts. Security gate delta, 2026-12-29: option prefixes (deny --pathspec, --fil, --te); git add only as -A, . or -- paths; npm ci exact. Security gate review of PR #83, 2026-12-30: no sandboxed write to the checkout's .git, so git add, git commit and npm ci are replaced by studio product commit <name> -m and studio product install <name>, harness commands that check first (approved by the Product Director, 2026-12-30). Lesson capture, 2026-12-30: the planner may record lessons (studio lesson add) and may never remove them (approved by the Product Director, 2026-12-30). Approvals tied to files, 2026-12-30: the planner may ask for a gate approval and check whether it still stands for its own product (studio product approval request <name>, studio product approval status), harness commands that fingerprint what is approved (approved by the Product Director, 2026-12-30). Validation stage, 2026-12-30 (security gate review; approved by the Product Director, 2026-12-30): the planner may start, follow and read the market research of its own product only (studio product research <name>, status <name>, show <name>), checked again by the harness; no web tools are added to the planner by this change. Costs read (approved by the Product Director, 2026-12-30, Q-9): the planner may list its own product's recorded costs (studio costs list), never another product's, and never add, edit or end them. Role names, 2026-12-30: the planner is now called the Product Lead and this file, its module and the skill are renamed to match; names only, with every allow and deny rule unchanged (approved by the Product Director, 2026-12-30, Q-10).",
+  "approved": "Product Director, 2026-12-29: planner sessions use a harness allowlist (studio questions, product read commands, the monorepo's checks, read-only git, git add and commit on the kickoff branch); no push, no SSH agent, the Director's web search and fetch servers stay available. Security gate, 2026-12-29: exact or space-star allow rules only; git diff exact forms; git commit -m only; denies for file-reading git options, git -C/-c, gh api, studio config set and re-enabling npm install scripts. Security gate delta, 2026-12-29: option prefixes (deny --pathspec, --fil, --te); git add only as -A, . or -- paths; npm ci exact. Security gate review of PR #83, 2026-12-30: no sandboxed write to the checkout's .git, so git add, git commit and npm ci are replaced by studio product commit <name> -m and studio product install <name>, harness commands that check first (approved by the Product Director, 2026-12-30). Lesson capture, 2026-12-30: the planner may record lessons (studio lesson add) and may never remove them (approved by the Product Director, 2026-12-30). Approvals tied to files, 2026-12-30: the planner may ask for a gate approval and check whether it still stands for its own product (studio product approval request <name>, studio product approval status), harness commands that fingerprint what is approved (approved by the Product Director, 2026-12-30). Validation stage, 2026-12-30 (security gate review; approved by the Product Director, 2026-12-30): the planner may start, follow and read the market research of its own product only (studio product research <name>, status <name>, show <name>), checked again by the harness; no web tools are added to the planner by this change. Costs read (approved by the Product Director, 2026-12-30, Q-9): the planner may list its own product's recorded costs (studio costs list), never another product's, and never add, edit or end them. Role names, 2026-12-30: the planner is now called the Product Lead and this file, its module and the skill are renamed to match; names only, with every allow and deny rule unchanged (approved by the Product Director, 2026-12-30, Q-10). Product pull requests, 2026-12-30 (proposed, pending the Product Director's approval): the Product Lead may ship, follow, read the findings of and move on from the pull requests of its own product only (studio product pr ship <name>, status <name>, findings <name>, next <name>), harness commands that check, push to the product's own branch, review and merge; no command merges, resolves a review thread or answers a review for the session.",
   "allow": [
     {
       "rule": "Bash(studio ask *)",
@@ -141,6 +141,26 @@
     {
       "rule": "Bash(studio product research show <name>)",
       "reason": "Print this product's stored research document (untrusted data) from the state folder, which the Product Lead cannot read."
+    },
+    {
+      "rule": "Bash(studio product pr ship <name> *)",
+      "reason": "Push one slice of this product to its own product/<name>/NN-slug branch after the harness's checks; the harness opens, reviews and merges the pull request (outside the sandbox)."
+    },
+    {
+      "rule": "Bash(studio product pr status <name>)",
+      "reason": "Where this product's current slice is: pushed, checks, reviews, waiting for the Director, merged."
+    },
+    {
+      "rule": "Bash(studio product pr status <name> --json)",
+      "reason": "The same, as JSON."
+    },
+    {
+      "rule": "Bash(studio product pr findings <name>)",
+      "reason": "What the harness's reviews and CI found on the pushed head, labelled as untrusted data (the session never reads PR comments)."
+    },
+    {
+      "rule": "Bash(studio product pr next <name>)",
+      "reason": "After the merge, reset the kickoff branch to the default branch, only when the tree is clean and at the merged head."
     },
     {
       "rule": "Bash(studio product approval request <name> *)",

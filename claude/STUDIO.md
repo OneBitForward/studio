@@ -12,6 +12,7 @@ These rules apply to every project on this machine.
 
 ## Approval gates
 - Agents may auto-merge a PR after checks and agent reviews pass.
+- Product pull requests are pushed, reviewed and merged only by `studio product pr`. A session never merges, resolves review threads or answers review comments itself.
 - Production deploys, schema migrations, spending, public publishing and security exceptions always need the Director.
 - Agents never set, extend or clear a Director confirmation, and never run `studio confirm` or `studio questions withdraw`.
 - This machine is trusted: security effort goes to the products and what gets deployed (`docs/threat-model.md` in the studio repo). Do not add Director-facing friction (codes, passkeys, ceremonies) against same-user processes.

@@ -2,6 +2,12 @@
 # studio review: run the configured Code Reviewer(s) on a GitHub PR and post findings.
 # Sourced by bin/studio. Needs REPO, say, have, config_effective, config_validate.
 # Bash 3.2 compatible.
+#
+#   studio review <pr> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE]
+#     --sha       review only when the PR head is exactly this commit (exit 5 otherwise; nothing is run or posted)
+#     --prompt    code (review/prompt.md, the default) or security (review/security-prompt.md); same output format
+#     --json-out  also write the result as JSON to FILE (studio product pr stores the findings by severity):
+#                 {v: 1, pr, sha, prompt, results: [{reviewer, model, ok, parsed, posted, reviewId, counts, findings}]}
 
 REVIEW_TMP=""
 REVIEW_TOP=""
@@ -36,12 +42,16 @@ review_valid_lines() {
   ' "$1"
 }
 
-# review_prompt BASE_SHA: print the reviewer prompt with the base filled in.
+# review_prompt BASE_SHA [FILE]: print the reviewer prompt (review/prompt.md, or FILE) with the base filled in.
 review_prompt() {
   local text
-  text="$(cat "$REPO/review/prompt.md")"
+  text="$(cat "${2:-$REPO/review/prompt.md}")"
   printf '%s\n' "${text//\{\{BASE\}\}/$1}"
 }
+
+# The variables a reviewer never gets: API keys (the reviewers run on the Director's subscriptions, never a paid
+# key) and GitHub tokens (a reviewer reads the checkout; it never needs the API).
+REVIEW_UNSET=(-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN)
 
 # review_run LABEL WORKTREE PROMPT_FILE OUT_FILE: run one reviewer. Output text lands in OUT_FILE.
 review_run() {
@@ -53,13 +63,13 @@ review_run() {
     [ -n "$model" ] && args+=(-m "$model")
     args+=(-)
     # STUDIO_AGENT=1 marks the harness's own agent sessions: studio confirm and dashboard-tier answers refuse them.
-    STUDIO_AGENT=1 codex "${args[@]}" <"$prompt" >"$out.log" 2>&1 || rc=$?
+    env "${REVIEW_UNSET[@]}" STUDIO_AGENT=1 codex "${args[@]}" <"$prompt" >"$out.log" 2>&1 || rc=$?
   else
     model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
     # Subscription login only: drop any API credentials from the environment.
     # No shell tool: git diff and git log accept --output=<path>, which writes files.
     # The diff is handed over as a file inside the worktree instead.
-    (cd "$wt" && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN STUDIO_AGENT=1 claude -p \
+    (cd "$wt" && env "${REVIEW_UNSET[@]}" STUDIO_AGENT=1 claude -p \
       --model "$model" \
       --tools "Read,Grep,Glob" \
       --allowedTools "Read,Grep,Glob" \
@@ -129,28 +139,66 @@ review_payload_unparsed() {
 
 # review_post PR PAYLOAD_FILE FALLBACK_FILE: post one review. Only when GitHub rejects the
 # inline positions (HTTP 422) retry once with the FALLBACK_FILE, which has every finding in the body.
+# The new review's id lands in PAYLOAD_FILE.id (empty when GitHub did not say).
 review_post() {
   local pr="$1" payload="$2" fallback="$3" resp url errf="$2.err"
+  : >"$payload.id"
   if ! resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$payload" 2>"$errf")"; then
     grep -q 'HTTP 422' "$errf" 2>/dev/null || return 1
     resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$fallback" 2>/dev/null)" || return 1
   fi
   url="$(printf '%s' "$resp" | jq -r '.html_url // empty' 2>/dev/null || true)"
+  printf '%s' "$resp" | jq -r '(.id // empty) | select(type == "number") | floor' >"$payload.id" 2>/dev/null || : >"$payload.id"
   [ -n "$url" ] && say "posted  $url"
   return 0
 }
 
+# review_result LABEL MODEL OK PARSED POSTED ID FINDINGS: one result line for --json-out.
+review_result() {
+  jq -nc --arg reviewer "$1" --arg model "$2" --argjson ok "$3" --argjson parsed "$4" --argjson posted "$5" --arg id "$6" --argjson f "$7" '
+    {reviewer: $reviewer, model: $model, ok: $ok, parsed: $parsed, posted: $posted,
+     reviewId: (if $id == "" then null else ($id | tonumber) end),
+     counts: {high: ($f | map(select(.severity == "high")) | length), medium: ($f | map(select(.severity == "medium")) | length), low: ($f | map(select(.severity == "low")) | length)},
+     findings: $f}' >>"$REVIEW_TMP/results.jsonl"
+}
+
 cmd_review() {
-  local pr="" post=1 a reviewer reason rc=0 info sha base basesha wt label model header
-  for a in "$@"; do
+  local pr="" post=1 a reviewer reason rc=0 info sha base basesha wt label model header want="" kind=code jsonout="" promptfile
+  local usage="usage: studio review <pr-number> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE]"
+  while [ $# -gt 0 ]; do
+    a="$1"
     case "$a" in
       --no-post) post=0 ;;
+      --sha | --prompt | --json-out)
+        [ $# -ge 2 ] || { say "$usage"; return 2; }
+        case "$a" in
+          --sha) want="$2" ;;
+          --prompt) kind="$2" ;;
+          --json-out) jsonout="$2" ;;
+        esac
+        shift
+        ;;
       -*) say "unknown option: $a"; return 2 ;;
-      *) pr="$a" ;;
+      *) [ -z "$pr" ] || { say "$usage"; return 2; }; pr="$a" ;;
     esac
+    shift
   done
   case "$pr" in
-    "" | *[!0-9]*) say "usage: studio review <pr-number> [--no-post]"; return 2 ;;
+    "" | *[!0-9]*) say "$usage"; return 2 ;;
+  esac
+  case "$want" in
+    "") ;;
+    *[!0-9a-f]*) say "--sha must be the full 40-character commit id"; return 2 ;;
+    *) [ "${#want}" = 40 ] || { say "--sha must be the full 40-character commit id"; return 2; } ;;
+  esac
+  case "$kind" in
+    code) promptfile="$REPO/review/prompt.md" ;;
+    security) promptfile="$REPO/review/security-prompt.md" ;;
+    *) say "--prompt is code or security"; return 2 ;;
+  esac
+  case "$jsonout" in
+    "" | /*) ;;
+    *) say "--json-out needs an absolute path"; return 2 ;;
   esac
   reviewer="$(config_effective STUDIO_REVIEWER)"
   if ! reason="$(config_validate STUDIO_REVIEWER "$reviewer")"; then
@@ -183,11 +231,16 @@ cmd_review() {
     say "could not fetch the head of PR #$pr from origin"
     return 1
   fi
+  if [ -n "$want" ] && [ "$sha" != "$want" ]; then
+    say "the head of PR #$pr is $sha, not $want; nothing was reviewed"
+    return 5
+  fi
   git -C "$REVIEW_TOP" fetch --quiet origin "$base" 2>/dev/null || { say "could not fetch base branch $base from origin"; return 1; }
   basesha="$(git -C "$REVIEW_TOP" rev-parse FETCH_HEAD)"
 
   wt="$REVIEW_TMP/wt"
-  git -C "$REVIEW_TOP" worktree add --quiet --detach "$wt" "$sha" || { say "could not create a worktree for PR #$pr"; return 1; }
+  # No hooks or fsmonitor of the reviewed repository run while its worktree is made.
+  git -C "$REVIEW_TOP" -c core.hooksPath=/dev/null -c core.fsmonitor= worktree add --quiet --detach "$wt" "$sha" || { say "could not create a worktree for PR #$pr"; return 1; }
 
   local valid
   if ! git -C "$wt" merge-base "$basesha" "$sha" >/dev/null 2>&1; then
@@ -199,7 +252,8 @@ cmd_review() {
     return 1
   fi
   valid="$(review_valid_lines "$REVIEW_TMP/pr.diff" | jq -R -s -c 'split("\n") | map(select(length > 0))')" || { say "could not read the PR diff"; return 1; }
-  review_prompt "$basesha" >"$REVIEW_TMP/prompt.md"
+  review_prompt "$basesha" "$promptfile" >"$REVIEW_TMP/prompt.md"
+  : >"$REVIEW_TMP/results.jsonl"
 
   case "$reviewer" in both) set -- codex claude ;; *) set -- "$reviewer" ;; esac
   for label in "$@"; do
@@ -210,18 +264,22 @@ cmd_review() {
       model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
       header="Second review by Claude (model: $model) — automated, posted by studio review"
     fi
+    [ "$kind" = security ] && header="${header/Second review/Security review}"
     local out="$REVIEW_TMP/$label.out" payload="$REVIEW_TMP/$label.json" findings summary
     if [ "$label" = claude ]; then
       cp "$REVIEW_TMP/pr.diff" "$wt/.studio-pr.diff"
       { cat "$REVIEW_TMP/prompt.md"; printf '\nYou have no shell. The output of that git diff command is in the file .studio-pr.diff in the current directory. Read it, and read other files for context.\n'; } >"$REVIEW_TMP/prompt.claude.md"
     fi
+    local parsed=true
     if ! review_run "$label" "$wt" "$REVIEW_TMP/prompt.md" "$out"; then
       say "FAIL    $label reviewer did not complete"
+      review_result "$label" "$model" false false false "" "[]"
       rc=3
       continue
     fi
     if [ ! -s "$out" ]; then
       say "FAIL    $label reviewer produced no output"
+      review_result "$label" "$model" false false false "" "[]"
       rc=3
       continue
     fi
@@ -233,18 +291,29 @@ cmd_review() {
       review_payload_unparsed "$header" "$sha" "$out" >"$payload"
       cp "$payload" "$payload.plain"
       summary="unparsed output"
+      parsed=false
+      findings="[]"
     fi
     if [ "$post" = 0 ]; then
       say "would post to PR #$pr ($label):"
       jq . "$payload"
       say "review $label: $summary (not posted)"
+      review_result "$label" "$model" true "$parsed" false "" "$findings"
     elif review_post "$pr" "$payload" "$payload.plain"; then
       say "review $label: $summary (posted to PR #$pr)"
+      review_result "$label" "$model" true "$parsed" true "$(cat "$payload.id" 2>/dev/null)" "$findings"
     else
       say "FAIL    could not post the $label review to PR #$pr"
+      review_result "$label" "$model" true "$parsed" false "" "$findings"
       rc=4
     fi
   done
+  if [ -n "$jsonout" ]; then
+    if ! { jq -s --argjson pr "$pr" --arg sha "$sha" --arg prompt "$kind" '{v: 1, pr: $pr, sha: $sha, prompt: $prompt, results: .}' "$REVIEW_TMP/results.jsonl" >"$jsonout.tmp" && mv "$jsonout.tmp" "$jsonout"; }; then
+      say "FAIL    could not write $jsonout"
+      rc=4
+    fi
+  fi
   review_cleanup
   return "$rc"
 }

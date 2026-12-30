@@ -248,23 +248,23 @@ In the studio now:
 
 ### 5. Build (Software Factory)
 
-The Software Factory builds the product in small slices: the Product Lead plans each one, a Senior Engineer or an Engineer implements it inside the Product Lead's session, and the Security and Architecture Reviewers check it there. Pushing the branch, the Code Reviewer and the merge happen outside the session, and no studio command does them for a product yet. **Partly built.**
+The Software Factory builds the product in small slices: the Product Lead plans each one, a Senior Engineer or an Engineer implements it inside the Product Lead's session, and the Security and Architecture Reviewers check it there. studio product pr then pushes the slice to its own branch, opens the pull request, runs the Code Reviewer and a security review on the exact commit, and merges it once everything passes. **Partly built.**
 
 Who: Product Lead, Senior Engineer, Engineer, Security Reviewer, Architecture Reviewer, CI, Code Reviewer, you.
 
-The Software Factory: The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged once all of them pass. Today the engineers and the Security and Architecture Reviewers work inside the Product Lead's session; pushing, the Code Reviewer and the merge are done by you, outside it.
+The Software Factory: The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged once all of them pass. The engineers and the Security and Architecture Reviewers work inside the Product Lead's session; studio product pr pushes, reviews and merges outside it, and asks you only for migrations, deploy settings, new dependencies or anything it cannot settle.
 
 1. Plan a slice: the Product Lead picks the next small change from the architecture's plan and briefs a Senior Engineer or an Engineer. _(Product Lead)_
-2. Implement: the Senior Engineer (hard or security-sensitive work) or the Engineer (routine work) runs as a subagent in the Product Lead's session, under the same sandbox, and writes the code and its tests in the product's kickoff working copy. The Product Lead saves it with studio product commit. Every slice lands on the one kickoff branch; there is no branch per slice yet. _(Senior Engineer, Engineer, Product Lead)_
+2. Implement: the Senior Engineer (hard or security-sensitive work) or the Engineer (routine work) runs as a subagent in the Product Lead's session, under the same sandbox, and writes the code and its tests in the product's kickoff working copy. The Product Lead saves it with studio product commit. _(Senior Engineer, Engineer, Product Lead)_
 3. Security and Architecture Reviewers: subagents in the same session review the committed change, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer. _(Security Reviewer, Architecture Reviewer)_
-4. Open the pull request: nothing is pushed from a Product Lead session (git push is denied and the sandbox has no network), and no studio command pushes a product branch yet. For now you push the kickoff branch and open the pull request yourself. **Planned.** _(you)_
+4. Open the pull request: studio product pr ship checks the slice first (the product's own folders only, its size, the approvals, a secret scan of every added line), then pushes it to its own branch product/NAME/NN-slug and opens the pull request. Nothing is ever force-pushed or pushed to main. _(Product Lead)_
 5. Checks: CI runs the tests, the coverage check and the security checks on the pull request. _(CI)_
-6. Code Reviewer: studio review on the pull request. It is not on the Product Lead's allowlist and needs the network, so for now you run it at a terminal. **Planned.** _(Code Reviewer, you)_
-7. Merge: gh pr merge is denied in the Product Lead's session and no studio command merges a product pull request yet. For now you merge it on GitHub once the checks and reviews pass. **Planned.** _(you)_
+6. Code Reviewer and a security review: the harness runs both on the exact commit of the pull request, outside the session. A high or medium finding goes back to the Product Lead (studio product pr findings) for a fix; after three rounds it asks you. _(Code Reviewer, Security Reviewer)_
+7. Merge: once every required check is green on that commit, both reviews found nothing high or medium and nobody else left an open thread, the harness checks the pull request again and squash-merges exactly that commit. Database migrations, deploy settings and new dependencies wait for your answer first. _(Product Lead)_
 
 What you do:
 
-- For now: push the product's kickoff branch, open the pull request, run studio review on it and merge it once the checks and reviews pass. No studio command does this for a product yet.
+- Answer when studio product pr asks: a database migration or schema, deploy settings, a new dependency, review comments from someone other than the harness, or findings still open after three rounds. The pull request stays open until you do.
 - Answer a question when something needs you, for example a database change or anything that costs money.
 - If the Product Lead changed files that decide what its check commands run (package scripts, the lockfile, hooks, test settings), its check commands ask first. Read the list and press Accept these changes on the Product Lead's card or its Needs you row, or run studio product accept-check-files NAME in a terminal.
 
@@ -281,6 +281,7 @@ What ends it: Build is finished when every pull request in the architecture's pl
 Commands:
 
 - `studio product status NAME`
+- `studio product pr status NAME`
 - `studio product accept-check-files NAME`
 - `studio repo check`
 
@@ -297,12 +298,15 @@ In the studio now:
 - Command `studio product commit`
 - Command `studio product install`
 - Command `studio product accept-check-files`
+- Command `studio product pr`
+- File `lib/product-pr.js`
+- File `lib/product-pr-worker.js`
 
 Not built yet:
 
-- A studio command that pushes a product's branch and opens its pull request, run outside the sandbox.
-- Running studio review and merging a product pull request without you (gh pr merge stays denied in the Product Lead's session).
-- A branch per slice: today every slice lands on the product's kickoff branch.
+- The Console's list of a product's pull requests, and resuming a waiting slice from the Console once you answer.
+- A required review status on GitHub, so the default branch itself refuses a merge without the harness's reviews.
+- Stacked slices (more than one open pull request per product) and pull requests to the shared packages.
 
 ### 6. Launch
 
