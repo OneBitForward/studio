@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import {
   ask as rawAsk, record, state, ingest, findQuestion, rejectReason, secretKind, cleanText, validLink, validProject, validRef,
   isHighStakes, resolveTier, skeleton, mixedScriptWord, paths, withLock, readLines, writeSnapshot, DirectorError, LIMITS, ensureDir,
-  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS, cleanNote,
+  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS, cleanNote, directorOptions, changesOption, isDirectorChanges, DIRECTOR_CHANGES,
 } from "../lib/director.js";
 import { flush, outboxStatus, queueReceipt } from "../lib/notify.js";
 import { main } from "../lib/director-cli.js";
@@ -737,4 +737,94 @@ test("cli: --note is the Director's text: refused in an agent or CI session even
   // The chat-tier answer without a note is unchanged for an agent session (as before this feature).
   assert.equal(await cli(dir, { CLAUDECODE: "1" }).run("answer", "set", "Q-1", "changes", "--source", "cli"), 0);
   assert.ok(!("note" in findQuestion(dir, "Q-1").answer));
+});
+
+// ---------- the Director's Changes: a reserved answer on every question ----------
+
+test("changes: every question offers it unless the asker offers an equivalent; lookalike spellings are refused at ask time", () => {
+  assert.equal(DIRECTOR_CHANGES, "changes");
+  assert.deepEqual(directorOptions({ options: ["Build it", "Keep manual"] }), ["changes"]);
+  assert.deepEqual(directorOptions({}), ["changes"], "a free-text question too");
+  for (const own of [["approve", "changes"], ["approve", "Changes"], ["go", "no-go", "change direction"], ["Yes", "CHANGE DIRECTION"]]) {
+    assert.deepEqual(directorOptions({ options: own }), [], own.join("/"));
+    assert.equal(changesOption({ options: own }), own.find((o) => /chang/i.test(o)));
+  }
+  assert.equal(isDirectorChanges({ options: ["A", "B"] }, "changes"), true);
+  assert.equal(isDirectorChanges({ options: ["A", "B"] }, "Changes"), false, "exact after normalising");
+  assert.equal(isDirectorChanges({ options: ["approve", "changes"] }, "changes"), false, "the asker's own option");
+  const dir = tmp();
+  for (const bad of ["ᴄhanges", "Chang3s", "changes!", "change-direction", "CHANGE_DIRECTION", "c h a n g e s"]) {
+    assert.throws(() => ask(dir, { project: "p", summary: "x", options: ["approve", bad] }, T0), /spelled like the Director's reserved changes answer/, bad);
+  }
+  assert.throws(() => ask(dir, { project: "p", summary: "x", options: ["chаnges", "approve"] }, T0), /lookalike/, "Cyrillic a: refused by the text rules");
+  assert.throws(() => ask(dir, { project: "p", summary: "x", options: ["changes", "change direction"] }, T0), /at most one changes option/);
+  assert.equal(ask(dir, { project: "p", summary: "x", options: ["Approve", "CHANGES"] }, T0).question.options[1], "CHANGES");
+  assert.deepEqual(readLines(paths(dir).questions).length, 1);
+});
+
+test("changes: the reserved answer needs a note, is never an option the asker offered, and Telegram cannot give it", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Automate the export?", options: ["Build it", "Keep manual"] }, T0);
+  ask(dir, { project: "p", summary: "Anything else?" }, T0);
+  ask(dir, { project: "p", summary: "Spec ready", options: ["approve", "Changes"] }, T0);
+  // Without a note: refused before anything is written, for options and free text alike.
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "changes", source: "cli" }, T0), /changes needs a note/);
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "CHANGES", note: "  ", source: "cli" }, T0), /changes needs a note/);
+  assert.throws(() => record(dir, { ref: "Q-2", answer: "Changes", source: "cli" }, T0), /changes needs a note/);
+  // From Telegram: refused (the reply's receipt says why), with or without a note in the file.
+  writeReply(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "changes" }));
+  writeReply(join(p.replies, "Q-2-a.json"), JSON.stringify({ ref: "Q-2", answer: "changes", note: "do X" }));
+  const ing = ingest(dir, T0);
+  assert.equal(ing.accepted, 0);
+  assert.deepEqual(ing.outcomes.map((o) => /Console or at a terminal/.test(o.reason)), [true, true]);
+  assert.deepEqual(readLines(p.answers), [], "nothing written");
+  // A number names only the asker's options, never the reserved one.
+  assert.equal(record(dir, { ref: "Q-1", answer: "3", note: "x", source: "cli" }, T0).reason, "answer is not one of the options");
+  // With a note from a terminal: accepted, exactly "changes".
+  const ok = ask(dir, { project: "p", summary: "Automate it?", options: ["Build it", "Keep manual"] }, T0).question.ref;
+  const r = record(dir, { ref: ok, answer: "Changes", note: "Neither: buy the plugin instead.", source: "cli" }, T0);
+  assert.deepEqual([r.reason, r.answer.answer, r.answer.note], [null, "changes", "Neither: buy the plugin instead."]);
+  assert.equal(findQuestion(dir, ok).status, "answered");
+  const free = ask(dir, { project: "p", summary: "Name?" }, T0).question.ref;
+  assert.equal(record(dir, { ref: free, answer: " changes ", note: "Ask me again after the brief.", source: "console", confirm: CONSOLE }, T0).answer.answer, "changes");
+  // The asker's own Changes option keeps its spelling and its optional note, also from Telegram.
+  writeReply(join(p.replies, "Q-3-a.json"), JSON.stringify({ ref: "Q-3", answer: "changes" }));
+  assert.equal(ingest(dir, T0).accepted, 1);
+  assert.deepEqual([findQuestion(dir, "Q-3").answer.answer, findQuestion(dir, "Q-3").answer.source], ["Changes", "telegram"]);
+  // Read time: a reserved changes line from Telegram or without a note never counts on a question with options.
+  const q = { ref: "Q-9", tier: "chat", options: ["A", "B"] };
+  assert.equal(rejectReason(q, { source: "telegram", answer: "changes", note: "x" }), "changes is answered in the Console or at a terminal, with a note");
+  assert.equal(rejectReason(q, { source: "cli", answer: "changes" }), "changes needs the Director's note: what should change");
+  assert.equal(rejectReason(q, { source: "cli", answer: "changes", note: "x" }), null);
+  assert.equal(rejectReason({ ...q, options: ["A", "changes"] }, { source: "telegram", answer: "changes" }), null, "the asker's own option");
+});
+
+test("changes: tier rules unchanged; agents cannot give it; answer get returns it like any accepted answer; questions --json lists it apart", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("ask", "--project", "p", "--action", "deploy", "Ship v2?", "--option", "approve", "--option", "hold");
+  await c.run("ask", "--project", "p", "--action", "question", "Automate?", "--option", "Build it", "--option", "Keep manual");
+  // Dashboard tier: a terminal answer without the Director's provenance does not count, note or not.
+  assert.match(record(dir, { ref: "Q-1", answer: "changes", note: "x", source: "cli" }, T0).reason, /answered by the Director in the Console/);
+  // Agents: --note is refused, and without it changes is refused, so an agent session cannot give it at any tier.
+  const agent = cli(dir, { CLAUDECODE: "1" });
+  assert.equal(await agent.run("answer", "set", "Q-2", "changes", "--note", "x", "--source", "cli"), 2);
+  assert.equal(await agent.run("answer", "set", "Q-2", "changes", "--source", "cli"), 2);
+  assert.match(agent.err(), /changes needs a note/);
+  assert.equal(findQuestion(dir, "Q-2").status, "open");
+  c.reset();
+  await c.run("questions", "--open", "--json");
+  const list = JSON.parse(c.out());
+  assert.deepEqual(list.map((q) => [q.ref, q.options, q.directorOptions]), [["Q-1", ["approve", "hold"], ["changes"]], ["Q-2", ["Build it", "Keep manual"], ["changes"]]]);
+  // The Director at the terminal: recorded; answer get --wait returns at once with exit 0 and the note.
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-2", "changes", "--note", "Neither: use the vendor API.", "--source", "cli"), 0);
+  c.reset();
+  assert.equal(await c.run("answer", "get", "Q-2", "--wait", "5"), 0);
+  assert.deepEqual([JSON.parse(c.out()).answer, JSON.parse(c.out()).note], ["changes", "Neither: use the vendor API."]);
+  c.reset();
+  await c.run("questions", "--json");
+  assert.deepEqual(JSON.parse(c.out()).find((q) => q.ref === "Q-2").directorOptions, ["changes"]);
 });

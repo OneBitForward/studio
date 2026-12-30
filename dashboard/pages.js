@@ -4,7 +4,7 @@ import { COSTS_ICON, PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
-import { effectiveTier } from "../lib/director.js";
+import { DIRECTOR_CHANGES, directorOptions, effectiveTier, isDirectorChanges } from "../lib/director.js";
 import { GATE_DEFS, bindingProblem, shortFingerprint } from "../lib/approval-record.js";
 import { SPEND_LABEL, describeSpend, readSpend } from "../lib/spend.js";
 
@@ -490,9 +490,10 @@ export function noteKind(q, option) {
   return /^(?:changes?|request changes|revise|rework)\b|^change\b/.test(o) ? "change" : "";
 }
 
-// asksForNote Q ANSWER: ANSWER is one of Q's options and not the approving one, so a choice without a note goes to
-// the second page, which asks what should change (or why). The note stays optional there.
-export const asksForNote = (q, answer) => Boolean(q) && Array.isArray(q.options) && q.options.includes(answer) && noteKind(q, answer) !== "";
+// asksForNote Q ANSWER: ANSWER is one of Q's options and not the approving one, or the Director's Changes
+// (lib/director.js directorOptions), so a choice without a note goes to the second page, which asks what should
+// change (or why). The note stays optional there, except for the Director's Changes, which needs it.
+export const asksForNote = (q, answer) => Boolean(q) && (isDirectorChanges(q, answer) || (Array.isArray(q.options) && q.options.includes(answer) && noteKind(q, answer) !== ""));
 
 // noteHint Q: the hint under the card's note field: which choices it is for.
 function noteHint(q) {
@@ -500,14 +501,25 @@ function noteHint(q) {
   const kinds = new Set(asking.map((o) => noteKind(q, o)));
   const what = kinds.size === 2 ? "why, or what should change" : kinds.has("why") ? "why" : "what should change";
   const which = asking.length ? ` Choosing ${asking.map((o) => esc(cap(o))).join(" or ")}? Say ${what}.` : "";
-  return `Sent with the option you choose, up to ${NOTE_MAX} characters.${which}`;
+  return `Sent with the option you choose, up to ${NOTE_MAX} characters.${which}${directorOptions(q).length ? CHANGES_HINT : ""}`;
 }
+const CHANGES_HINT = " Changes means none of these as asked: say what should change (needed).";
 
-// noteField ID LABEL HINT VALUE: the note text box (no "required": the note is optional everywhere). It grows with
-// its text where the browser can (console.css); its width never changes, so nothing jumps.
-const noteField = (id, label, hint, value = "") => `<div class="ob-field studio-note"><label class="ob-field__label" for="${id}">${esc(label)}</label>
-<textarea class="ob-textarea studio-note__text" id="${id}" name="note" rows="2" maxlength="${NOTE_MAX}" aria-describedby="${id}-hint">${esc(value)}</textarea>
+// noteField ID LABEL HINT VALUE REQUIRED: the note text box, optional except for the Director's Changes. It grows
+// with its text where the browser can (console.css); its width never changes, so nothing jumps.
+const noteField = (id, label, hint, value = "", required = false) => `<div class="ob-field studio-note"><label class="ob-field__label" for="${id}">${esc(label)}</label>
+<textarea class="ob-textarea studio-note__text" id="${id}" name="note" rows="2" maxlength="${NOTE_MAX}"${required ? " required" : ""} aria-describedby="${id}-hint">${esc(value)}</textarea>
 <p class="ob-field__hint" id="${id}-hint">${hint}</p></div>`;
+
+// changesButton Q: the Director's Changes after the asker's options (secondary), when Q does not offer its own. On a
+// question without options it is a second submit next to Send that skips the answer box's "required" (formnovalidate)
+// and sends changes=1 instead of the text.
+const changesButton = (q, free = false) =>
+  directorOptions(q).length
+    ? free
+      ? `<button type="submit" name="changes" value="1" formnovalidate class="ob-button ob-button--secondary">Changes</button>`
+      : `<button type="submit" name="answer" value="${DIRECTOR_CHANGES}" class="ob-button ob-button--secondary">Changes</button>`
+    : "";
 
 // draftKey Q REF: the browser draft of a question's answer form (app.js), the same on the card and the second page,
 // so a note typed on either is there on the other. The time keeps a reused ref from inheriting an old draft.
@@ -525,13 +537,13 @@ function answerForm(q, ref, ctx, headId, from) {
       .map((o, i) => `<button type="submit" name="answer" value="${esc(o)}" class="ob-button ${!twice && i === 0 ? "ob-button--primary" : "ob-button--secondary"}">${esc(cap(o))}</button>`)
       .join("");
     return `${base}${noteField(`note-${esc(ref)}`, NOTE_LABEL[""], noteHint(q))}
-<div class="studio-answer__options" role="group" aria-label="Answer ${esc(ref)}">${buttons}</div></form>`;
+<div class="studio-answer__options" role="group" aria-label="Answer ${esc(ref)}">${buttons}${changesButton(q)}</div></form>`;
   }
   const id = `answer-${esc(ref)}`;
   return `${base}<div class="ob-field"><label class="ob-field__label" for="${id}">Your answer</label>
 <textarea class="ob-textarea" id="${id}" name="answer" rows="3" maxlength="${ANSWER_MAX}" required aria-describedby="${id}-hint"></textarea>
-<p class="ob-field__hint" id="${id}-hint">Up to ${ANSWER_MAX} characters.</p></div>
-<div><button type="submit" class="ob-button ob-button--primary">Send</button></div></form>`;
+<p class="ob-field__hint" id="${id}-hint">Up to ${ANSWER_MAX} characters.${directorOptions(q).length ? " Or Changes: none of this as asked; the next page asks what should change." : ""}</p></div>
+<div class="studio-answer__options"><button type="submit" class="ob-button ob-button--primary">Send</button>${changesButton(q, true)}</div></form>`;
 }
 
 function withdrawForm(ref, ctx, from) {
@@ -624,11 +636,16 @@ export function confirmAnswerPage(q, answer, ctx = {}, from = "questions", note 
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
   const back = RETURN_TO[returnFrom(from)];
   const twice = needsConfirmStep(q);
-  const options = Array.isArray(q.options) && q.options.length > 0;
-  const kind = options ? noteKind(q, answer) : "";
-  const field = options
-    ? noteField("note-confirm", NOTE_LABEL[kind], `${kind ? "Optional. " : ""}Up to ${NOTE_MAX} characters. It goes with your answer, which stays <strong>${esc(cap(answer))}</strong>.`, note)
-    : "";
+  const asked = Array.isArray(q.options) && q.options.length > 0;
+  // The Director's Changes (directorOptions): the note is needed, and says what should change instead of the options.
+  const reserved = isDirectorChanges(q, answer);
+  const options = asked || reserved;
+  const kind = reserved ? "change" : asked ? noteKind(q, answer) : "";
+  const field = reserved
+    ? noteField("note-confirm", NOTE_LABEL.change, `Needed, up to ${NOTE_MAX} characters. Changes means ${asked ? "none of the options" : "none of this"} as asked: the agent reads your note, revises and asks you again.`, note, true)
+    : asked
+      ? noteField("note-confirm", NOTE_LABEL[kind], `${kind ? "Optional. " : ""}Up to ${NOTE_MAX} characters. It goes with your answer, which stays <strong>${esc(cap(answer))}</strong>.`, note)
+      : "";
   const verb = twice ? "Confirm" : "Send";
   const body = `${titlebar(twice ? `Confirm your answer to ${ref}` : `Your answer to ${ref}`)}
 <section class="ob-card studio-confirm" aria-labelledby="confirm-h">
@@ -636,7 +653,7 @@ export function confirmAnswerPage(q, answer, ctx = {}, from = "questions", note 
 <div class="ob-card__body ob-stack">
 ${spendLine(q)}<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
 ${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
-<form method="post" action="/questions/answer" class="studio-confirm__form"${options && ref ? ` data-draft="${esc(draftKey(q, ref))}" data-draft-server` : ""} aria-labelledby="confirm-h">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
+<form method="post" action="/questions/answer" class="studio-confirm__form"${asked && ref ? ` data-draft="${esc(draftKey(q, ref))}" data-draft-server` : ""} aria-labelledby="confirm-h">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
 ${field}<div class="studio-confirm__actions"><button type="submit" class="ob-button ob-button--primary">${options ? `${verb} ${esc(cap(answer))}` : `${verb} answer`}</button>
 <a class="ob-button ob-button--ghost" href="${back}">Cancel</a></div>
 </form>

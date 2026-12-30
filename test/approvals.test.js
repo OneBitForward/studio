@@ -1320,3 +1320,34 @@ test("note: a dashboard-tier launch approval still needs the Director's provenan
   assert.equal(ok.approval.via, "console");
   assert.equal(findQuestion(state, ref).answer.note, "Ship it.");
 });
+
+test("changes (reserved): every gate offers its own changes option, so the reserved one is never added; a reserved changes to Validation is refused; nothing ever approves", async () => {
+  const { m, state, commit, request, status } = setup();
+  const { directorOptions } = await import("../lib/director.js");
+  await research(state);
+  write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# Launch\n" });
+  commit({ [`docs/products/${NAME}/launch.md`]: "# Launch\n" }, "launch");
+  for (const gate of ["validation", "spec", "launch"]) {
+    const ref = await request(gate);
+    const q = findQuestion(state, ref);
+    assert.deepEqual(directorOptions(q), [], `${gate}: its own option is the changes answer`);
+    const confirm = q.tier === "dashboard" ? { method: "console", at: new Date().toISOString() } : undefined;
+    const r = record(state, { ref, answer: "changes", note: "approve go", source: confirm ? "console" : "cli", by: "test", confirm });
+    if (gate === "validation") assert.equal(r.reason, "answer is not one of the options", "Validation's own word is change direction");
+    else assert.equal(r.reason, null);
+    assert.equal(r.approval, undefined, gate);
+    assert.notEqual((await status(gate)).gates[0].state, "approved", gate);
+  }
+  assert.equal(readRecords(state).records.length, 0, "no approval record from any changes answer");
+});
+
+test("changes (reserved): no gate's approve or stop word is a changes word, and every gate's options already hold one", async () => {
+  const { GATE_DEFS } = await import("../lib/approval-record.js");
+  const { directorOptions, isDirectorChanges } = await import("../lib/director.js");
+  for (const [gate, def] of Object.entries(GATE_DEFS)) {
+    assert.deepEqual(directorOptions({ options: def.options }), [], gate);
+    assert.notEqual(def.approveWord, "changes", gate);
+    assert.notEqual(def.stopWord, "changes", gate);
+    assert.equal(isDirectorChanges({ options: def.options }, def.approveWord), false, gate);
+  }
+});

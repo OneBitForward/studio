@@ -31,6 +31,8 @@ test("headless Chrome: the note with an answer: autosaved, the note page, no scr
   const spec = q({ summary: "Spec and prototype for example-project ready (second round)", options: ["approve", "changes"] });
   const validation = q({ summary: "Validation for example-project: go, no-go or change direction?", options: ["go", "no-go", "change direction"] });
   const spend = q({ action: "spend", summary: "Buy the example-project domain for one year?", options: ["Approve", "Decline"] });
+  const automate = q({ summary: "Automate the weekly export?", options: ["Build it", "Keep manual"] });
+  const naming = q({ summary: "What should the product be called?" });
   const stub = join(dir, "studio");
   writeFileSync(stub, `#!/usr/bin/env node
 const { spawnSync } = require("node:child_process");
@@ -120,14 +122,14 @@ process.exit(9);
     assert.equal(await call((r) => document.querySelector(`#note-${r}`).closest("form").querySelector(".studio-answer__options").getBoundingClientRect().top, spec), before);
 
     // ---- screenshots: the cards with a note typed, the history with a note ----
-    const shot = async (name, ready) => {
+    const shot = async (name, ready, ...args) => {
       if (!SHOTS) return;
       mkdirSync(SHOTS, { recursive: true });
       for (const [w, h, mobile] of [[1440, 900, false], [390, 844, true]]) {
         await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile });
         for (const theme of ["light", "dark"]) {
           await call((t) => { localStorage.setItem("ob-theme", t); document.documentElement.setAttribute("data-theme", t); }, theme);
-          await call(ready);
+          await call(ready, ...args);
           await until(`fonts and animations for ${name}`, () => document.fonts.status === "loaded" && document.getAnimations().length === 0 && !document.documentElement.matches(":active-view-transition"));
           const { data } = await S("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
           writeFileSync(join(SHOTS, `${name}-${w}-${theme}.png`), Buffer.from(data, "base64"));
@@ -209,6 +211,25 @@ process.exit(9);
     await S("Emulation.setScriptExecutionDisabled", { value: false });
     const a = findQuestion(stateDir, spend).answer;
     assert.deepEqual([a.answer, a.note, a.source], ["Decline", "Not before the name is final.", "console"]);
+
+    // ---- the Director's Changes without script: the note page needs the note, then records changes ----
+    await S("Emulation.setScriptExecutionDisabled", { value: true });
+    await go("/questions");
+    assert.equal(await call((r) => [...document.querySelector(`form[aria-labelledby="q-${r}-h"]`).querySelectorAll("button")].map((b) => b.textContent).join("|"), automate), "Build it|Keep manual|Changes");
+    assert.equal(await call((r) => !!document.querySelector(`form[aria-labelledby="q-${r}-h"] button[name=changes][formnovalidate]`), naming), true, "the free-text card has Changes too");
+    await call((r) => { [...document.querySelector(`form[aria-labelledby="q-${r}-h"]`).querySelectorAll("button")].find((b) => b.textContent === "Changes").click(); return true; }, automate);
+    await loaded("the Changes page", "/questions/answer");
+    assert.equal(await call(() => document.getElementById("note-confirm").required), true);
+    // The browser itself refuses an empty note: pressing Send stays on the page.
+    assert.equal(await call(() => document.querySelector(".studio-confirm__form").checkValidity()), false);
+    await call(() => { document.getElementById("note-confirm").value = "Neither: buy the export plugin instead."; return true; });
+    await shot("changes-page", () => window.scrollTo(0, 0));
+    await call(() => { document.querySelector(".studio-confirm__actions .ob-button--primary").click(); return true; });
+    await until("Changes recorded without script", () => location.search === "?done=answered" && document.readyState === "complete");
+    await S("Emulation.setScriptExecutionDisabled", { value: false });
+    assert.deepEqual([findQuestion(stateDir, automate).answer.answer, findQuestion(stateDir, automate).answer.note], ["changes", "Neither: buy the export plugin instead."]);
+    await go("/questions");
+    await shot("changes-cards", (r) => document.querySelector(`#q-${r}-h`).scrollIntoView(), naming);
 
     // ---- no console error or CSP violation anywhere ----
     const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "")) || e.method === "Runtime.exceptionThrown")

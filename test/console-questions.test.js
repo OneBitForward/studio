@@ -257,7 +257,8 @@ test("note: every question with options has an optional note field above its but
   assert.doesNotMatch(card.slice(card.indexOf("studio-note"), card.indexOf("</textarea>")), /required/);
   assert.match(card, /Sent with the option you choose, up to 1000 characters\. Choosing Changes\? Say what should change\./);
   assert.match(cardOf(page, spend), /Choosing Decline\? Say why\./);
-  assert.match(cardOf(page, plain), /Sent with the option you choose, up to 1000 characters\.<\/p>/);
+  assert.match(cardOf(page, plain), /Sent with the option you choose, up to 1000 characters\. Changes means none of these as asked: say what should change \(needed\)\.<\/p>/);
+  assert.doesNotMatch(card, /Changes means none of these/, "a question with its own changes option gets no reserved one");
   // A free-text question has no separate note: its answer is the text.
   assert.doesNotMatch(cardOf(page, free), /name="note"/);
 });
@@ -341,6 +342,64 @@ test("note: refused when too long, secret-looking or with control characters, be
   const r = await post("/questions/answer", { ref, answer: "changes", note: long });
   assert.equal(r.status, 303, "about 9 KB once encoded: within the answer route's body limit");
   assert.equal(answers(ref)[0].note, long);
+});
+
+test("changes (reserved): a Changes button on every card without its own; it asks what should change (needed) and records changes with the note", async () => {
+  const plain = askOne({ summary: "Automate the export?", options: ["Build it", "Keep manual"] });
+  const own = askOne({ summary: "Spec ready", options: ["approve", "changes"] });
+  const free = askOne({ summary: "What should the product be called?" });
+  const page = (await request("/questions")).body;
+  assert.match(cardOf(page, plain), /value="Keep manual" class="ob-button ob-button--secondary">Keep manual<\/button><button type="submit" name="answer" value="changes" class="ob-button ob-button--secondary">Changes<\/button><\/div>/);
+  assert.equal(cardOf(page, own).match(/>Changes</g).length, 1, "no duplicate next to the asker's own changes");
+  assert.match(cardOf(page, free), /<div class="studio-answer__options"><button type="submit" class="ob-button ob-button--primary">Send<\/button><button type="submit" name="changes" value="1" formnovalidate class="ob-button ob-button--secondary">Changes<\/button><\/div>/);
+  // Changes without a note: the note page, with the note needed.
+  const step = await post("/questions/answer", { ref: plain, answer: "changes" });
+  assert.equal(step.status, 200);
+  assert.match(step.body, /<label class="ob-field__label" for="note-confirm">What should change\?<\/label>\n<textarea class="ob-textarea studio-note__text" id="note-confirm" name="note" rows="2" maxlength="1000" required/);
+  assert.match(step.body, /Needed, up to 1000 characters\. Changes means none of the options as asked/);
+  assert.match(step.body, />Send Changes<\/button>/);
+  assert.deepEqual(answers(plain), []);
+  // Sending it without a note (no browser check): refused, nothing written.
+  const empty = await post("/questions/answer", { ref: plain, answer: "changes", step: "confirm", note: "   " });
+  assert.equal(empty.status, 400);
+  assert.match(empty.body, /Changes needs a note saying what should change/);
+  assert.deepEqual(answers(plain), []);
+  assert.equal((await post("/questions/answer", { ref: plain, answer: "changes", step: "confirm", note: "Neither: buy the plugin." })).status, 303);
+  assert.deepEqual([answers(plain)[0].answer, answers(plain)[0].note], ["changes", "Neither: buy the plugin."]);
+  // With the card's note: one click on a chat-tier question.
+  const quick = askOne({ summary: "Pick a host", options: ["A", "B"] });
+  assert.equal((await post("/questions/answer", { ref: quick, answer: "changes", note: "Neither, use C." })).status, 303);
+  assert.equal(answers(quick)[0].answer, "changes");
+  // A free-text question: Changes (changes=1) takes what was typed in the box as the note's first draft.
+  const fstep = await post("/questions/answer", { ref: free, changes: "1", answer: `Not yet ${HOSTILE}` });
+  assert.equal(fstep.status, 200);
+  assert.match(fstep.body, /<input type="hidden" name="answer" value="changes">/);
+  assert.match(fstep.body, /required aria-describedby="note-confirm-hint">Not yet &lt;script&gt;/);
+  assert.match(fstep.body, /Changes means none of this as asked/);
+  assert.doesNotMatch(fstep.body, /class="studio-confirm__form" data-draft=/, "no draft here: the card's draft holds its answer box");
+  assert.ok(!fstep.body.includes("<script>alert"));
+  assert.equal((await post("/questions/answer", { ref: free, answer: "changes", step: "confirm", note: "Ask after the brief." })).status, 303);
+  assert.deepEqual([answers(free)[0].answer, answers(free)[0].note], ["changes", "Ask after the brief."]);
+  // "changes" typed as a free-text answer is the Director's Changes too, so it needs the note.
+  const typed = askOne({ summary: "Anything else?" });
+  assert.equal((await post("/questions/answer", { ref: typed, answer: "Changes" })).status, 200);
+  assert.deepEqual(answers(typed), []);
+  // A question with its own changes option: the reserved one is not offered, so changes=1 picks nothing new.
+  assert.equal((await post("/questions/answer", { ref: own, answer: "changes", note: "Tighter copy." })).status, 303);
+  assert.equal(answers(own)[0].answer, "changes");
+});
+
+test("changes (reserved) on a dashboard-tier question: the confirm page asks what should change; Confirm records; history shows it", async () => {
+  const ref = askOne({ action: "deploy", summary: "Ship v2 to production?", options: ["approve", "hold"] });
+  const step = await post("/questions/answer", { ref, answer: "changes", note: "Ship v1.9 first." });
+  assert.equal(step.status, 200);
+  assert.match(step.body, /Confirm your answer to/);
+  assert.match(step.body, /for="note-confirm">What should change\?<\/label>[^]*required[^]*>Ship v1\.9 first\.<\/textarea>/);
+  assert.match(step.body, />Confirm Changes<\/button>/);
+  assert.deepEqual(answers(ref), []);
+  assert.equal((await post("/questions/answer", { ref, answer: "changes", note: "Ship v1.9 first.", step: "confirm" })).status, 303);
+  const page = (await request("/questions")).body;
+  assert.match(page.slice(page.indexOf(`<code>${ref}</code>`)).split("</li>")[0], /Answer: <strong>changes<\/strong><\/span><span class="studio-history__note"><span class="ob-text-secondary">Your note:<\/span> Ship v1\.9 first\.<\/span>/);
 });
 
 test("withdraw: optional reason, recorded from the Console; the notice step follows the channel; refusals", async () => {

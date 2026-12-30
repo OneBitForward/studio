@@ -684,6 +684,7 @@ Commands:
                 [--currency X] [--provider TEXT] [--product P]; the Director's Approve records it under costs
   answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer and the Director's note, if any; exit 3 when none yet, 8 when withdrawn)
               answer set REF VALUE [--note "text"] --source cli (the Director only; also from the Console's Questions page)
+              Any question takes VALUE changes with a --note (none of the options as asked), from here or the Console only
   questions   List questions for the Director: questions [--open | --history N] [--json]  (--history: open ones and the newest N settled, 1-200)
               The Director only (terminal or Console): questions withdraw REF [--reason "text"]
   lesson      Record what went wrong and what fixed it (no secrets, customer data or code):

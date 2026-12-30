@@ -689,3 +689,13 @@ test("the Director's note never decides a spend: Decline with a note that says A
   assert.equal(rows[0].approval, approved.ref);
   assert.equal(entries(st).length, 1);
 });
+
+test("the Director's reserved changes on a spend question needs a note and records no cost", () => {
+  const st = fresh();
+  const q = askSpend(st, { what: "Changed hosting" });
+  assert.throws(() => record(st, { ref: q.ref, answer: "changes", source: "console", by: "console", confirm: consoleConfirm }, NOW), /changes needs a note/);
+  const r = record(st, { ref: q.ref, answer: "changes", note: "Approve a cheaper plan instead", source: "console", by: "console", confirm: consoleConfirm }, NOW);
+  assert.deepEqual([r.reason, r.answer.answer], [null, "changes"]);
+  assert.deepEqual(C.syncApprovals(st, { now: NOW }), []);
+  assert.equal(entries(st).length, 0);
+});

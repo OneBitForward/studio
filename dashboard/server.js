@@ -66,7 +66,7 @@ import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
 import { createStudioCommand } from "./studio-command.js";
-import { DirectorError, LIMITS, WITHDRAWN, cleanNote, cleanReason, findQuestion, record, state as questionState, withdraw } from "../lib/director.js";
+import { DIRECTOR_CHANGES, DirectorError, LIMITS, WITHDRAWN, cleanNote, cleanReason, directorOptions, isDirectorChanges, findQuestion, record, state as questionState, withdraw } from "../lib/director.js";
 import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
@@ -1308,7 +1308,8 @@ export function createServer({
   }
 
   // answerQuestion: the Director's answer from the Questions page. Options: exactly one of them; free text:
-  // 1 to 1000 characters; an optional note of up to 1000 characters with either. Dashboard-tier questions (needsConfirmStep, on the effective tier
+  // 1 to 1000 characters; an optional note of up to 1000 characters with either; or the Director's Changes, with a
+  // note that is then needed. Dashboard-tier questions (needsConfirmStep, on the effective tier
   // that findQuestion returns) first show the confirm page; only its second POST (step=confirm) records, so a
   // direct POST without it never records a dashboard-tier answer. Recorded with source "console" and the Console's provenance.
   async function answerQuestion(html, send, form, remote) {
@@ -1319,9 +1320,17 @@ export function createServer({
     if (refused) return refuse(...refused);
     if (q.status !== "open") return refuse(409, "Not recorded", `${ref} is already ${q.status === "withdrawn" ? "withdrawn" : "answered"}, so it cannot be answered again.`);
     // A text box sends line breaks as CRLF; the store keeps plain LF.
-    const answer = (form.get("answer") ?? "").replace(/\r\n?/g, "\n");
-    if (Array.isArray(q.options) && q.options.length) {
-      if (!q.options.includes(answer)) return refuse(400, "Not recorded", `That answer is not one of the options of ${ref}.`);
+    const typed = (form.get("answer") ?? "").replace(/\r\n?/g, "\n");
+    // The Director's Changes (lib/director.js directorOptions): the Changes button (answer=changes, or changes=1 next to
+    // a free-text box), or "changes" typed as a free-text answer. It needs a note; it is never one of the asker's options.
+    const offersChanges = directorOptions(q).length > 0;
+    const freeText = !(Array.isArray(q.options) && q.options.length);
+    const answer = offersChanges && (form.get("changes") === "1" || (freeText && typed.trim().toLowerCase() === DIRECTOR_CHANGES)) ? DIRECTOR_CHANGES : typed;
+    const reserved = isDirectorChanges(q, answer);
+    if (!freeText) {
+      if (!q.options.includes(answer) && !reserved) return refuse(400, "Not recorded", `That answer is not one of the options of ${ref}.`);
+    } else if (reserved) {
+      // nothing to check here: the note is
     } else if (!answer.trim()) {
       return refuse(400, "Not recorded", "Type an answer first.");
     } else if (answer.length > LIMITS.answer) {
@@ -1339,7 +1348,10 @@ export function createServer({
     // The second page: every dashboard-tier answer, and an option that is not the approving one chosen without a
     // note (it asks what should change, or why; the note stays optional there).
     const second = needsConfirmStep(q) || (!note && asksForNote(q, answer));
-    if (second && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, { ...ctx, drifted: await drifted([q]) }, from, note ?? ""));
+    // On a free-text question, text typed in the answer box before pressing Changes becomes the note's first draft.
+    const start = note ?? (reserved && freeText && typed.trim().toLowerCase() !== DIRECTOR_CHANGES ? typed.slice(0, LIMITS.note) : "");
+    if (second && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, { ...ctx, drifted: await drifted([q]) }, from, start));
+    if (reserved && !note) return refuse(400, "Not recorded", `${ref}: Changes needs a note saying what should change.`, { draft: true });
     let r;
     try {
       r = record(stateDir, { ref, answer, source: "console", by: consoleBy(remote), confirm: consoleProvenance(remote), note }, stamp());

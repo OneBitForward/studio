@@ -707,7 +707,7 @@
           ]
         },
         {
-          "text": "When you answer changes to an approval, you can add a note that says what should change (in the Console or with studio answer set --note); the planner uses it. Without a note, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question.",
+          "text": "When you answer changes to an approval, you can add a note that says what should change (in the Console or with studio answer set --note); the planner uses it. Without a note, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. Any question, not only approvals, can be answered Changes with a note in the Console or at the terminal, even when it was not one of the options: it means none of them as asked, approves nothing, and the planner revises and asks again.",
           "who": [
             "planner session",
             "Product Director"
