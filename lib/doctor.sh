@@ -115,6 +115,14 @@ doctor_links() {
       fail "claude-link-$(slug "skills-$(basename "$f")")" agents "Claude skill not linked: $dest" "bin/studio link"
     fi
   done
+  # A link to an agent or skill under its name from before the roles were renamed (bin/studio STALE_LINKS).
+  local rel
+  for rel in $STALE_LINKS; do
+    if stale_link "$rel"; then
+      bad=1
+      warn "claude-link-stale-$(slug "$rel")" agents "Old Claude link left from before the roles were renamed: $CLAUDE_HOME/$rel" "bin/studio link"
+    fi
+  done
   dest="$CLAUDE_HOME/STUDIO.md"
   if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$REPO/claude/STUDIO.md" ]; then
     bad=1
@@ -735,17 +743,17 @@ doctor_claude_deny_rules() {
   esac
 }
 
-# doctor_planner_sandbox: Claude Code's sandbox can start here (studio product start refuses otherwise), and the
-# Claude Code version is the one the planner's sandbox settings were verified with (information when not).
-# Read-only (lib/planner.js sandbox-doctor).
-doctor_planner_sandbox() {
+# doctor_product_lead_sandbox: Claude Code's sandbox can start here (studio product start refuses otherwise), and the
+# Claude Code version is the one the Product Lead's sandbox settings were verified with (information when not).
+# Read-only (lib/product-lead.js sandbox-doctor).
+doctor_product_lead_sandbox() {
   if ! have node; then
-    info planner-sandbox agents "planner sandbox not checked: node is not installed"
+    info product-lead-sandbox agents "Product Lead sandbox not checked: node is not installed"
     return 0
   fi
   local out status title fix detail
-  out="$(env -u NODE_OPTIONS node "$REPO/lib/planner.js" sandbox-doctor 2>/dev/null)" || {
-    warn planner-sandbox agents "planner sandbox could not be checked" "bin/studio doctor"
+  out="$(env -u NODE_OPTIONS node "$REPO/lib/product-lead.js" sandbox-doctor 2>/dev/null)" || {
+    warn product-lead-sandbox agents "Product Lead sandbox could not be checked" "bin/studio doctor"
     return 0
   }
   status="$(printf '%s\n' "$out" | sed -n 's/^status //p')"
@@ -753,9 +761,9 @@ doctor_planner_sandbox() {
   fix="$(printf '%s\n' "$out" | sed -n 's/^fix //p')"
   detail="$(printf '%s\n' "$out" | sed -n 's/^detail //p')"
   case "$status" in
-    pass) pass planner-sandbox agents "$title" "$detail" ;;
-    info) info planner-sandbox agents "$title" "$detail" "$fix" ;;
-    *) warn planner-sandbox agents "${title:-planner sandbox could not be checked}" "$fix" false "$detail" ;;
+    pass) pass product-lead-sandbox agents "$title" "$detail" ;;
+    info) info product-lead-sandbox agents "$title" "$detail" "$fix" ;;
+    *) warn product-lead-sandbox agents "${title:-Product Lead sandbox could not be checked}" "$fix" false "$detail" ;;
   esac
 }
 
@@ -1011,7 +1019,7 @@ doctor_collect() {
   doctor_links
   doctor_web_guidance
   doctor_claude_deny_rules
-  doctor_planner_sandbox
+  doctor_product_lead_sandbox
   doctor_research
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"

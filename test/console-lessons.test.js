@@ -291,11 +291,11 @@ test("without a state folder the page and its actions say so instead of failing"
 test("old values: a lesson stored with a stage, kind or source no list has today still renders, as it is and escaped; planner reads as a product-lead session", async () => {
   const { appendFileSync } = await import("node:fs");
   add({ title: "Seed" });
-  appendFileSync(L.lessonPaths(stateDir).file, `${JSON.stringify({ id: "L-500", ts: "2026-11-01T10:00:00.000Z", stage: "discovery", kind: "toString", product: "notes", title: "Old planner lesson", what: "old what", fix: "old fix", source: "planner", commit: "abcdef1" })}\n${JSON.stringify({ id: "L-501", ts: "2026-11-01T11:00:00.000Z", stage: "<b>x</b>", kind: "constructor", title: "Odd values", what: "w", fix: "f", source: "__proto__", commit: "abcdef1" })}\n`);
+  appendFileSync(L.lessonPaths(stateDir).file, `${JSON.stringify({ id: "L-500", ts: "2026-11-01T10:00:00.000Z", stage: "discovery", kind: "toString", product: "notes", title: "Old Product Lead lesson", what: "old what", fix: "old fix", source: "planner", commit: "abcdef1" })}\n${JSON.stringify({ id: "L-501", ts: "2026-11-01T11:00:00.000Z", stage: "<b>x</b>", kind: "constructor", title: "Odd values", what: "w", fix: "f", source: "__proto__", commit: "abcdef1" })}\n`);
   const r = await request("/lessons");
   assert.equal(r.status, 200);
   const card = (id) => r.body.slice(r.body.indexOf(`id="lesson-${id}"`), r.body.indexOf("</li>", r.body.indexOf(`id="lesson-${id}"`)));
-  assert.match(card("L-500"), /Old planner lesson/);
+  assert.match(card("L-500"), /Old Product Lead lesson/);
   assert.match(card("L-500"), /<span class="ob-badge">discovery<\/span>/);
   assert.match(card("L-500"), />toString</);
   assert.match(card("L-500"), /from a product-lead session/);
@@ -325,21 +325,21 @@ test("held lock: Add and Remove show the refusal message (503), never a 500, and
   }
 });
 
-test("known products: the Console uses the CLI's rule (the product list plus planner records): a product with only a planner record is offered and accepted", async () => {
-  const P = await import("../lib/planner.js");
+test("known products: the Console uses the CLI's rule (the product list plus Product Lead records): a product with only a Product Lead record is offered and accepted", async () => {
+  const P = await import("../lib/product-lead.js");
   const sd = P.sessionDir(stateDir, "orchard");
   P.writeTarget(sd, { repo: "example-org/platform", checkout: join(dir, "co"), worktree: join(dir, "co", ".claude", "worktrees", "product-orchard") });
   try {
     assert.deepEqual(L.knownProductNames(PRODUCTS.products.map((p) => p.name), stateDir), ["notes", "orchard", "pantry"]);
     const page = await request("/lessons");
     assert.match(page.body, /<select id="la-product" name="product"><option value="" selected>None \(the studio itself\)<\/option><option value="notes">notes<\/option><option value="orchard">orchard<\/option><option value="pantry">pantry<\/option><\/select>/);
-    const r = await post("/lessons/add", { ...VALID, product: "orchard", title: "Planner-only product" });
+    const r = await post("/lessons/add", { ...VALID, product: "orchard", title: "Product Lead-only product" });
     assert.equal(r.status, 303, r.body);
-    assert.equal(L.listLessons(stateDir, { product: "orchard" })[0].title, "Planner-only product");
+    assert.equal(L.listLessons(stateDir, { product: "orchard" })[0].title, "Product Lead-only product");
     const bad = await post("/lessons/add", { ...VALID, product: "nowhere" });
     assert.equal(bad.status, 422);
     assert.match(bad.body, /unknown product nowhere; known products: notes, orchard, pantry/);
   } finally {
-    rmSync(join(stateDir, "planner"), { recursive: true, force: true });
+    rmSync(join(stateDir, "product-lead"), { recursive: true, force: true });
   }
 });

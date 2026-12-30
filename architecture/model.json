@@ -19,6 +19,11 @@
       "kind": "machine"
     },
     {
+      "id": "factory",
+      "name": "Software Factory",
+      "kind": "outside"
+    },
+    {
       "id": "github",
       "name": "GitHub",
       "kind": "outside"
@@ -58,13 +63,19 @@
       "id": "team",
       "zone": "machine",
       "name": "Agent team",
-      "purpose": "The AI agents that plan, build and review."
+      "purpose": "The lead agent that plans and decides, and what it builds on."
+    },
+    {
+      "id": "factory",
+      "zone": "factory",
+      "name": "Software Factory",
+      "purpose": "The build machinery that turns a planned slice into merged code: the Senior Engineer and the Engineer write it, the Code Reviewer, the Security Reviewer and the Architecture Reviewer review it, and the automatic checks and branch rules decide when it may be merged. Its agents run on the Studio machine; its checks and branch rules run on GitHub."
     },
     {
       "id": "repos",
       "zone": "github",
-      "name": "Code and gates",
-      "purpose": "Where the code lives and the automatic checks every change must pass."
+      "name": "Code and shared checks",
+      "purpose": "Where the code lives, and the shared checks every product repository calls."
     },
     {
       "id": "planned",
@@ -164,7 +175,7 @@
       "name": "Claude and Codex subscriptions",
       "short": "Claude and Codex",
       "purpose": "The AI services the agents think with, paid by subscription only.",
-      "description": "Agent sessions run on the Claude subscription, and the default second reviewer runs on Codex. The code and text an agent works on is sent to these services. By working agreement no paid API key is used, so spend stays inside the subscriptions; the Claude reviewer also removes ANTHROPIC_API_KEY from its environment in code. The health check confirms both are signed in.",
+      "description": "Agent sessions run on the Claude subscription, and the default Code Reviewer runs on Codex. The code and text an agent works on is sent to these services. By working agreement no paid API key is used, so spend stays inside the subscriptions; the Claude reviewer also removes ANTHROPIC_API_KEY from its environment in code. The health check confirms both are signed in.",
       "status": "live",
       "evidence": [
         {
@@ -222,7 +233,7 @@
       "name": "Studio Console",
       "short": "Studio Console",
       "purpose": "A private web app on the machine that opens on what needs you, with health, questions, settings, this map and the product lifecycle.",
-      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same); in a terminal it opens your browser signed in, and the sign-in link is also printed there. To have it always on (for your phone too), you install it once as a service with studio console install: it starts at login, restarts by itself, opens no browser and keeps you signed in across a restart; the health check says when it runs older code than the checkout and needs studio console restart. studio console open signs a browser in to the Console that is already running: the Console leaves a private session file for your user, and the command first checks that the Console really answers on its port before it opens a one-time link. It opens on Needs you: the open questions, with the same answer and withdraw forms as the Questions page; the planner sessions waiting for your input, with the command to attach to each; the repositories with checks only you can do or confirmations that expire within 14 days, each linking to that repository page filtered; and one line per health area. A section with nothing in it is left out, and when nothing waits it says so. The menu shows how many questions and waiting planners there are next to Needs you. The page reads only what the Console already has, so opening it never starts a check or calls GitHub. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The Console checks this machine every 30 minutes and the managed repositories every 3 hours in the background (both can be changed in Settings), keeps only the last results in memory, and every Health page opens at once from them, saying when it was checked; before the first result a page says it is checking and shows the result by itself when it is ready. A check that fails keeps the last result, marked out of date with the reason. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the same results, so showing it never starts a check. Settings GitHub shows to admins only that you confirmed (Mark as checked on the repository page, or studio confirm repo) are shown as Confirmed by the Director with their dates, and no longer count as needing you; within 14 days of the expiry they show expires soon with Renew. The Console reads confirmations through the same checked reader as studio confirm --list, records one only through the same function as studio confirm repo, and never clears one. It also lists open questions, which you answer or withdraw there (signed-in, same-origin forms with a CSRF token, so no other website can submit them), the settings, this Architecture page and the Product lifecycle page: the six stages a product goes through, drawn in the same style as this map, with what you do in each stage and where your answer counts, and the Products page: where each of your products stands right now (read with studio product list --json). Its New product form takes the brief for a new product (one field per heading, the constraints as small fields, the character and one of the free accents) and runs studio product new with it; starting the planner stays a command you copy into a terminal. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its copy buttons, command blocks, summary tiles, check rows, menu and colour-mode switch are the design system's own components; the menu stays in place while a page scrolls. Its text is set in Inter, a free typeface (SIL Open Font License) that the Console serves itself, so no page loads anything from another site. Its gallery is shown inside the Design system page, with every character's real typefaces; that gallery is the only page that may be framed, and only by the Console itself.",
+      "description": "Studio Console listens on the machine only (127.0.0.1), so other computers cannot reach it. You start it with studio console (studio dashboard does the same); in a terminal it opens your browser signed in, and the sign-in link is also printed there. To have it always on (for your phone too), you install it once as a service with studio console install: it starts at login, restarts by itself, opens no browser and keeps you signed in across a restart; the health check says when it runs older code than the checkout and needs studio console restart. studio console open signs a browser in to the Console that is already running: the Console leaves a private session file for your user, and the command first checks that the Console really answers on its port before it opens a one-time link. It opens on Needs you: the open questions, with the same answer and withdraw forms as the Questions page; the Product Lead sessions waiting for your input, with the command to attach to each; the repositories with checks only you can do or confirmations that expire within 14 days, each linking to that repository page filtered; and one line per health area. A section with nothing in it is left out, and when nothing waits it says so. The menu shows how many questions and waiting Product Leads there are next to Needs you. The page reads only what the Console already has, so opening it never starts a check or calls GitHub. Its Health section starts with a summary of the whole system, then has one page for this machine (the health check) and one for each managed repository, each with an explanation and a copyable fix for every result; the summary cards filter the list, and Re-check updates the page in place. The Console checks this machine every 30 minutes and the managed repositories every 3 hours in the background (both can be changed in Settings), keeps only the last results in memory, and every Health page opens at once from them, saying when it was checked; before the first result a page says it is checking and shows the result by itself when it is ready. A check that fails keeps the last result, marked out of date with the reason. The menu shows a green, amber, red or grey status for Health and each of its pages on every page, from the same results, so showing it never starts a check. Settings GitHub shows to admins only that you confirmed (Mark as checked on the repository page, or studio confirm repo) are shown as Confirmed by the Director with their dates, and no longer count as needing you; within 14 days of the expiry they show expires soon with Renew. The Console reads confirmations through the same checked reader as studio confirm --list, records one only through the same function as studio confirm repo, and never clears one. It also lists open questions, which you answer or withdraw there (signed-in, same-origin forms with a CSRF token, so no other website can submit them), the settings, this Architecture page and the Product lifecycle page: the six stages a product goes through, drawn in the same style as this map, with what you do in each stage and where your answer counts, and the Products page: where each of your products stands right now (read with studio product list --json). Its New product form takes the brief for a new product (one field per heading, the constraints as small fields, the character and one of the free accents) and runs studio product new with it; starting the Product Lead stays a command you copy into a terminal. It warns when the studio folder is not on a clean main and says when an update is available. Security-relevant settings can only be changed on the command line. It is built on the OneBit Forward design system, copied from the platform repository with a recorded commit and file hashes, and its copy buttons, command blocks, summary tiles, check rows, menu and colour-mode switch are the design system's own components; the menu stays in place while a page scrolls. Its text is set in Inter, a free typeface (SIL Open Font License) that the Console serves itself, so no page loads anything from another site. Its gallery is shown inside the Design system page, with every character's real typefaces; that gallery is the only page that may be framed, and only by the Console itself.",
       "status": "live",
       "evidence": [
         {
@@ -404,10 +415,10 @@
     {
       "id": "product-kickoff",
       "layer": "doors",
-      "name": "Product kickoff and planner",
+      "name": "Product kickoff and Product Lead",
       "short": "Product kickoff",
       "purpose": "The entry point for a new product: a fresh planning session works through brief, spec with a clickable prototype, architecture, build and launch.",
-      "description": "studio product new starts a product in the product monorepo without touching its main branch: it adds a separate working copy on a new branch, runs the monorepo's product generator and writes the brief, the spec skeleton and the stage tracker. With --brief-stdin it writes the brief from your own text instead of the empty template (what the Console's New product form sends), with every heading fixed and nothing in the text able to add one; it never replaces a brief that exists. It prints the one command that opens a new planning session there with the product-planner skill, which writes down the working method: one batch of questions for you, the spec and a prototype built only from design-system parts reviewed together, then the architecture, small reviewed pull requests, and your approval for every deploy, migration and spend. studio product check fails when the spec and the prototype disagree. studio product preview serves the prototype on this machine only, and only when it passes the check: static pages with no scripts of their own, the design system as merged on the main branch, under a strict content policy. It can take light and dark screenshots at desktop and phone width for review in a sealed-off browser that cannot download or reach the network. Nothing is committed or pushed by these commands. studio product start runs the planner session for a product in a tmux server of its own, in the product's working copy, with a permission allowlist the harness writes (questions, the product checks, read-only git, and commits and installs through studio product commit and studio product install; no push), bypass and auto modes switched off, and a clean environment without tokens or API keys; it refuses while the brief is still the template and when the configured number of sessions already runs. Its check commands (npm test, the npm scripts, studio product install) run without asking only while the planner has not changed the files that decide what they run (package.json scripts and hook settings, the lockfile, .npmrc, git hooks, the test and lint runners' configs); once it has, they ask at the planner's terminal until the Director accepts exactly the change shown (studio product accept-check-files, or Accept these changes in Studio Console); a restart never accepts it. Every command the planner runs goes through Claude Code's own sandbox: no network, no writing outside its working copy (not even git's own files), no reading the studio's state, credential files, the keychain, browser profiles or other products; only the studio's own commands run outside it, among them studio product commit, which commits only on the product's kickoff branch after checking its git files, and studio product install, which runs npm ci only for a lockfile that names nothing but the npm registry; and the session does not start where the sandbox cannot. Tests and source files are still the planner's own code, run by npm test, but inside that sandbox. With STUDIO_PLANNER_REMOTE_CONTROL on (off by default; studio product start --remote or --no-remote for one start), the session also starts with Claude Code's Remote Control under the name <product> planner, so you can read and answer it from the Claude app; everything above still applies, routine questions are asked in the conversation, approvals and high-stakes actions still go through studio ask, and the start refuses when a setting would switch it off quietly. studio product sessions shows each session as running, waiting for input or ended, whether Remote Control was requested, and why when the checks guard stopped it; when a planner waits at its terminal you get one notice with the attach command. Studio Console's Product lifecycle page can start and stop it too. The spec, architecture and launch approvals are asked with studio product approval request, which records a fingerprint of exactly the committed files the gate covers (for launch, the commit itself); when you answer approve the studio writes an approval record, and studio product approval status says whether it still holds: if the files change afterwards, the approval lapses and the planner asks you again. The product cards and the question page show it. Between the brief and the spec, studio product research checks whether the product is worth building: a separate Claude Code session with its own login and none of your settings, whose only tools are a web search and a page reader (the harness's own hash-locked install of the DuckDuckGo and fetch MCP servers), reads the brief as committed on the product's branch and writes a fixed validation document (market, competitors and pricing, differentiation, rough revenue and cost, feasibility, risks, the cheapest test of demand, a recommendation). Nothing is allowed by rule: a hook allows each call, a page only when its exact address came from this run's search results or pages, and queries short and free of addresses and secrets. The harness strips the answer to plain text, marks it as untrusted research, lists every query it sent, and keeps it in the state folder only, never in a repository. A Validation go binds the brief, that document and the research run that wrote it from that brief: the approvals module checks it through a provider the research state registers, so a newer research run lapses the go as soon as it starts. Studio Console reads the research state in-process (a small read-only module over files in the state folder), unlike planner sessions, which it reads through studio product sessions. The Director, or that product's Product Lead, starts it; the Product Lead summarises it and asks for the Validation approval with studio product approval request, which fingerprints the brief and the research document; go approves, no-go stops the product, and a new research run lapses the approval.",
+      "description": "studio product new starts a product in the product monorepo without touching its main branch: it adds a separate working copy on a new branch, runs the monorepo's product generator and writes the brief, the spec skeleton and the stage tracker. With --brief-stdin it writes the brief from your own text instead of the empty template (what the Console's New product form sends), with every heading fixed and nothing in the text able to add one; it never replaces a brief that exists. It prints the one command that opens a new planning session there with the product-lead skill, which writes down the working method: one batch of questions for you, the spec and a prototype built only from design-system parts reviewed together, then the architecture, small reviewed pull requests, and your approval for every deploy, migration and spend. studio product check fails when the spec and the prototype disagree. studio product preview serves the prototype on this machine only, and only when it passes the check: static pages with no scripts of their own, the design system as merged on the main branch, under a strict content policy. It can take light and dark screenshots at desktop and phone width for review in a sealed-off browser that cannot download or reach the network. Nothing is committed or pushed by these commands. studio product start runs the Product Lead session for a product in a tmux server of its own, in the product's working copy, with a permission allowlist the harness writes (questions, the product checks, read-only git, and commits and installs through studio product commit and studio product install; no push), bypass and auto modes switched off, and a clean environment without tokens or API keys; it refuses while the brief is still the template and when the configured number of sessions already runs. Its check commands (npm test, the npm scripts, studio product install) run without asking only while the Product Lead has not changed the files that decide what they run (package.json scripts and hook settings, the lockfile, .npmrc, git hooks, the test and lint runners' configs); once it has, they ask at the Product Lead's terminal until the Director accepts exactly the change shown (studio product accept-check-files, or Accept these changes in Studio Console); a restart never accepts it. Every command the Product Lead runs goes through Claude Code's own sandbox: no network, no writing outside its working copy (not even git's own files), no reading the studio's state, credential files, the keychain, browser profiles or other products; only the studio's own commands run outside it, among them studio product commit, which commits only on the product's kickoff branch after checking its git files, and studio product install, which runs npm ci only for a lockfile that names nothing but the npm registry; and the session does not start where the sandbox cannot. Tests and source files are still the Product Lead's own code, run by npm test, but inside that sandbox. With STUDIO_PRODUCT_LEAD_REMOTE_CONTROL on (off by default; studio product start --remote or --no-remote for one start), the session also starts with Claude Code's Remote Control under the name <product> Product Lead, so you can read and answer it from the Claude app; everything above still applies, routine questions are asked in the conversation, approvals and high-stakes actions still go through studio ask, and the start refuses when a setting would switch it off quietly. studio product sessions shows each session as running, waiting for input or ended, whether Remote Control was requested, and why when the checks guard stopped it; when a Product Lead waits at its terminal you get one notice with the attach command. Studio Console's Product lifecycle page can start and stop it too. The spec, architecture and launch approvals are asked with studio product approval request, which records a fingerprint of exactly the committed files the gate covers (for launch, the commit itself); when you answer approve the studio writes an approval record, and studio product approval status says whether it still holds: if the files change afterwards, the approval lapses and the Product Lead asks you again. The product cards and the question page show it. Between the brief and the spec, studio product research checks whether the product is worth building: a separate Claude Code session with its own login and none of your settings, whose only tools are a web search and a page reader (the harness's own hash-locked install of the DuckDuckGo and fetch MCP servers), reads the brief as committed on the product's branch and writes a fixed validation document (market, competitors and pricing, differentiation, rough revenue and cost, feasibility, risks, the cheapest test of demand, a recommendation). Nothing is allowed by rule: a hook allows each call, a page only when its exact address came from this run's search results or pages, and queries short and free of addresses and secrets. The harness strips the answer to plain text, marks it as untrusted research, lists every query it sent, and keeps it in the state folder only, never in a repository. A Validation go binds the brief, that document and the research run that wrote it from that brief: the approvals module checks it through a provider the research state registers, so a newer research run lapses the go as soon as it starts. Studio Console reads the research state in-process (a small read-only module over files in the state folder), unlike Product Lead sessions, which it reads through studio product sessions. The Director, or that product's Product Lead, starts it; the Product Lead summarises it and asks for the Validation approval with studio product approval request, which fingerprints the brief and the research document; go approves, no-go stops the product, and a new research run lapses the approval.",
       "status": "live",
       "evidence": [
         {
@@ -448,7 +459,7 @@
         },
         {
           "type": "file",
-          "value": "claude/skills/product-planner/SKILL.md"
+          "value": "claude/skills/product-lead/SKILL.md"
         },
         {
           "type": "file",
@@ -460,23 +471,23 @@
         },
         {
           "type": "file",
-          "value": "lib/planner.js"
+          "value": "lib/product-lead.js"
         },
         {
           "type": "file",
-          "value": "lib/planner-hook.js"
+          "value": "lib/product-lead-hook.js"
         },
         {
           "type": "file",
-          "value": "lib/planner-guard.js"
+          "value": "lib/product-lead-guard.js"
         },
         {
           "type": "file",
-          "value": "lib/planner-tools.js"
+          "value": "lib/product-lead-tools.js"
         },
         {
           "type": "file",
-          "value": "config/planner-permissions.json"
+          "value": "config/product-lead-permissions.json"
         },
         {
           "type": "file",
@@ -484,15 +495,15 @@
         },
         {
           "type": "config",
-          "value": "STUDIO_PLANNER_MAX_SESSIONS"
+          "value": "STUDIO_PRODUCT_LEAD_MAX_SESSIONS"
         },
         {
           "type": "config",
-          "value": "STUDIO_PLANNER_LOCAL_PORTS"
+          "value": "STUDIO_PRODUCT_LEAD_LOCAL_PORTS"
         },
         {
           "type": "config",
-          "value": "STUDIO_PLANNER_REMOTE_CONTROL"
+          "value": "STUDIO_PRODUCT_LEAD_REMOTE_CONTROL"
         },
         {
           "type": "file",
@@ -727,7 +738,7 @@
       "name": "Lessons",
       "short": "Lessons",
       "purpose": "What went wrong and what fixed it, recorded each time so the studio can learn from it.",
-      "description": "When you correct an agent, a review or gate sends work back for a reason likely to recur, or a tool or process failure costs real time, the agent records a lesson with studio lesson add: the stage, the kind (correction, review, failure or idea), the product, a short title, what went wrong, what fixed it and a link to the PR or question. Planners do it from inside their sandbox, like studio ask. Each lesson gets a reference such as L-7, the time, where it came from and the studio version. Every field has a limit, and text that looks like a secret, an email address or code is refused. Any agent may add a lesson; only you remove one, in Studio Console or with studio lesson remove (refused in agent sessions). The Console's Lessons page lists them newest first, filtered by product, stage and kind, with a form to add one. This is the first half of The Loop: lessons are collected now, and analysing them comes later.",
+      "description": "When you correct an agent, a review or gate sends work back for a reason likely to recur, or a tool or process failure costs real time, the agent records a lesson with studio lesson add: the stage, the kind (correction, review, failure or idea), the product, a short title, what went wrong, what fixed it and a link to the PR or question. Product Leads do it from inside their sandbox, like studio ask. Each lesson gets a reference such as L-7, the time, where it came from and the studio version. Every field has a limit, and text that looks like a secret, an email address or code is refused. Any agent may add a lesson; only you remove one, in Studio Console or with studio lesson remove (refused in agent sessions). The Console's Lessons page lists them newest first, filtered by product, stage and kind, with a form to add one. This is the first half of The Loop: lessons are collected now, and analysing them comes later.",
       "status": "live",
       "evidence": [
         {
@@ -760,7 +771,7 @@
         },
         {
           "type": "file",
-          "value": "config/planner-permissions.json"
+          "value": "config/product-lead-permissions.json"
         }
       ],
       "try": [
@@ -856,42 +867,42 @@
       "col": 5
     },
     {
-      "id": "security-gate",
-      "layer": "team",
-      "name": "Security gate",
-      "short": "Security gate",
+      "id": "security-reviewer",
+      "layer": "factory",
+      "name": "Security Reviewer",
+      "short": "Security Reviewer",
       "purpose": "A read-only reviewer that looks for security problems before every merge.",
       "description": "It reads every change as an attacker would: leaked secrets, injection, weak access checks, data leaving the machine, risky CI permissions. It can say APPROVE or BLOCK. Running it before every merge, and asking you for any security exception, are working agreements.",
       "status": "live",
       "evidence": [
         {
           "type": "file",
-          "value": "claude/agents/security-gate.md"
+          "value": "claude/agents/security-reviewer.md"
         }
       ],
-      "col": 0
+      "col": 1
     },
     {
-      "id": "architecture-gate",
-      "layer": "team",
-      "name": "Architecture gate",
-      "short": "Architecture gate",
+      "id": "architecture-reviewer",
+      "layer": "factory",
+      "name": "Architecture Reviewer",
+      "short": "Architecture Reviewer",
       "purpose": "A read-only reviewer that checks structure before merge.",
       "description": "It checks that a change respects boundaries between parts, keeps the design simple and is tested at the right level. It can say APPROVE or CHANGES REQUESTED, and it cannot edit files. Running it before merge is a working agreement.",
       "status": "live",
       "evidence": [
         {
           "type": "file",
-          "value": "claude/agents/architecture-gate.md"
+          "value": "claude/agents/architecture-reviewer.md"
         }
       ],
-      "col": 1
+      "col": 2
     },
     {
-      "id": "second-reviewer",
-      "layer": "team",
-      "name": "Second reviewer",
-      "short": "Second reviewer",
+      "id": "code-reviewer",
+      "layer": "factory",
+      "name": "Code Reviewer",
+      "short": "Code Reviewer",
       "purpose": "A different AI model that reviews every pull request.",
       "description": "Codex by default (STUDIO_REVIEWER). It reads the change in a throwaway copy, with read-only access, and posts its findings as comments on the pull request. It never approves or blocks by itself. By working agreement, the lead agent addresses what it finds before merging.",
       "status": "live",
@@ -924,7 +935,7 @@
       "try": [
         "bin/studio review PR-NUMBER --no-post"
       ],
-      "col": 2
+      "col": 0
     },
     {
       "id": "brain",
@@ -951,24 +962,24 @@
       "col": 3
     },
     {
-      "id": "implementers",
-      "layer": "team",
-      "name": "Builders (Opus and Sonnet)",
-      "short": "Builders",
+      "id": "engineers",
+      "layer": "factory",
+      "name": "Senior Engineer and Engineer",
+      "short": "Engineers",
       "purpose": "Agents that write the code, chosen by how hard the task is.",
-      "description": "Sonnet builders take routine, well-scoped work and review comments. Opus builders take difficult work such as security-sensitive or cross-cutting changes. Each works on its own copy of the code (a git worktree) and opens a pull request.",
+      "description": "The Engineer (Sonnet) takes routine, well-scoped work and review comments. The Senior Engineer (Opus) takes difficult work such as security-sensitive or cross-cutting changes. Each works on its own copy of the code (a git worktree) and opens a pull request.",
       "status": "live",
       "evidence": [
         {
           "type": "file",
-          "value": "claude/agents/implementer-sonnet.md"
+          "value": "claude/agents/engineer.md"
         },
         {
           "type": "file",
-          "value": "claude/agents/implementer-opus.md"
+          "value": "claude/agents/senior-engineer.md"
         }
       ],
-      "col": 4
+      "col": 3
     },
     {
       "id": "web-guidance",
@@ -1020,7 +1031,7 @@
       "name": "Shared gates and templates",
       "short": "Shared gates",
       "purpose": "The studio's checks, packaged so every product repo uses the same standard.",
-      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A few repository checks fix themselves: the harness opens a pull request for the outdated pin, a missing caller or missing .npmrc lines, and merges it, like Dependabot's pin upgrades, once every required check passes and no review thread is open. A self-test proves the shared workflows against a tiny sample project. The security gate also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
+      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A few repository checks fix themselves: the harness opens a pull request for the outdated pin, a missing caller or missing .npmrc lines, and merges it, like Dependabot's pin upgrades, once every required check passes and no review thread is open. A self-test proves the shared workflows against a tiny sample project. The Security Reviewer also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
       "status": "live",
       "evidence": [
         {
@@ -1092,10 +1103,10 @@
     },
     {
       "id": "branch-rules",
-      "layer": "repos",
-      "name": "Branch rules",
-      "short": "Branch rules",
-      "purpose": "GitHub settings that make the checks mandatory before anything reaches main.",
+      "layer": "factory",
+      "name": "Branch rules and auto-merge",
+      "short": "Branch rules, merge",
+      "purpose": "GitHub settings that make the checks mandatory before anything reaches main, so agents may merge on their own once everything passes.",
       "description": "You set these once per repository in GitHub, because the agents' account is not an admin: pull requests required, the named checks required, no force pushes. The health check warns when a repository has no required checks.",
       "status": "live",
       "evidence": [
@@ -1107,11 +1118,11 @@
       "try": [
         "bin/studio doctor"
       ],
-      "col": 3
+      "col": 4
     },
     {
       "id": "ci-gates",
-      "layer": "repos",
+      "layer": "factory",
       "name": "Automatic checks (CI)",
       "short": "Automatic checks",
       "purpose": "Tests, coverage and security scans that run on every pull request.",
@@ -1147,7 +1158,7 @@
           "value": "lib/workflow-pins-loader.js"
         }
       ],
-      "col": 4
+      "col": 5
     },
     {
       "id": "harness-repo",
@@ -1359,22 +1370,22 @@
     },
     {
       "from": "brain",
-      "to": "implementers",
+      "to": "engineers",
       "label": "hands out tasks"
     },
     {
       "from": "brain",
-      "to": "second-reviewer",
+      "to": "code-reviewer",
       "label": "asks for a second review of each pull request"
     },
     {
       "from": "brain",
-      "to": "architecture-gate",
+      "to": "architecture-reviewer",
       "label": "asks for an architecture review"
     },
     {
       "from": "brain",
-      "to": "security-gate",
+      "to": "security-reviewer",
       "label": "asks for a security review"
     },
     {
@@ -1408,7 +1419,7 @@
       "label": "reads one secret when needed"
     },
     {
-      "from": "implementers",
+      "from": "engineers",
       "to": "local-models",
       "label": "routine drafts and summaries"
     },
@@ -1418,12 +1429,12 @@
       "label": "bootstrap and update fetch the pinned package"
     },
     {
-      "from": "implementers",
+      "from": "engineers",
       "to": "product-repos",
       "label": "open pull requests"
     },
     {
-      "from": "implementers",
+      "from": "engineers",
       "to": "harness-repo",
       "label": "open pull requests"
     },
@@ -1455,7 +1466,7 @@
     {
       "from": "brain",
       "to": "product-kickoff",
-      "label": "follows the planner's stages"
+      "label": "follows the Product Lead's stages"
     },
     {
       "from": "remote-access",
@@ -1566,7 +1577,7 @@
       "id": "decide-merge",
       "name": "Merging a reviewed pull request",
       "purpose": "Agents decide, after every check and review passes.",
-      "description": "GitHub branch rules require the named checks to pass and every conversation to be resolved before merge. Running the second reviewer and the architecture and security gates first is a working agreement.",
+      "description": "GitHub branch rules require the named checks to pass and every conversation to be resolved before merge. Running the Code Reviewer and the Architecture and Security Reviewers first is a working agreement.",
       "status": "live",
       "who": "Agents",
       "where": "GitHub, after the required checks pass",
@@ -1727,7 +1738,7 @@
       "id": "decide-product-dependency",
       "name": "Install scripts and new releases in product repos",
       "purpose": "Packages in product repos cannot run code when they are installed, and brand-new releases wait two weeks, unless you approve an exception.",
-      "description": "Product repos will have hundreds of npm packages, so they do not list every package as the harness does. Instead, install scripts are off (.npmrc and every CI install), and the few packages that need one are listed by exact name and version in the repo's .studio/dependencies.json with a reason and your approval. A package version must have been public for at least 14 days: npm refuses younger releases when the lockfile changes, and on each pull request the security gate checks the publish date of every newly added version on the registry. A security fix can be let in earlier when you approve an ageExceptions entry. Installs read the lockfile only. Who approved an entry is recorded as text; that it was your approval is a working agreement checked in review.",
+      "description": "Product repos will have hundreds of npm packages, so they do not list every package as the harness does. Instead, install scripts are off (.npmrc and every CI install), and the few packages that need one are listed by exact name and version in the repo's .studio/dependencies.json with a reason and your approval. A package version must have been public for at least 14 days: npm refuses younger releases when the lockfile changes, and on each pull request the Security Reviewer checks the publish date of every newly added version on the registry. A security fix can be let in earlier when you approve an ageExceptions entry. Installs read the lockfile only. Who approved an entry is recorded as text; that it was your approval is a working agreement checked in review.",
       "status": "live",
       "who": "You, on an agent's proposal",
       "where": "The pull request that changes the product's lockfile or .studio/dependencies.json",
@@ -1758,24 +1769,24 @@
       "purpose": "From your direction to merged, checked code.",
       "steps": [
         {
-          "text": "You give direction. The lead agent turns it into a task and picks a builder by difficulty.",
+          "text": "You give direction. The lead agent turns it into a task and hands it to the Software Factory, picking the Senior Engineer or the Engineer by difficulty.",
           "nodes": [
             "director-desk",
             "brain"
           ]
         },
         {
-          "text": "A builder works in its own copy of the code and may use the local models for routine drafts.",
+          "text": "The engineer works in its own copy of the code and may use the local models for routine drafts.",
           "nodes": [
             "brain",
-            "implementers",
+            "engineers",
             "local-models"
           ]
         },
         {
-          "text": "The builder opens a pull request on GitHub.",
+          "text": "The engineer opens a pull request on GitHub.",
           "nodes": [
-            "implementers",
+            "engineers",
             "harness-repo",
             "product-repos"
           ]
@@ -1792,11 +1803,11 @@
           ]
         },
         {
-          "text": "The second reviewer posts findings; the architecture and security gates review the change too.",
+          "text": "The Code Reviewer posts findings; the Architecture and Security Reviewers review the change too.",
           "nodes": [
-            "second-reviewer",
-            "architecture-gate",
-            "security-gate",
+            "code-reviewer",
+            "architecture-reviewer",
+            "security-reviewer",
             "harness-repo"
           ],
           "enforcedBy": [
@@ -1971,7 +1982,7 @@
           "nodes": [
             "harness-checkout",
             "brain",
-            "implementers"
+            "engineers"
           ]
         },
         {
@@ -2080,13 +2091,13 @@
     },
     {
       "title": "A team of agents does the work",
-      "text": "A lead agent plans and decides. Builders write the code. A second reviewer and two gates check every change before it merges.",
+      "text": "A lead agent plans and decides. In the Software Factory, the Senior Engineer and the Engineer write the code, and the Code Reviewer, the Security Reviewer and the Architecture Reviewer check every change before it merges.",
       "nodes": [
         "brain",
-        "implementers",
-        "second-reviewer",
-        "architecture-gate",
-        "security-gate"
+        "engineers",
+        "code-reviewer",
+        "architecture-reviewer",
+        "security-reviewer"
       ]
     },
     {

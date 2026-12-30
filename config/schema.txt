@@ -3,7 +3,7 @@
 # flags: cli-only = only the Director, at a terminal: the dashboard shows the value but never changes it, and studio config set refuses it in an agent or CI session (security-relevant keys).
 # kind: enum (allowed is a | separated list, an empty item means "empty is valid"), text, path, digits (digits only, empty allowed), ident (letters, digits, _ . -), repos (comma-separated owner/name list, empty allowed),
 #   timerange (HH:MM-HH:MM, empty allowed), timezone (IANA name such as Europe/Bucharest, empty = system time zone).
-STUDIO_REVIEWER;enum;codex;codex|claude|both|none;Second reviewer for pull requests;cli-only
+STUDIO_REVIEWER;enum;codex;codex|claude|both|none;Code Reviewer for pull requests;cli-only
 STUDIO_CODEX_MODEL;text;;;Codex model for reviews (empty = Codex's own configured model);
 STUDIO_CLAUDE_REVIEW_MODEL;enum;opus;opus|sonnet;Claude model for reviews;
 STUDIO_SECRETS;enum;1password-service-account;1password-service-account|keychain;Where agents read secrets from;cli-only
@@ -20,7 +20,7 @@ STUDIO_STATE_DIR;path;~/.local/state/studio;;Durable studio state (Director ques
 STUDIO_QUIET_HOURS;timerange;;;Quiet hours for Director pings, e.g. 22:00-08:00 (blockers and approvals still go through);
 STUDIO_TIMEZONE;timezone;;;Time zone for quiet hours (empty = system time zone);
 STUDIO_REPOS;repos;;;Managed GitHub repositories, comma-separated owner/name, at most 20 (see: studio repo list);cli-only
-STUDIO_PLANNER_MAX_SESSIONS;enum;1;1|2|3|4;How many planner sessions (studio product start) may run at once;
-STUDIO_PLANNER_LOCAL_PORTS;enum;off;off|on;Let a planner's sandboxed commands bind and connect to local ports (on also reaches every local service, such as Ollama, which can send data out);cli-only
+STUDIO_PRODUCT_LEAD_MAX_SESSIONS;enum;1;1|2|3|4;How many Product Lead sessions (studio product start) may run at once;
+STUDIO_PRODUCT_LEAD_LOCAL_PORTS;enum;off;off|on;Let a Product Lead's sandboxed commands bind and connect to local ports (on also reaches every local service, such as Ollama, which can send data out);cli-only
 STUDIO_RESEARCH_MODEL;enum;opus;opus|sonnet;Claude model of the Validation research session (studio product research): opus judges markets and competitors better, sonnet uses less of the subscription;cli-only
-STUDIO_PLANNER_REMOTE_CONTROL;enum;off;off|on;Start planner sessions with Claude Code's Remote Control, reachable from your Claude apps (studio product start --remote or --no-remote overrides it once, and the conversation is stored on Anthropic's servers while connected);cli-only
+STUDIO_PRODUCT_LEAD_REMOTE_CONTROL;enum;off;off|on;Start Product Lead sessions with Claude Code's Remote Control, reachable from your Claude apps (studio product start --remote or --no-remote overrides it once, and the conversation is stored on Anthropic's servers while connected);cli-only

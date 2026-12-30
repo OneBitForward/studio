@@ -1,6 +1,6 @@
 ---
-name: security-gate
-description: Read-only security review of a diff. Use before every merge. Security is treated extremely seriously.
+name: security-reviewer
+description: Security Reviewer (Software Factory). Read-only security review of a diff. Use before every merge. Security is treated extremely seriously.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---

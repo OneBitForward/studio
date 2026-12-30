@@ -45,22 +45,64 @@ test("help lists all subcommands", () => {
 test("link creates per-file symlinks and is idempotent", () => {
   const home = tmp();
   run(home, "link");
-  const agent = join(home, "agents", "implementer-sonnet.md");
+  const agent = join(home, "agents", "engineer.md");
   assert.ok(lstatSync(agent).isSymbolicLink());
-  assert.ok(readlinkSync(agent).endsWith("claude/agents/implementer-sonnet.md"));
+  assert.ok(readlinkSync(agent).endsWith("claude/agents/engineer.md"));
   assert.ok(lstatSync(join(home, "agents")).isDirectory());
   assert.ok(!lstatSync(join(home, "agents")).isSymbolicLink());
   run(home, "link");
   assert.equal(readdirSync(join(home, "agents")).filter((f) => f.includes(".bak.")).length, 0);
 });
 
+test("link removes the links of the old role names that point into this checkout, and nothing else", () => {
+  const repo = realpathSync(resolve("."));
+  const home = tmp();
+  mkdirSync(join(home, "agents"), { recursive: true });
+  mkdirSync(join(home, "skills"), { recursive: true });
+  // What an earlier studio link made: links to the old paths in this very checkout (now dangling).
+  const stale = ["agents/implementer-opus.md", "agents/implementer-sonnet.md", "agents/security-gate.md", "agents/architecture-gate.md", "skills/product-planner"];
+  for (const rel of stale) symlinkSync(join(repo, "claude", rel), join(home, rel));
+  // Anything else under an old name stays: the Director's own file, a link elsewhere, a link into another checkout.
+  const elsewhere = tmp();
+  writeFileSync(join(home, "agents", "implementer-opus.md.bak.1"), "a backup\n");
+  const home2 = tmp();
+  mkdirSync(join(home2, "agents"), { recursive: true });
+  mkdirSync(join(home2, "skills"), { recursive: true });
+  writeFileSync(join(home2, "agents", "implementer-opus.md"), "my own agent\n");
+  symlinkSync(join(elsewhere, "security-gate.md"), join(home2, "agents", "security-gate.md"));
+  symlinkSync(join(elsewhere, "studio", "claude", "agents", "architecture-gate.md"), join(home2, "agents", "architecture-gate.md"));
+  mkdirSync(join(home2, "skills", "product-planner"));
+  writeFileSync(join(home2, "skills", "product-planner", "SKILL.md"), "mine\n");
+  symlinkSync(`${repo}/claude/agents/implementer-sonnet.md/`, join(home2, "agents", "implementer-sonnet.md"));
+
+  const dry = execFileSync(studio, ["link", "--dry-run"], { env: { ...process.env, ...SANDBOX.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "none.env") }, encoding: "utf8" });
+  for (const rel of stale) {
+    assert.match(dry, new RegExp(`remove  ${join(home, rel).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(the old name`), rel);
+    assert.ok(lstatSync(join(home, rel)).isSymbolicLink(), `--dry-run removes nothing: ${rel}`);
+  }
+  const out = run(home, "link");
+  for (const rel of stale) assert.equal(lstatSync(join(home, rel), { throwIfNoEntry: false }), undefined, `removed: ${rel}`);
+  assert.match(out, /remove  .*skills\/product-planner \(the old name of a renamed agent or skill; its new name is linked\)/);
+  assert.equal(readFileSync(join(home, "agents", "implementer-opus.md.bak.1"), "utf8"), "a backup\n");
+  for (const n of ["senior-engineer", "engineer", "security-reviewer", "architecture-reviewer"]) assert.equal(readlinkSync(join(home, "agents", `${n}.md`)), join(repo, "claude", "agents", `${n}.md`));
+  assert.equal(readlinkSync(join(home, "skills", "product-lead")), join(repo, "claude", "skills", "product-lead"));
+
+  const out2 = run(home2, "link");
+  assert.doesNotMatch(out2, /^remove /m, "nothing of the Director's own is removed");
+  assert.equal(readFileSync(join(home2, "agents", "implementer-opus.md"), "utf8"), "my own agent\n");
+  assert.equal(readlinkSync(join(home2, "agents", "security-gate.md")), join(elsewhere, "security-gate.md"));
+  assert.equal(readlinkSync(join(home2, "agents", "architecture-gate.md")), join(elsewhere, "studio", "claude", "agents", "architecture-gate.md"));
+  assert.equal(readlinkSync(join(home2, "agents", "implementer-sonnet.md")), `${repo}/claude/agents/implementer-sonnet.md/`, "only the exact old target counts");
+  assert.equal(readFileSync(join(home2, "skills", "product-planner", "SKILL.md"), "utf8"), "mine\n");
+});
+
 test("link backs up existing files instead of destroying them", () => {
   const home = tmp();
   mkdirSync(join(home, "agents"), { recursive: true });
-  const target = join(home, "agents", "security-gate.md");
+  const target = join(home, "agents", "security-reviewer.md");
   writeFileSync(target, "my own agent\n");
   run(home, "link");
-  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-reviewer.md.bak."));
   assert.equal(backups.length, 1);
   assert.equal(readFileSync(join(home, "agents", backups[0]), "utf8"), "my own agent\n");
   assert.ok(lstatSync(target).isSymbolicLink());
@@ -115,13 +157,13 @@ test("symlinked CLAUDE.md is left untouched with a warning", () => {
 test("backups never overwrite an existing backup", () => {
   const home = tmp();
   mkdirSync(join(home, "agents"), { recursive: true });
-  const target = join(home, "agents", "security-gate.md");
+  const target = join(home, "agents", "security-reviewer.md");
   writeFileSync(target, "one\n");
   run(home, "link");
   rmSync(target);
   writeFileSync(target, "two\n");
   run(home, "link");
-  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-reviewer.md.bak."));
   assert.equal(backups.length, 2);
 });
 

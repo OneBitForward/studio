@@ -1035,7 +1035,7 @@ test("stale run folders are pruned at the start of a run; links and fresh folder
   assert.ok(existsSync(join(target, "keep")));
 });
 
-test("a read-only cache (a planner's sandbox): a warm one runs, long output goes to the temporary folder; a cold one says to ask the Director", async () => {
+test("a read-only cache (a Product Lead's sandbox): a warm one runs, long output goes to the temporary folder; a cold one says to ask the Director", async () => {
   const sb = sandbox();
   const m = manifestFor(readFileSync(sb.tgzFile));
   const vdir = wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet });

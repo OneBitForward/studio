@@ -29,7 +29,7 @@ console_paths() {
 }
 
 # console_service_path: PATH for the service: the Console runs `studio doctor`, `studio repo check` and the
-# planner commands, which call these tools (tailscale is also found at the app's fixed path).
+# Product Lead commands, which call these tools (tailscale is also found at the app's fixed path).
 console_service_path() { service_path node git gh jq tmux claude codex ollama brew uv op tailscale bun; }
 
 console_plist() {

@@ -53,7 +53,7 @@ export function researchBlock(p, status, ctx = {}) {
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
   const button = status?.state !== "running" && p.location === "kickoff"
-    ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
+    ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
     : "";
   return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${button}</div>`;
 }

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/research.js";
 import { LOCK, LOCK_IN, lockAgeProblems, lockCutoff, MARKER, check, doctorLine, findPython, install, mcpConfig, parseLock, prerequisites, serverCommand, SERVERS } from "../lib/research-mcp.js";
-import { readDocument, readStatus, writeStatus } from "../lib/research-state.js";
+import { readDocument, readStatus, runsToday, writeStatus } from "../lib/research-state.js";
 import { TOOLS } from "../lib/research-hook.js";
 import { HEADINGS } from "../lib/research-doc.js";
 import { briefState, TEMPLATES } from "../lib/product.js";
@@ -181,14 +181,14 @@ test("init check: exactly the two tools, no skills, slash commands, plugins or e
   assert.match(R.checkInit(null), /not exactly/);
 });
 
-test("caller: the Director, or the planner of this very product; every other agent or CI session refused", () => {
+test("caller: the Director, or the Product Lead of this very product; every other agent or CI session refused", () => {
   assert.equal(R.caller({ PATH: "/bin" }, "pantry"), "director");
-  assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", CLAUDECODE: "1" }, "pantry"), "product-lead");
-  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "other" }, "pantry"), (e) => e.code === "agent" && /Product Lead of other; a Product Lead researches its own product only/.test(e.message));
-  for (const env of [{ CLAUDECODE: "1" }, { CI: "true" }, { CLAUDECODE: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, { CODEX_SANDBOX: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, { GITHUB_ACTIONS: "true" }]) {
+  assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", CLAUDECODE: "1" }, "pantry"), "product-lead");
+  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "other" }, "pantry"), (e) => e.code === "agent" && /Product Lead of other; a Product Lead researches its own product only/.test(e.message));
+  for (const env of [{ CLAUDECODE: "1" }, { CI: "true" }, { CLAUDECODE: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" }, { CODEX_SANDBOX: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" }, { GITHUB_ACTIONS: "true" }]) {
     assert.throws(() => R.caller(env, "pantry"), (e) => e.code === "agent", JSON.stringify(env));
   }
-  assert.throws(() => R.login({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", STUDIO_STATE_DIR: "/x" } }), /Director's, at a terminal/, "login is the Director's alone");
+  assert.throws(() => R.login({ env: { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", STUDIO_STATE_DIR: "/x" } }), /Director's, at a terminal/, "login is the Director's alone");
 });
 
 test("sessionEnv: an allowlist; no tokens, keys, proxies or config overrides reach the session", () => {
@@ -267,6 +267,33 @@ test("start: the committed brief only, one run at a time, at most three a day, t
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "daily-cap" && /3 times in the last 24 hours/.test(e.message));
 });
 
+test("start: a worker that cannot be launched is marked failed and uses up none of the three daily runs", () => {
+  const co = checkout();
+  for (const spawnWorker of [() => undefined, () => { throw new Error("spawn EAGAIN"); }]) {
+    const { st, ctx, notes } = startCtx({ spawnWorker });
+    for (let i = 0; i < 4; i++) {
+      assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "launch-failed" && /does not count against today's runs/.test(e.message));
+      const s = readStatus(st, "pantry");
+      assert.equal(s.state, "failed");
+      assert.equal(s.reason, "launch-failed");
+    }
+    assert.equal(runsToday(st, "pantry"), 0, "no run was counted");
+    assert.equal(notes.length, 0, "no started notice for a run that never started");
+    assert.equal(existsSync(join(st, "research", "products", "pantry", "start.lock")), false, "the lock is released");
+    // Once the worker launches, the run counts.
+    ctx.spawnWorker = () => process.pid;
+    assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).status.state, "running");
+    assert.equal(runsToday(st, "pantry"), 1);
+  }
+});
+
+test("caller: a Product Lead pane from before the rename (STUDIO_PLANNER_PRODUCT) still counts as its own product's", () => {
+  assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, "pantry"), "product-lead");
+  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "other" }, "pantry"), (e) => e.code === "agent");
+  // The new name wins when both are set.
+  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "other", STUDIO_PLANNER_PRODUCT: "pantry" }, "pantry"), (e) => e.code === "agent");
+});
+
 test("start: refusals before anything runs", () => {
   const co = checkout();
   const refuse = (over, d, code, re) => {
@@ -274,7 +301,7 @@ test("start: refusals before anything runs", () => {
     assert.throws(() => R.start({ name: "pantry" }, ctx, d ?? deps(co)), (e) => e.code === code && (!re || re.test(e.message)), code);
   };
   refuse({ env: { CLAUDECODE: "1" } }, null, "agent");
-  refuse({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "other" } }, null, "agent");
+  refuse({ env: { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "other" } }, null, "agent");
   refuse({ env: { STUDIO_STATE_DIR: "relative" } }, null, "state");
   refuse({ env: { STUDIO_RESEARCH_MODEL: "gpt" } }, null, "usage");
   refuse({ mcpCheck: () => ({ ok: false, problems: ["not installed"] }) }, null, "mcp-missing", /studio update/);
@@ -284,9 +311,9 @@ test("start: refusals before anything runs", () => {
   refuse({}, deps(checkout({ brief: "none" })), "brief-uncommitted");
   refuse({}, { ...deps(co), locateCheckout: () => ({ dir: tmp(), repo: "acme/platform" }) }, "no-branch");
   refuse({}, { ...deps(co), nameHolders: (n, repo) => (n === "pantry" && repo === "acme/platform" ? [{ repo: "acme/other", why: "x" }] : []) }, "name-taken", /taken pantry acme\/other/);
-  // The planner: its own product, once Brief is done in the committed STATUS.md.
-  refuse({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" } }, deps(checkout({ briefDone: false })), "brief-open");
-  const { ctx, notes } = startCtx({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", CLAUDECODE: "1" } });
+  // The Product Lead: its own product, once Brief is done in the committed STATUS.md.
+  refuse({ env: { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } }, deps(checkout({ briefDone: false })), "brief-open");
+  const { ctx, notes } = startCtx({ env: { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", CLAUDECODE: "1" } });
   assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).by, "product-lead");
   assert.match(notes[0], /by its Product Lead/);
   const { ctx: c2 } = startCtx();
@@ -363,7 +390,7 @@ test("worker: a good run stores the document in the state folder only, never in 
   writeFileSync(join(st, "research", "products", "pantry", "validation.md"), `${doc}\u202e\u0007tail`);
   assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: st } }), `${doc}tail`, "show strips control and direction characters");
   writeFileSync(join(st, "research", "products", "pantry", "validation.md"), doc);
-  assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: st, STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" } }), doc);
+  assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: st, STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } }), doc);
   assert.throws(() => R.show("pantry", { env: { STUDIO_STATE_DIR: st, CLAUDECODE: "1" } }), (e) => e.code === "agent");
   const later = R.status("pantry", { env: { STUDIO_STATE_DIR: st } }, { briefSha: "0".repeat(64) });
   assert.equal(later.status.briefChanged, true);
@@ -428,9 +455,9 @@ test("mcp CLI: usage, check and doctor lines (offline)", () => {
   assert.match(r.stdout, /match config\/research-mcp\/requirements\.txt/);
 });
 
-test("worker entry: a broken run ends failed with a fixed message; research.js imports no planner module", async () => {
+test("worker entry: a broken run ends failed with a fixed message; research.js imports no Product Lead module", async () => {
   const src = readFileSync(new URL("../lib/research.js", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /planner(?:-tools)?\.js/);
+  assert.doesNotMatch(src, /product-lead(?:-tools)?\.js/);
   const W = await import("../lib/research-worker.js");
   const st = tmp();
   writeStatus(st, "pantry", { state: "running", pid: process.pid });

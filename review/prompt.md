@@ -1,4 +1,4 @@
-You are the second reviewer of a pull request. A first review has already happened. Find what it may have missed.
+You are the Code Reviewer of a pull request. A first review has already happened. Find what it may have missed.
 
 Review the change with `git diff {{BASE}}...HEAD` in the current directory. Read surrounding files when you need context.
 

@@ -5,9 +5,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import * as P from "../lib/planner.js";
-import { main as hookMain, recordEvent, readWait, isWaiting, validDir, waitingText, sendNotice, NOTIFY_EVERY_MS } from "../lib/planner-hook.js";
-import { sandbox, hasTmux, SUBSCRIPTION } from "./planner-fixtures.js";
+import * as P from "../lib/product-lead.js";
+import { main as hookMain, recordEvent, readWait, isWaiting, validDir, waitingText, sendNotice, NOTIFY_EVERY_MS } from "../lib/product-lead-hook.js";
+import { sandbox, hasTmux, SUBSCRIPTION } from "./product-lead-fixtures.js";
 import { withoutAgentMarkers } from "./agent-env.js";
 
 const ROOT = resolve(".");
@@ -23,7 +23,7 @@ test("catalogue: the shipped allowlist passes; broad or unknown rules refuse the
     for (const cmd of ["studio confirm*", "studio answer set*", "studio questions withdraw*", "studio product start*", "studio product stop*", "studio channel*", "studio link*", "studio config set*"]) assert.ok(c.deny.includes(`Bash(${sp}${cmd})`), `${sp}${cmd}`);
   }
   for (const r of ["Bash(tmux*)", "Bash(git push*)", "Bash(git * push*)", "Bash(git -C*)", "Bash(git -c*)", "Bash(git *--pathspec*)", "Bash(git * -F*)", "Bash(git commit *--fil*)", "Bash(git commit *--te*)", "Bash(git *--no-index*)", "Bash(gh api*)", "Bash(gh pr merge*)", "Bash(gh repo*)", "Bash(npm *--ignore-scripts=*)", "Bash(npm * --no-ignore-scripts*)", "Bash(curl*)", "Bash(wget*)"]) assert.ok(c.deny.includes(r), r);
-  const good = readJson(join(ROOT, "config/planner-permissions.json"));
+  const good = readJson(join(ROOT, "config/product-lead-permissions.json"));
   const withAllow = (rule) => ({ ...good, allow: [...good.allow, { rule, reason: "test" }] });
   for (const broad of ["Bash(*)", "Bash", "Bash(git *)", "Bash(npm *)", "Bash(studio *)", "Bash(git push *)", "Bash(studio answer set *)", "Bash(studio confirm *)", "Bash(npm run *)", "Bash(git *--force)", "Edit", "Edit(/**)", "Read(//**)", "WebFetch", "Bash(ls *)", "Bash(git commit*)", "Bash(git commit *)", "Bash(git diff*)", "Bash(git diff *)", "Bash(git show*)", "Bash(git status*)", "Bash(git log*)", "Bash(npm test*)", "Bash(studio questions --open*)", "Bash(studio product list*)", "Bash(git add*)", "Bash(git add *)", "Bash(git add -- **)", "Bash(npm ci --ignore-scripts *)", "Bash(git log * *)", "mcp__x__y", 42]) {
     assert.throws(() => P.parseCatalogue(withAllow(broad)), P.CatalogueError, String(broad));
@@ -38,7 +38,7 @@ test("catalogue: the shipped allowlist passes; broad or unknown rules refuse the
   assert.throws(() => P.parseCatalogue([]), /not an object/);
   const dir = mkdtempSync(join(tmpdir(), "studio-cat-"));
   mkdirSync(join(dir, "config"));
-  writeFileSync(join(dir, "config/planner-permissions.json"), "{");
+  writeFileSync(join(dir, "config/product-lead-permissions.json"), "{");
   assert.throws(() => P.loadCatalogue(dir), /not valid JSON/);
 });
 
@@ -57,7 +57,7 @@ test("catalogue: no allow rule reaches git difftool, show-branch, a diff of two 
   for (const r of c.allow) assert.ok(!/[^ (]\*/.test(r), `${r}: a wildcard right after a word`);
   const rules = P.sessionRules(c, "pantry");
   const allowed = (cmd) => rules.some((r) => ruleMatches(r, cmd)) && !c.deny.some((r) => ruleMatches(r, cmd));
-  for (const cmd of ["git difftool -x 'sh -c id'", "git difftool", "git show-branch", "git diff /dev/null /etc/hosts", "git diff --no-index a b", "git diff HEAD~1", "git diff -- x", "git statusx", "git logx", "git commit -F /etc/hosts", "git commit --file=/etc/hosts", "git commit -m x -F /etc/hosts", "git commit -m x --template /etc/hosts", "git commit -m x -t /etc/hosts", "git commit --amend", "git add --pathspec-from-file=/etc/hosts", "git commit -m x --pathspec-from-file=/etc/hosts", "git add --pathspec-from=/etc/hosts", "git add --pathspec-fr=/etc/hosts", "git add --pathspec-from /etc/hosts", "git commit -m x --pathspec-from=/etc/hosts", "git commit -m x --pathspec-fr=/etc/hosts", "git commit -m x --fil=/etc/hosts", "git commit -m x --te=/etc/hosts", "git commit -m x --temp /etc/hosts", "git commit -m x -S", "git commit -m x -SKEYID", "git commit -m x --gpg-sign", "git commit -m x --gpg=KEY", "git add docs", "git add -u", "git add -A --pathspec-from=/etc/hosts", "git add . --pathspec-fr=/etc/hosts", "npm ci --ignore-scripts --ignore-scripts false", "npm ci --ignore-scripts --foreground-scripts", "git show --no-index a b", "git log --output=/tmp/x", "git -C /etc status", "git -c core.pager=sh log", "git --no-pager push", "git commit -m x && git push", "npm ci --ignore-scripts --ignore-scripts=false", "npm ci --ignore-scripts --no-ignore-scripts", "npm testx", "studio product listx", "studio questions --openx", "git add -A", "git add .", "git add -- a", "git commit -m x", "npm ci --ignore-scripts", "studio product commit meals -m x", "studio product commit pantry x", "studio product commit pantry", "studio product install meals", "studio product install pantry --force", "studio product install", "studio product commit <name> -m x", "studio config set STUDIO_PLANNER_MAX_SESSIONS 4", "bin/studio config set X 1", "gh api /user", "ls -la /"]) {
+  for (const cmd of ["git difftool -x 'sh -c id'", "git difftool", "git show-branch", "git diff /dev/null /etc/hosts", "git diff --no-index a b", "git diff HEAD~1", "git diff -- x", "git statusx", "git logx", "git commit -F /etc/hosts", "git commit --file=/etc/hosts", "git commit -m x -F /etc/hosts", "git commit -m x --template /etc/hosts", "git commit -m x -t /etc/hosts", "git commit --amend", "git add --pathspec-from-file=/etc/hosts", "git commit -m x --pathspec-from-file=/etc/hosts", "git add --pathspec-from=/etc/hosts", "git add --pathspec-fr=/etc/hosts", "git add --pathspec-from /etc/hosts", "git commit -m x --pathspec-from=/etc/hosts", "git commit -m x --pathspec-fr=/etc/hosts", "git commit -m x --fil=/etc/hosts", "git commit -m x --te=/etc/hosts", "git commit -m x --temp /etc/hosts", "git commit -m x -S", "git commit -m x -SKEYID", "git commit -m x --gpg-sign", "git commit -m x --gpg=KEY", "git add docs", "git add -u", "git add -A --pathspec-from=/etc/hosts", "git add . --pathspec-fr=/etc/hosts", "npm ci --ignore-scripts --ignore-scripts false", "npm ci --ignore-scripts --foreground-scripts", "git show --no-index a b", "git log --output=/tmp/x", "git -C /etc status", "git -c core.pager=sh log", "git --no-pager push", "git commit -m x && git push", "npm ci --ignore-scripts --ignore-scripts=false", "npm ci --ignore-scripts --no-ignore-scripts", "npm testx", "studio product listx", "studio questions --openx", "git add -A", "git add .", "git add -- a", "git commit -m x", "npm ci --ignore-scripts", "studio product commit meals -m x", "studio product commit pantry x", "studio product commit pantry", "studio product install meals", "studio product install pantry --force", "studio product install", "studio product commit <name> -m x", "studio config set STUDIO_PRODUCT_LEAD_MAX_SESSIONS 4", "bin/studio config set X 1", "gh api /user", "ls -la /"]) {
     assert.equal(allowed(cmd), false, cmd);
   }
   for (const cmd of ["git diff", "git diff --cached", "git diff --stat", "git status", "git status --short", "git log", "git log --oneline -5", "git show HEAD:docs/x.md", "studio product commit pantry -m 'spec: pantry'", "studio product install pantry", "npm test", "npm run lint", "studio product list", "studio product list --json", "studio questions --open", "studio ask --project pantry x", "ls"]) {
@@ -69,10 +69,10 @@ test("catalogue: no allow rule reaches git difftool, show-branch, a diff of two 
 
 const WT = "/work/co/.claude/worktrees/product-pantry";
 const ST = "/state";
-const SETTINGS = `${ST}/planner/pantry/settings.json`;
+const SETTINGS = `${ST}/product-lead/pantry/settings.json`;
 const GIT = { common: "/work/co/.git", admin: "/work/co/.git/worktrees/product-pantry", ref: "refs/heads/product/pantry-kickoff" };
 const SB = { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", localPorts: false, entries: [] };
-const composed = (sandbox = SB) => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue: P.loadCatalogue(), harnessDeny: ["Bash(studio confirm*)"], sandbox });
+const composed = (sandbox = SB) => P.productLeadSettings({ wt: WT, stateDir: ST, dir: `${ST}/product-lead/pantry`, name: "pantry", node: "/usr/bin/node", catalogue: P.loadCatalogue(), harnessDeny: ["Bash(studio confirm*)"], sandbox });
 
 test("launch: pinned flags and settings pass; any bypass, auto-accept, extra flag or broad rule refuses", () => {
   const catalogue = P.loadCatalogue();
@@ -84,20 +84,20 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   assert.equal(s.permissions.disableAutoMode, "disable");
   assert.ok(s.permissions.allow.includes(`Read(/${WT}/**)`) && s.permissions.allow.includes(`Edit(/${WT}/**)`));
   for (const d of [`Edit(/${WT}/.claude/**)`, `Edit(/${ST}/**)`, `Read(/${ST}/**)`, "Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.claude/.credentials.json)", "Bash(studio confirm*)"]) assert.ok(s.permissions.deny.includes(d), d);
-  const other = P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"], sandbox: SB });
+  const other = P.productLeadSettings({ wt: WT, stateDir: ST, dir: `${ST}/product-lead/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"], sandbox: SB });
   for (const d of ["Read(//work/co/.claude/worktrees/product-meals/**)", "Edit(//work/co/.claude/worktrees/product-meals/**)"]) assert.ok(other.permissions.deny.includes(d), d);
   assert.equal(Object.keys(s).sort().join(), "hooks,permissions,sandbox");
   assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "PreToolUse", "UserPromptSubmit"]);
-  assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-hook\.js' '\/state\/planner\/pantry' 'pantry' notify \|\| true$/);
+  assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/product-lead-hook\.js' '\/state\/product-lead\/pantry' 'pantry' notify \|\| true$/);
   // The checks guard: every tool (Monitor runs commands too), failing closed, within its timeout.
   assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ["*"]);
-  assert.match(s.hooks.PreToolUse[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-guard\.js' '\/state\/planner\/pantry' 'pantry' \|\| exit 2$/);
+  assert.match(s.hooks.PreToolUse[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/product-lead-guard\.js' '\/state\/product-lead\/pantry' 'pantry' \|\| exit 2$/);
   assert.equal(s.hooks.PreToolUse[0].hooks[0].timeout, P.GUARD_TIMEOUT_S);
   for (const d of [`Edit(/${WT}/node_modules/**)`, `Edit(/${WT}/**/node_modules/**)`, `Edit(/${WT}/.husky/**)`, `Edit(/${WT}/.npmrc)`]) assert.ok(s.permissions.deny.includes(d), d);
   const bad = (change, why) => {
     const c = structuredClone(ok);
     change(c);
-    assert.throws(() => P.assertSafeLaunch(c), P.PlannerRefusal, why);
+    assert.throws(() => P.assertSafeLaunch(c), P.ProductLeadRefusal, why);
   };
   for (const flag of [["--dangerously-skip-permissions"], ["--allow-dangerously-skip-permissions"], ["--add-dir", "/"], ["--permission-mode", "bypassPermissions"], ["--allowedTools", "Bash"], ["--mcp-config", "{}"], ["-p"], ["--permission-mode=acceptEdits"], ["x;"]]) {
     bad((c) => c.args.unshift(...flag), flag.join(" "));
@@ -105,7 +105,7 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   bad((c) => (c.args[1] = "acceptEdits"), "mode");
   bad((c) => (c.args[3] = "user,project,local"), "sources");
   bad((c) => c.args.pop(), "no prompt");
-  bad((c) => c.args.push("/product-planner pantry"), "two prompts");
+  bad((c) => c.args.push("/product-lead pantry"), "two prompts");
   bad((c) => (c.settings.permissions.defaultMode = "bypassPermissions"), "bypass");
   bad((c) => (c.settings.permissions.defaultMode = "acceptEdits"), "acceptEdits");
   bad((c) => delete c.settings.permissions.disableBypassPermissionsMode, "no disable");
@@ -126,8 +126,8 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   bad((c) => c.settings.hooks.PreToolUse[0].hooks.push({ type: "command", command: "x" }), "a second guard hook");
   assert.throws(() => P.guardCommand("/odd path/node", "/d", "x1"), /plain path/);
   bad((c) => (c.settings = []), "not object");
-  assert.throws(() => P.plannerSettings({ wt: "/a b", stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [], sandbox: SB }), /plain path/);
-  assert.throws(() => P.plannerSettings({ wt: WT, stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [] }), /no sandbox settings/);
+  assert.throws(() => P.productLeadSettings({ wt: "/a b", stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [], sandbox: SB }), /plain path/);
+  assert.throws(() => P.productLeadSettings({ wt: WT, stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [] }), /no sandbox settings/);
   assert.throws(() => P.hookCommand("/odd path/node", "/d", "x1", "notify"), /plain path/);
 });
 
@@ -142,43 +142,43 @@ test("launch: nested repositories, case variants and nested Claude settings are 
 
 test("names, socket and limits: the socket is never the channel's; caps are 1 to 4", () => {
   assert.equal(P.socketName({}), "studio-products");
-  for (const s of ["studio", "studio-products", "studio-products-test-", "studio-products-test-AB12", "x"]) assert.equal(P.socketName({ STUDIO_TEST: "1", STUDIO_TEST_PLANNER_SOCKET: s }), "studio-products", s);
-  assert.equal(P.socketName({ STUDIO_TEST_PLANNER_SOCKET: "studio-products-test-abcd" }), "studio-products", "outside a test run the override is ignored");
-  assert.equal(P.socketName({ STUDIO_TEST: "1", STUDIO_TEST_PLANNER_SOCKET: "studio-products-test-abcd" }), "studio-products-test-abcd");
-  const src = readFileSync(join(ROOT, "lib/planner.js"), "utf8");
-  assert.ok(!/["'`]-L["'`],\s*["'`]studio["'`]/.test(src) && !/CHANNEL_SOCKET/.test(src), "lib/planner.js never names the studio socket");
+  for (const s of ["studio", "studio-products", "studio-products-test-", "studio-products-test-AB12", "x"]) assert.equal(P.socketName({ STUDIO_TEST: "1", STUDIO_TEST_PRODUCT_LEAD_SOCKET: s }), "studio-products", s);
+  assert.equal(P.socketName({ STUDIO_TEST_PRODUCT_LEAD_SOCKET: "studio-products-test-abcd" }), "studio-products", "outside a test run the override is ignored");
+  assert.equal(P.socketName({ STUDIO_TEST: "1", STUDIO_TEST_PRODUCT_LEAD_SOCKET: "studio-products-test-abcd" }), "studio-products-test-abcd");
+  const src = readFileSync(join(ROOT, "lib/product-lead.js"), "utf8");
+  assert.ok(!/["'`]-L["'`],\s*["'`]studio["'`]/.test(src) && !/CHANNEL_SOCKET/.test(src), "lib/product-lead.js never names the studio socket");
   assert.equal(P.maxSessions({}), 1);
-  assert.equal(P.maxSessions({ STUDIO_PLANNER_MAX_SESSIONS: "4" }), 4);
-  for (const v of ["0", "5", "9", "-1", "1.5", "x", "01"]) assert.throws(() => P.maxSessions({ STUDIO_PLANNER_MAX_SESSIONS: v }), /1 to 4/, v);
+  assert.equal(P.maxSessions({ STUDIO_PRODUCT_LEAD_MAX_SESSIONS: "4" }), 4);
+  for (const v of ["0", "5", "9", "-1", "1.5", "x", "01"]) assert.throws(() => P.maxSessions({ STUDIO_PRODUCT_LEAD_MAX_SESSIONS: v }), /1 to 4/, v);
   assert.equal(P.sessionName("ab"), "studio-product-ab");
   assert.equal(P.plainPath("/a/./b"), false);
   assert.equal(P.plainPath("/a/../b"), false);
   assert.throws(() => P.stateDirOf({ STUDIO_STATE_DIR: "rel" }), /absolute/);
-  assert.equal(readFileSync(join(ROOT, "config/schema.txt"), "utf8").includes("STUDIO_PLANNER_MAX_SESSIONS;enum;1;1|2|3|4;"), true);
+  assert.equal(readFileSync(join(ROOT, "config/schema.txt"), "utf8").includes("STUDIO_PRODUCT_LEAD_MAX_SESSIONS;enum;1;1|2|3|4;"), true);
 });
 
-test("environment lists: clean-exec.sh planner allows exactly the names lib/planner.js passes", () => {
+test("environment lists: clean-exec.sh product-lead allows exactly the names lib/product-lead.js passes", () => {
   const sh = readFileSync(join(ROOT, "lib/clean-exec.sh"), "utf8");
   const list = (v) => new RegExp(`^${v}="([^"]*)"`, "m").exec(sh)[1].split(" ");
-  assert.deepEqual(list("PLANNER"), [...P.PANE_STUDIO, "CLAUDE_CONFIG_DIR"]);
+  assert.deepEqual(list("PRODUCT_LEAD"), [...P.PANE_STUDIO, "CLAUDE_CONFIG_DIR"]);
   assert.deepEqual(list("BASE"), P.PANE_BASE);
   assert.deepEqual(list("KEYRING"), P.PANE_KEYRING);
   assert.deepEqual(list("LOCALE"), P.PANE_LOCALE);
   const pe = P.paneEnv({ PATH: "/bin", HOME: "/h", GH_TOKEN: "t", ANTHROPIC_API_KEY: "k", SSH_AUTH_SOCK: "/s", LANG: "en;rm", TERM: "xterm", CLAUDE_CONFIG_DIR: "/h/.claude-alt", STUDIO_TELEGRAM_API_BASE: "x" }, "/st");
-  assert.deepEqual(pe, { PATH: "/bin", HOME: "/h", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/.claude-alt", STUDIO_AGENT: "1", STUDIO_PLANNER_REMOTE: "0" });
+  assert.deepEqual(pe, { PATH: "/bin", HOME: "/h", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/.claude-alt", STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_REMOTE: "0" });
   assert.throws(() => P.paneEnv({ CLAUDE_CONFIG_DIR: "/st/claude" }, "/st"), /concierge/);
   assert.throws(() => P.paneEnv({ CLAUDE_CONFIG_DIR: "rel" }, "/st"), /absolute/);
   // clean-exec.sh itself: everything else is dropped, the concierge's config dir too, STUDIO_AGENT=1 added.
-  const out = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], {
+  const out = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["product-lead", "/usr/bin/env"], {
     env: { PATH: "/usr/bin:/bin", HOME: "/h", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/st/claude", GH_TOKEN: "t", ANTHROPIC_API_KEY: "k", TMUX: "/x", SSH_AUTH_SOCK: "/s", NODE_OPTIONS: "--require x", CLAUDECODE: "1", OP_SERVICE_ACCOUNT_TOKEN: "o" },
     encoding: "utf8",
   });
   // (bash supplies SHELL and TERM itself when they are unset; both are allowlisted names.)
   const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash";
   assert.deepEqual(out.trim().split("\n").filter((l) => !/^(SHELL|TERM)=/.test(l)).sort(), [`CLAUDE_CODE_SHELL=${shell}`, "HOME=/h", "PATH=/usr/bin:/bin", "STUDIO_AGENT=1", "STUDIO_STATE_DIR=/st"]);
-  const kept = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
+  const kept = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["product-lead", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
   assert.match(kept, /^CLAUDE_CONFIG_DIR=\/h\/alt$/m);
-  const none = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
+  const none = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["product-lead", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
   assert.doesNotMatch(none, /CLAUDE_CONFIG_DIR/, "without a state dir to compare with, no config dir passes");
 });
 
@@ -270,7 +270,7 @@ test("start: the pane gets only the allowlisted environment, whatever the caller
     assert.match(env, new RegExp(`^STUDIO_STATE_DIR=${sb.state}$`, "m"));
     assert.match(env, new RegExp(`^HOME=${sb.m.root}$`, "m"));
     assert.match(env, /^PWD=.*\/\.claude\/worktrees\/product-pantry$/m);
-    // The decoy (not a planner session) is never listed and survives.
+    // The decoy (not a Product Lead session) is never listed and survives.
     const s = await sb.run(["sessions", "--json"]);
     assert.deepEqual(JSON.parse(s.out).sessions.map((x) => [x.name, x.state]), [["pantry", "running"]]);
     assert.match(sb.tmux(["list-sessions", "-F", "#{session_name}"]), /^decoy$/m);
@@ -304,12 +304,12 @@ test("start: pinned flags and settings even when the Director's own settings say
     assert.match(r.out, /your own defaultMode \(bypassPermissions\) does not apply/);
     assert.match(r.out, /MCP allow rules from .*settings\.json also apply: mcp__fetch__\*, mcp__duckduckgo__search/);
     await sb.waitFor(join(sb.dump, "env.txt"));
-    const file = join(sb.state, "planner", "pantry", "settings.json");
-    assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "/product-planner pantry"]);
+    const file = join(sb.state, "product-lead", "pantry", "settings.json");
+    assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "/product-lead pantry"]);
     const s = readJson(file);
     P.assertSafeLaunch({ args: P.claudeArgs("pantry", file), settings: s, name: "pantry", settingsFile: file, wt, catalogue: P.loadCatalogue() });
     assert.equal(lstatSync(file).mode & 0o777, 0o600);
-    assert.equal(lstatSync(join(sb.state, "planner", "pantry")).mode & 0o777, 0o700);
+    assert.equal(lstatSync(join(sb.state, "product-lead", "pantry")).mode & 0o777, 0o700);
     assert.ok(!JSON.stringify(s).includes("mcp__fetch"), "the Director's own rules are not copied in");
     // A second start while it runs is refused; --json gives a stable code.
     const again = await sb.run(["start", "pantry", "--detach", "--json"]);
@@ -348,7 +348,7 @@ test("start: refused under agent markers, for a template or missing brief, witho
     }
     writeFileSync(join(sb.dump, "auth.json"), JSON.stringify(SUBSCRIPTION));
     assert.match((await sb.run(["start", "meals-x", "--detach"], { env: { CLAUDE_CONFIG_DIR: join(sb.state, "claude") } })).err, /concierge/);
-    assert.match((await sb.run(["start", "meals-x", "--detach"], { env: { STUDIO_PLANNER_MAX_SESSIONS: "9" } })).err, /1 to 4/);
+    assert.match((await sb.run(["start", "meals-x", "--detach"], { env: { STUDIO_PRODUCT_LEAD_MAX_SESSIONS: "9" } })).err, /1 to 4/);
     assert.equal(existsSync(join(sb.dump, "argv.txt")), false, "nothing was launched");
     for (const argv of [["start"], ["start", "Bad"], ["start", "a--b"], ["stop"], ["attach", "x;y"], ["sessions", "x"], ["start", "x1", "--bogus"]]) assert.equal((await sb.run(argv)).code, 2, argv.join(" "));
   } finally {
@@ -356,7 +356,7 @@ test("start: refused under agent markers, for a template or missing brief, witho
   }
 });
 
-test("exact targets: stopping or attaching ab never touches abc; sessions lists only planner sessions", { skip }, async () => {
+test("exact targets: stopping or attaching ab never touches abc; sessions lists only Product Lead sessions", { skip }, async () => {
   const sb = sandbox({ max: 2 });
   try {
     await sb.product("abc");
@@ -366,7 +366,7 @@ test("exact targets: stopping or attaching ab never touches abc; sessions lists 
     sb.tmux(["new-session", "-d", "-s", "studio-product-a--b", "sleep", "60"]);
     const stopAb = await sb.run(["stop", "ab"]);
     assert.equal(stopAb.code, 1);
-    assert.match(stopAb.err, /no planner session for ab/);
+    assert.match(stopAb.err, /no Product Lead session for ab/);
     const calls = [];
     const att = await sb.run(["attach", "ab"], { spawnSync: (...a) => (calls.push(a), { status: 0 }) });
     assert.equal(att.code, 1);
@@ -394,7 +394,7 @@ test("stop and sessions never touch another socket: a decoy server on its own so
     await sb.product("pantry");
     decoy.tmux(["new-session", "-d", "-s", "studio-product-pantry", "sleep", "60"]);
     decoy.tmux(["new-session", "-d", "-s", "studio-concierge", "sleep", "60"]);
-    assert.equal((await sb.run(["sessions"])).out, "no planner sessions. Start one with: studio product start <name>");
+    assert.equal((await sb.run(["sessions"])).out, "no Product Lead sessions. Start one with: studio product start <name>");
     assert.equal((await sb.run(["stop", "pantry"])).code, 1);
     assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
@@ -425,7 +425,7 @@ test("cap and lock: two concurrent starts with a cap of one, exactly one wins", 
     assert.equal(lost.code, "cap", lost.message);
     assert.match(lost.message, /at most 1 may run at once/);
     assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions.length, 1);
-    assert.equal(existsSync(join(sb.state, "planner", "start.lock")), false, "the lock is released");
+    assert.equal(existsSync(join(sb.state, "product-lead", "start.lock")), false, "the lock is released");
   } finally {
     sb.kill();
   }
@@ -453,9 +453,9 @@ test("lock: a start killed while holding the lock does not block the next one", 
   const dir = mkdtempSync(join(tmpdir(), "studio-lock-"));
   const file = join(dir, "start.lock");
   // A child takes the lock through withLock and is killed inside it, before it can release the lock.
-  // The paths go in through the environment (planner.js inspects argv[1] to detect being run directly), never spliced into the code string.
+  // The paths go in through the environment (product-lead.js inspects argv[1] to detect being run directly), never spliced into the code string.
   const code = `import(process.env.LOCK_MODULE).then((P) => P.withLock(process.env.LOCK_FILE, () => { process.stdout.write("held\\n"); return new Promise(() => {}); }))`;
-  const child = spawn(process.execPath, ["-e", code], { env: { ...process.env, LOCK_MODULE: pathToFileURL(join(ROOT, "lib/planner.js")).href, LOCK_FILE: file }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["-e", code], { env: { ...process.env, LOCK_MODULE: pathToFileURL(join(ROOT, "lib/product-lead.js")).href, LOCK_FILE: file }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((done) => child.stdout.once("data", done));
   assert.equal(P.lockHolder(readFileSync(file, "utf8")).pid, child.pid);
   child.kill("SIGKILL");
@@ -467,17 +467,17 @@ test("lock: a start killed while holding the lock does not block the next one", 
   assert.equal(existsSync(file), false);
 });
 
-test("sessions: waiting for input from the hook state, ended when the planner exits; a new start replaces it", { skip }, async () => {
+test("sessions: waiting for input from the hook state, ended when the Product Lead exits; a new start replaces it", { skip }, async () => {
   const sb = sandbox();
   try {
     await sb.product("pantry");
     assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
     await sb.waitFor(join(sb.dump, "env.txt"));
-    const dir = join(sb.state, "planner", "pantry");
+    const dir = join(sb.state, "product-lead", "pantry");
     assert.equal(hookMain([dir, "pantry", "notify"], { input: () => JSON.stringify({ notification_type: "permission_prompt", message: "Claude needs permission" }), notify: () => {} }), 0);
     const waiting = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
     assert.equal(waiting.state, "waiting for input");
-    // since: when the planner started waiting (the hook's time), as ISO; only while it waits.
+    // since: when the Product Lead started waiting (the hook's time), as ISO; only while it waits.
     assert.match(waiting.since, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
     assert.ok(Date.parse(waiting.since) >= Date.parse(waiting.started));
     hookMain([dir, "pantry", "working"], { notify: () => {} });
@@ -507,7 +507,7 @@ test("start without --detach attaches in the foreground; the next steps of new n
   const sb = sandbox();
   try {
     const n = await sb.run(["new", "pantry"]);
-    assert.match(n.out, /2\) Start the planner session \(one command\):\n {5}studio product start pantry/);
+    assert.match(n.out, /2\) Start the Product Lead session \(one command\):\n {5}studio product start pantry/);
     assert.match(n.out, /New product form in Studio Console/);
     await sb.product("meals-x");
     const calls = [];
@@ -531,7 +531,7 @@ test("bin/studio product start refuses in an agent session before anything runs"
 
 function hookDir() {
   const base = mkdtempSync(join(tmpdir(), "studio-hook-"));
-  const dir = join(base, "planner", "pantry");
+  const dir = join(base, "product-lead", "pantry");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   return dir;
@@ -556,12 +556,12 @@ test("hook: the state file holds only {event, ts}, never message text; only wait
   assert.equal(isWaiting(JSON.stringify({ notification_type: "elicitation_dialog" })), true);
   assert.equal(isWaiting(JSON.stringify({ notification_type: "something_else" })), false);
   // Bad arguments or folders: nothing written, exit 0 (never blocks the session).
-  for (const argv of [[dir, "other", "notify"], [dir, "pantry", "bogus"], ["rel/planner/pantry", "pantry", "working"], [dir, "pantry"], [`${dir}/../pantry`, "pantry", "working"]]) assert.equal(hookMain(argv, { input: () => "{}", notify: () => assert.fail("no notify") }), 0);
+  for (const argv of [[dir, "other", "notify"], [dir, "pantry", "bogus"], ["rel/product-lead/pantry", "pantry", "working"], [dir, "pantry"], [`${dir}/../pantry`, "pantry", "working"]]) assert.equal(hookMain(argv, { input: () => "{}", notify: () => assert.fail("no notify") }), 0);
   chmodSync(dir, 0o755);
   assert.equal(validDir(dir, "pantry"), false);
   writeFileSync(join(dir, "wait.json"), JSON.stringify({ event: "waiting", ts: 1, text: "x" }));
   assert.equal(readWait(dir), null, "any other shape is ignored");
-  assert.equal(waitingText("pantry"), "Planner for pantry is waiting at its terminal: studio product attach pantry");
+  assert.equal(waitingText("pantry"), "Product Lead for pantry is waiting at its terminal: studio product attach pantry");
 });
 
 test("hook: one notice per waiting episode, at most one an hour", () => {
@@ -586,7 +586,7 @@ test("hook: one notice per waiting episode, at most one an hour", () => {
   const calls = [];
   sendNotice("pantry", { spawnImpl: (cmd, args, opts) => (calls.push([cmd, args, opts]), { unref() {} }) });
   assert.match(calls[0][0], /bin\/studio$/);
-  assert.deepEqual(calls[0][1], ["notify", "--project", "pantry", "--kind", "info", "Planner for pantry is waiting at its terminal: studio product attach pantry"]);
+  assert.deepEqual(calls[0][1], ["notify", "--project", "pantry", "--kind", "info", "Product Lead for pantry is waiting at its terminal: studio product attach pantry"]);
   assert.equal(calls[0][2].detached, true);
   sendNotice("pantry", { spawnImpl: () => { throw new Error("no"); } });
 });
@@ -615,7 +615,7 @@ test("user settings check: missing, unreadable, MCP-only and broader allow rules
 
 test("hook as Claude Code runs it: stdin read, exit 0, only {event, ts} written", () => {
   const dir = hookDir();
-  const script = join(ROOT, "lib/planner-hook.js");
+  const script = join(ROOT, "lib/product-lead-hook.js");
   let r = spawnSync(process.execPath, [script, dir, "pantry", "notify"], { input: JSON.stringify({ notification_type: "auth_success", message: "SECRET" }), encoding: "utf8" });
   assert.equal(r.status, 0);
   assert.equal(existsSync(join(dir, "wait.json")), false);
@@ -625,10 +625,40 @@ test("hook as Claude Code runs it: stdin read, exit 0, only {event, ts} written"
   assert.equal(spawnSync(process.execPath, [script, "bad"], { encoding: "utf8" }).status, 0);
 });
 
-test("environment: STUDIO_PLANNER_PRODUCT names the session's product, set by the harness, passed by clean-exec.sh only as a product name", () => {
-  assert.equal(P.paneEnv({ PATH: "/bin" }, "/st", { product: "pantry" }).STUDIO_PLANNER_PRODUCT, "pantry");
-  assert.equal(P.paneEnv({ PATH: "/bin", STUDIO_PLANNER_PRODUCT: "larder" }, "/st").STUDIO_PLANNER_PRODUCT, undefined, "the caller's value never decides");
-  const run = (v) => execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", ...(v === undefined ? {} : { STUDIO_PLANNER_PRODUCT: v }) }, encoding: "utf8" });
-  assert.match(run("pantry"), /^STUDIO_PLANNER_PRODUCT=pantry$/m);
-  for (const v of [undefined, "", "Pantry", "a b", "x;id", "-x", "x-", "../x", "a".repeat(33), "pantry\nSTUDIO_X=1"]) assert.doesNotMatch(run(v), /STUDIO_PLANNER_PRODUCT/, JSON.stringify(v));
+test("environment: STUDIO_PRODUCT_LEAD_PRODUCT names the session's product, set by the harness, passed by clean-exec.sh only as a product name", () => {
+  assert.equal(P.paneEnv({ PATH: "/bin" }, "/st", { product: "pantry" }).STUDIO_PRODUCT_LEAD_PRODUCT, "pantry");
+  assert.equal(P.paneEnv({ PATH: "/bin", STUDIO_PRODUCT_LEAD_PRODUCT: "larder" }, "/st").STUDIO_PRODUCT_LEAD_PRODUCT, undefined, "the caller's value never decides");
+  const run = (v) => execFileSync(join(ROOT, "lib/clean-exec.sh"), ["product-lead", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", ...(v === undefined ? {} : { STUDIO_PRODUCT_LEAD_PRODUCT: v }) }, encoding: "utf8" });
+  assert.match(run("pantry"), /^STUDIO_PRODUCT_LEAD_PRODUCT=pantry$/m);
+  for (const v of [undefined, "", "Pantry", "a b", "x;id", "-x", "x-", "../x", "a".repeat(33), "pantry\nSTUDIO_X=1"]) assert.doesNotMatch(run(v), /STUDIO_PRODUCT_LEAD_PRODUCT/, JSON.stringify(v));
 });
+
+test("state folder: <state>/product-lead, or the older <state>/planner while only that one exists; the hook takes either", () => {
+  const st = mkdtempSync(join(tmpdir(), "studio-lead-root-"));
+  assert.equal(P.leadRoot(st), join(st, "product-lead"), "a new machine uses the new name");
+  assert.equal(P.sessionDir(st, "pantry"), join(st, "product-lead", "pantry"));
+  const old = mkdtempSync(join(tmpdir(), "studio-lead-old-"));
+  mkdirSync(join(old, "planner", "pantry"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(old, "planner", "pantry", "target.json"), "{}");
+  assert.equal(P.leadRoot(old), join(old, "planner"), "a machine from before the rename keeps its folder");
+  assert.equal(P.sessionDir(old, "pantry"), join(old, "planner", "pantry"));
+  assert.equal(existsSync(join(old, "product-lead")), false, "nothing is moved or made twice");
+  // A symbolic link under the old name is never followed; the new name is used instead.
+  const link = mkdtempSync(join(tmpdir(), "studio-lead-link-"));
+  execFileSync("ln", ["-s", old, join(link, "planner")]);
+  assert.equal(P.leadRoot(link), join(link, "product-lead"));
+  // Once the new folder exists it wins.
+  mkdirSync(join(old, "product-lead"), { mode: 0o700 });
+  assert.equal(P.leadRoot(old), join(old, "product-lead"));
+  for (const base of ["product-lead", "planner"]) {
+    const d = join(mkdtempSync(join(tmpdir(), "studio-lead-hook-")), base, "pantry");
+    mkdirSync(d, { recursive: true, mode: 0o700 });
+    chmodSync(d, 0o700);
+    assert.equal(validDir(d, "pantry"), true, base);
+  }
+  const other = join(mkdtempSync(join(tmpdir(), "studio-lead-hook-")), "lead", "pantry");
+  mkdirSync(other, { recursive: true, mode: 0o700 });
+  chmodSync(other, 0o700);
+  assert.equal(validDir(other, "pantry"), false, "no other parent name");
+});
+

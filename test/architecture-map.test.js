@@ -91,17 +91,21 @@ test("rows split after six parts, and parts without columns spread evenly", () =
 });
 
 test("same-row links: neighbours join side to side, others loop below the row", () => {
-  const layout = layoutMap(MODEL);
-  const side = layout.edges.find((e) => e.from === "brain" && e.to === "implementers");
+  // The Software Factory row: code-reviewer, security-reviewer, architecture-reviewer, engineers, branch-rules, ci-gates.
+  const m = clone(MODEL);
+  m.links.push({ from: "code-reviewer", to: "architecture-reviewer", label: "x" }, { from: "engineers", to: "architecture-reviewer", label: "y" });
+  const layout = layoutMap(m);
+  const side = layout.edges.find((e) => e.from === "branch-rules" && e.to === "ci-gates");
   assert.equal(side.kind, "side");
   assert.equal(side.points.length, 2);
   assert.equal(side.points[0][1], side.points[1][1]);
-  const loop = layout.edges.find((e) => e.from === "brain" && e.to === "security-gate");
+  const loop = layout.edges.find((e) => e.from === "code-reviewer" && e.to === "architecture-reviewer");
   assert.equal(loop.kind, "below");
-  const brain = nodesOf(layout).find((n) => n.id === "brain");
-  assert.ok(loop.points.every((p) => p[1] >= brain.y + brain.h));
+  const from = nodesOf(layout).find((n) => n.id === "code-reviewer");
+  assert.ok(loop.points.every((p) => p[1] >= from.y + from.h));
   // A right-to-left neighbour link starts on the left side.
-  const back = layout.edges.find((e) => e.from === "brain" && e.to === "second-reviewer");
+  const back = layout.edges.find((e) => e.from === "engineers" && e.to === "architecture-reviewer");
+  assert.equal(back.kind, "side");
   assert.ok(back.points[0][0] > back.points[1][0]);
 });
 
@@ -244,4 +248,18 @@ test("generated layouts: no NaN or undefined in any path, whatever the shape", (
     assertSaneLayout(layout, `round ${round}`);
     assert.ok(!/NaN|undefined/.test(renderMapSvg(model, layout)), `round ${round}: SVG`);
   }
+});
+
+test("the Software Factory: the engineers, the three reviewers, the checks and the branch rules form one group, drawn as one zone", () => {
+  const layer = MODEL.layers.find((l) => l.id === "factory");
+  assert.equal(layer.name, "Software Factory");
+  assert.equal(MODEL.zones.find((z) => z.id === layer.zone).name, "Software Factory");
+  const parts = MODEL.components.filter((c) => c.layer === "factory").map((c) => c.id).sort();
+  assert.deepEqual(parts, ["architecture-reviewer", "branch-rules", "ci-gates", "code-reviewer", "engineers", "security-reviewer"]);
+  assert.deepEqual(["engineers", "code-reviewer", "security-reviewer", "architecture-reviewer"].map((id) => MODEL.components.find((c) => c.id === id).name), ["Senior Engineer and Engineer", "Code Reviewer", "Security Reviewer", "Architecture Reviewer"]);
+  const layout = layoutMap(MODEL);
+  assert.equal(layout.zones.filter((z) => z.name === "Software Factory").length, 1, "one box");
+  const stack = renderStackMap(MODEL);
+  assert.match(stack, /<li class="szone k-outside"><p class="szone-name">Software Factory<\/p><div class="slayer"><ul class="chips">/);
+  assert.ok(!stack.includes('<p class="slayer-name">Software Factory</p>'), "the layer is not named twice");
 });

@@ -80,7 +80,7 @@ test("the tour steps forward and back and highlights its parts", () => {
   for (let i = 0; i < 20; i++) s = run(s, { type: "tour-next" });
   assert.equal(s.tour, DATA.tour.length - 1);
   v = view(DATA, run(IDLE, { type: "tour-start" }, { type: "tour-next" }, { type: "tour-next" }));
-  assert.equal(v.edges[edgeKey("brain", "implementers")], "current", "links between highlighted parts light up");
+  assert.equal(v.edges[edgeKey("brain", "engineers")], "current", "links between highlighted parts light up");
   assert.deepEqual(run(IDLE, { type: "tour-next" }), IDLE, "tour keys do nothing outside the tour");
   assert.deepEqual(run(IDLE, { type: "tour-prev" }), IDLE);
   assert.deepEqual(reduce({ tour: [] }, IDLE, { type: "tour-start" }), IDLE);

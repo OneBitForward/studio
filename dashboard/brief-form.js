@@ -10,7 +10,7 @@ import { layout, titlebar, cliCommand } from "./pages.js";
 import { esc, icon, codeBlock, callout } from "./ui.js";
 import { BRIEF_FIELDS, BRIEF_LIMITS, TEMPLATES, briefFromInput, homeAsTilde, normalizeBriefText, render, titleOf, validateName } from "../lib/product.js";
 import { NAME_RE } from "../lib/product-check.js";
-import { PLANNER_START } from "./lifecycle-page.js";
+import { PRODUCT_LEAD_START } from "./lifecycle-page.js";
 
 export const NEW_PRODUCT = "/products/new";
 export const CREATED = "/products/created";
@@ -21,14 +21,14 @@ const TEXT_FIELDS = [
   ["who", "The people (or agents) who use it, and the situation they are in.", 4],
   ["job", "What the user is trying to get done, and how they do it today without this product.", 5],
   ["launched", "What must be true for this to count as launched: who uses it, what they can do, how we will know.", 4],
-  ["questions", "Things you have not decided yet. The planner asks about them.", 4],
+  ["questions", "Things you have not decided yet. The Product Lead asks about them.", 4],
 ];
 export const PLATFORMS = [["web", "Web"], ["ios", "iOS"], ["android", "Android"], ["desktop", "Desktop"], ["api", "API"], ["other", "Other"]];
 export const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "RON"];
 /** Limits of the constraint inputs, in characters (code points). Together they stay under BRIEF_LIMITS.field. */
 export const CONSTRAINT_LIMITS = Object.freeze({ c_time: 150, c_collect: 400, c_never: 400, c_other: 80, c_ruled: 600 });
 const SPEND_RE = /^\d{1,7}(?:\.\d{1,2})?$/;
-const PLANNER = ""; // the dropdown value for "Let the planner suggest" (no --character / --accent: undecided)
+const PRODUCT_LEAD = ""; // the dropdown value for "Let the Product Lead suggest" (no --character / --accent: undecided)
 const MAX_PLATFORMS = PLATFORMS.length;
 /** The longest message or output shown from studio, in characters. */
 export const OUTPUT_LIMIT = 2000;
@@ -117,8 +117,8 @@ export function checkForm(v, looks, templates = TEMPLATES) {
   if (!CURRENCIES.includes(v.c_currency)) err("c_currency", "Choose a currency from the list.");
   if (v.platforms.includes("other") && !oneLine(v.c_other)) err("c_other", "Name the other platform, or untick Other.");
   const looksOk = looks?.state === "ok";
-  if (v.character !== PLANNER && !(looksOk && looks.characters.includes(v.character))) err("character", "Choose a character from the list, or let the planner suggest one.");
-  if (v.accent !== PLANNER && !(looksOk && looks.free.includes(v.accent))) err("accent", "Choose a free accent from the list, or let the planner suggest one. Another product may have taken this one.");
+  if (v.character !== PRODUCT_LEAD && !(looksOk && looks.characters.includes(v.character))) err("character", "Choose a character from the list, or let the Product Lead suggest one.");
+  if (v.accent !== PRODUCT_LEAD && !(looksOk && looks.free.includes(v.accent))) err("accent", "Choose a free accent from the list, or let the Product Lead suggest one. Another product may have taken this one.");
   if (!errors.length) {
     const constraints = composeConstraints(v);
     if (constraints) brief.constraints = constraints;
@@ -167,8 +167,8 @@ export function failureFrom(r) {
   return { message, output };
 }
 
-/** plannerCommand(ctx, result): the next step after a product was created, as the Director types it. */
-export const plannerCommand = (ctx, result) => cliCommand(ctx, `product start ${result.name}`);
+/** productLeadCommand(ctx, result): the next step after a product was created, as the Director types it. */
+export const productLeadCommand = (ctx, result) => cliCommand(ctx, `product start ${result.name}`);
 
 // ---------- the page ----------
 
@@ -220,13 +220,13 @@ const EMPTY = Object.freeze({ ...Object.fromEntries(FIELD_NAMES.map((k) => [k, "
 
 function lookFields(looks, v, errors) {
   if (looks?.state !== "ok") return "";
-  const characters = [[PLANNER, "Let the planner suggest"], ...looks.characters.map((c) => [c, c])];
+  const characters = [[PRODUCT_LEAD, "Let the Product Lead suggest"], ...looks.characters.map((c) => [c, c])];
   // An accent the Director chose that is no longer free stays out of the list; the error says why.
-  const accents = [[PLANNER, "Let the planner suggest"], ...looks.free.map((a) => [a, a])];
-  return `<p class="ob-text-secondary">The design system's character and accent for the product's screens. One accent per product, so only the free ones are listed. What you leave to the planner, it asks you with its first questions.</p>
+  const accents = [[PRODUCT_LEAD, "Let the Product Lead suggest"], ...looks.free.map((a) => [a, a])];
+  return `<p class="ob-text-secondary">The design system's character and accent for the product's screens. One accent per product, so only the free ones are listed. What you leave to the Product Lead, it asks you with its first questions.</p>
 <div class="studio-brief__pair">
 <div class="ob-field"><label class="ob-field__label" for="${fid("character")}">Character</label>${selectBox("character", characters, v.character, errors)}<p class="ob-field__hint" id="${fid("character")}-hint">How the product feels: ${esc(looks.characters.join(", "))}.</p>${fieldError("character", errors)}</div>
-<div class="ob-field"><label class="ob-field__label" for="${fid("accent")}">Accent</label>${selectBox("accent", accents, v.accent, errors)}<p class="ob-field__hint" id="${fid("accent")}-hint">${looks.free.length ? `Free accents: ${esc(looks.free.join(", "))}.` : "No accent is free; the planner asks you."}</p>${fieldError("accent", errors)}</div>
+<div class="ob-field"><label class="ob-field__label" for="${fid("accent")}">Accent</label>${selectBox("accent", accents, v.accent, errors)}<p class="ob-field__hint" id="${fid("accent")}-hint">${looks.free.length ? `Free accents: ${esc(looks.free.join(", "))}.` : "No accent is free; the Product Lead asks you."}</p>${fieldError("accent", errors)}</div>
 </div>`;
 }
 
@@ -264,7 +264,7 @@ ${textInput("c_ruled", "Ruled out", "Anything that is out of the question for th
 export function newProductPage(ctx, { looks, values = EMPTY, errors = [], failure = null } = {}) {
   const v = { ...EMPTY, ...values };
   const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/products">Products</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
-  const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares the product's own working copy with this brief, then you start the planner.", above);
+  const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares the product's own working copy with this brief, then you start the Product Lead.", above);
   let notice = "";
   if (looks?.state === "several-repos") {
     notice = callout("info", "More than one product repository is managed", "The Console cannot tell which repository the product belongs to. Create it in a terminal, naming the repository:", {
@@ -300,7 +300,7 @@ ${fieldError("name", errors)}</div>
 </section>
 <section class="ob-card ob-card__body studio-brief__card" aria-labelledby="brief-text-h">
 <h2 id="brief-text-h">The brief</h2>
-<p class="ob-text-secondary">A few lines per heading is enough. The planner reads it, asks you every question it has in one batch, and writes down what it assumes. Only the first one is needed.</p>
+<p class="ob-text-secondary">A few lines per heading is enough. The Product Lead reads it, asks you every question it has in one batch, and writes down what it assumes. Only the first one is needed.</p>
 ${textArea(first[0], first[1], first[2], v, errors, { required: true })}
 ${rest.slice(0, 3).map(([k, h, r]) => textArea(k, h, r, v, errors)).join("\n")}
 ${constraintFields(v, errors)}
@@ -336,15 +336,15 @@ ${callout("info", "This result is no longer here", "The Console keeps the result
 <p><a class="ob-button ob-button--primary" href="/products">Your products</a></p>`;
     return layout({ title: "New product", current: "products", body, ctx });
   }
-  const body = `${titlebar(`${result.name} is ready for the planner`, "", "", above)}
+  const body = `${titlebar(`${result.name} is ready for the Product Lead`, "", "", above)}
 <span data-draft-clear="${NEW_PRODUCT}" hidden></span>
 ${callout("success", "Product created", `The working copy of ${result.name} is ready, with your brief in docs/products/${result.name}/brief.md. Nothing was committed or pushed.`, { role: "status" })}
 <section class="ob-card ob-card__body ob-stack studio-brief__next" aria-labelledby="next-h">
-<h2 id="next-h">Next: start the planner</h2>
-<p>Start planning runs the planner in the background, in the product's working copy, with the studio's permission allowlist; the planner reads your brief and sends you its questions. A new working copy first asks Claude Code's folder-trust question: attach once and answer it (the product's card on the Products page shows the command).</p>
-<form method="post" action="${PLANNER_START}"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(result.name)}"><button type="submit" class="ob-button ob-button--primary">Start planning</button></form>
+<h2 id="next-h">Next: start the Product Lead</h2>
+<p>Start planning runs the Product Lead in the background, in the product's working copy, with the studio's permission allowlist; the Product Lead reads your brief and sends you its questions. A new working copy first asks Claude Code's folder-trust question: attach once and answer it (the product's card on the Products page shows the command).</p>
+<form method="post" action="${PRODUCT_LEAD_START}"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(result.name)}"><button type="submit" class="ob-button ob-button--primary">Start planning</button></form>
 <p>Or start it in a terminal on this machine, attached to it:</p>
-${codeBlock(plannerCommand(ctx, result), { label: "Start the planner" })}
+${codeBlock(productLeadCommand(ctx, result), { label: "Start the Product Lead" })}
 ${result.worktree ? "" : `<p>The studio did not say where the working copy is. This command shows it:</p>${codeBlock(cliCommand(ctx, `product status ${result.name}`), { label: "Find the working copy" })}`}
 <p class="ob-text-secondary">To read or add to the brief first, open <code>docs/products/${esc(result.name)}/brief.md</code> in that folder.</p>
 </section>

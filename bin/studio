@@ -351,6 +351,21 @@ link_cli() {
   return 0
 }
 
+# STALE_LINKS: what studio link linked before the roles were renamed (planner to Product Lead, implementer-opus to
+# senior-engineer, implementer-sonnet to engineer, the gates to reviewers), relative to the Claude config folder.
+# remove_stale_links removes such a name only when it is a symbolic link to its old path in this very checkout:
+# a file, a folder, a link to anywhere else, or one to another checkout is never touched.
+STALE_LINKS="agents/implementer-opus.md agents/implementer-sonnet.md agents/security-gate.md agents/architecture-gate.md skills/product-planner"
+stale_link() { [ -L "$CLAUDE_HOME/$1" ] && [ "$(readlink "$CLAUDE_HOME/$1")" = "$REPO/claude/$1" ]; }
+remove_stale_links() {
+  local rel
+  for rel in $STALE_LINKS; do
+    stale_link "$rel" || continue
+    say "remove  $CLAUDE_HOME/$rel (the old name of a renamed agent or skill; its new name is linked)"
+    run rm -f "$CLAUDE_HOME/$rel"
+  done
+}
+
 cmd_link() {
   local sub f rc=0
   run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME/skills"
@@ -364,6 +379,7 @@ cmd_link() {
     [ -f "$f/SKILL.md" ] || continue
     link_skill "$f" "$CLAUDE_HOME/skills/$(basename "$f")"
   done
+  remove_stale_links
   link_file "$REPO/claude/STUDIO.md" "$CLAUDE_HOME/STUDIO.md"
   ensure_import || rc=1
   link_permissions || rc=1
@@ -663,7 +679,7 @@ Commands:
               The Director only: console remote on [--device NAME]... | off | status [--check]  (your phone over Tailscale)
   dashboard   Same as console (the original name)
   bench       Benchmark local models: bench embed|prose|concurrency MODEL... | list | compare [files] [--json]
-  review      Run the configured second reviewer on a PR: review <pr-number> [--no-post|--dry-run]
+  review      Run the configured Code Reviewer on a PR: review <pr-number> [--no-post|--dry-run]
   secrets     Read secrets without showing them: status | get NAME [--show] | run [--only VAR,...] -- COMMAND...
   ask         Ask the Director and print the ref (Q-n):
                 ask --project P --action ACTION [--kind question|blocker|approval] [--tier chat|dashboard]
@@ -686,9 +702,9 @@ Commands:
                 product new <name> [--character crisp|soft|editorial] [--accent ACCENT] [--repo owner/name] [--brief-stdin] [--dry-run]
                 product looks [--json] | list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]
                 product start <name> [--detach] | attach <name> | stop <name> | sessions [--json]
-                  (the planner session in its own tmux server, with the harness permission allowlist)
+                  (the Product Lead session in its own tmux server, with the harness permission allowlist)
                 product commit <name> -m <message> | install <name>
-                  (how a planner commits on its kickoff branch and installs from the checked lockfile)
+                  (how a Product Lead commits on its kickoff branch and installs from the checked lockfile)
   confirm     The Director only: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
   version     Print the short git SHA and date
   help        Show this help

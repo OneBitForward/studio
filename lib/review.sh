@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# studio review: run the configured second reviewer(s) on a GitHub PR and post findings.
+# studio review: run the configured Code Reviewer(s) on a GitHub PR and post findings.
 # Sourced by bin/studio. Needs REPO, say, have, config_effective, config_validate.
 # Bash 3.2 compatible.
 

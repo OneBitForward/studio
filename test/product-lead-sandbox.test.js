@@ -1,4 +1,4 @@
-// The planner's sandbox block (lib/planner.js plannerSandbox): what it generates, what assertSafeLaunch refuses,
+// The Product Lead's sandbox block (lib/product-lead.js productLeadSandbox): what it generates, what assertSafeLaunch refuses,
 // the settings that would weaken it, the availability check and the doctor line. Never runs the real claude.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,8 +6,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import * as P from "../lib/planner.js";
-import { sandbox, hasTmux } from "./planner-fixtures.js";
+import * as P from "../lib/product-lead.js";
+import { sandbox, hasTmux } from "./product-lead-fixtures.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const skip = !hasTmux && "tmux is not installed";
@@ -15,9 +15,9 @@ const WT = "/work/co/.claude/worktrees/product-pantry";
 const ST = "/state";
 const GIT = { common: "/work/co/.git", admin: "/work/co/.git/worktrees/product-pantry", ref: "refs/heads/product/pantry-kickoff" };
 const catalogue = P.loadCatalogue();
-const block = (o = {}) => P.plannerSandbox({ wt: WT, stateDir: ST, others: [], name: "pantry", git: GIT, home: "/home/dir", uid: 501, platform: "darwin", catalogue, entries: [], ...o });
-const settings = (o) => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, sandbox: { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", entries: [], ...o } });
-const SETTINGS = `${ST}/planner/pantry/settings.json`;
+const block = (o = {}) => P.productLeadSandbox({ wt: WT, stateDir: ST, others: [], name: "pantry", git: GIT, home: "/home/dir", uid: 501, platform: "darwin", catalogue, entries: [], ...o });
+const settings = (o) => P.productLeadSettings({ wt: WT, stateDir: ST, dir: `${ST}/product-lead/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, sandbox: { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", entries: [], ...o } });
+const SETTINGS = `${ST}/product-lead/pantry/settings.json`;
 const launch = (s) => ({ args: P.claudeArgs("pantry", SETTINGS), settings: s, name: "pantry", settingsFile: SETTINGS, wt: WT, catalogue });
 
 test("sandbox: on, failing closed, no unsandboxed fallback, no auto-allow, credentials hidden, network closed", () => {
@@ -46,7 +46,7 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
   for (const c of ["npm test", "npm run lint", "npm ci --ignore-scripts", "git commit -m *", "git status", "studio product commit <name> -m *"]) assert.ok(!block().excludedCommands.includes(c), c);
   assert.ok(!rules.some((r) => r.includes("<name>")));
   assert.ok(!catalogue.allow.some((r) => /^Bash\((?:git add|git commit|npm ci)/.test(r)), "no direct commit or install rule");
-  assert.throws(() => P.sessionRules(catalogue, "Bad Name"), P.PlannerRefusal);
+  assert.throws(() => P.sessionRules(catalogue, "Bad Name"), P.ProductLeadRefusal);
   assert.equal(P.allowFamilyOf("Bash(studio product commit <name> -m *)"), "studio-product-write");
   assert.equal(P.allowFamilyOf("Bash(studio product approval request <name> *)"), "studio-product-write");
   assert.equal(P.allowFamilyOf("Bash(studio product approval status *)"), "studio-product-read");
@@ -120,7 +120,7 @@ test("launch: the pinned sandbox passes; anything that weakens it refuses", () =
   const bad = (change, why) => {
     const s = settings();
     change(s);
-    assert.throws(() => P.assertSafeLaunch(launch(s)), P.PlannerRefusal, why);
+    assert.throws(() => P.assertSafeLaunch(launch(s)), P.ProductLeadRefusal, why);
   };
   bad((s) => delete s.sandbox, "no sandbox");
   bad((s) => (s.sandbox = []), "not an object");
@@ -128,7 +128,7 @@ test("launch: the pinned sandbox passes; anything that weakens it refuses", () =
   bad((s) => (s.sandbox.failIfUnavailable = false), "fails open");
   bad((s) => (s.sandbox.allowUnsandboxedCommands = true), "fallback");
   bad((s) => (s.sandbox.autoAllowBashIfSandboxed = true), "auto-allow skips the allowlist");
-  bad((s) => s.sandbox.excludedCommands.push("npm test"), "planner code outside");
+  bad((s) => s.sandbox.excludedCommands.push("npm test"), "Product Lead code outside");
   bad((s) => s.sandbox.excludedCommands.push("node *"), "anything outside");
   bad((s) => (s.sandbox.excludedCommands = "studio ask *"), "not a list");
   bad((s) => (s.sandbox.credentials.preset = "none"), "credentials readable");
@@ -158,15 +158,15 @@ test("launch: the pinned sandbox passes; anything that weakens it refuses", () =
   bad((s) => (s.sandbox.allowAppleEvents = true), "apple events");
 });
 
-test("local ports: STUDIO_PLANNER_LOCAL_PORTS off (default) or on, nothing else; a cli-only setting", () => {
+test("local ports: STUDIO_PRODUCT_LEAD_LOCAL_PORTS off (default) or on, nothing else; a cli-only setting", () => {
   assert.equal(P.localPorts({}), false);
-  assert.equal(P.localPorts({ STUDIO_PLANNER_LOCAL_PORTS: "" }), false);
-  assert.equal(P.localPorts({ STUDIO_PLANNER_LOCAL_PORTS: "off" }), false);
-  assert.equal(P.localPorts({ STUDIO_PLANNER_LOCAL_PORTS: "on" }), true);
-  for (const v of ["1", "true", "ON", "yes"]) assert.throws(() => P.localPorts({ STUDIO_PLANNER_LOCAL_PORTS: v }), /off or on/, v);
-  assert.ok(readFileSync(join(ROOT, "config/schema.txt"), "utf8").includes("\nSTUDIO_PLANNER_LOCAL_PORTS;enum;off;off|on;"));
-  assert.match(readFileSync(join(ROOT, "config/schema.txt"), "utf8"), /^STUDIO_PLANNER_LOCAL_PORTS;.*;cli-only$/m);
-  assert.match(readFileSync(join(ROOT, "lib/product.sh"), "utf8"), /STUDIO_PLANNER_LOCAL_PORTS="\$\(config_effective STUDIO_PLANNER_LOCAL_PORTS\)"/);
+  assert.equal(P.localPorts({ STUDIO_PRODUCT_LEAD_LOCAL_PORTS: "" }), false);
+  assert.equal(P.localPorts({ STUDIO_PRODUCT_LEAD_LOCAL_PORTS: "off" }), false);
+  assert.equal(P.localPorts({ STUDIO_PRODUCT_LEAD_LOCAL_PORTS: "on" }), true);
+  for (const v of ["1", "true", "ON", "yes"]) assert.throws(() => P.localPorts({ STUDIO_PRODUCT_LEAD_LOCAL_PORTS: v }), /off or on/, v);
+  assert.ok(readFileSync(join(ROOT, "config/schema.txt"), "utf8").includes("\nSTUDIO_PRODUCT_LEAD_LOCAL_PORTS;enum;off;off|on;"));
+  assert.match(readFileSync(join(ROOT, "config/schema.txt"), "utf8"), /^STUDIO_PRODUCT_LEAD_LOCAL_PORTS;.*;cli-only$/m);
+  assert.match(readFileSync(join(ROOT, "lib/product.sh"), "utf8"), /STUDIO_PRODUCT_LEAD_LOCAL_PORTS="\$\(config_effective STUDIO_PRODUCT_LEAD_LOCAL_PORTS\)"/);
 });
 
 // gitRepo(): a checkout with a kickoff worktree, as studio product new makes it.
@@ -283,11 +283,11 @@ test("doctor line: warns when unavailable; passes on the verified Claude Code ve
   const w = P.sandboxDoctor({ platform: "darwin", run: fails, version: P.SANDBOX_VERIFIED_WITH });
   assert.equal(w.status, "warn");
   assert.match(w.detail, /studio product start refuses/);
-  assert.deepEqual(P.sandboxDoctor({ platform: "darwin", run: ok, version: P.SANDBOX_VERIFIED_WITH }), { status: "pass", title: `planner sandbox available (verified with Claude Code ${P.SANDBOX_VERIFIED_WITH})`, detail: "", fix: "" });
+  assert.deepEqual(P.sandboxDoctor({ platform: "darwin", run: ok, version: P.SANDBOX_VERIFIED_WITH }), { status: "pass", title: `Product Lead sandbox available (verified with Claude Code ${P.SANDBOX_VERIFIED_WITH})`, detail: "", fix: "" });
   const i = P.sandboxDoctor({ platform: "darwin", run: ok, version: "9.9.9" });
   assert.equal(i.status, "info");
   assert.match(i.title, new RegExp(`last verified with Claude Code ${P.SANDBOX_VERIFIED_WITH.replaceAll(".", "\\.")}, this machine has 9\\.9\\.9`));
-  assert.equal(i.fix, "STUDIO_SANDBOX_E2E=1 node --test test/planner-sandbox-e2e.test.js");
+  assert.equal(i.fix, "STUDIO_SANDBOX_E2E=1 node --test test/product-lead-sandbox-e2e.test.js");
   // The version comes from claude --version when not given; none found reads as unknown.
   const c = bins(["claude"]);
   const run = (bin, args) => (bin.endsWith("/claude") && args[0] === "--version" ? "9.9.8 (Claude Code)\n" : "");
@@ -300,11 +300,11 @@ test("doctor line: warns when unavailable; passes on the verified Claude Code ve
   assert.match(P.sandboxDoctor({ platform: "darwin", env: c.env, run: broken }).title, /an unknown version/);
   rmSync(c.d, { recursive: true, force: true });
   // The command studio doctor runs prints the four fields; anything else is a usage error.
-  const r = spawnSync(process.execPath, [join(ROOT, "lib/planner.js"), "sandbox-doctor"], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, [join(ROOT, "lib/product-lead.js"), "sandbox-doctor"], { encoding: "utf8" });
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^status (pass|info|warn)\ntitle planner sandbox .*\ndetail .*\nfix .*\n$/);
-  assert.equal(spawnSync(process.execPath, [join(ROOT, "lib/planner.js"), "other"], { encoding: "utf8" }).status, 2);
-  assert.match(readFileSync(join(ROOT, "lib/doctor.sh"), "utf8"), /\n  doctor_planner_sandbox\n/);
+  assert.match(r.stdout, /^status (pass|info|warn)\ntitle Product Lead sandbox .*\ndetail .*\nfix .*\n$/);
+  assert.equal(spawnSync(process.execPath, [join(ROOT, "lib/product-lead.js"), "other"], { encoding: "utf8" }).status, 2);
+  assert.match(readFileSync(join(ROOT, "lib/doctor.sh"), "utf8"), /\n  doctor_product_lead_sandbox\n/);
 });
 
 test("start: refuses where the sandbox cannot start, and launches with the sandbox block and the real git paths", { skip }, async () => {
@@ -315,15 +315,15 @@ test("start: refuses where the sandbox cannot start, and launches with the sandb
     assert.equal(r.code, 1);
     const j = JSON.parse(r.out);
     assert.equal(j.code, "no-sandbox");
-    assert.match(j.message, /sandbox cannot start on this machine: bubblewrap \(bwrap\) not installed\. A planner never runs its commands without it\. Fix: sudo apt install bubblewrap socat/);
+    assert.match(j.message, /sandbox cannot start on this machine: bubblewrap \(bwrap\) not installed\. A Product Lead never runs its commands without it\. Fix: sudo apt install bubblewrap socat/);
     assert.equal(existsSync(join(sb.dump, "argv.txt")), false, "nothing was launched");
-    assert.equal(JSON.parse((await sb.run(["start", "pantry", "--detach", "--json"], { env: { STUDIO_PLANNER_LOCAL_PORTS: "maybe" } })).out).message.includes("off or on"), true);
-    const ok = await sb.run(["start", "pantry", "--detach"], { env: { STUDIO_PLANNER_LOCAL_PORTS: "on" } });
+    assert.equal(JSON.parse((await sb.run(["start", "pantry", "--detach", "--json"], { env: { STUDIO_PRODUCT_LEAD_LOCAL_PORTS: "maybe" } })).out).message.includes("off or on"), true);
+    const ok = await sb.run(["start", "pantry", "--detach"], { env: { STUDIO_PRODUCT_LEAD_LOCAL_PORTS: "on" } });
     assert.equal(ok.code, 0, ok.err);
-    assert.match(ok.out, /local ports are open to the planner's commands \(STUDIO_PLANNER_LOCAL_PORTS on\)/);
+    assert.match(ok.out, /local ports are open to the Product Lead's commands \(STUDIO_PRODUCT_LEAD_LOCAL_PORTS on\)/);
     assert.match(ok.out, /Ollama, which can fetch from the internet and so send data out/);
     await sb.waitFor(join(sb.dump, "env.txt"));
-    const s = JSON.parse(readFileSync(join(sb.state, "planner", "pantry", "settings.json"), "utf8"));
+    const s = JSON.parse(readFileSync(join(sb.state, "product-lead", "pantry", "settings.json"), "utf8"));
     const common = realpathSync(join(sb.m.dir, ".git"));
     assert.equal(s.sandbox.filesystem.denyWrite[0], common);
     assert.ok(!s.sandbox.filesystem.allowWrite.some((p) => p.startsWith(common)));

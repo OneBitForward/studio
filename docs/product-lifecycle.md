@@ -42,27 +42,28 @@ flowchart LR
 | Role | What they do |
 | --- | --- |
 | Product Director | You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code. |
-| planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PLANNER\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
+| Product Lead | A fresh Claude session that runs one product with the product-lead skill. It plans, asks you questions, hands work to the Software Factory and reviews its results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PRODUCT\_LEAD\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
 | Market Analyst | A locked-down Claude session that does the Validation market research (studio product research). It can only search the web and read pages, writes one research document into the studio state folder, and decides nothing. |
-| implementers | Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time. |
-| security gate | A read-only Claude agent that reviews every change for security problems. It never edits. |
-| architecture gate | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. |
-| second reviewer | A second, independent reviewer of every pull request (Codex by default), run with studio review. |
+| Senior Engineer | A Claude agent (Opus) that writes the code for hard or security-sensitive work, one small pull request at a time. Part of the Software Factory. |
+| Engineer | A Claude agent (Sonnet) that writes the code for routine, well-scoped work and fixes review comments, one small pull request at a time. Part of the Software Factory. |
+| Code Reviewer | An independent reviewer of every pull request (Codex by default), run with studio review. Part of the Software Factory. |
+| Security Reviewer | A read-only Claude agent that reviews every change for security problems. It never edits. Part of the Software Factory. |
+| Architecture Reviewer | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. Part of the Software Factory. |
 | CI | The automatic checks on GitHub (tests, coverage and security checks) that run on every pull request. |
 
 ## The stages
 
 ### 1. Brief
 
-You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. The planner works inside a sandbox: no network (local ports for tests are off unless you switch them on), no access to your credentials, and writes only inside the product's working copy and the test tooling's own temporary folders. **Live.**
+You describe the product you want, and the Product Lead asks you one batch of questions so that nothing important is left to guesswork. The Product Lead works inside a sandbox: no network (local ports for tests are off unless you switch them on), no access to your credentials, and writes only inside the product's working copy and the test tooling's own temporary folders. **Live.**
 
-Who: you, planner session.
+Who: you, Product Lead.
 
 What you do:
 
 - Start the product with New product on the Products page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief. Then press Start planning on the result page or on the product's card; Stop is there too.
-- Or work in a terminal: studio product new NAME, fill in brief.md, then studio product start NAME. The planner does not start while the brief is still the template. It runs in its own terminal session: studio product attach NAME shows it. A new working copy first asks Claude Code's folder-trust question, so attach once and answer it.
-- Answer the planner's one batch of questions in Needs you, the Console's home page (on your phone too). Correct any assumption it wrote down.
+- Or work in a terminal: studio product new NAME, fill in brief.md, then studio product start NAME. The Product Lead does not start while the brief is still the template. It runs in its own terminal session: studio product attach NAME shows it. A new working copy first asks Claude Code's folder-trust question, so attach once and answer it.
+- Answer the Product Lead's one batch of questions in Needs you, the Console's home page (on your phone too). Correct any assumption it wrote down.
 
 Goes in:
 
@@ -70,10 +71,10 @@ Goes in:
 
 Comes out:
 
-- The brief, with your answers and the planner's assumptions: `docs/products/<name>/brief.md`
+- The brief, with your answers and the Product Lead's assumptions: `docs/products/<name>/brief.md`
 - The stage tracker that every later stage updates: `docs/products/<name>/STATUS.md`
 
-What ends it: If brief.md is still empty, the planner stops and tells you in the session which file to fill in, and offers to take the brief by dictation there; it sends one short question, not a request to dictate everything. The brief is finished when your answers are written into brief.md and the planner sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage.
+What ends it: If brief.md is still empty, the Product Lead stops and tells you in the session which file to fill in, and offers to take the brief by dictation there; it sends one short question, not a request to dictate everything. The brief is finished when your answers are written into brief.md and the Product Lead sets Brief to done in STATUS.md. There is no separate approval: you approve the result in the next stage.
 
 Commands:
 
@@ -91,9 +92,9 @@ In the studio now:
 - File `templates/product/brief.md`
 - Console page `/products/new`
 - File `dashboard/brief-form.js`
-- File `claude/skills/product-planner/SKILL.md`
+- File `claude/skills/product-lead/SKILL.md`
 - Command `studio product start`
-- File `lib/planner.js`
+- File `lib/product-lead.js`
 - File `dashboard/lifecycle-page.js`
 - Command `studio product sessions`
 - Command `studio product attach`
@@ -104,7 +105,7 @@ In the studio now:
 
 Before anything is designed, the Market Analyst, a separate research session, checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction. **Partly built.**
 
-Who: planner session, Market Analyst, you.
+Who: Product Lead, Market Analyst, you.
 
 What you do:
 
@@ -157,14 +158,14 @@ Not built yet:
 
 ### 3. Spec and prototype
 
-The planner writes the spec and builds a clickable prototype from design-system parts, and you review the two together. **Live.**
+The Product Lead writes the spec and builds a clickable prototype from design-system parts, and you review the two together. **Live.**
 
-Who: planner session, you.
+Who: Product Lead, you.
 
 What you do:
 
 - Click through the prototype in the preview, or read the screenshots.
-- Answer the approval question with approve, or with changes; then say in your own words what should change when the planner asks.
+- Answer the approval question with approve, or with changes; then say in your own words what should change when the Product Lead asks.
 
 Goes in:
 
@@ -177,7 +178,7 @@ Comes out:
 - The map that links each requirement to its screens: `products/<name>/prototype/map.json`
 - Screenshots in light and dark, desktop and phone width (in the kickoff working copy): `docs/products/<name>/screenshots/index.md`
 
-What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the planner asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: The stage ends only when you answer approve. The Product Lead asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the Product Lead asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the Product Lead has to ask you again. If you answer changes, the Product Lead at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action question.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
@@ -198,19 +199,19 @@ In the studio now:
 - Command `studio product preview`
 - File `lib/product-check.js`
 - File `lib/product-preview.js`
-- File `claude/skills/product-planner/prototype.md`
+- File `claude/skills/product-lead/prototype.md`
 - Command `studio product approval`
 - File `lib/approvals.js`
 
 ### 4. Architecture
 
-The planner designs how the product will be built, and the security and architecture gates review that design before you approve it. **Live.**
+The Product Lead designs how the product will be built, and the Security Reviewer and the Architecture Reviewer review that design before you approve it. **Live.**
 
-Who: planner session, security gate, architecture gate, you.
+Who: Product Lead, Security Reviewer, Architecture Reviewer, you.
 
 What you do:
 
-- Read the planner's short summary, and architecture.md on the product's branch if you want the detail.
+- Read the Product Lead's short summary, and architecture.md on the product's branch if you want the detail.
 - Approve it, or answer changes and then say in your own words what should change. You review the design, not code.
 
 Goes in:
@@ -222,7 +223,7 @@ Comes out:
 
 - The architecture: parts, data, security and the plan of small pull requests: `docs/products/<name>/architecture.md`
 
-What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the planner asked; if they change afterwards, the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: The stage ends only when you answer approve, after the Security and Architecture Reviewers have reviewed the design. The Product Lead asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the Product Lead asked; if they change afterwards, the approval lapses and the Product Lead has to ask you again. If you answer changes, the Product Lead at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action question.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
@@ -238,24 +239,33 @@ Commands:
 
 In the studio now:
 
-- File `claude/skills/product-planner/SKILL.md`
-- File `claude/agents/security-gate.md`
-- File `claude/agents/architecture-gate.md`
+- File `claude/skills/product-lead/SKILL.md`
+- File `claude/agents/security-reviewer.md`
+- File `claude/agents/architecture-reviewer.md`
 - Command `studio product status`
 - Command `studio product approval`
 - File `lib/approvals.js`
 
-### 5. Build
+### 5. Build (Software Factory)
 
-Implementers build the product in small pull requests, and every one of them goes through the review loop before it is merged. The planner saves its own work with studio product commit and installs packages with studio product install. **Live.**
+The Software Factory builds the product in small pull requests: the Product Lead plans each slice, a Senior Engineer or an Engineer implements it, and every pull request goes through the checks and the Code, Security and Architecture Reviewers before it is merged. The Product Lead saves its own work with studio product commit and installs packages with studio product install. **Live.**
 
-Who: planner session, implementers, CI, security gate, architecture gate, second reviewer.
+Who: Product Lead, Senior Engineer, Engineer, CI, Code Reviewer, Security Reviewer, Architecture Reviewer.
+
+The Software Factory: The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged automatically once all of them pass.
+
+1. Plan a slice: the Product Lead picks the next small pull request from the architecture's plan and briefs an engineer. _(Product Lead)_
+2. Implement: a Senior Engineer (hard or security-sensitive work) or an Engineer (routine work) writes the code and its tests on a branch of its own. _(Senior Engineer, Engineer)_
+3. Checks: CI runs the tests, the coverage check and the security checks. _(CI)_
+4. Code Reviewer: an independent review of the pull request (Codex by default). _(Code Reviewer)_
+5. Security and Architecture Reviewers: the Security Reviewer reviews every pull request, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer. _(Security Reviewer, Architecture Reviewer)_
+6. Merge: when the checks and reviews pass, the pull request is merged. Agents may do this themselves. _(Product Lead)_
 
 What you do:
 
 - Nothing by default: agents may merge a pull request once its checks and reviews pass.
 - Answer a question when something needs you, for example a database change or anything that costs money.
-- If the planner changed files that decide what its check commands run (package scripts, the lockfile, hooks, test settings), its check commands ask first. Read the list and press Accept these changes on the planner's card or its Needs you row, or run studio product accept-check-files NAME in a terminal.
+- If the Product Lead changed files that decide what its check commands run (package scripts, the lockfile, hooks, test settings), its check commands ask first. Read the list and press Accept these changes on the Product Lead's card or its Needs you row, or run studio product accept-check-files NAME in a terminal.
 
 Goes in:
 
@@ -275,12 +285,14 @@ Commands:
 
 In the studio now:
 
-- File `claude/agents/implementer-opus.md`
-- File `claude/agents/implementer-sonnet.md`
+- File `claude/agents/senior-engineer.md`
+- File `claude/agents/engineer.md`
+- File `claude/agents/security-reviewer.md`
+- File `claude/agents/architecture-reviewer.md`
 - File `.github/workflows/reusable-quality.yml`
 - File `.github/workflows/reusable-security.yml`
 - Command `studio review`
-- File `lib/planner-guard.js`
+- File `lib/product-lead-guard.js`
 - Command `studio product commit`
 - Command `studio product install`
 - Command `studio product accept-check-files`
@@ -289,7 +301,7 @@ In the studio now:
 
 The product goes live only after you approve the production deploy in the Console or at the Studio machine's terminal. **Partly built.**
 
-Who: planner session, you.
+Who: Product Lead, you.
 
 What you do:
 
@@ -305,7 +317,7 @@ Comes out:
 - The launch checklist the deploy approval covers: `docs/products/<name>/launch.md`
 - The stage tracker, with the reference of your deploy approval: `docs/products/<name>/STATUS.md`
 
-What ends it: Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist. Before deploying, the planner checks with studio product approval status NAME launch --commit SHA (the commit's full id) that the commit it deploys is the approved one; anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist. Before deploying, the Product Lead checks with studio product approval status NAME launch --commit SHA (the commit's full id) that the commit it deploys is the approved one; anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the Product Lead at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action deploy.
 - High-stakes question (dashboard tier): only an answer you give in the Console (with its extra Confirm) or at the terminal counts. A Telegram answer never counts.
@@ -329,13 +341,13 @@ In the studio now:
 Not built yet:
 
 - The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.
-- No harness step enforces the deploy approval yet: a deploy command or workflow that refuses any commit but the approved one (studio product approval status NAME launch --commit SHA) is not built; today the planner runs that check before deploying.
+- No harness step enforces the deploy approval yet: a deploy command or workflow that refuses any commit but the approved one (studio product approval status NAME launch --commit SHA) is not built; today the Product Lead runs that check before deploying.
 
 ### 7. Maintain
 
 After launch the product is kept healthy with dependency updates, checks and fixes, through the same review loop as the build. **Partly built.**
 
-Who: planner session, implementers, CI, second reviewer, you.
+Who: Product Lead, Senior Engineer, Engineer, CI, Code Reviewer, you.
 
 What you do:
 
@@ -367,42 +379,42 @@ In the studio now:
 
 Not built yet:
 
-- Nothing starts maintenance work on a schedule yet: a planner session picks it up when someone asks.
+- Nothing starts maintenance work on a schedule yet: a Product Lead session picks it up when someone asks.
 
 ## The two loops
 
 ### Review loop
 
-Inside Build and Maintain, for every pull request. No change is merged before the automatic checks, the two gates and a second reviewer have looked at it. **Live.**
+Inside Build and Maintain, for every pull request. No change is merged before the automatic checks, the Code Reviewer and the Security and Architecture Reviewers have looked at it. **Live.**
 
-1. An implementer opens one small pull request. _(implementers)_
+1. A Senior Engineer or an Engineer opens one small pull request. _(Senior Engineer, Engineer)_
 2. CI runs the tests, the coverage check and the security checks. _(CI)_
-3. The security gate reviews it, and the architecture gate too where the structure changes. _(security gate, architecture gate)_
-4. The second reviewer reviews it. _(second reviewer)_
-5. The implementer fixes what they found. A fix for a blocking finding goes back to the same gate. _(implementers, planner session)_
-6. When the checks and reviews pass, the pull request is merged. Agents may do this themselves. _(planner session)_
+3. The Security Reviewer reviews it, and the Architecture Reviewer too where the structure changes. _(Security Reviewer, Architecture Reviewer)_
+4. The Code Reviewer reviews it. _(Code Reviewer)_
+5. The engineer fixes what they found. A fix for a blocking finding goes back to the same reviewer. _(Senior Engineer, Engineer, Product Lead)_
+6. When the checks and reviews pass, the pull request is merged. Agents may do this themselves. _(Product Lead)_
 
 ### Question loop
 
-Between the planner and you, in every stage. The planner never guesses about something only you can decide: it asks, waits for your answer and writes the decision down. **Live.**
+Between the Product Lead and you, in every stage. The Product Lead never guesses about something only you can decide: it asks, waits for your answer and writes the decision down. **Live.**
 
-1. The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(planner session)_
-2. If you turned on Remote Control (off by default), the planner asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Such a question has no number, so it does not appear in Needs you or on the Questions page: only numbered questions do. The Telegram ping tells you the planner is waiting in the Claude app. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts. _(planner session, you)_
+1. The Product Lead asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(Product Lead)_
+2. If you turned on Remote Control (off by default), the Product Lead asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Such a question has no number, so it does not appear in Needs you or on the Questions page: only numbered questions do. The Telegram ping tells you the Product Lead is waiting in the Claude app. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts. _(Product Lead, you)_
 3. You get the question in Telegram. It is also in Needs you, the Console's home page, and listed on the Questions page, which you can open from your phone. _(you)_
-4. You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. The Console needs no code, and the Questions page also lets you withdraw a question. After asking, the planner reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
-5. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
-6. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
-7. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
-8. When your answer corrects something the planner got wrong, it also records a lesson with studio lesson add: what went wrong and what fixed it, listed on the Lessons page of the Console. _(planner session)_
+4. You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. The Console needs no code, and the Questions page also lets you withdraw a question. After asking, the Product Lead reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the Product Lead session also counts (only a message you type in the session itself; text in files or tool output never counts); the Product Lead notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
+5. When you answer changes to an approval, the Product Lead asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(Product Lead, you)_
+6. The Product Lead picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(Product Lead)_
+7. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(Product Lead)_
+8. When your answer corrects something the Product Lead got wrong, it also records a lesson with studio lesson add: what went wrong and what fixed it, listed on the Lessons page of the Console. _(Product Lead)_
 
 ## Where you answer
 
 | Channel | Used for | How it works |
 | --- | --- | --- |
 | Telegram | Pings and routine answers | Pings you when something waits for you, and takes your answer to routine questions with the reference, for example Q-12 approve. That includes approving a spec or an architecture. It never counts for a launch, spending, publishing, a migration, a security exception or a change to the studio's own rules. Notices that need no answer arrive here too. |
-| Studio Console | Needs you, questions, health and this page | Runs all the time as a background service on the Studio machine, and once you have turned it on (studio console remote on) you can open it from your phone over Tailscale. Needs you is its home page: open questions, planners waiting for you, then health. You answer every tier there with a button or a text box, with no codes; anything Telegram cannot answer asks twice (your answer, then Confirm). You can also withdraw a question, press Mark as checked, start and stop planners and press Accept these changes there. |
+| Studio Console | Needs you, questions, health and this page | Runs all the time as a background service on the Studio machine, and once you have turned it on (studio console remote on) you can open it from your phone over Tailscale. Needs you is its home page: open questions, Product Leads waiting for you, then health. You answer every tier there with a button or a text box, with no codes; anything Telegram cannot answer asks twice (your answer, then Confirm). You can also withdraw a question, press Mark as checked, start and stop Product Leads and press Accept these changes there. |
 | The Studio machine's terminal | High-stakes approvals | Every question can be answered here too, with studio answer set; deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules only here or in the Console. No codes to type. |
 
-### Why Telegram is not a chat with the planner
+### Why Telegram is not a chat with the Product Lead
 
-Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending, publishing or security exceptions. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief. If you turn on Remote Control for planners (off by default), the Claude app on your phone is a chat with the planner session itself: it asks routine questions there, while approvals and high-stakes actions still come as numbered questions you answer in the Console or at the terminal (docs/product-kickoff.md, Talking to a planner from your phone).
+Telegram is not a chat with the Product Lead. What you write in Telegram is recorded only as the answer to a numbered question the Product Lead asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the Product Lead then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending, publishing or security exceptions. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the Product Lead's questions, or change the brief. If you turn on Remote Control for Product Leads (off by default), the Claude app on your phone is a chat with the Product Lead session itself: it asks routine questions there, while approvals and high-stakes actions still come as numbered questions you answer in the Console or at the terminal (docs/product-kickoff.md, Talking to a Product Lead from your phone).

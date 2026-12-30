@@ -49,7 +49,7 @@ test("config: the managed deny rules are Bash rules for every runner of the upst
   assert.deepEqual(Object.keys(cfg).sort(), ["approved", "deny", "description"], "deny rules only: no allow, hooks or other settings");
   assert.equal(MANAGED.length, 48);
   assert.equal(MWG.length + CONFIRM.length + WITHDRAW.length + ACCEPT.length + REMOTE.length + TAILSCALE.length, MANAGED.length, "every rule belongs to one of the six families");
-  assert.deepEqual(ACCEPT, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio product accept-check-files*)`), "accepting a planner's check files, nothing broader");
+  assert.deepEqual(ACCEPT, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio product accept-check-files*)`), "accepting a Product Lead's check files, nothing broader");
   for (const bad of ["Bash(studio product start *--accept*)", "Bash(studio product start*)", "Bash(studio product *)", "Bash(studio product accept*)", "Bash(sudo studio product accept-check-files*)"]) assert.equal(familyOf(bad), null, bad);
   assert.deepEqual(CONFIRM, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio confirm*)`), "one rule per spelling of studio confirm, nothing broader");
   assert.deepEqual(WITHDRAW, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio questions withdraw*)`), "the same spellings for studio questions withdraw, nothing broader");
@@ -159,7 +159,7 @@ test("no managed rule matches a harness command; each upstream runner form and e
     // remote access: agents may read Tailscale's state and run the Console, not change remote access
     "tailscale status --json", "tailscale version", "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json", "studio console --no-open",
     'git commit -m "studio console remote on"', 'grep -r "tailscale serve" docs', "node --test test/console-remote.test.js", "cat docs/console-remote.md",
-    // accepting a planner's check files is denied as a command; the product commands agents use are not
+    // accepting a Product Lead's check files is denied as a command; the product commands agents use are not
     "studio product status pantry", "studio product check pantry", "studio product list --json", "studio product sessions --json", "studio product preview pantry --screenshots docs/products/pantry/screenshots",
     'git commit -m "studio product accept-check-files"', 'grep -r "studio product accept-check-files" docs', "studio product start pantry --detach",
   ];
