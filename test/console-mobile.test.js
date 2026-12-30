@@ -24,7 +24,7 @@ test("the sidebar holds a top bar (brand, page name, Menu button) and the menu a
   assert.match(html, /Menu<span class="ob-count" data-bar-count>3<span class="ob-visually-hidden"> waiting<\/span><\/span><\/button>/);
   assert.equal((html.match(/data-needs-count/g) || []).length, 1);
   assert.doesNotMatch(page({ ctx: {} }), /data-bar-count/);
-  assert.ok(!/ style=|<style|onclick=|<script>/.test(html));
+  assert.ok(!/ style=|<style|onclick=|<script>/i.test(html));
 });
 
 test("a page without the menu (sign-in) has no Menu button", () => {

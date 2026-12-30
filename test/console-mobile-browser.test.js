@@ -172,7 +172,9 @@ process.exit(9);
       await S("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: key === "Escape" ? 27 : 9 });
     };
     const tap = async (selector) => {
-      const box = await value(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const doc = await S("Runtime.evaluate", { expression: "document" });
+      const { result } = await S("Runtime.callFunctionOn", { objectId: doc.result.objectId, functionDeclaration: "function (sel) { const r = this.querySelector(sel).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }", arguments: [{ value: selector }], returnByValue: true });
+      const box = result.value;
       await S("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 });
       await S("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 });
     };
