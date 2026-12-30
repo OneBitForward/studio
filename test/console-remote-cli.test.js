@@ -829,3 +829,16 @@ test("serve-header-echo: prints every header as sent and marks a repeated name, 
   assert.equal(lines[0], "--- request 1: GET /x");
   assert.deepEqual(lines.slice(1, 5), ['Host: "a.example-tailnet.ts.net"', 'Tailscale-User-Login: "one@example.com"', '(repeat) tailscale-user-login: "two@example.com"', 'X-Forwarded-For: "100.64.0.10"']);
 });
+
+test("askLine: returns the typed line, and nothing when the input ends first", async () => {
+  const { askLine } = await import("../lib/console-remote.js");
+  const { PassThrough } = await import("node:stream");
+  const typed = new PassThrough();
+  const p1 = askLine("? ", { input: typed, output: new PassThrough() });
+  typed.write("2\n");
+  assert.equal(await p1, "2");
+  const ended = new PassThrough();
+  const p2 = askLine("? ", { input: ended, output: new PassThrough() });
+  ended.end();
+  assert.equal(await p2, "");
+});
