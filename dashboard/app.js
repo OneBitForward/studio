@@ -196,14 +196,16 @@ const menuButton = document.querySelector("[popovertarget=studio-menu].studio-ba
 const behind = () => [document.getElementById("main"), document.querySelector(".studio-skip"), document.querySelector(".studio-bar")].filter(Boolean);
 function syncBarCount() {
   const bar = document.querySelector("[data-bar-count]");
-  const nav = document.querySelector("[data-needs-count]");
-  if (bar && nav) bar.firstChild.textContent = nav.firstChild.textContent;
-  else if (bar) bar.remove();
+  if (!bar) return;
+  const n = document.querySelector("[data-needs-count]")?.firstChild?.textContent ?? "0";
+  bar.firstChild.textContent = n;
+  bar.hidden = !(Number(n) > 0);
 }
 if (sheet && typeof sheet.showPopover === "function") {
-  sheet.addEventListener("beforetoggle", (ev) => {
-    const open = ev.newState === "open";
+  // setOpen: the one place that sets or clears everything the open sheet changes (also used to reset it).
+  const setOpen = (open) => {
     for (const el of behind()) el.toggleAttribute("inert", open);
+    document.documentElement.classList.toggle("studio-menu-open", open);
     if (open) {
       sheet.setAttribute("role", "dialog");
       sheet.setAttribute("aria-modal", "true");
@@ -212,7 +214,9 @@ if (sheet && typeof sheet.showPopover === "function") {
       for (const a of ["role", "aria-modal", "aria-label"]) sheet.removeAttribute(a);
     }
     menuButton?.setAttribute("aria-expanded", String(open));
-  });
+  };
+  setOpen(false);
+  sheet.addEventListener("beforetoggle", (ev) => setOpen(ev.newState === "open"));
   sheet.addEventListener("toggle", (ev) => {
     if (ev.newState === "open") sheet.querySelector("[autofocus]")?.focus();
   });
@@ -223,7 +227,13 @@ if (sheet && typeof sheet.showPopover === "function") {
   const closeIfOpen = () => {
     if (sheet.matches(":popover-open")) sheet.hidePopover();
   };
-  addEventListener("pageshow", (ev) => ev.persisted && closeIfOpen());
+  // A page restored from the back/forward cache: close the sheet if it was open, and in any case clear what
+  // an open sheet sets (inert, dialog role, scroll lock) when it is not open.
+  addEventListener("pageshow", (ev) => {
+    if (!ev.persisted) return;
+    closeIfOpen();
+    if (!sheet.matches(":popover-open")) setOpen(false);
+  });
   matchMedia("(width >= 760px)").addEventListener("change", (ev) => ev.matches && closeIfOpen());
 }
 

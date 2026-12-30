@@ -137,10 +137,10 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
 }
 
 // barCount: the "Needs you" count on the narrow top bar's Menu button, so it is seen without opening the menu
-// (same number as the menu's own badge; app.js keeps it in step when the menu is swapped).
+// (same number as the menu's own badge; always in the markup, hidden at 0, so app.js can show it when the menu is swapped).
 function barCount(needs) {
   const n = needsCount(needs);
-  return n ? `<span class="ob-count" data-bar-count>${n}<span class="ob-visually-hidden"> waiting</span></span>` : "";
+  return `<span class="ob-count" data-bar-count${n ? "" : " hidden"}>${n}<span class="ob-visually-hidden"> waiting</span></span>`;
 }
 
 const LOADING = `<template id="studio-loading"><div class="studio-loading" aria-hidden="true">
@@ -165,7 +165,7 @@ export function layout({ title, current, body, nav = true, ctx = {}, css = [], d
     ? `<aside class="ob-sidebar">
 <div class="studio-bar">
 <a class="ob-brand" href="${HOME}"><span class="ob-brand__mark">${icon("mark")}</span>${APP}<span class="studio-bar__page" title="${esc(title)}" aria-hidden="true">${esc(title)}</span></a>
-<button type="button" class="ob-button ob-button--secondary studio-bar__menu" popovertarget="studio-menu" aria-controls="studio-menu" aria-expanded="false">${icon("menu")}Menu${barCount(ctx.needs)}</button>
+<button type="button" class="ob-button ob-button--secondary studio-bar__menu" popovertarget="studio-menu" aria-controls="studio-menu">${icon("menu")}Menu${barCount(ctx.needs)}</button>
 </div>
 <div class="studio-menu" id="studio-menu" popover>
 <button type="button" class="ob-button ob-button--secondary studio-menu__close" popovertarget="studio-menu" popovertargetaction="hide" autofocus>${icon("close")}Close menu</button>

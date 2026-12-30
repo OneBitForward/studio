@@ -78,7 +78,7 @@ if (a[0] === "product" && a[1] === "list") out({ ok: true, repo: "example-org/pl
 process.exit(9);
 `);
   chmodSync(stub, 0o755);
-  const server = createServer({ stateDir, studioBin: stub, harnessStatus: async () => ({ branch: "main", clean: true, commit: "abc1234", date: "2026-12-28", ahead: 0, behind: 0 }), repoCacheMs: 0, repoRecheckMs: 0 });
+  const server = createServer({ stateDir, studioBin: stub, studioCommand: () => "studio", harnessStatus: async () => ({ branch: "main", clean: true, commit: "abc1234", date: "2026-12-28", ahead: 0, behind: 0 }), repoCacheMs: 0, repoRecheckMs: 0 });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
   assert.ok(port !== 4317 && port !== 4318);
@@ -110,7 +110,7 @@ process.exit(9);
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const S = (m, p) => send(m, p, sessionId);
-    const value = async (expr) => (await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result?.value;
+    const value = async (expr) => { const r = await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(`page script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`); return r.result?.value; };
     const settle = async (expr, ms = 20_000) => {
       for (const end = Date.now() + ms; Date.now() < end; ) {
         if (await value(expr)) return true;
@@ -204,6 +204,12 @@ process.exit(9);
           const stacked = await value(`(() => { const g = document.querySelector(".studio-answer__options"); const b = [...g.querySelectorAll("button")].map((x) => x.getBoundingClientRect()); return b.length > 1 && b.every((r) => Math.abs(r.width - g.getBoundingClientRect().width) < 1) && b[1].top >= b[0].bottom + 8; })()`);
           if (!stacked) problems.push(`${at}: answer buttons are not full width and stacked`);
         }
+        if (name === "repository") {
+          assert.ok(await settle(`!!document.querySelector(".studio-stats .ob-stat-grid")`), `${at}: the repository result loads in place`);
+          const tiles = await value(`(() => { const g = document.querySelector(".studio-stats .ob-stat-grid"); const gw = g.getBoundingClientRect().width; const t = [...g.children].map((x) => x.getBoundingClientRect()); return { n: t.length, minH: Math.min(...t.map((r) => r.height)), cols: getComputedStyle(g).gridTemplateColumns.split(" ").length, lastFull: t.length % 2 === 0 || Math.abs(t.at(-1).width - gw) < 1, rows: new Set(t.map((r) => Math.round(r.top))).size, crumb: getComputedStyle(document.querySelector('.ob-breadcrumb__item[aria-current]')).display, back: !!document.querySelector(".ob-breadcrumb__item a").getBoundingClientRect().width }; })()`);
+          if (tiles.n !== 5 || tiles.cols !== 2 || tiles.minH < 43.5 || !tiles.lastFull || tiles.rows !== 3) problems.push(`${at}: filter tiles are not compact 2-column rows with the last one full width ${JSON.stringify(tiles)}`);
+          if (tiles.crumb !== "none" || !tiles.back) problems.push(`${at}: breadcrumb shows the current page or loses the way back`);
+        }
         for (const bad of await value(SMALL)) problems.push(`${at}: ${bad}`);
         // The top bar: brand, page name, Menu button, and the sheet is closed.
         assert.equal(await value(`getComputedStyle(document.querySelector(".studio-bar__menu")).display !== "none" && getComputedStyle(document.getElementById("studio-menu")).display === "none"`), true, `${at}: Menu button shown, sheet closed`);
@@ -262,6 +268,16 @@ process.exit(9);
       assert.equal(await value(`document.getElementById("studio-menu").matches(":popover-open")`), false, "the new page starts with the menu closed");
       assert.equal(await value(`document.querySelector('#studio-menu [aria-current="page"]').textContent.trim()`), "Questions");
     }
+    // The bar's count follows an in-place menu update in both directions; a bfcache restore clears the open state.
+    await phone(390, 844);
+    await open("/");
+    assert.equal(await value(`(() => { const nav = document.querySelector("[data-needs-count]"); const bar = document.querySelector("[data-bar-count]"); const hold = nav.cloneNode(true); const at = nav.parentElement; nav.remove(); syncBarCount(); const hiddenAtZero = bar.hidden && getComputedStyle(bar).display === "none"; hold.firstChild.textContent = "4"; at.append(hold); syncBarCount(); return hiddenAtZero && !bar.hidden && getComputedStyle(bar).display !== "none" && bar.firstChild.textContent === "4"; })()`), true, "the bar count hides at 0 and shows again when the menu gets a count");
+    await tap(".studio-bar__menu");
+    assert.ok(await settle(`document.getElementById("studio-menu").matches(":popover-open")`));
+    assert.equal(await value(`document.documentElement.classList.contains("studio-menu-open")`), true, "the page is locked while the sheet is open");
+    await value(`document.getElementById("studio-menu").hidePopover()`);
+    await value(`(() => { document.getElementById("main").inert = true; document.getElementById("studio-menu").setAttribute("role", "dialog"); document.documentElement.classList.add("studio-menu-open"); dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); })()`);
+    assert.equal(await value(`!document.getElementById("main").inert && !document.getElementById("studio-menu").hasAttribute("role") && !document.documentElement.classList.contains("studio-menu-open")`), true, "pageshow from the cache clears inert, the dialog role and the lock");
     // Dark theme: the sheet too.
     await phone(390, 844);
     await open("/", "dark");

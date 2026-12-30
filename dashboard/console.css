@@ -51,12 +51,13 @@
      page behind, the dialog role and closing on a link). Wide: the bar wrapper and the sheet are transparent
      (display: contents), so the sidebar is exactly the design system's. Safe areas (viewport-fit=cover) are
      handled on the bar, the sheet and the page's bottom padding; dvh, never vh, for the sheet's height. */
+  /* The open sheet is the one thing that scrolls: app.js puts this class on <html> while it is open (never two
+     scrollbars). A class, not a query, so it follows the sheet itself whatever width basis its rules use. */
+  html.studio-menu-open { overflow: hidden; }
   .studio-bar, .studio-menu { display: contents; }
   .studio-bar__page, .studio-bar__menu, .studio-menu__close { display: none; }
   @media (width < 760px) {
     html { scroll-padding-block-start: 5rem; }
-    /* The open sheet is the one thing that scrolls: the page behind is held still (never two scrollbars). */
-    html:has(.studio-menu:popover-open) { overflow: hidden; }
     .studio-shell:has(.studio-main--fill) { display: flex; flex-direction: column; block-size: 100dvh; }
     .studio-shell:has(.studio-main--fill) > .ob-shell__layout { flex: 1 1 auto; min-block-size: 0; display: flex; flex-direction: column; }
   }
@@ -324,6 +325,14 @@
     .studio-brief, .studio-brief__card, .studio-brief__pair { grid-template-columns: minmax(0, 1fr); }
     .studio-brief__actions > .ob-field__hint { flex-basis: auto; }
     .studio-brief__money { grid-template-columns: minmax(0, 1fr) minmax(0, 8rem); }
+    /* The filter tiles: one compact row each (label left, number right), two columns; an odd last tile spans both. */
+    .studio-stats .ob-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ob-space-2); }
+    .studio-stats .ob-stat { grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: center; min-block-size: var(--ob-size-touch-target); block-size: auto; padding-block: var(--ob-space-2); padding-inline: var(--ob-space-3); gap: var(--ob-space-2); }
+    .studio-stats .ob-stat-grid > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .studio-stats .ob-stat__value { font-size: var(--ob-font-size-xl); }
+    .studio-stats .ob-stat[aria-pressed="true"] { border-width: 2px; padding-inline: calc(var(--ob-space-3) - 1px); }
+    /* The page's own name is in the top bar and the heading: the breadcrumb keeps only the way back. */
+    .studio-main .ob-breadcrumb__item[aria-current="page"] { display: none; }
     /* One column that may shrink below its widest content, so a long command scrolls in its own box. */
     .studio-main { grid-template-columns: minmax(0, 1fr); }
     .studio-main :is(.lc-commands, .lc-cols, .lc-stage, .ob-card) > * { min-inline-size: 0; }
