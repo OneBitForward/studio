@@ -32,7 +32,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, readProducts, readSessions, readSessionList, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, readProducts, readSessions, readSessionList, readGuards, PLANNER_ACCEPT, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
@@ -182,13 +183,17 @@ const TOASTS = {
   "planner-user-allow": "The planner did not start: your Claude Code user settings allow tools beyond MCP. Run studio product start in a terminal to see which rules.",
   "planner-user-settings": "The planner did not start: your Claude Code user settings file could not be read. Run studio product start in a terminal to see why.",
   "planner-failed": "The planner command did not succeed. Run it in a terminal to see why.",
+  "planner-hooks-off": "The planner did not start: Claude Code hooks are switched off in your settings or by policy, so the checks guard would not run. Run studio product start in a terminal to see which setting.",
+  "planner-accepted": "Accepted the check files as they are now. The planner's check commands run without asking until they change again.",
+  "planner-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
+  "planner-accept-failed": "The check files were not accepted. Run studio product accept-check-files in a terminal to see why.",
   answered: "Answer recorded.",
   withdrawn: "Question withdrawn.",
   "withdrawn-unsent": "Question withdrawn, but its Telegram notice could not be queued. Run studio questions withdraw for it again in a terminal to finish.",
   confirmed: "Marked as checked. It now counts as confirmed by you until the confirmation expires.",
 };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
-const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings" };
+const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off" };
 const PLANNER_TIMEOUT_MS = 60_000;
 // A planner-sessions read is reused this long, so quick reloads do not start a process each time.
 const SESSIONS_CACHE_MS = 3_000;
@@ -505,7 +510,7 @@ export function createServer({
       }
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
-      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP) return plannerAction(req, res, url, { send, text, page, hosts, forbidden: FORBIDDEN });
+      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP || url.pathname === PLANNER_ACCEPT) return plannerAction(req, res, url, { send, text, page, hosts, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !sameOrigin(req, hosts) : !navigationSite(req)) return await page(403, ...FORBIDDEN);
@@ -726,7 +731,7 @@ export function createServer({
     if (validateLifecycle(model).length > 0) return unavailable();
     const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
     // The menu's count after this read, not the one from before it.
-    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList)));
+    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList), readGuards(sessionList)));
   }
 
   // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
@@ -744,7 +749,8 @@ export function createServer({
     if (sessionsKept && Date.now() - sessionsKept.at < sessionsCacheMs && Date.now() >= sessionsKept.at) return Promise.resolve(sessionsKept.result);
     if (sessionsFlight) return sessionsFlight;
     const gen = sessionsGen;
-    sessionsFlight = studio(["product", "sessions", "--json"], PRODUCTS_TIMEOUT_MS)
+    // --pending: the live compare of the check files, inside the listing's own budget (6 s at most).
+    sessionsFlight = studio(["product", "sessions", "--json", "--pending"], PRODUCTS_TIMEOUT_MS)
       .then((r) => {
         const list = readSessionList(r);
         if (list) plannersWaiting = waitingPlanners(list).length;
@@ -771,9 +777,10 @@ export function createServer({
     return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, page));
   }
 
-  // plannerAction: Start planning and Stop on the Product lifecycle page. POST only, same origin, CSRF token,
-  // a product name of the strict form. It runs `studio product start <name> --detach --json` or
-  // `studio product stop <name>` (argument lists, never a shell) and answers 303 back with a fixed toast.
+  // plannerAction: Start planning, Stop and Accept these changes (Product lifecycle page and Needs you). POST
+  // only, same origin, CSRF token, a product name of the strict form. It runs `studio product start <name>
+  // --detach --json`, `studio product stop <name>` or `studio product accept-check-files <name> --json --source
+  // console` (argument lists, never a shell) and answers 303 back with a fixed toast.
   async function plannerAction(req, res, url, { send, text, page, hosts, forbidden }) {
     if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
     if (!sameOrigin(req, hosts)) return await page(403, ...forbidden);
@@ -793,11 +800,25 @@ export function createServer({
         out = null;
       }
       done = r.code === 0 && out?.ok === true ? "planner-started" : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "planner-failed");
+    } else if (url.pathname === PLANNER_ACCEPT) {
+      // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
+      // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
+      const expect = form.get("expect");
+      if (typeof expect !== "string" || !DIGEST_RE.test(expect)) return await page(400, "Nothing to accept", "The form did not say which changes to accept. Reload the page.");
+      const r = await studio(["product", "accept-check-files", name, "--json", "--source", "console", "--expect", expect], PLANNER_TIMEOUT_MS);
+      let out = null;
+      try {
+        out = JSON.parse(r.stdout);
+      } catch {
+        out = null;
+      }
+      done = r.code === 0 && out?.ok === true && out.accepted === true ? "planner-accepted" : out?.code === "stale" ? "planner-accept-stale" : "planner-accept-failed";
     } else {
       const r = await studio(["product", "stop", name], PLANNER_TIMEOUT_MS);
       done = r.code === 0 ? "planner-stopped" : "planner-failed";
     }
     forgetSessions(); // the sessions changed: the next view reads them again
+    if (url.pathname === PLANNER_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
     return send(303, "text/plain; charset=utf-8", "", { Location: `/lifecycle?done=${done}#planner-${name}` });
   }
 

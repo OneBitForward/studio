@@ -9,6 +9,7 @@ import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
+import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -162,13 +163,16 @@ export function waitingFor(p) {
 
 export const PLANNER_START = "/lifecycle/planner/start";
 export const PLANNER_STOP = "/lifecycle/planner/stop";
+export const PLANNER_ACCEPT = "/lifecycle/planner/accept";
 const SESSION_STATES = ["running", "waiting for input", "ended"];
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
-// readSessionList: `studio product sessions --json` as the Console uses it: [{name, state, since}] for
-// well-formed entries only (since: when a waiting planner started waiting, ms, or null). null when the
-// sessions cannot be read.
+// readSessionList: `studio product sessions --json` as the Console uses it: [{name, state, since, guard?}] for
+// well-formed entries only (since: when a waiting planner started waiting, ms, or null; guard: {files, at,
+// waiting} when the checks guard asked in that session, files being labels from the guarded list, checked
+// again here; pending: {files, more, digest} the check files that differ from the baseline now, read live by
+// studio product sessions, with the digest Accept these changes must name). null when the sessions cannot be read.
 export function readSessionList(result) {
   if (!result || result.timedOut || result.code !== 0) return null;
   let data = null;
@@ -182,9 +186,42 @@ export function readSessionList(result) {
   for (const x of data.sessions) {
     if (!x || typeof x.name !== "string" || !NAME_RE.test(x.name) || !SESSION_STATES.includes(x.state)) continue;
     const since = x.state === "waiting for input" && typeof x.since === "string" && ISO.test(x.since) ? Date.parse(x.since) : NaN;
-    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null });
+    const guard = readGuard(x.guard);
+    const pending = readPending(x.pending);
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}) });
   }
   return out;
+}
+
+// readGuard: the sessions entry's guard part, or null for anything of another shape.
+function readGuard(g) {
+  if (!g || typeof g !== "object" || Array.isArray(g)) return null;
+  if (!Array.isArray(g.files) || g.files.length > MAX_LABELS || !g.files.every(validLabel)) return null;
+  if (typeof g.at !== "string" || !ISO.test(g.at) || typeof g.waiting !== "boolean") return null;
+  return { files: [...g.files], at: Date.parse(g.at), waiting: g.waiting };
+}
+
+// readPending: the sessions entry's pending part, or null for anything of another shape.
+function readPending(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  if (v.unknown === true) return { unknown: true };
+  if (!Array.isArray(v.files) || v.files.length > MAX_LABELS || !v.files.every(validLabel)) return null;
+  if (!Number.isInteger(v.more) || v.more < 0 || v.more > 1e6 || typeof v.digest !== "string" || !DIGEST_RE.test(v.digest)) return null;
+  if (!v.files.length && !v.more) return null;
+  return { files: [...v.files], more: v.more, digest: v.digest };
+}
+
+// readGuards: name -> { guard, pending } for the Lifecycle page's cards (empty when the sessions cannot be read).
+export function readGuards(result) {
+  const list = readSessionList(result) ?? [];
+  return new Map(list.filter((x) => x.guard || x.pending).map((x) => [x.name, { guard: x.guard ?? null, pending: x.pending ?? null }]));
+}
+
+// guardLine: why a planner the checks guard stopped is waiting ("it changed package.json scripts, so running
+// checks needs your OK"), capitalised for the start of a sentence. Plain text: escape it on display.
+export function guardLine(guard) {
+  const t = guardWaitingText(guard.files);
+  return `${t[0].toUpperCase()}${t.slice(1)}.`;
 }
 
 // readSessions: the same as name -> state, as the Lifecycle page uses it. null when the sessions cannot be
@@ -198,25 +235,48 @@ export function readSessions(result) {
 const plannerForm = (action, name, csrf, label, primary) =>
   `<form method="post" action="${action}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
+// acceptBlock: the check files that differ from the guard's baseline now (pending, read live by the listing).
+// Accept these changes appears only when the whole list is shown here (more 0: every label fits and is one the
+// page can display): a POST with the CSRF token and the digest of exactly this state, so the server accepts
+// only what is shown (it refuses when the files changed since). Otherwise, and when the listing could not
+// compare in its time budget, the card gives the terminal command that lists everything and accepts it. It
+// restarts nothing. from: "home" returns to Needs you.
+export function acceptBlock(name, pending, ctx, from = "lifecycle") {
+  const review = cmd(`studio product accept-check-files ${name}`, ctx, "Review and accept at a terminal");
+  if (pending.unknown) return `<div class="lc-accept"><p class="small">The checks guard could not compare the check files in time. Run this to see what changed and accept it:</p>${review}</div>`;
+  if (pending.more) return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(String(pending.files.length + pending.more))} check files, more than this page can show. Review the whole list and accept it at a terminal:</p>${review}</div>`;
+  const items = pending.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("");
+  return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(pending.files))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
+<ul class="small">${items}</ul>
+<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
+}
+
 // plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
 // (a kickoff working copy only; studio product start runs there) and Stop.
-function plannerBlock(p, sessions, ctx) {
+function plannerBlock(p, sessions, ctx, guards) {
   if (!sessions) return `<p class="muted small lc-planner">Planner session: unknown (the session list could not be read).</p>`;
   const state = sessions.get(p.name) ?? "none";
+  const g = state !== "none" ? guards?.get(p.name) : null;
+  const guard = g?.guard ?? null;
+  const pending = g?.pending ?? null;
   const words = { none: "not running", running: "running", "waiting for input": "waiting for input", ended: "ended" }[state];
   const attach = `studio product attach ${p.name}`;
   let detail = "";
-  if (state === "waiting for input") detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the planner")}`;
+  if (state === "waiting for input" && guard?.waiting) detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> ${esc(guardLine(guard))} Attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the planner")}`;
+  else if (state === "waiting for input") detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the planner")}`;
   else if (state === "running") detail = cmd(attach, ctx, "Attach to the planner");
   else if (state === "ended") detail = `<p class="muted small">The planner exited. Start it again, or stop it to clear the session.</p>`;
   const actions = [];
   if ((state === "none" || state === "ended") && p.location === "kickoff") actions.push(plannerForm(PLANNER_START, p.name, ctx.csrf, "Start planning", true));
   if (state !== "none") actions.push(plannerForm(PLANNER_STOP, p.name, ctx.csrf, "Stop", false));
+  // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
+  // card, with the button.
+  if (pending) detail += acceptBlock(p.name, pending, ctx);
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }
 
-function productCard(p, model, ctx, sessions) {
+function productCard(p, model, ctx, sessions, guards) {
   const at = stageIndex(p);
   const track = list(model.stages)
     .map((s, i) => {
@@ -233,11 +293,11 @@ function productCard(p, model, ctx, sessions) {
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
-${plannerBlock(p, sessions, ctx)}
+${plannerBlock(p, sessions, ctx, guards)}
 </li>`;
 }
 
-function productsSection(model, products, ctx, sessions) {
+function productsSection(model, products, ctx, sessions, guards) {
   let body;
   if (products?.state === "several-repos") {
     body = callout("info", "More than one product repository is managed", "This page lists products of one repository at a time. To see the products of one of them, run:", {
@@ -252,7 +312,7 @@ function productsSection(model, products, ctx, sessions) {
   } else if (products.products.length === 0) {
     body = emptyState("No products yet", "Start your first product with New product: you write the brief in a form, and the studio prepares a separate working copy with it. Or use this command, then fill in the brief in that copy.", `<p><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a></p>${cmd("studio product new NAME", ctx, "Start a product")}`, "plus");
   } else {
-    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions)).join("\n")}</ul>`;
+    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions, guards)).join("\n")}</ul>`;
   }
   const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
   const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
@@ -262,7 +322,7 @@ function productsSection(model, products, ctx, sessions) {
 
 // ---------- the page ----------
 
-export function lifecyclePage(model, products, ctx = {}, sessions = null) {
+export function lifecyclePage(model, products, ctx = {}, sessions = null, guards = null) {
   const stages = list(model.stages);
   const counts = { live: 0, partly: 0, planned: 0 };
   for (const s of stages) counts[lcStatus(s.status)]++;
@@ -296,7 +356,7 @@ export function lifecyclePage(model, products, ctx = {}, sessions = null) {
 <details class="lc-roles"><summary>Who is who</summary><dl>${roles}</dl></details>
 ${stages.map((s, i) => stagePane(model, s, i, ctx)).join("\n")}
 </section>
-${productsSection(model, products, ctx, sessions)}
+${productsSection(model, products, ctx, sessions, guards)}
 <section class="lc-loops" id="loops" aria-labelledby="loops-h"><h2 id="loops-h">The two loops</h2>
 <div class="flow-grid">${list(model.loops).map(loopCard).join("\n")}</div></section>
 <section class="lc-channels" id="channels" aria-labelledby="channels-h"><h2 id="channels-h">Where you answer</h2>

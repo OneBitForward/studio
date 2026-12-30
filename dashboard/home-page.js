@@ -16,6 +16,7 @@ import { relativeTime } from "./health-ui.js";
 import { repoHref, statusOfCounts } from "./health-status.js";
 import { isValidRepo } from "../lib/repos.js";
 import { NAME_RE } from "../lib/product-check.js";
+import { acceptBlock, guardLine } from "./lifecycle-page.js";
 
 // The health summary's element: while a background check has no first result yet it carries
 // data-health-pending, and app.js replaces only this element (data-pending-part) when the result is in,
@@ -72,8 +73,9 @@ function plannersSection(sessions, ctx, now) {
     const since = sinceTime(s.since, now);
     return `<li class="ob-card ob-card__body ob-stack studio-home__planner">
 <h3 class="studio-home__name"><code>${esc(s.name)}</code></h3>
-<p>Waiting for input${since ? ` since ${since}` : ""}. Attach to it and answer at its terminal.</p>
+<p>Waiting for input${since ? ` since ${since}` : ""}. ${s.guard?.waiting ? `${esc(guardLine(s.guard))} ` : ""}Attach to it and answer at its terminal.</p>
 ${codeBlock(cliCommand(ctx, `product attach ${s.name}`), { label: "Attach to the planner" })}
+${s.guard?.waiting && s.pending ? acceptBlock(s.name, s.pending, ctx, "home") : ""}
 <p><a class="ob-link" href="${LIFECYCLE}#planner-${esc(s.name)}">See ${esc(s.name)} on the Product lifecycle page</a></p>
 </li>`;
   });

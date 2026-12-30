@@ -303,7 +303,7 @@ test("GET /: signed in and same-origin like every page; GET only; reads the sess
   assert.equal(page.status, 200);
   assert.match(page.headers["content-security-policy"], /default-src 'self'; frame-ancestors 'none'/);
   assert.match(page.body, /<h1 class="studio-title">Needs you<\/h1>/);
-  assert.deepEqual(calls().slice(before), [["product", "sessions", "--json"]], "one session read and nothing else: no doctor, no repo check, no GitHub");
+  assert.deepEqual(calls().slice(before), [["product", "sessions", "--json", "--pending"]], "one session read and nothing else: no doctor, no repo check, no GitHub");
   assert.equal(server.health.machine.snapshot().attempted, false, "the home page never starts a check");
   assert.equal(server.health.repos.snapshot().attempted, false);
   // The seeded repository check: its needs-you checks are listed, linked with the Needs-you filter.
