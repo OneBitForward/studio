@@ -15,7 +15,9 @@ export const VENDOR = "/vendor/design-system";
 // The Console adds one symbol of its own (a box, for Products) in the same 24px stroke style, so the vendored
 // file stays exactly as pinned: it is not in the design system's icon list, so only navMenu uses it.
 export const PRODUCTS_ICON = "ob-icon-products";
-const OWN_SYMBOLS = `  <symbol id="${PRODUCTS_ICON}" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></symbol>\n`;
+// And one for Costs: a coin (a circle with a stroke through a currency-like mark), in the same style.
+export const COSTS_ICON = "ob-icon-costs";
+const OWN_SYMBOLS = `  <symbol id="${PRODUCTS_ICON}" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></symbol>\n  <symbol id="${COSTS_ICON}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 8.5a4 4 0 1 0 0 7M7.5 11h6M7.5 13.5h6"/></symbol>\n`;
 const VENDORED_SPRITE = readFileSync(fileURLToPath(new URL("./vendor/design-system/icons.svg", import.meta.url)), "utf8").trim();
 export const SPRITE_HTML = VENDORED_SPRITE.replace(/<\/svg>$/, `${OWN_SYMBOLS}</svg>`);
 

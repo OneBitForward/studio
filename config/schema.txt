@@ -19,6 +19,7 @@ STUDIO_REPO_AUTOFIX;enum;on;off|on;Let the periodic repository check fix the che
 STUDIO_STATE_DIR;path;~/.local/state/studio;;Durable studio state (Director questions and answers, channel files);cli-only
 STUDIO_QUIET_HOURS;timerange;;;Quiet hours for Director pings, e.g. 22:00-08:00 (blockers and approvals still go through);
 STUDIO_TIMEZONE;timezone;;;Time zone for quiet hours (empty = system time zone);
+STUDIO_CURRENCY;enum;EUR;EUR|USD|GBP|RON|CHF;Default currency of a cost (studio costs, spend questions with an amount); amounts in different currencies are never added together;
 STUDIO_REPOS;repos;;;Managed GitHub repositories, comma-separated owner/name, at most 20 (see: studio repo list);cli-only
 STUDIO_PLANNER_MAX_SESSIONS;enum;1;1|2|3|4;How many planner sessions (studio product start) may run at once;
 STUDIO_PLANNER_LOCAL_PORTS;enum;off;off|on;Let a planner's sandboxed commands bind and connect to local ports (on also reaches every local service, such as Ollama, which can send data out);cli-only

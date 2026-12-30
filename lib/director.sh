@@ -40,7 +40,10 @@ director_exec() {
       STUDIO_QUIET_HOURS="$(config_effective STUDIO_QUIET_HOURS)"
       STUDIO_TIMEZONE="$(config_effective STUDIO_TIMEZONE)"
       STUDIO_CHANNEL="$(config_effective STUDIO_CHANNEL)"
-      export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL
+      # ask --action spend --amount ...: the default currency, and the product list (STUDIO_REPOS) for --product.
+      STUDIO_CURRENCY="$(config_effective STUDIO_CURRENCY)"
+      STUDIO_REPOS="$(config_effective STUDIO_REPOS)"
+      export STUDIO_DIRECTOR_TELEGRAM_ID STUDIO_QUIET_HOURS STUDIO_TIMEZONE STUDIO_CHANNEL STUDIO_CURRENCY STUDIO_REPOS
     fi
     if [ "${DIRECTOR_WITH_TOKEN:-0}" = 1 ]; then
       # The token-holding step starts from an empty environment with only listed variables, so

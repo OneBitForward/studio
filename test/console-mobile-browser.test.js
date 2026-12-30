@@ -6,6 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ask, state as questionState } from "../lib/director.js";
 import { addLesson } from "../lib/lessons.js";
+import { addCost, localDay } from "../lib/costs.js";
+import { addDays } from "../lib/spend.js";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +23,7 @@ const PAGES = [
   ["products", "/products"],
   ["questions", "/questions"],
   ["lessons", "/lessons"],
+  ["costs", "/costs"],
   ["settings", "/settings"],
   ["architecture", "/architecture"],
   ["brief-form", "/products/new"],
@@ -67,6 +70,13 @@ test("headless Chrome at phone widths: no sideways scroll, one vertical scroller
   // Two lessons, one with a long unbroken title, so the Lessons page is checked with real cards.
   addLesson(stateDir, { stage: "build", kind: "review", title: "A gate sent the page back: a value was printed without escaping", what: "The title was printed raw.\nThe gate caught it.", fix: "Every value goes through esc().", ref: "#12" }, { source: "product-lead" });
   addLesson(stateDir, { stage: "harness", kind: "failure", title: `Lock-timeout-in-a-very-long-unbroken-word-${"x".repeat(40)}`, what: "w", fix: "f" }, { source: "agent" });
+  // Costs in two currencies, one renewing soon and one with a long unbroken provider, so the Costs page's sums,
+  // renewals and its table (stacked into cards on a phone) are checked with real rows.
+  const today = localDay(new Date());
+  const cost = (o) => addCost(stateDir, { product: "studio", category: "hosting", what: "Web hosting for the API", amount: "12", cadence: "monthly", starts: addDays(today, -30), ...o }, { source: "console", known: [] });
+  cost({ renews: addDays(today, 5), provider: "Provider X" });
+  cost({ category: "domain", what: "Studio domain", amount: "15.99", currency: "USD", cadence: "yearly", renews: addDays(today, 40), provider: `Registrar-with-a-very-long-unbroken-name-${"y".repeat(18)}` });
+  cost({ category: "tools", what: "Design tool, paid once", amount: "49", cadence: "one-off" });
   writeFileSync(stub, `#!/usr/bin/env node
 const a = process.argv.slice(2);
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };

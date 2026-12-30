@@ -720,6 +720,60 @@
       ]
     },
     {
+      "id": "costs",
+      "layer": "foundations",
+      "name": "Costs",
+      "short": "Costs",
+      "purpose": "What the studio and its products cost in money, so every recurring cost stays visible.",
+      "description": "A ledger of real money: hosting, domains, databases, storage, email, payments, monitoring, sign-in services, AI APIs and tools, per product or shared by the studio. The Claude subscription is not counted here. An agent that needs something that costs money asks you with studio ask --action spend and the amount, how often, the category and what it is for; the question shows the cost in plain words, and your Approve records it under Costs by itself, exactly once. You add, edit and end costs yourself in Studio Console or with studio costs (refused in agent sessions); agents can only read them. Every change is a new revision, so the history stays. The Costs page shows first what you pay a month (yearly costs count as a twelfth), the yearly projection and the one-off costs this year, per currency and never converted; then the renewals of the next 60 days. studio doctor warns when a recurring cost renews within 14 days. No invoices, no bank or provider connections, no network.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "costs"
+        },
+        {
+          "type": "file",
+          "value": "lib/costs.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/spend.js"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/costs-page.js"
+        },
+        {
+          "type": "route",
+          "value": "/costs"
+        },
+        {
+          "type": "route",
+          "value": "/costs/add"
+        },
+        {
+          "type": "route",
+          "value": "/costs/edit"
+        },
+        {
+          "type": "route",
+          "value": "/costs/end"
+        },
+        {
+          "type": "config",
+          "value": "STUDIO_CURRENCY"
+        },
+        {
+          "type": "file",
+          "value": "docs/costs.md"
+        }
+      ],
+      "try": [
+        "bin/studio costs list"
+      ]
+    },
+    {
       "id": "local-models",
       "layer": "foundations",
       "name": "Local models (Ollama)",
@@ -1239,16 +1293,6 @@
         "bin/studio repo list",
         "bin/studio repo check"
       ]
-    },
-    {
-      "id": "costs",
-      "layer": "planned",
-      "name": "Costs",
-      "short": "Costs",
-      "purpose": "A view of subscription usage, so spend stays visible.",
-      "description": "Spend stays inside the subscriptions by rule. This view will show how much of them the studio uses.",
-      "status": "planned",
-      "evidence": []
     },
     {
       "id": "learning-loop",
@@ -2072,10 +2116,9 @@
     },
     {
       "title": "What comes next",
-      "text": "Pieces with a dotted outline are planned: a setup wizard, costs and the learning Loop. Pick a flow below to see how the parts work together.",
+      "text": "Pieces with a dotted outline are planned: a setup wizard and the learning Loop. Pick a flow below to see how the parts work together.",
       "nodes": [
         "setup-wizard",
-        "costs",
         "learning-loop"
       ]
     }

@@ -1,11 +1,12 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
-import { PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
+import { COSTS_ICON, PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 import { effectiveTier } from "../lib/director.js";
 import { GATE_DEFS, bindingProblem, shortFingerprint } from "../lib/approval-record.js";
+import { describeSpend, readSpend } from "../lib/spend.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -13,7 +14,7 @@ export const APP = "Studio Console";
 
 // The menu has two groups. "Work" is what is used every day, in this order: Needs you (the Console's entry
 // page, home-page.js), Products, Questions, Health (its sub-entries come from the status board: data, not
-// code), Lessons. "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
+// code), Lessons, Costs. "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
 export const HOME = "/";
 const WORK_BEFORE_HEALTH = [
   ["/products", "products", "Products", "info"],
@@ -21,7 +22,8 @@ const WORK_BEFORE_HEALTH = [
 ];
 // Lessons: right after Health, the last item of the Work group (search: a record to look things up in; no other
 // menu entry uses it).
-const WORK_AFTER_HEALTH = [["/lessons", "lessons", "Lessons", "search"]];
+// Costs: after Lessons (its own coin symbol, swapped in by navMenu like Products).
+const WORK_AFTER_HEALTH = [["/lessons", "lessons", "Lessons", "search"], ["/costs", "costs", "Costs", "info"]];
 const REFERENCE = [
   ["/lifecycle", "lifecycle", "Product lifecycle", "help"],
   ["/architecture", "architecture", "Architecture", "monitor"],
@@ -146,7 +148,8 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
   const top = ds.nav({ label: "Console", heading: "Work", items: work });
   const reference = `<div class="studio-nav__ref"><p class="ob-nav__heading">Reference</p><ul class="ob-nav">${REFERENCE.map((r) => ds.navItem(item(r))).join("")}</ul></div>`;
   // Products: the Console's own box symbol (ui.js); the renderer only knows the design system's icons, so it is swapped in here.
-  const own = top.replace(/(<a class="ob-nav__link" href="\/products"[^>]*><svg class="ob-icon" aria-hidden="true"><use href=")#ob-icon-info"/, `$1#${PRODUCTS_ICON}"`);
+  const own = top.replace(/(<a class="ob-nav__link" href="\/products"[^>]*><svg class="ob-icon" aria-hidden="true"><use href=")#ob-icon-info"/, `$1#${PRODUCTS_ICON}"`)
+    .replace(/(<a class="ob-nav__link" href="\/costs"[^>]*><svg class="ob-icon" aria-hidden="true"><use href=")#ob-icon-info"/, `$1#${COSTS_ICON}"`);
   return withCount(own.replace(/<\/nav>$/, `${reference}</nav>`), needsCount(needs));
 
   function item([href, key, label, ic]) {
@@ -530,6 +533,16 @@ export function coverageBlock(q, drifted = false) {
   return `<div class="studio-coverage"><p><strong>What you approve (${esc(GATE_DEFS[b.gate].stage)}):</strong> ${what}</p><p class="small">Fingerprint <code class="studio-coverage__fp">${fp}</code>.${match}</p>${warn}${list}</div>`;
 }
 
+// spendLine: for a spend question, what it costs in plain words ("€12.00 a month, hosting, Provider X, for tally — about
+// €144.00 a year"), or "no amount given" when it was asked without the amount fields. Nothing for other questions.
+export function spendLine(q) {
+  if (!q || q.action !== "spend") return "";
+  const s = readSpend(q.spend);
+  return s
+    ? `<p class="studio-spend"><strong>Cost:</strong> ${esc(describeSpend(s))}. <span class="ob-text-secondary">${esc(s.what)}. Approve records it under Costs.</span></p>`
+    : `<p class="studio-spend"><strong>Cost:</strong> no amount given. <span class="ob-text-secondary">Approving records nothing under Costs; add it there yourself if it costs money.</span></p>`;
+}
+
 function questionItem(q, ctx, from) {
   const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
   const dashboardTier = needsConfirmStep(q);
@@ -543,7 +556,7 @@ function questionItem(q, ctx, from) {
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
-${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
+${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}${spendLine(q)}
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
 ${ref ? withdrawForm(ref, ctx, from) : ""}
@@ -561,7 +574,7 @@ export function confirmAnswerPage(q, answer, ctx = {}, from = "questions") {
 <header class="ob-card__header studio-question__head">${badge("warn", "High-stakes")}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
-${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
+${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}${spendLine(q)}
 <form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
 <button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
 <a class="ob-button ob-button--ghost" href="${back}">Cancel</a>

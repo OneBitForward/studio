@@ -152,7 +152,7 @@ For the architecture ask about "the architecture", for Launch about "the launch 
 
 ### Stage 5: Launch
 
-2.23. These always need the Director, each with its own dashboard-tier question: production deploy (`--action deploy`), schema or data migration (`--action migration`), spend (`--action spend`), public publishing (`--action publish`), security exceptions (`--action security-exception`). Declare the action honestly.
+2.23. These always need the Director, each with its own dashboard-tier question: production deploy (`--action deploy`), schema or data migration (`--action migration`), spend (`--action spend`), public publishing (`--action publish`), security exceptions (`--action security-exception`). Declare the action honestly. A spend question also gives the cost, so the Director's Approve records it under Costs: `--amount N --cadence one-off|monthly|yearly --category hosting|domain|database|storage|email|payments|monitoring|auth|ai-api|tools|other --what "what it is for"`, plus `--provider` and `--currency` when known (your product is filled in). Read what your product already costs with `studio costs list --product <name>`; never add, edit or end a cost yourself.
 
 2.24. Never answer, approve, confirm or withdraw a Director question yourself: never run `studio answer set`, `studio confirm` or `studio questions withdraw`.
 
