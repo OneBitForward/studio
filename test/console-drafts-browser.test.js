@@ -248,8 +248,9 @@ if (a[0] === "product" && a[1] === "new") {
     await removed_(AK);
 
     // ---- no console error or CSP violation anywhere ----
-    const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "") && !/status of (422|403)/.test(e.params.entry.text)) || e.method === "Runtime.exceptionThrown");
-    assert.deepEqual(bad.map((e) => e.params.entry?.text ?? e.params.exceptionDetails?.text), []);
+    const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "") && !/status of (422|403)/.test(e.params.entry.text)) || e.method === "Runtime.exceptionThrown") // a cross-document view transition the test's own quick reload or submit cut short is the browser's, not the page's
+      .filter((e) => !/ViewTransition/.test(e.params.exceptionDetails?.exception?.description ?? ""));
+    assert.deepEqual(bad.map((e) => e.params.entry?.text ?? JSON.stringify(e.params.exceptionDetails)), []);
     ws.close();
   } finally {
     chrome.kill();

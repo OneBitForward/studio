@@ -646,6 +646,7 @@ function startLifecycle(m, page) {
 {
   let M = null; // console-client.js, once loaded
   const timers = new Map(); // form -> pending save
+  const early = new Set(); // forms typed into before the module was loaded
   const ready = new WeakSet(); // forms already restored
   const store = (fn) => {
     try {
@@ -799,7 +800,9 @@ function startLifecycle(m, page) {
   }
   const onTyping = (ev) => {
     const form = ev.target instanceof Element && ev.target.closest("form[data-draft]");
-    if (form && M) later(form);
+    if (!form) return;
+    if (M) later(form);
+    else early.add(form); // typed before console-client.js arrived: saved as soon as it has
   };
   document.addEventListener("input", onTyping);
   document.addEventListener("change", onTyping);
@@ -809,6 +812,8 @@ function startLifecycle(m, page) {
     M = m;
     sweepOnce();
     init();
+    for (const form of early) later(form);
+    early.clear();
     // Parts of the page replaced in place can bring a form: set it up too (cheap check, once per change burst).
     let queued = false;
     new MutationObserver(() => {
