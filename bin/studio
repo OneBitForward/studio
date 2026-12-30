@@ -536,6 +536,7 @@ apply_all() {
   step_agent_clis || rc=1
   cmd_link || rc=1
   step_web_guidance || rc=1
+  step_research_mcp || rc=1
   if have brew; then step_ollama_service || rc=1; fi
   step_models || rc=1
   step_local_env || rc=1

@@ -108,6 +108,93 @@
       ]
     },
     {
+      "id": "validation",
+      "title": "Validation",
+      "short": "Validation",
+      "summary": "Before anything is designed, a research session checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction.",
+      "who": [
+        "planner session",
+        "Product Director"
+      ],
+      "whatYouDo": [
+        "Start the research with Run research on the product's card on the Product lifecycle page, or at a terminal: studio product research NAME. The planner may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.",
+        "Read the research on the product's card (View research) and the planner's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.",
+        "Answer the planner's question with go, no-go or change direction. On change direction, say in your own words what should change when the planner asks."
+      ],
+      "inputs": [
+        {
+          "name": "The finished brief, as committed on the product's branch",
+          "path": "docs/products/<name>/brief.md",
+          "on": "repo"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "The research document (untrusted research, kept on this machine; committed to the product's branch only when the repository is private)",
+          "path": "~/.local/state/studio/research/<name>/validation.md",
+          "on": "machine"
+        },
+        {
+          "name": "The stage tracker, with the reference of your go or no-go",
+          "path": "docs/products/<name>/STATUS.md",
+          "on": "repo"
+        }
+      ],
+      "gate": {
+        "kind": "approval",
+        "text": "The stage ends only when you answer go. The planner asks one question with the options go, no-go and change direction. studio product status checks that the answer is a real, answered question for this product: go approves Validation, and no-go stops the product (nothing after it starts until you decide again). If you answer change direction, the planner at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again when the change is more than wording, and asks you again with a new question. A free-text answer never counts as an approval. No spec work starts before go.",
+        "actions": [
+          "question",
+          "proposal-low-risk"
+        ],
+        "tier": "chat",
+        "telegram": true,
+        "where": [
+          "In Telegram: reply with the reference and your answer, for example Q-12 go.",
+          "At the terminal: studio answer set Q-N go --source cli",
+          "In the Console: the answer buttons in Needs you or on the Questions page."
+        ]
+      },
+      "commands": [
+        "studio product research NAME",
+        "studio product research status NAME",
+        "studio product research show NAME",
+        "studio product research login",
+        "studio questions --open"
+      ],
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "studio product research"
+        },
+        {
+          "type": "file",
+          "value": "lib/research.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/research-hook.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/web-policy.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/research-doc.js"
+        },
+        {
+          "type": "file",
+          "value": "config/research-mcp/requirements.txt"
+        },
+        {
+          "type": "file",
+          "value": "lib/validation-gate.js"
+        }
+      ]
+    },
+    {
       "id": "spec",
       "title": "Spec and prototype",
       "short": "Spec and prototype",
@@ -546,6 +633,7 @@
       "where": "Between the planner and you, in every stage",
       "stages": [
         "brief",
+        "validation",
         "spec",
         "architecture",
         "build",

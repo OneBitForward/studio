@@ -1,0 +1,4 @@
+# The two web MCP servers of the research session (lib/research-mcp.js). Exact pins only; the hash-locked
+# requirements.txt next to this file is generated from it (see docs/product-kickoff.md "Market research").
+duckduckgo-mcp-server==0.7.0
+mcp-server-fetch==2026.12.11

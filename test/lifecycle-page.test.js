@@ -23,8 +23,8 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
   assert.match(html, /<h1>How a product goes from idea to live<\/h1>/);
-  assert.match(html, /4 live &middot; 2 partly built &middot; 0 planned/);
-  assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief spec architecture build launch maintain">/);
+  assert.match(html, /5 live &middot; 2 partly built &middot; 0 planned/);
+  assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief validation spec architecture build launch maintain">/);
   assert.ok(!/data-arch[ >]/.test(html), "the Architecture script does not start here");
   assert.match(html, /<svg class="map-svg lc-svg" [^>]*role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">/);
   for (const s of MODEL.stages) {
@@ -148,7 +148,7 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." });
   assert.ok(!/approval/.test(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })).text), "Brief has no approval gate");
   const unv = readProducts(ok([p({ location: "main", branch: "try-out", unverified: 1 }), p({ name: "odd", unverified: "9" }), p({ name: "many", unverified: 99 })])).products;
-  assert.deepEqual(unv.map((x) => x.unverified), [1, 0, 6], "a count, bounded; anything else is 0");
+  assert.deepEqual(unv.map((x) => x.unverified), [1, 0, 7], "a count, bounded; anything else is 0");
   assert.match(waitingFor(unv[0]).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Spec and prototype, its last verified stage\.$/);
   const brief = readProducts(ok([p({ current: "Brief", stages: stagesOf(["done", "not started"]), unverified: 1 })])).products[0];
   assert.match(waitingFor(brief).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Brief/);
@@ -159,10 +159,10 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.ok(!/Needs you|merged/i.test(unvPage.slice(unvPage.indexOf('id="products"'), unvPage.indexOf("</section>", unvPage.indexOf('id="products"')))), "never claims merged, never asks for an approval it cannot verify");
   assert.match(waitingFor(p({ status: "missing", current: null })).text, /STATUS.md is missing/);
   assert.match(waitingFor(p({ status: "malformed", current: null })).text, /STATUS.md has a problem/);
-  assert.equal(stageIndex(p({ current: "launched" })), 5);
-  assert.equal(stageIndex(p({ current: "Maintain" })), 5);
+  assert.equal(stageIndex(p({ current: "launched" })), 6);
+  assert.equal(stageIndex(p({ current: "Maintain" })), 6);
   assert.equal(stageIndex(p({ current: null })), -1);
-  assert.equal(stageIndex(p({ current: "Build" })), 3);
+  assert.equal(stageIndex(p({ current: "Build" })), 4);
   const launched = lifecyclePage(MODEL, readProducts(ok([p({ name: "done-one", location: "main", branch: null, current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
   assert.match(launched, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
   assert.match(launched, /In the main checkout\. A leftover kickoff copy is still there/);
@@ -211,14 +211,14 @@ test("products: an empty list shows how to start one; a failure is a short notic
 
 test("diagram: layout, description, narrow stack and labels", () => {
   const l = layoutLifecycle(MODEL);
-  assert.equal(l.nodes.length, 6);
+  assert.equal(l.nodes.length, 7);
   for (let i = 1; i < l.nodes.length; i++) assert.ok(l.nodes[i].x > l.nodes[i - 1].x + l.nodes[i - 1].w, "no overlap");
   assert.ok(l.nodes.at(-1).x + l.nodes.at(-1).w <= l.width - 24);
   assert.deepEqual(l.loops.map((x) => x.stage), ["build", "maintain"]);
-  assert.deepEqual(l.gates.map((g) => [g.stage, g.telegram]), [["spec", true], ["architecture", true], ["launch", false]]);
-  assert.equal(l.arrows.length, 5);
+  assert.deepEqual(l.gates.map((g) => [g.stage, g.telegram]), [["validation", true], ["spec", true], ["architecture", true], ["launch", false]]);
+  assert.equal(l.arrows.length, 6);
   const d = lifecycleDescription(MODEL);
-  assert.match(d, /^The stages run from left to right: 1, Brief \(Live\); 2, Spec and prototype \(Live\)/);
+  assert.match(d, /^The stages run from left to right: 1, Brief \(Live\); 2, Validation \(Live\); 3, Spec and prototype \(Live\)/);
   assert.match(d, /Launch ends with your approval \(console or terminal\)/);
   assert.match(d, /A review loop runs inside Build and Maintain/);
   const stack = renderLifecycleStack(MODEL);
@@ -244,8 +244,8 @@ test("client: selection from the address, hiding only when the browser can find 
   assert.equal(initialStage([], ""), null);
   assert.deepEqual(plan(["a", "b"], "b", true), [{ id: "a", selected: false, hidden: true }, { id: "b", selected: true, hidden: false }]);
   assert.deepEqual(plan(["a", "b"], "b", false), [{ id: "a", selected: false, hidden: false }, { id: "b", selected: true, hidden: false }]);
-  assert.equal(keyStage(IDS, "brief", "ArrowRight"), "spec");
-  assert.equal(keyStage(IDS, "brief", "ArrowDown"), "spec");
+  assert.equal(keyStage(IDS, "brief", "ArrowRight"), "validation");
+  assert.equal(keyStage(IDS, "brief", "ArrowDown"), "validation");
   assert.equal(keyStage(IDS, "brief", "ArrowLeft"), "brief");
   assert.equal(keyStage(IDS, "maintain", "ArrowRight"), "maintain");
   assert.equal(keyStage(IDS, "launch", "ArrowUp"), "build");

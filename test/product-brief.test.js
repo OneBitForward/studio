@@ -133,7 +133,7 @@ test("new --brief-stdin: writes the brief from stdin, filled, with the template'
   assert.match(r.out, /create  docs\/products\/pantry\/brief\.md \(from stdin: 3 of 6 sections\)/);
   assert.match(r.out, /1\) The brief is written \(in the worktree\): docs\/products\/pantry\/brief\.md/);
   assert.match(r.out, /studio product start pantry/);
-  assert.match((await run(m, ["status", "pantry"])).out, /\nbrief   filled$/);
+  assert.match((await run(m, ["status", "pantry"])).out, /\nbrief   filled\nresearch not run yet$/);
   // The other documents are the template's as always.
   assert.match(readFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "utf8"), /\| Accent \| violet \|/);
 });

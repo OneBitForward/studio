@@ -13,12 +13,14 @@ Status: **Live** works today. **Partly built** works, with the missing pieces na
 ```mermaid
 flowchart LR
   s_brief["1. Brief"]
-  s_spec["2. Spec and prototype"]
-  s_architecture["3. Architecture"]
-  s_build["4. Build"]
-  s_launch["5. Launch (Partly built)"]
-  s_maintain["6. Maintain (Partly built)"]
-  s_brief --> s_spec
+  s_validation["2. Validation"]
+  s_spec["3. Spec and prototype"]
+  s_architecture["4. Architecture"]
+  s_build["5. Build"]
+  s_launch["6. Launch (Partly built)"]
+  s_maintain["7. Maintain (Partly built)"]
+  s_brief --> s_validation
+  s_validation --> s_spec
   s_spec --> s_architecture
   s_architecture --> s_build
   s_build --> s_launch
@@ -26,6 +28,7 @@ flowchart LR
   s_build -->|"Review loop"| s_build
   s_maintain -->|"Review loop"| s_maintain
   director(["You, the Product Director"])
+  s_validation -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_spec -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_architecture -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_launch -.->|"asks you to approve: Console or terminal"| director
@@ -96,7 +99,54 @@ In the studio now:
 - Command `studio product stop`
 - Console page `/lifecycle`
 
-### 2. Spec and prototype
+### 2. Validation
+
+Before anything is designed, a research session checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction. **Live.**
+
+Who: planner session, you.
+
+What you do:
+
+- Start the research with Run research on the product's card on the Product lifecycle page, or at a terminal: studio product research NAME. The planner may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.
+- Read the research on the product's card (View research) and the planner's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.
+- Answer the planner's question with go, no-go or change direction. On change direction, say in your own words what should change when the planner asks.
+
+Goes in:
+
+- The finished brief, as committed on the product's branch: `docs/products/<name>/brief.md`
+
+Comes out:
+
+- The research document (untrusted research, kept on this machine; committed to the product's branch only when the repository is private): `~/.local/state/studio/research/<name>/validation.md` (on the Studio machine)
+- The stage tracker, with the reference of your go or no-go: `docs/products/<name>/STATUS.md`
+
+What ends it: The stage ends only when you answer go. The planner asks one question with the options go, no-go and change direction. studio product status checks that the answer is a real, answered question for this product: go approves Validation, and no-go stops the product (nothing after it starts until you decide again). If you answer change direction, the planner at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again when the change is more than wording, and asks you again with a new question. A free-text answer never counts as an approval. No spec work starts before go.
+
+- Asked with --action question or --action proposal-low-risk.
+- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
+- In Telegram: reply with the reference and your answer, for example Q-12 go.
+- At the terminal: studio answer set Q-N go --source cli
+- In the Console: the answer buttons in Needs you or on the Questions page.
+
+Commands:
+
+- `studio product research NAME`
+- `studio product research status NAME`
+- `studio product research show NAME`
+- `studio product research login`
+- `studio questions --open`
+
+In the studio now:
+
+- Command `studio product research`
+- File `lib/research.js`
+- File `lib/research-hook.js`
+- File `lib/web-policy.js`
+- File `lib/research-doc.js`
+- File `config/research-mcp/requirements.txt`
+- File `lib/validation-gate.js`
+
+### 3. Spec and prototype
 
 The planner writes the spec and builds a clickable prototype from design-system parts, and you review the two together. **Live.**
 
@@ -144,7 +194,7 @@ Planned for this stage:
 
 - **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
 
-### 3. Architecture
+### 4. Architecture
 
 The planner designs how the product will be built, and the security and architecture gates review that design before you approve it. **Live.**
 
@@ -188,7 +238,7 @@ Planned for this stage:
 
 - **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
 
-### 4. Build
+### 5. Build
 
 Implementers build the product in small pull requests, and every one of them goes through the review loop before it is merged. The planner saves its own work with studio product commit and installs packages with studio product install. **Live.**
 
@@ -228,7 +278,7 @@ In the studio now:
 - Command `studio product install`
 - Command `studio product accept-check-files`
 
-### 5. Launch
+### 6. Launch
 
 The product goes live only after you approve the production deploy in the Console or at the Studio machine's terminal. **Partly built.**
 
@@ -273,7 +323,7 @@ Planned for this stage:
 
 - **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
 
-### 6. Maintain
+### 7. Maintain
 
 After launch the product is kept healthy with dependency updates, checks and fixes, through the same review loop as the build. **Partly built.**
 

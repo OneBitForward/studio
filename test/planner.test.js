@@ -618,3 +618,11 @@ test("hook as Claude Code runs it: stdin read, exit 0, only {event, ts} written"
   assert.equal(readWait(dir).event, "working");
   assert.equal(spawnSync(process.execPath, [script, "bad"], { encoding: "utf8" }).status, 0);
 });
+
+test("environment: STUDIO_PLANNER_PRODUCT names the session's product, set by the harness, passed by clean-exec.sh only as a product name", () => {
+  assert.equal(P.paneEnv({ PATH: "/bin" }, "/st", { product: "pantry" }).STUDIO_PLANNER_PRODUCT, "pantry");
+  assert.equal(P.paneEnv({ PATH: "/bin", STUDIO_PLANNER_PRODUCT: "larder" }, "/st").STUDIO_PLANNER_PRODUCT, undefined, "the caller's value never decides");
+  const run = (v) => execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", ...(v === undefined ? {} : { STUDIO_PLANNER_PRODUCT: v }) }, encoding: "utf8" });
+  assert.match(run("pantry"), /^STUDIO_PLANNER_PRODUCT=pantry$/m);
+  for (const v of [undefined, "", "Pantry", "a b", "x;id", "-x", "x-", "../x", "a".repeat(33), "pantry\nSTUDIO_X=1"]) assert.doesNotMatch(run(v), /STUDIO_PLANNER_PRODUCT/, JSON.stringify(v));
+});

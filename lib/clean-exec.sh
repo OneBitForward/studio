@@ -16,9 +16,10 @@
 #            studio settings the planner's studio commands need, the keyring variables and
 #            CLAUDE_CONFIG_DIR (dropped when it is inside STUDIO_STATE_DIR: the concierge's login), plus
 #            STUDIO_AGENT=1, STUDIO_PLANNER_REMOTE=1 (only when it is exactly 1: a session started with
-#            Remote Control) and CLAUDE_CODE_SHELL (/bin/zsh, or /bin/bash without it). No API keys or
-#            provider switches, no tokens, no SSH agent, no GIT_*, npm or NODE_OPTIONS, no TMUX: a pane
-#            inherits the tmux server's environment, so it is scrubbed here.
+#            Remote Control), STUDIO_PLANNER_PRODUCT (a product name only) and CLAUDE_CODE_SHELL
+#            (/bin/zsh, or /bin/bash without it). No API keys or provider switches, no tokens, no SSH
+#            agent, no GIT_*, npm or NODE_OPTIONS, no TMUX: a pane inherits the tmux server's
+#            environment, so it is scrubbed here.
 # Bash 3.2 compatible.
 set -u
 mode="${1:-}"
@@ -76,6 +77,11 @@ if [ "$mode" = planner ]; then
   pairs+=("STUDIO_AGENT=1")
   # A session started with Remote Control (lib/planner.js paneEnv): only the exact value 1 passes.
   [ "${STUDIO_PLANNER_REMOTE:-}" = 1 ] && pairs+=("STUDIO_PLANNER_REMOTE=1")
+  # The session's product (lib/planner.js paneEnv): only a product name passes (studio product research reads it).
+  case "${STUDIO_PLANNER_PRODUCT:-}" in
+    "" | *[!a-z0-9-]* | -* | *- | *--*) ;;
+    *) [ "${#STUDIO_PLANNER_PRODUCT}" -le 32 ] && pairs+=("STUDIO_PLANNER_PRODUCT=$STUDIO_PLANNER_PRODUCT") ;;
+  esac
   # Pin the shell Claude Code's Bash tool runs commands in (CLAUDE_CODE_SHELL, a bash or zsh path in Claude
   # Code 2.1.352): the planner's checks guard reads commands the way bash and zsh read them.
   if [ -x /bin/zsh ]; then pairs+=("CLAUDE_CODE_SHELL=/bin/zsh"); else pairs+=("CLAUDE_CODE_SHELL=/bin/bash"); fi

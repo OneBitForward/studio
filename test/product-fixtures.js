@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { ask, record } from "../lib/director.js";
 import { dirname, join } from "node:path";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GIT_CONFIG_NOSYSTEM: "1" };
@@ -49,7 +50,7 @@ export const MANIFEST = {
 export const DIST = ["design-system.css", "theme-init.js", "theme-switch.js", "fonts-inter.css", "fonts/inter-latin.woff2", "masks/chevron.svg"];
 
 /**
- * monorepo({ packageJson }) -> { root, checkouts, dir, bare, env, commit(files) }
+ * monorepo({ packageJson }) -> { root, checkouts, dir, bare, env, commit(files) }; env.STUDIO_STATE_DIR holds Q-1, pantry's go
  * A checkout of "acme/platform" at <root>/checkouts/platform whose origin URL is the GitHub form, rewritten to
  * a local bare repository so fetch works offline.
  */
@@ -80,7 +81,12 @@ export function monorepo({ packageJson = { name: "fixture", private: true, scrip
   g(dir, "fetch", "--quiet", "origin");
   g(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   g(dir, "branch", "--quiet", "--set-upstream-to=origin/main", "main");
-  const env = { PATH: process.env.PATH, HOME: root, STUDIO_REPOS: "acme/platform", STUDIO_CHECKOUTS_DIR: checkouts, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" };
+  // A question store where Q-1 is pantry's Validation decision, answered go (the default STATUS() names it).
+  const state = join(root, "state");
+  mkdirSync(state, { mode: 0o700 });
+  const go = ask(state, { project: "pantry", action: "question", summary: "Validation: go, no-go or change direction?", options: ["go", "no-go", "change direction"] }).question.ref;
+  record(state, { ref: go, answer: "go", source: "cli", by: "cli:test" });
+  const env = { PATH: process.env.PATH, HOME: root, STUDIO_REPOS: "acme/platform", STUDIO_CHECKOUTS_DIR: checkouts, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1", STUDIO_STATE_DIR: state };
   const commit = (more, message = "change") => {
     write(dir, more);
     g(dir, "add", "-A");
@@ -101,7 +107,7 @@ export const STATUS = (name, { character = "crisp", accent = "violet", stages } 
 
 | Stage | State | Date | Director approval |
 | --- | --- | --- | --- |
-${(stages ?? [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "in progress", "2026-12-21", ""], ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]]).map((r) => `| ${r.join(" | ")} |`).join("\n")}
+${(stages ?? [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", "Q-1"], ["Spec and prototype", "in progress", "2026-12-21", ""], ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]]).map((r) => `| ${r.join(" | ")} |`).join("\n")}
 `;
 
 export const SPEC = `# Pantry: specification

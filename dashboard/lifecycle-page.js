@@ -10,6 +10,7 @@ import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
+import { researchBlock } from "./research-view.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -137,7 +138,7 @@ export function readProducts(result) {
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
 
-// stageIndex: where in the six stages a product is (launched means Maintain); -1 when unknown.
+// stageIndex: where in the stages a product is (launched means Maintain); -1 when unknown.
 export function stageIndex(p) {
   if (p.current === "launched") return STAGE_TITLES.length - 1;
   return p.current ? STAGE_TITLES.indexOf(p.current) : -1;
@@ -152,6 +153,9 @@ export function waitingFor(p) {
   if (p.current === "Maintain" && state === "in progress") return { you: false, text: "Launched. Maintenance work is in progress." };
   if ((p.current === "launched" || (p.current === "Maintain" && (state === "not started" || state === undefined)))) return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const t = p.current;
+  if (t === "Validation" && state === "stopped") return { you: false, text: "Stopped: you answered no-go at Validation. Nothing more happens for it unless you decide again." };
+  if (t === "Validation" && state === "waiting for Director") return { you: true, text: "you. Read the research and answer go, no-go or change direction on the Questions page." };
+  if (t === "Validation" && state === "in progress") return { you: false, text: "The market research runs, or the planner is summarising it for you." };
   if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
   if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
   if (state === "waiting for Director") return { you: true, text: `you. Answer the open question about ${t} on the Questions page.` };
@@ -312,6 +316,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
+${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}
 ${plannerBlock(p, sessions, ctx, guards, remote)}
 </li>`;
 }
@@ -365,7 +370,7 @@ export function lifecyclePage(model, products, ctx = {}, sessions = null, guards
 </header>
 <ul class="legend" aria-label="What the styles mean">${legend}<li class="lg"><span class="swatch lc-swatch-you" aria-hidden="true"></span><span><strong>You approve</strong> <span class="lg-text">the stage waits for your answer</span></span></li></ul>
 <section class="map lc-map" aria-labelledby="lc-map-h">
-<h2 id="lc-map-h" class="ob-visually-hidden">The six stages</h2>
+<h2 id="lc-map-h" class="ob-visually-hidden">The stages</h2>
 <p id="lc-map-desc" class="ob-visually-hidden">${esc(lifecycleDescription(model))}</p>
 <div class="map-frame"><div class="map-wide">${renderLifecycleSvg(model, layoutLifecycle(model))}</div><div class="map-narrow">${renderLifecycleStack(model)}</div></div>
 <p class="muted small lc-hint">Select a stage to see who does what, what you do, which files come out of it and what ends it.</p>
