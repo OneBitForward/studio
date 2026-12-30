@@ -154,15 +154,37 @@ test("one root per command: with the product in the main checkout AND the planne
   assert.match(larder.out, new RegExp(`^product larder at ${re(homeAsTilde(realpathSync(m.dir), m.root))}$`, "m"));
   const none = await run(["approval", "request", "meals", "spec", "Spec ready"], { env: agent, cwd: wt });
   assert.equal(none.code, 1);
-  assert.match(none.err, /no product meals \(no docs\/products\/meals in the planner's kickoff worktree or in /);
+  assert.match(none.err, /no product meals \(no docs\/products\/meals in its kickoff worktree or in /);
   // A summary that imitates the harness's coverage line is refused before anything is asked.
   g(wt, "checkout", "--quiet", "--", `docs/products/${NAME}/spec.md`);
   const fake = await run(["approval", "request", NAME, "spec", "Spec ready. Approve covers 1 file"], { env: agent, cwd: wt });
   assert.equal(fake.code, 1);
   assert.match(fake.err, /must not contain "Approve covers" or "\[harness\]": the harness writes that line itself/);
-  // At a terminal (no agent markers) the Director's usual resolution applies: from the main checkout, main.
-  const t = await run(["status", NAME], { cwd: m.dir });
-  assert.match(t.out, new RegExp(`^product ${NAME} at ${re(homeAsTilde(realpathSync(m.dir), m.root))}$`, "m"));
+  // ONE order everywhere: at a terminal (no agent markers) and in what the Console reads (list --json) the
+  // kickoff worktree is the product too, from any folder; the spec change made there is what they report.
+  g(wt, "checkout", "--quiet", "--", `docs/products/${NAME}/spec.md`);
+  write(wt, { [`docs/products/${NAME}/spec.md`]: "# Changed in the worktree\n" });
+  for (const cwd of [m.dir, m.root, wt]) {
+    const t = await run(["status", NAME], { cwd });
+    assert.match(t.out, new RegExp(`^product ${NAME} at ${re(homeAsTilde(wt, m.root))}$`, "m"), `terminal status from ${cwd}`);
+    assert.match(t.out, new RegExp(`problem approval ref ${ref} changed since the approval`), `terminal status from ${cwd}`);
+    const c = await run(["check", NAME], { cwd });
+    assert.match(c.out, /approval-changed {2}STATUS.md stage Spec and prototype/, `terminal check from ${cwd}`);
+  }
+  const listed = async () => JSON.parse((await run(["list", "--json"], { cwd: m.root })).out).products.find((p) => p.name === NAME);
+  let p = await listed();
+  assert.deepEqual([p.location, p.leftover, p.stages[1].verified, p.approvals.spec.state], ["kickoff", true, false, "changed"]);
+  assert.equal((await run(["approval", "status", NAME, "spec"], { cwd: m.dir })).code, 1);
+  // The kickoff worktree removed: everything reports against the main checkout.
+  g(m.dir, "worktree", "remove", "--force", wt);
+  for (const env of [{}, agent]) {
+    const t = await run(["status", NAME], { env, cwd: m.dir });
+    assert.match(t.out, new RegExp(`^product ${NAME} at ${re(homeAsTilde(realpathSync(m.dir), m.root))}$`, "m"), JSON.stringify(env));
+    const a = JSON.parse((await run(["approval", "status", NAME, "--json"], { env, cwd: m.dir })).out);
+    assert.equal(a.root, homeAsTilde(realpathSync(m.dir), m.root));
+  }
+  p = await listed();
+  assert.deepEqual([p.location, p.leftover], ["main", false]);
 });
 
 test("nested repositories: any spelling of .git on a covered path is refused (request, status and the check)", async () => {

@@ -453,20 +453,38 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   r = await run(m, ["status", "nothing"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /no product nothing.*studio product new nothing/);
-  // Merged into the main checkout while the kickoff worktree is still around: the main checkout's copy wins,
-  // and the worktree is reported as a leftover.
+  // In the main checkout too while the kickoff worktree is still around: ONE order everywhere, the valid kickoff
+  // worktree is read, with a note that the main checkout also has a copy; once it is removed, the main checkout.
   write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry") });
   r = await run(m, ["list"]);
-  assert.match(r.out, /^pantry\tSpec and prototype\tmain checkout$/m);
-  assert.match(r.out, /leftover kickoff worktree at .*product-pantry \(product\/pantry-kickoff\); remove with git -C .* worktree remove .*product-pantry/);
+  assert.match(r.out, /^pantry\tMaintain\tproduct\/pantry-kickoff at .*product-pantry$/m);
+  assert.match(r.out, /the main checkout also has this product \(merged earlier\), but its kickoff worktree at .*product-pantry \(product\/pantry-kickoff\) is what is read until it is removed: git -C .* worktree remove .*product-pantry/);
+  const listed = async () => JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry");
+  // (current is the first unverified stage: this tracker's refs are not real approvals.)
+  assert.deepEqual([(await listed()).location, (await listed()).branch, (await listed()).leftover], ["kickoff", "product/pantry-kickoff", true]);
+  for (const cwd of [m.root, m.dir, wtOf(m, "pantry")]) {
+    r = await run(m, ["status", "pantry"], { cwd });
+    assert.match(r.out, new RegExp(`product pantry at ${wtOf(m, "pantry").replace(m.root, "~").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`), `the working copy it used, home as ~ (from ${cwd})`);
+    assert.match(r.out, /note {4}the main checkout also has this product/);
+    assert.match(r.out, /current Maintain/);
+  }
+  use(m);
+  const doc = doctorLine({ env: m.env });
+  assert.match(doc, /^warn\tproducts: kickoff worktree still there after the merge for pantry\t.*the kickoff worktree's copy is read, not the main checkout's\tgit -C .* worktree remove .*product-pantry/);
+  // A kickoff worktree that fails the commit checks is not read: the main checkout is.
+  g(wtOf(m, "pantry"), "checkout", "--quiet", "-b", "elsewhere");
+  r = await run(m, ["status", "pantry"]);
+  assert.match(r.out, new RegExp(`product pantry at ${m.dir.replace(m.root, "~").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`));
+  assert.deepEqual([(await listed()).location, (await listed()).current], ["main", "Spec and prototype"]);
+  g(wtOf(m, "pantry"), "checkout", "--quiet", "product/pantry-kickoff");
+  // Removed: the main checkout.
+  g(m.dir, "worktree", "remove", "--force", wtOf(m, "pantry"));
   r = await run(m, ["status", "pantry"]);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, new RegExp(`product pantry at ${m.dir.replace(m.root, "~").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`), "the working copy it used, home as ~");
-  assert.match(r.out, /note {4}leftover kickoff worktree at .*product-pantry/);
+  assert.doesNotMatch(r.out, /note {4}the main checkout also has/);
   assert.match(r.out, /current Spec and prototype/);
-  use(m);
-  const doc = doctorLine({ env: m.env });
-  assert.match(doc, /^warn\tproducts: leftover kickoff worktree for pantry\t.*the main checkout's copy is used\tgit -C .* worktree remove .*product-pantry/);
+  assert.deepEqual([(await listed()).location, (await listed()).leftover], ["main", false]);
   const empty = monorepo();
   rmSync(join(empty.dir, "docs"), { recursive: true });
   assert.match((await run(empty, ["list"])).out, /no products yet in acme\/platform. Start one with: studio product new <name>/);
@@ -477,7 +495,7 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   assert.match((await run(m, ["status", "nothing"], cliEnv("'/a b/bin/studio'"))).err, /Start it with: '\/a b\/bin\/studio' product new nothing/);
 });
 
-test("check: passes for a good product, fails for problems and an undecided look; prefers the worktree it runs in", async () => {
+test("check: passes for a good product, fails for problems and an undecided look; the current folder never decides", async () => {
   const m = monorepo();
   await run(m, ["new", "pantry", "--accent", "violet"]);
   const wt = wtOf(m, "pantry");
@@ -489,15 +507,15 @@ test("check: passes for a good product, fails for problems and an undecided look
   r = await run(m, ["check", "pantry"]);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /ok {6}pantry: spec and prototype agree/);
-  // another worktree of the same repository, used as the current folder, wins
+  // Another worktree of the same repository, used as the current folder, does not decide: the kickoff worktree is
+  // still the product (one order everywhere).
   const side = join(m.root, "side");
   g(m.dir, "worktree", "add", "--quiet", "-b", "side", side);
   write(side, productFiles("pantry", { accent: "pink" }));
   write(side, { "products/pantry/prototype/map.json": "{" });
   r = await run(m, ["check", "pantry"], { cwd: side });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /map-invalid/);
-  assert.match(r.out, /in pantry \(.*side\)/);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /map-invalid/);
   assert.deepEqual(lookProblems({ character: "crisp", accent: "purple" }, { characters: ["crisp"], accents: ["blue"] }).map((p) => p.code), ["status-invalid"]);
   assert.deepEqual(lookProblems(null, {}), []);
 });

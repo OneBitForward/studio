@@ -358,7 +358,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}`;
   return `<li class="ob-card ob-card__body lc-product">
 <div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
-<p class="muted small">${esc(where)}${p.leftover ? ". A leftover kickoff copy is still there; studio product list says how to remove it." : ""}</p>
+<p class="muted small">${esc(where)}${p.leftover ? ". The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 ${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>

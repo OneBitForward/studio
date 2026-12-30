@@ -2,6 +2,7 @@
 // Temporary monorepo fixtures and a temporary state folder only: never the real state folder or the Console.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approvalProblems, main } from "../lib/product.js";
@@ -623,4 +624,36 @@ test("drift for launch: commits added after an open launch question are flagged;
   write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# edited\n" });
   assert.equal((await status("launch")).gates[0].pending[0].why, "files");
   void state;
+});
+
+test("a committed name that is not valid UTF-8 inside a covered folder is counted, fingerprinted, and changing it lapses the approval", async () => {
+  const { m, request, approve, status, state } = setup();
+  // APFS refuses such names on disk, so the file exists only in git: the index entry is written from a blob and
+  // marked skip-worktree (git does not look for it in the working tree), then committed.
+  const name = Buffer.concat([Buffer.from(`${PROTO}/bad-`), Buffer.from([0xff, 0xfe]), Buffer.from(".html")]);
+  const put = (content) => {
+    const blob = execFileSync("git", ["-C", m.dir, "hash-object", "-w", "--stdin"], { input: content, encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", m.dir, "update-index", "-z", "--index-info"], { input: Buffer.concat([Buffer.from(`100644 blob ${blob}\t`), name, Buffer.from([0])]) });
+    execFileSync("git", ["-C", m.dir, "update-index", "-z", "--skip-worktree", "--stdin"], { input: Buffer.concat([name, Buffer.from([0])]) });
+    g(m.dir, "commit", "--quiet", "-m", "a file with a name that is not UTF-8");
+  };
+  const before = coverage(m.dir, NAME, "spec");
+  put("<p>one</p>\n");
+  const after = coverage(m.dir, NAME, "spec");
+  assert.equal(after.entries.length, before.entries.length + 1, "it is counted");
+  assert.notEqual(after.fingerprint, before.fingerprint, "it is fingerprinted");
+  assert.deepEqual(after.dirty, [], "skip-worktree: no false uncommitted change");
+  const ref = await request("spec");
+  const q = findQuestion(state, ref);
+  assert.equal(q.approval.count, after.entries.length);
+  assert.ok(!q.approval.files.some((f) => f.includes("bad-")), "never shown as text");
+  approve(ref);
+  assert.equal((await status("spec")).gates[0].state, "approved");
+  put("<p>two</p>\n");
+  const s = await status("spec");
+  assert.equal(s.gates[0].state, "changed", "changing it lapses the approval");
+  assert.deepEqual(s.gates[0].changed, [], "not shown as text");
+  assert.equal(s.gates[0].more, 1, "but counted");
+  // The commit warning sees it too (matched on the bytes).
+  assert.equal(commitWarnings({ root: m.dir, name: NAME, stateDir: state }).length, 1);
 });
