@@ -50,7 +50,7 @@ const s = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, "scenario.json")
 const a = process.argv.slice(2);
 const out = (v, code = 0) => setTimeout(() => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exitCode = code; }, s.slowMs || 0);
 if (a[0] === "doctor") out(s.doctorBroken ? "nope" : s.doctor);
-else if (a[0] === "repo" && a[1] === "fix") out(s.fix || { repo: a[2], actions: [{ action: "opened", id: a[3], pr: { number: 31, url: "https://github.com/example-org/example-repo/pull/31" } }] });
+else if (a[0] === "repo" && a[1] === "fix") out(s.fix || { repo: a[2], actions: [{ repo: a[2], action: "opened", id: a[3], pr: { number: 31, url: "https://github.com/example-org/example-repo/pull/31" } }] });
 else if (a[0] === "repo") out(s.repoBroken ? "nope" : s.repos);
 else if (a[0] === "config" && a[1] === "list" && s.configBroken) out("nope", 1);
 else if (a[0] === "config" && a[1] === "list") out([{ key: "STUDIO_REPOS", kind: "repos", value: s.managed, default: "", allowed: null, description: "Repos", cliOnly: true }]);
@@ -433,6 +433,27 @@ test("re-check JSON: errors are a short message, never a blank page; concurrent 
   await server.health.repos.refresh(); // the next tests read a good result again
 });
 
+test("Fix now with the real one-per-minute limit: the re-check is throttled, the new pull request shows at once", async () => {
+  scenario();
+  const { s, req, p } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const token = csrfOf((await req(`/health/repos/${REPO}`)).body); // starts the first check
+    await settle(s);
+    const before = spawns.length;
+    const r = await postForm(req, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" }, {}, `http://127.0.0.1:${p}`);
+    assert.equal(r.headers.location, `/health/repos/${REPO}?done=checked`);
+    assert.deepEqual(spawns.slice(before), [`repo fix ${REPO} workflows-current --json`], "no extra repository check inside the minute");
+    const page = (await req(`/health/repos/${REPO}`)).body;
+    assert.match(page, /the harness opened pull request #31 and merges it when the checks pass/);
+    // plain Re-check keeps its limit
+    const again = await postForm(req, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
+    assert.match(JSON.parse(again.body).notice, /less than a minute old/);
+  } finally {
+    s.close();
+  }
+});
+
 test("re-check JSON with the real one-per-minute limit: a notice, or a short error when there is no result", async () => {
   const { s, req } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
   try {
@@ -728,6 +749,19 @@ test("self-fixing checks: Fix now on the repository page, Fixing itself with the
   assert.equal(r.status, 303);
   assert.equal(r.headers.location, `/health/repos/${REPO}?done=checked`);
   assert.deepEqual(spawns.slice(before, before + 2), [`repo fix ${REPO} workflows-current --json`, "repo check --json --autofix"]);
+  // the re-check result (which does not know the pull request yet) gets the fix folded in: shown at once
+  const folded = (await request(`/health/repos/${REPO}`)).body;
+  assert.match(folded, /the harness opened pull request #31 and merges it when the checks pass/);
+  // the kept report never knows the pull request (the stub's report has none), so what the page shows comes
+  // from the fold, whether the re-check ran or was throttled
+  scenario({ repos: repoReport(), fix: { repo: REPO, actions: [{ repo: REPO, action: "opened", id: "workflows-current", pr: { number: 32, url: `https://github.com/${REPO}/pull/32` } }] } });
+  await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" });
+  assert.match((await request(`/health/repos/${REPO}`)).body, /opened pull request #32/);
+  // only a pull request of this repository with GitHub's own address is folded in
+  scenario({ repos: repoReport(), fix: { repo: REPO, actions: [{ repo: REPO, action: "opened", id: "workflows-current", pr: { number: 33, url: "https://evil.example/pull/33" } }, { repo: "other/repo", action: "opened", id: "workflows-current", pr: { number: 34, url: "https://github.com/other/repo/pull/34" } }] } });
+  await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" });
+  assert.doesNotMatch((await request(`/health/repos/${REPO}`)).body, /pull request #3[34]/);
+  scenario();
   // refused before anything runs: a check that does not fix itself, an unmanaged repository, no CSRF token, another origin
   const n = spawns.length;
   assert.equal((await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "main-runs" })).status, 400);

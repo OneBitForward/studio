@@ -193,7 +193,7 @@ function world(over = {}) {
       const one = w.prs.find((p) => p.number === Number(m[1]));
       return ok(one.files);
     }
-    if (path === `repos/${R}/commits/${HEAD}/check-runs?per_page=100`) return ok({ total_count: w.runs.length, check_runs: w.runs });
+    if (path === `repos/${R}/commits/${HEAD}/check-runs?filter=all&per_page=100`) return ok({ total_count: w.runs.length, check_runs: w.runs });
     if (path === `repos/${R}/commits/${HEAD}/status`) return ok({ statuses: w.statuses });
     if (path.startsWith(`repos/${R}/git/ref/heads/`)) return w.branch ? ok({ object: { sha: w.branch.sha } }) : nf;
     if (w.branch && path === `repos/${R}/commits/${w.branch.sha}`) return ok({ author: { login: w.branch.author } });
@@ -209,6 +209,7 @@ function world(over = {}) {
     if (path.endsWith("/git/commits")) return ok({ sha: "2".repeat(40) });
     if (method === "POST" && path === `repos/${R}/pulls`) return ok({ number: 31, html_url: `https://github.com/${R}/pull/31` });
     if (method === "PUT") return w.merge;
+    if (method === "DELETE" && w.deleteFails) return { ok: false, status: 422, kind: "error", message: "Reference does not exist" };
     return ok({});
   };
   const told = [];
@@ -785,4 +786,70 @@ test("templates name the configured harness and trigger on the product's default
     assert.match(e.content, /branches: \[trunk\]/);
     assert.match(e.content, new RegExp(`${H}/\\.github/workflows/reusable-[a-z-]+\\.yml@${MAIN}`));
   }
+});
+
+// ---------- last round: re-runs, per-file lines, fold, record cleanup ----------
+
+test("only the latest run of each check counts: failed then re-run green is green, green then re-run red is red", async () => {
+  const head = withHead({ [QWF]: bumped() });
+  const failedRun = { id: 1, name: "quality / test", status: "completed", conclusion: "failure", started_at: "2026-12-30T10:00:00Z", app: { id: 15368 } };
+  const greenRun = { id: 2, name: "quality / test", status: "completed", conclusion: "success", started_at: "2026-12-30T10:05:00Z", app: { id: 15368 } };
+  const codeql = greenRuns[1];
+  const up = world({ prs: [pr()], files: head, runs: [failedRun, greenRun, codeql] });
+  assert.equal((await F.mergeReady(R, up.deps))[0].action, "merged");
+  assert.ok(up.calls.some((c) => c.includes("check-runs?filter=all&")), "all runs are read, not GitHub's latest-only view");
+  const down = world({ prs: [pr()], files: head, runs: [{ ...greenRun, started_at: "2026-12-30T09:00:00Z" }, failedRun, codeql] });
+  const [d] = await F.mergeReady(R, down.deps);
+  assert.equal(d.action, "blocked");
+  assert.match(d.reason, /failed: quality \/ test/);
+  // same start time: the higher id is the later run (another check suite); another app is another check
+  const tie = world({ prs: [pr()], files: head, runs: [{ ...failedRun, started_at: greenRun.started_at, id: 3 }, greenRun, codeql] });
+  assert.equal((await F.mergeReady(R, tie.deps))[0].action, "blocked");
+  const other = world({ prs: [pr()], files: head, runs: [{ ...failedRun, app: { id: 99 } }, greenRun, codeql] });
+  assert.equal((await F.mergeReady(R, other.deps))[0].action, "blocked", "another app's failure is not replaced by this app's re-run");
+  // a re-run in progress after a failure: waiting, not red
+  const rerun = world({ prs: [pr()], files: head, runs: [failedRun, { ...greenRun, status: "in_progress", conclusion: null }, codeql] });
+  assert.equal((await F.mergeReady(R, rerun.deps))[0].action, "waiting");
+});
+
+test("changed lines are compared per file: a pin line that already exists in another file still validates", async () => {
+  const EXTRA = ".github/workflows/extra.yml";
+  const same = caller(MAIN, "reusable-quality.yml", `# ${LABEL}`);
+  const base = { [QWF]: caller(OLD), [EXTRA]: same, "package.json": "{}" };
+  const w = world({ prs: [pr()], files: { [BASE]: base, [HEAD]: { [QWF]: same } } });
+  const [r] = await F.mergeReady(R, w.deps);
+  assert.equal(r.action, "merged", r.reason);
+  // the copied-line protection still holds within one file: re-adding the file's own base line introduces nothing
+  const copied = world({ prs: [pr()], files: { [BASE]: base, [HEAD]: { [QWF]: `${caller(OLD)}# touched\n` } } });
+  assert.match((await F.mergeReady(R, copied.deps))[0].reason, /do not pin exactly one studio commit/);
+});
+
+test("attack, per-file variant: an older pin copied from another file of the base is refused and put back", async () => {
+  const ANCIENT = "8".repeat(40);
+  const EXTRA = ".github/workflows/extra.yml";
+  const oldLine = caller(ANCIENT, "reusable-quality.yml", `# ${LABEL}`);
+  const files = { [BASE]: { [QWF]: caller(OLD), [EXTRA]: oldLine, "package.json": "{}" }, [HEAD]: { [QWF]: oldLine } };
+  const order = { [`${OLD}...${ANCIENT}`]: "behind" };
+  const m = world({ prs: [pr()], files, order });
+  const [r] = await F.mergeReady(R, m.deps);
+  assert.equal(r.action, "skipped");
+  assert.match(r.reason, /older than aaaaaaa, which the default branch already pins/);
+  assert.ok(!m.sent.some((x) => x.method === "PUT"));
+  // every base pin is that old commit: the recorded floor (or the current main) still refuses it
+  const only = { [BASE]: { [QWF]: oldLine.replace("# " + LABEL, "# v0"), [EXTRA]: oldLine, "package.json": "{}" }, [HEAD]: { [QWF]: oldLine } };
+  const n = world({ prs: [pr()], files: only });
+  assert.match((await F.mergeReady(R, n.deps))[0].reason, /not the current studio main and the harness has no record/);
+  const f = world({ prs: [pr()], files, order, branch: { sha: HEAD, author: "attacker" } });
+  assert.equal((await F.applyFix(R, "workflows-current", f.deps)).action, "updated");
+});
+
+test("the record of a fix branch goes when the merged branch is deleted, and stays when the delete fails", async () => {
+  const ok = world({ prs: [pr()], files: withHead({ [QWF]: bumped() }) });
+  ok.deps.written.set(`${R}#studio-fix/workflows-current`, MAIN);
+  assert.equal((await F.mergeReady(R, ok.deps))[0].action, "merged");
+  assert.equal(ok.deps.written.get(`${R}#studio-fix/workflows-current`), undefined);
+  const bad = world({ prs: [pr()], files: withHead({ [QWF]: bumped() }), deleteFails: true });
+  bad.deps.written.set(`${R}#studio-fix/workflows-current`, MAIN);
+  assert.equal((await F.mergeReady(R, bad.deps))[0].action, "merged");
+  assert.equal(bad.deps.written.get(`${R}#studio-fix/workflows-current`), MAIN);
 });

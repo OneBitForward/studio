@@ -741,6 +741,9 @@ export function createServer({
         if (!target || !FIXABLE_CHECKS.includes(check)) return await page(400, "Cannot fix this", "This repository is not managed, or this check does not fix itself.");
         const fixed = await repoFix(target, check);
         await repoCheck.refresh({ manual: true });
+        // The re-check above is throttled (one a minute) or may have started before the fix: fold the pull
+        // request the fix opened into the kept report, so the page shows it at once.
+        repoCheck.patch((report) => withFix(report, target, fixed.actions));
         return send(303, "text/plain; charset=utf-8", "", { Location: `${repoHref(target)}?${fixed.ok ? "done=checked" : `notice=${fixed.code}`}` });
       }
       if (url.pathname === REPOS_RECHECK) {
@@ -1329,6 +1332,30 @@ export function createServer({
 
   // withConfirmation REPORT REC: the kept repository report with REC applied to its check (same repository
   // id, still "needs you" for the reason REC was recorded for), counts and status recomputed by lib/repos.js.
+  // withFix: mark each check the fix run opened, updated or found a pull request for as fixing itself.
+  function withFix(report, repo, actions) {
+    if (!report || !Array.isArray(report.repos) || !Array.isArray(actions)) return null;
+    const prs = new Map();
+    for (const a of actions) {
+      if (!a || a.repo !== repo || !FIXABLE_CHECKS.includes(a.id) || !["opened", "updated", "open"].includes(a.action) || !a.pr) continue;
+      const n = Number(a.pr.number);
+      const href = `https://github.com/${repo}/pull/${n}`;
+      if (Number.isSafeInteger(n) && n > 0 && a.pr.url === href) prs.set(a.id, { number: n, url: href });
+    }
+    if (!prs.size) return null;
+    let changed = false;
+    const repos = report.repos.map((r) => {
+      if (!r || r.repo !== repo || !Array.isArray(r.checks)) return r;
+      const checks = r.checks.map((c) => {
+        if (!c || !prs.has(c.id) || (c.status !== "warn" && c.status !== "fail") || c.review) return c;
+        changed = true;
+        return { ...c, fixing: prs.get(c.id) };
+      });
+      return { ...r, ...summariseRepo(checks), checks };
+    });
+    return changed ? { ...report, repos } : null;
+  }
+
   function withConfirmation(report, rec) {
     if (!report || !Array.isArray(report.repos)) return null;
     let changed = false;

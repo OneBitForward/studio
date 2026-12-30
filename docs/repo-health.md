@@ -117,7 +117,8 @@ Dependabot already has a pin update open, `workflows-current` uses that pull req
 
 - a `studio-fix/<check-id>` pull request opened by this machine's `gh` account, whose files, read again from
   the API, are exactly what that fixer produces for the current default branch. For the pin fixers the
-  studio commit is the one the changed lines introduce. It must be on studio `main`, the same as or newer
+  studio commit is the one the changed lines introduce (each line compared with its own file on the default
+  branch, so a line copied within the file does not count and the same pin in another file does not hide it). It must be on studio `main`, the same as or newer
   than every pin already on the default branch, and the same as or newer than the studio commit the harness
   used when it wrote the branch (kept in `repo-fix/written.json` in the state folder; without that record only the current
   studio `main` counts). So a pushed older commit is never merged, also when the base pins a branch or has
@@ -128,13 +129,14 @@ Dependabot already has a pin update open, `workflows-current` uses that pull req
 
 Every decision reads the single pull request (`pulls/<n>`; the list leaves fields out), and every changed
 file must be plain added or modified with tree mode `100644` (no symbolic link, executable or submodule).
-It merges (squash) only when every required check of the default branch is green on the head commit (for
-commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
+It merges (squash) only when every required check of the default branch is green on the head commit (only
+the latest run of each check, by name and app across check suites, so a failure that was re-run green counts
+as green; for commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
 reviewer's latest review asks for changes. A full page of rules or reviews cannot be judged, so it waits.
 When the rules require an approving review or a code owner's review that is not there, it does not try;
 when GitHub refuses the merge (anything but "the head moved"), it does not retry silently. Either way the
 check shows "Needs you: review and merge" with the link, and you get the one notice per head. The merge names that head commit, so GitHub refuses
-if it moved. Branch rules still apply. The only branch it deletes is its own merged `studio-fix/*`. A red
+if it moved. Branch rules still apply. The only branch it deletes is its own merged `studio-fix/*` (and then its record in `written.json`). A red
 check or an open thread sends you one notice (`studio notify`, with the link) per pull request head. A head
 is remembered only once the notice went out (`repo-fix/escalations.json` in the state folder), so a failed send is tried again. If a new head fails
 again, the harness asks you (`studio ask --action question`). A fix pull request that is refused for a reason
@@ -146,7 +148,7 @@ the setting `STUDIO_REPO_AUTOFIX` on (the default; `off` only reports), that run
 fixers for every managed product repository. A check whose pull request is open shows as "Fixing itself"
 with the link, and counts as information, not as a warning. Each such check without an open pull request has a
 "Fix now" button (a protected POST to `/health/repos/fix`, like Re-check) that runs `studio repo fix` for
-that check; if nothing was fixed, the page says why with one of a few fixed messages. If a fixer could not run, the check says why ("Not fixed by itself yet"). Agents may run
+that check and shows the new pull request at once (the plain Re-check keeps its one-a-minute limit); if nothing was fixed, the page says why with one of a few fixed messages. If a fixer could not run, the check says why ("Not fixed by itself yet"). Agents may run
 `studio repo fix`. The studio repository itself is never fixed this way.
 
 ## What counts as a pass
