@@ -9,6 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as F from "../lib/repo-fix.js";
 import { summarise } from "../lib/repos.js";
+import { loadWorkflowPins } from "../lib/workflow-pins-loader.js";
+
+const PINS = await loadWorkflowPins();
+const scanUses = (t) => PINS.scanText(t, { file: "workflow" });
 
 const R = "example-org/example-repo";
 const H = "example-org/studio-example";
@@ -38,7 +42,7 @@ const TEMPLATES = [
   { path: SWF, text: `jobs:\n  security:\n    uses: ${H}/.github/workflows/reusable-security.yml@__STUDIO_SHA__ # __STUDIO_VERSION__\n` },
 ];
 const snap = (over = {}) => ({ workflows: [{ path: QWF, text: caller(OLD) }], npmrc: "ignore-scripts=true\nmin-release-age=14\nupdate-notifier=false\n", hasPackageJson: true, ...over });
-const ctx = { harness: H, studioSha: MAIN, label: LABEL, templates: TEMPLATES };
+const ctx = { harness: H, studioSha: MAIN, label: LABEL, templates: TEMPLATES, scanUses };
 
 // ---------- pure fixers ----------
 
@@ -128,6 +132,11 @@ const ok = (data) => ({ ok: true, status: 200, kind: "ok", data });
 const nf = { ok: false, status: 404, kind: "notfound", data: null };
 const greenRuns = [{ name: "quality / test", status: "completed", conclusion: "success", app: { id: 15368 } }, { name: "security / codeql", status: "completed", conclusion: "success", app: { id: 15368 } }];
 
+// listShape / fullShape: what GitHub's pull request list and single pull request answers contain.
+const LIST_ONLY_DROP = ["changed_files", "additions", "deletions", "commits", "mergeable", "merged"];
+const listShape = (p) => Object.fromEntries(Object.entries(p).filter(([k]) => !LIST_ONLY_DROP.includes(k) && k !== "files"));
+const fullShape = (p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== "files"));
+
 function world(over = {}) {
   const w = {
     files: { [BASE]: { [QWF]: caller(OLD), ".npmrc": "ignore-scripts=true\nmin-release-age=14\n", "package.json": "{}" } },
@@ -140,6 +149,8 @@ function world(over = {}) {
     required: [{ context: "quality / test", integration_id: 15368 }, { context: "security / codeql" }],
     onMain: {},
     merge: ok({ merged: true }),
+    reviews: [],
+    modes: {},
     ...over,
   };
   const calls = [];
@@ -154,7 +165,7 @@ function world(over = {}) {
     if ((m = /^repos\/example-org\/studio-example\/commits\/([0-9a-f]{40})$/.exec(path))) return ok({ sha: m[1], commit: { message: "Older (#85)" } });
     if ((m = /^repos\/example-org\/studio-example\/compare\/([0-9a-f]{40})\.\.\.(main|[0-9a-f]{40})\?per_page=1$/.exec(path))) {
       if (m[2] === "main") return ok({ status: w.onMain[m[1]] ?? (m[1] === MAIN ? "identical" : "ahead") });
-      return ok({ status: "ahead" });
+      return ok({ status: (w.order || {})[`${m[1]}...${m[2]}`] ?? "ahead" });
     }
     if ((m = new RegExp(`^repos/${R}/contents/\\.github/workflows\\?ref=([0-9a-f]{40})$`).exec(path))) {
       const names = Object.keys(w.files[m[1]] || {}).filter((p) => p.startsWith(".github/workflows/"));
@@ -164,12 +175,23 @@ function world(over = {}) {
       const t = (w.files[m[2]] || {})[decodeURIComponent(m[1])];
       return t === undefined ? nf : ok(b64(t));
     }
-    if (path === `repos/${R}/rules/branches/main`) return ok([{ type: "pull_request" }, { type: "required_status_checks", parameters: { required_status_checks: w.required } }]);
-    if (path === `repos/${R}/pulls?state=open&per_page=100`) return ok(w.prs.filter((p) => p.state === "open"));
-    if (path.startsWith(`repos/${R}/pulls?head=`)) return ok([...w.prs, ...w.history]);
+    if (path === `repos/${R}/rules/branches/main?per_page=100`) return w.rulesFull ? ok(Array.from({ length: 100 }, () => ({ type: "deletion" }))) : ok([{ type: "pull_request" }, { type: "required_status_checks", parameters: { required_status_checks: w.required } }]);
+    // GitHub's list answers leave out changed_files (and other detail fields); the single pull request has them.
+    if (path === `repos/${R}/pulls?state=open&per_page=100`) return ok(w.prs.filter((p) => p.state === "open").map(listShape));
+    if (path.startsWith(`repos/${R}/pulls?head=`)) return ok([...w.prs, ...w.history].map(listShape));
+    if ((m = new RegExp(`^repos/${R}/pulls/(\\d+)$`).exec(path))) {
+      if (w.pr5xx) return { ok: false, status: 502, kind: "error", data: null };
+      const one = w.prs.find((p) => p.number === Number(m[1]));
+      return one ? ok(fullShape(one)) : nf;
+    }
+    if ((m = new RegExp(`^repos/${R}/pulls/(\\d+)/reviews\\?per_page=100$`).exec(path))) return ok(w.reviews);
+    if (path === `repos/${R}/git/commits/${HEAD}`) return ok({ tree: { sha: "7".repeat(40) } });
+    if (path === `repos/${R}/git/trees/${"7".repeat(40)}`) return ok({ tree: [{ path: ".github", type: "tree", sha: "6".repeat(40), mode: "040000" }, { path: ".npmrc", type: "blob", mode: w.modes[".npmrc"] || "100644" }] });
+    if (path === `repos/${R}/git/trees/${"6".repeat(40)}`) return ok({ tree: [{ path: "workflows", type: "tree", sha: "5".repeat(40), mode: "040000" }] });
+    if (path === `repos/${R}/git/trees/${"5".repeat(40)}`) return ok({ tree: Object.keys(w.files[HEAD] || {}).filter((p) => p.startsWith(".github/workflows/")).map((p) => ({ path: p.split("/").pop(), type: w.modes[p] === "120000" ? "blob" : "blob", mode: w.modes[p] || "100644" })) });
     if ((m = new RegExp(`^repos/${R}/pulls/(\\d+)/files\\?per_page=100$`).exec(path))) {
-      const pr = w.prs.find((p) => p.number === Number(m[1]));
-      return ok(pr.files);
+      const one = w.prs.find((p) => p.number === Number(m[1]));
+      return ok(one.files);
     }
     if (path === `repos/${R}/commits/${HEAD}/check-runs?per_page=100`) return ok({ total_count: w.runs.length, check_runs: w.runs });
     if (path === `repos/${R}/commits/${HEAD}/status`) return ok({ statuses: w.statuses });
@@ -193,7 +215,7 @@ function world(over = {}) {
   const store = F.escalationStore("");
   const mem = new Map();
   const deps = {
-    gh, send, me: ME, harness: H, templates: TEMPLATES, summarise,
+    gh, send, me: ME, harness: H, templates: TEMPLATES, summarise, scanUses,
     store: { seen: (k, h) => ((mem.get(k) || []).includes(h) ? "known" : (mem.get(k) || []).length ? "again" : "new"), remember: (k, h) => mem.set(k, [...(mem.get(k) || []), h]) },
     tell: async (...a) => {
       told.push(a);
@@ -267,7 +289,7 @@ test("applyFix stops when a person closed the last one, the branch is someone el
 
 // ---------- guards ----------
 
-const guard = (w, p) => (w.w.prs = [p]) && F.checkFixPr({ gh: w.gh, repo: R, branch: "main", baseSha: BASE, pr: p, me: ME, harness: H, studio: { branch: "main" }, templates: TEMPLATES });
+const guard = (w, p) => (w.w.prs = [p]) && F.checkFixPr({ gh: w.gh, repo: R, branch: "main", baseSha: BASE, pr: p, me: ME, harness: H, studio: { branch: "main" }, templates: TEMPLATES, scanUses });
 
 test("the diff-equality guard: our branch, our account, exactly the fixer's output for the current base", async () => {
   const good = world({ files: withHead({ [QWF]: bumped() }) });
@@ -517,4 +539,101 @@ test("loadTemplates reads this checkout's product-repo callers; the rendered one
   const t = F.loadTemplates();
   assert.ok(t.some((x) => x.path === ".github/workflows/studio-quality.yml"));
   for (const x of t) assert.doesNotMatch(F.renderTemplate(x.text, MAIN, LABEL), /__STUDIO_/);
+});
+
+// ---------- review round: shapes, rollback, mixed pins, statuses, YAML calls, lows ----------
+
+test("fixture shapes: the list has no changed_files, the single pull request does, and the guards need the single one", async () => {
+  const w = world({ prs: [pr()], files: withHead({ [QWF]: bumped() }) });
+  const listed = (await w.gh(`repos/${R}/pulls?state=open&per_page=100`)).data[0];
+  const single = (await w.gh(`repos/${R}/pulls/7`)).data;
+  assert.equal(listed.changed_files, undefined);
+  assert.equal(single.changed_files, 1);
+  await assert.rejects(F.checkFixPr({ gh: w.gh, repo: R, branch: "main", baseSha: BASE, pr: listed, me: ME, harness: H, studio: { branch: "main" }, templates: TEMPLATES, scanUses }), /not the full pull request/);
+  const [r] = await F.mergeReady(R, w.deps);
+  assert.equal(r.action, "merged", r.reason);
+  assert.ok(w.calls.includes(`repos/${R}/pulls/7`), "the merge step read the single pull request");
+});
+
+test("attack: an older studio main commit pushed to the fix branch is never merged, and the branch is put back", async () => {
+  // the base already pins OLD; someone pushes a commit pinning ANCIENT (on main, but older than OLD)
+  const ANCIENT = "8".repeat(40);
+  const files = withHead({ [QWF]: caller(ANCIENT, "reusable-quality.yml", `# ${LABEL}`) });
+  const order = { [`${OLD}...${ANCIENT}`]: "behind" };
+  const m = world({ prs: [pr()], files, order });
+  const [r] = await F.mergeReady(R, m.deps);
+  assert.equal(r.action, "skipped");
+  assert.match(r.reason, /older than aaaaaaa, which the default branch already pins/);
+  assert.ok(!m.sent.some((x) => x.method === "PUT"));
+  const f = world({ prs: [pr()], files, order, branch: { sha: HEAD, author: "attacker" } });
+  const a = await F.applyFix(R, "workflows-current", f.deps);
+  assert.equal(a.action, "updated", a.reason);
+  const tree = f.sent.find((x) => x.path.endsWith("/git/trees"));
+  assert.equal(tree.body.tree[0].content, bumped(), "the fixer's content for the current studio main");
+  assert.deepEqual(f.sent.find((x) => x.path.endsWith("/git/commits")).body.parents, [HEAD, BASE], "on top of their commit: no force push");
+});
+
+test("applyFix writes only when the content differs: a failed read or another refusal leaves the pull request alone", async () => {
+  const down = world({ prs: [pr()], files: withHead({ [QWF]: caller(OTHER) }), pr5xx: true });
+  const a = await F.applyFix(R, "workflows-current", down.deps);
+  assert.equal(a.action, "error");
+  assert.match(a.reason, /HTTP 502/);
+  assert.deepEqual(down.sent, []);
+  const draft = world({ prs: [pr({ draft: true })], files: withHead({ [QWF]: caller(OTHER) }) });
+  const b = await F.applyFix(R, "workflows-current", draft.deps);
+  assert.equal(b.action, "skipped");
+  assert.match(b.reason, /left as it is: the pull request is a draft/);
+  assert.deepEqual(draft.sent, []);
+});
+
+test("a file with an untouched SHA pin and a fixed branch reference validates", async () => {
+  const before = `${caller("main")}  security:\n    uses: ${H}/.github/workflows/reusable-security.yml@${OLD} # v1\n`;
+  const after = F.runFixer("workflows-pinned", snap({ workflows: [{ path: QWF, text: before }] }), ctx).edits[0].content;
+  assert.match(after, new RegExp(`reusable-security\\.yml@${OLD} # v1`), "the SHA pin is untouched");
+  const files = { [BASE]: { [QWF]: before, "package.json": "{}" }, [HEAD]: { [QWF]: after } };
+  const w = world({ files });
+  const g = await guard(w, pr({ head: { ref: "studio-fix/workflows-pinned", sha: HEAD, repo: { full_name: R } } }));
+  assert.equal(g.id, "workflows-pinned");
+});
+
+test("commit statuses: only the latest status of each context counts", async () => {
+  const w = world({ statuses: [
+    { id: 1, context: "ci/legacy", state: "failure", updated_at: "2026-12-30T10:00:00Z" },
+    { id: 2, context: "ci/legacy", state: "success", updated_at: "2026-12-30T11:00:00Z" },
+  ] });
+  assert.equal((await F.checksState(w.gh, R, HEAD, [{ context: "ci/legacy", integration_id: null }])).state, "green");
+  w.w.statuses = [{ id: 3, context: "ci/legacy", state: "success", updated_at: "2026-12-30T10:00:00Z" }, { id: 4, context: "ci/legacy", state: "error", updated_at: "2026-12-30T12:00:00Z" }];
+  assert.equal((await F.checksState(w.gh, R, HEAD, [{ context: "ci/legacy", integration_id: null }])).state, "red");
+});
+
+test("workflows-present reads real jobs.<id>.uses entries, not text anywhere in the file", () => {
+  const mention = `# uses: ${H}/.github/workflows/reusable-quality.yml@${OLD}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "${H}/.github/workflows/reusable-quality.yml@${OLD}"\n`;
+  const r = F.runFixer("workflows-present", snap({ workflows: [{ path: ".github/workflows/ci.yml", text: mention }] }), ctx);
+  assert.deepEqual(r.edits.map((e) => e.path), [QWF, SWF], "a comment or a run line is not a call");
+  assert.match(F.runFixer("workflows-present", snap({ workflows: [{ path: ".github/workflows/ci.yml", text: "jobs: [\n" }] }), ctx).skip, /could not be parsed/);
+  assert.match(F.runFixer("workflows-present", snap(), { ...ctx, scanUses: undefined }).skip, /could not be parsed/);
+});
+
+test("lows: a full rules page, a reviewer asking for changes, a symbolic link or executable stop the merge", async () => {
+  const head = withHead({ [QWF]: bumped() });
+  const full = world({ prs: [pr()], files: head, rulesFull: true });
+  assert.match((await F.mergeReady(R, full.deps))[0].reason, /rules could not be read completely/);
+  const asked = world({ prs: [pr()], files: head, reviews: [{ user: { id: 1, login: "rev" }, state: "APPROVED" }, { user: { id: 1, login: "rev" }, state: "CHANGES_REQUESTED" }, { user: { id: 2, login: "ok" }, state: "COMMENTED" }] });
+  const [b] = await F.mergeReady(R, asked.deps);
+  assert.equal(b.action, "blocked");
+  assert.match(b.reason, /changes requested by rev/);
+  assert.ok(!asked.sent.some((x) => x.method === "PUT"));
+  const later = world({ prs: [pr()], files: head, reviews: [{ user: { id: 1, login: "rev" }, state: "CHANGES_REQUESTED" }, { user: { id: 1, login: "rev" }, state: "APPROVED" }] });
+  assert.equal((await F.mergeReady(R, later.deps))[0].action, "merged", "the reviewer's latest review counts");
+  const many = world({ prs: [pr()], files: head, reviews: Array.from({ length: 100 }, () => ({ user: { id: 1, login: "x" }, state: "COMMENTED" })) });
+  assert.match((await F.mergeReady(R, many.deps))[0].reason, /reviews could not be read completely/);
+  for (const mode of ["120000", "100755"]) {
+    const w = world({ prs: [pr()], files: head, modes: { [QWF]: mode } });
+    const [r] = await F.mergeReady(R, w.deps);
+    assert.equal(r.action, "skipped", mode);
+    assert.match(r.reason, new RegExp(`not a plain file \\(mode ${mode}\\)`));
+  }
+  const dep = pr({ user: { ...F.DEPENDABOT }, head: { ref: "dependabot/github_actions/x", sha: HEAD, repo: { full_name: R } } });
+  const link = world({ prs: [dep], files: withHead({ [QWF]: caller(MAIN, "reusable-quality.yml", "# v2") }), modes: { [QWF]: "120000" } });
+  assert.match((await F.mergeReady(R, link.deps))[0].reason, /not a plain file/);
 });

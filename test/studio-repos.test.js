@@ -1126,6 +1126,7 @@ test("summarise: a warning or failure with an open self-fix pull request counts 
   // a forged or incomplete marker changes nothing
   for (const fixing of [{ number: 4, url: "http://evil.example" }, { number: "4", url }, {}]) assert.equal(R.summarise([{ status: "warn", fixing }]).status, "warn");
   assert.equal(R.summarise([{ status: "pass", fixing: { number: 4, url } }]).counts.pass, 1);
+});
 
 test("pin currency judges the shared paths only", async () => {
   const f = (filename, extra = {}) => ({ filename, ...extra });

@@ -97,6 +97,14 @@ fix has changed (studio moved on), it adds a commit on top that also brings in t
 moves forward: no force push. If you close the pull request, the harness leaves the check to you until you
 delete the branch.
 
+A branch is only rewritten when its content differs from the fixer's output. A failed read (a 5xx answer,
+for example) or any other refusal leaves the pull request as it is until the next run.
+`workflows-current` is fixed only when the check warns or fails, so the fixer uses the check's judgement:
+a studio commit that changes none of the shared paths does not open a pin pull request.
+
+**Trust.** Whatever lands on studio `main` reaches each product's checks without a further human step.
+Studio `main`'s protections (required checks, reviews, branch rules) are therefore what protects the products.
+
 **Order.** The shared checks of the pinned studio commit judge every fix, so the pin goes first. While
 a pin check is a problem, or a Dependabot pin update is open, `deps-npmrc` waits. An older pin can reject
 what the current rules ask for (an `.npmrc` key the old dependency policy does not know yet). If
@@ -105,13 +113,18 @@ Dependabot already has a pin update open, `workflows-current` uses that pull req
 **Merge.** `--merge-ready` looks at every open pull request and merges only two kinds:
 
 - a `studio-fix/<check-id>` pull request opened by this machine's `gh` account, whose files, read again from
-  the API, are exactly what that fixer produces for the current default branch (for the pin fixers, with
-  the studio commit the pull request pins, which must be on studio `main`);
+  the API, are exactly what that fixer produces for the current default branch. For the pin fixers the
+  studio commit is the one the changed lines introduce. It must be on studio `main` and the same as or newer
+  than every pin already on the default branch, so a pushed older commit is never merged; the next run puts
+  the branch back with a commit on top;
 - a Dependabot pull request (login, numeric id and type checked) whose only changed lines are studio pin
   lines, all moved to one commit that is on studio `main` and newer than each old pin.
 
-It merges (squash) only when every required check of the default branch is green on the head commit, no
-other check failed, and no review thread is unresolved. The merge names that head commit, so GitHub refuses
+Every decision reads the single pull request (`pulls/<n>`; the list leaves fields out), and every changed
+file must be plain added or modified with tree mode `100644` (no symbolic link, executable or submodule).
+It merges (squash) only when every required check of the default branch is green on the head commit (for
+commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
+reviewer's latest review asks for changes. A full page of rules or reviews cannot be judged, so it waits. The merge names that head commit, so GitHub refuses
 if it moved. Branch rules still apply. The only branch it deletes is its own merged `studio-fix/*`. A red
 check or an open thread sends you one notice (`studio notify`, with the link) per pull request head. A head
 is remembered only once the notice went out (`repo-fix/escalations.json` in the state folder), so a failed send is tried again. If a new head fails
