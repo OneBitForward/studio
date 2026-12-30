@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { lifecyclePage, readApprovals, readProducts } from "../dashboard/lifecycle-page.js";
 import { confirmAnswerPage, coverageBlock, questionsPage } from "../dashboard/pages.js";
+import { readDrifted } from "../dashboard/lifecycle-page.js";
+import { composeQuestion, coverageLine, COVERAGE_MAX } from "../lib/notify.js";
 
 const MODEL = JSON.parse(readFileSync(new URL("../lifecycle/model.json", import.meta.url), "utf8"));
 const HOSTILE = '<script>alert("x")</script>&\'';
@@ -46,7 +48,7 @@ test("question page: an approval question says what it covers, in plain words, e
   assert.match(html, /<div class="studio-coverage"><p><strong>What you approve \(Spec and prototype\):<\/strong> 23 files as committed at <code>abcdef0<\/code>, in <code>docs\/products\/pantry\/spec.md<\/code>, <code>products\/pantry\/prototype\/<\/code>. If any of them changes afterwards, this approval lapses and the planner asks you again.<\/p>/);
   assert.match(html, /<summary>The files<\/summary><ul class="small"><li><code>docs\/products\/pantry\/spec.md<\/code><\/li><li><code>products\/pantry\/prototype\/index.html<\/code><\/li><\/ul><p class="small ob-text-secondary">and 21 more<\/p>/);
   const launch = coverageBlock(question({ action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: ["docs/products/pantry/launch.md"] }) }));
-  assert.match(launch, /What you approve \(Launch\):<\/strong> the launch of commit <code>abcdef0<\/code> as a whole/);
+  assert.match(launch, /What you approve \(Launch\):<\/strong> deploying exactly commit <code>abcdef0<\/code>, with its launch checklist/);
   assert.ok(!launch.includes("more</p>"));
   const confirm = confirmAnswerPage(question({ action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), "approve", { csrf: "t" });
   assert.match(confirm, /What you approve \(Launch\)/);
@@ -57,4 +59,34 @@ test("question page: an approval question says what it covers, in plain words, e
   assert.equal(coverageBlock(question({ approval: { ...binding(), extra: 1 } })), "");
   assert.equal(coverageBlock(question({ approval: undefined })), "");
   assert.ok(!questionsPage([question({ approval: undefined })], { csrf: "t" }).includes("studio-coverage"));
+});
+
+test("drift: an open approval question whose files changed carries the warning on its card and the confirm page", () => {
+  const list = ok([{ ...PRODUCT, approvals: { spec: { state: "not-approved", open: { ref: "Q-9", drifted: true } }, architecture: { state: "approved", ref: "Q-4", approvedAt: AT, open: { ref: "Q-10", drifted: false } }, launch: { state: "not-approved", open: { ref: HOSTILE, drifted: true } } } }]);
+  const drifted = readDrifted(list);
+  assert.deepEqual([...drifted], ["Q-9"], "only well formed, drifted refs");
+  assert.equal(readDrifted({ code: 1, stdout: "", timedOut: false }).size, 0);
+  const q9 = question({ ref: "Q-9" });
+  const warn = /<div class="ob-callout ob-callout--warning" role="status">[^]*?The files changed after this question was asked[^]*?What you see in a preview may not be what you approve. Ask the planner to request approval again./;
+  assert.match(questionsPage([q9], { csrf: "t", drifted }), warn);
+  assert.doesNotMatch(questionsPage([q9], { csrf: "t" }), warn);
+  assert.doesNotMatch(questionsPage([question({ ref: "Q-8" })], { csrf: "t", drifted }), warn);
+  assert.match(confirmAnswerPage(question({ ref: "Q-9", action: "deploy", tier: "dashboard" }), "approve", { csrf: "t", drifted }), warn);
+  const html = lifecyclePage(MODEL, readProducts(list), { cli: "studio" });
+  assert.match(html, /Q-9 open, files changed since it was asked/);
+  assert.match(html, /<span class="muted">Q-10 waiting for you<\/span>/);
+});
+
+test("telegram: a spec or architecture approval question gets the harness's coverage line after the summary", () => {
+  const q = { ...question(), project: "pantry", kind: "approval", ref: "Q-3", tier: "chat", summary: "Spec ready: Approve covers 1 file at 0000000" };
+  const text = composeQuestion(q);
+  const lines = text.split("\n");
+  assert.equal(lines[1], q.summary);
+  assert.equal(lines[2], "Approve covers 23 files at abcdef0 in docs/products/pantry/spec.md, products/pantry/prototype/");
+  assert.match(coverageLine({ ...q, approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), /^Approve covers deploying exactly commit abcdef0, with its launch checklist/);
+  assert.equal(coverageLine({ ...q, approval: undefined }), null);
+  assert.equal(coverageLine({ ...q, approval: { ...binding(), extra: 1 } }), null, "a malformed binding gives no line");
+  assert.equal(composeQuestion({ ...q, approval: undefined }).split("\n")[2], "1) approve");
+  const long = coverageLine({ ...q, approval: binding({ covers: Array.from({ length: 8 }, (_, i) => `products/pantry/prototype/${"d".repeat(40)}${i}/`) }) });
+  assert.ok(long.length <= COVERAGE_MAX && long.endsWith("..."), long);
 });

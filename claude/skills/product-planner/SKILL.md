@@ -91,13 +91,12 @@ studio product approval request <name> spec "Spec and prototype for <name> ready
 No code, secrets or personal data in the message.
 
 2.12. Do not start the architecture before the Director approves. On approve: state approved, date, Q ref. `studio product check` and `status` verify every approval ref in `STATUS.md`. A ref counts only when all of these hold:
-- it is a question in the question store, asked with `--project <name>` for this product;
-- it was asked with `--option approve --option changes` (approve must be an option; a free-text answer never counts);
-- its accepted answer is exactly `approve`, by the same rule as `studio answer get` (a Telegram answer never counts for a dashboard-tier question);
-- its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`, asked with `--tier chat` so the Director can approve from Telegram; Launch uses `deploy` (dashboard tier, never from Telegram);
+- it was asked with `studio product approval request <name> <gate>` for this stage's gate (spec, architecture, launch), which records the fingerprint of what it covers; a plain `studio ask` never counts. Spec and prototype and Architecture are asked as `question` at chat tier, so the Director can approve from Telegram; Launch uses `deploy` (dashboard tier, never from Telegram);
+- its accepted answer is exactly `approve`, by the same rule as `studio answer get` (a Telegram answer never counts for a dashboard-tier question), and its approval record is intact;
+- the files it covers are unchanged since (spec and architecture); otherwise status reports it as changed since the approval;
 - no other stage uses the same ref: every stage gets its own question.
 
-2.12a. An approval covers exactly the files it fingerprinted. Run `studio product approval status <name> <gate>` (gates: spec, architecture, launch; exit 0 means approved and unchanged) before starting the next stage, and before each build PR is opened and before it is merged. If it says changed, or `studio product commit` warns that an approval lapsed, the approval no longer counts: tell the Director what changed and ask again with a new `studio product approval request` (never reuse the old ref).
+2.12a. An approval covers exactly the files it fingerprinted. Run `studio product approval status <name> <gate>` (exit 0 means approved and unchanged) before starting the next stage, and before each build PR is opened and before it is merged. If it says changed, or `studio product commit` warns that an approval lapsed, the approval no longer counts: tell the Director what changed and ask again with a new `studio product approval request` (never reuse the old ref). While an approval question is open, do not change the files it covers.
 
 2.13. On changes (to this or any later approval question: spec and prototype, architecture, launch), set the stage to changes requested and find out WHAT to change first. Immediately ask ONE follow-up question, with no options. Print it, wait for it and read the tier as 3A says (3A.3, 3A.8):
 
@@ -159,7 +158,7 @@ For the architecture ask about "the architecture", for Launch about "the launch 
 
 2.25. `--kind blocker` only when work cannot continue. `studio notify` for digests and CI results that need no answer.
 
-2.26. Launch is approved when the Director approved the production deploy: write the launch checklist in `launch.md`, commit, then `studio product approval request <name> launch "<summary>"` (asked as `deploy`, dashboard tier: the Director answers it in the Console or at the terminal, never from Telegram). Record that Q ref. It covers that one commit: deploy only it, and only while `studio product approval status <name> launch` exits 0. Changes: 2.13 (the follow-up asks what should change in the launch plan, with `--action question`; the new approval question is again `--action deploy`).
+2.26. Launch is approved when the Director approved the production deploy: write the launch checklist in `launch.md`, commit, then `studio product approval request <name> launch "<summary>"` (asked as `deploy`, dashboard tier: the Director answers it in the Console or at the terminal, never from Telegram). Record that Q ref in `STATUS.md` (later commits do not affect it). It covers deploying exactly the commit it was asked at: deploy only that commit, and only after `studio product approval status <name> launch --commit <the commit being deployed>` exits 0. Changes: 2.13 (the follow-up asks what should change in the launch plan, with `--action question`; the new approval question is again `--action deploy`).
 
 ## 3. Talking to the Director
 

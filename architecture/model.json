@@ -420,6 +420,10 @@
         },
         {
           "type": "file",
+          "value": "lib/product-git.js"
+        },
+        {
+          "type": "file",
           "value": "lib/product.sh"
         },
         {

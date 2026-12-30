@@ -64,8 +64,8 @@ test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier l
   assert.equal(stage(m, "launch").gate.telegram, false, "Launch never counts from Telegram");
   // Drift is caught by the check, in both directions.
   const drift = clone(m);
-  stage(drift, "spec").gate.actions = ["question"];
-  assert.deepEqual(checkModel(ROOT, drift), ["stage spec: gate actions must be question, proposal-low-risk (lib/product.js APPROVAL_ACTIONS)"]);
+  stage(drift, "spec").gate.actions = ["question", "proposal-low-risk"];
+  assert.deepEqual(checkModel(ROOT, drift), ["stage spec: gate actions must be question (lib/product.js APPROVAL_ACTIONS)"]);
   const lost = clone(m);
   stage(lost, "launch").gate = { kind: "planner", text: "x" };
   assert.deepEqual(checkModel(ROOT, lost), ["stage Launch: lib/product.js APPROVAL_ACTIONS needs a Director approval, but the model's gate is not an approval"]);

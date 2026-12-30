@@ -118,9 +118,9 @@ Comes out:
 - The map that links each requirement to its screens: `products/<name>/prototype/map.json`
 - Screenshots in light and dark, desktop and phone width (in the kickoff working copy): `docs/products/<name>/screenshots/index.md`
 
-What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. The approval covers exactly the spec and the prototype as they were committed when the planner asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the planner asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
-- Asked with --action question or --action proposal-low-risk.
+- Asked with --action question.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
@@ -165,7 +165,7 @@ Comes out:
 
 What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the planner asked; if they change afterwards, the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
-- Asked with --action question or --action proposal-low-risk.
+- Asked with --action question.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
@@ -246,7 +246,7 @@ Comes out:
 - The launch checklist the deploy approval covers: `docs/products/<name>/launch.md`
 - The stage tracker, with the reference of your deploy approval: `docs/products/<name>/STATUS.md`
 
-What ends it: Launch is approved when you approve the production deploy. The approval covers exactly one commit and its launch checklist: any later commit is a different launch, so the approval lapses and the planner has to ask you again. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist: the deploy step checks that the commit being deployed is the approved one, so anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action deploy.
 - High-stakes question (dashboard tier): only an answer you give in the Console (with its extra Confirm) or at the terminal counts. A Telegram answer never counts.

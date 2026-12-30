@@ -118,9 +118,22 @@ export function readApprovals(v) {
     if (!g || typeof g !== "object" || !APPROVAL_STATES.includes(g.state)) continue;
     const approvedAt = typeof g.approvedAt === "string" && ISO.test(g.approvedAt) ? g.approvedAt : null;
     if (g.state !== "not-approved" && !(Q_REF.test(g.ref ?? "") && approvedAt)) continue;
-    out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}) };
+    const open = g.open && typeof g.open === "object" && Q_REF.test(g.open.ref ?? "") && typeof g.open.drifted === "boolean" ? { ref: g.open.ref, drifted: g.open.drifted } : null;
+    out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}), ...(open ? { open } : {}) };
   }
   return Object.keys(out).length ? out : null;
+}
+
+/**
+ * readDrifted(result): the refs of open approval questions whose covered files changed after they were asked, from
+ * `studio product list --json` (the Questions page warns on them). An empty set when the list cannot be read.
+ */
+export function readDrifted(result) {
+  const r = readProducts(result);
+  const out = new Set();
+  if (r.state !== "ok") return out;
+  for (const p of r.products) for (const g of GATES) if (p.approvals?.[g]?.open?.drifted) out.add(p.approvals[g].open.ref);
+  return out;
 }
 
 // approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval" or "Not approved yet".
@@ -130,7 +143,8 @@ function approvalList(p) {
     const a = p.approvals[g];
     const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : `<span class="muted">Not approved yet</span>`;
     const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
-    return `<li><span class="lc-approvals__gate">${esc(GATE_STAGE[g])}:</span> ${what}${ref}</li>`;
+    const open = a.open ? ` <span class="small">${a.open.drifted ? `${badge("warn", `${a.open.ref} open, files changed since it was asked`)}` : `<span class="muted">${esc(a.open.ref)} waiting for you</span>`}</span>` : "";
+    return `<li><span class="lc-approvals__gate">${esc(GATE_STAGE[g])}:</span> ${what}${ref}${open}</li>`;
   });
   return `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>`;
 }

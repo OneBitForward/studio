@@ -630,89 +630,104 @@ test("check: /ds/ links are checked against origin's design system; without it o
   assert.match(r.err, /packages\/design-system\/dist is not committed on origin\/main/);
 });
 
-test("approval refs in STATUS.md must be real answered questions of this product", async () => {
+test("approval refs in STATUS.md must be fingerprinted, standing, unchanged approvals of this product", async () => {
   const state = mkdtempSync(join(tmpdir(), "studio-state-"));
+  const m = monorepo({ extra: { ...productFiles("pantry"), "docs/products/pantry/architecture.md": "# Architecture\n", "docs/products/pantry/launch.md": "# Launch\n" } });
+  const env = { ...m.env, STUDIO_STATE_DIR: state };
+  const tty = { method: "tty", pid: 1, uid: 1, at: "2026-12-29T00:00:00Z" };
+  const request = async (gate) => {
+    const r = await run(m, ["approval", "request", "pantry", gate, `${gate} ready`], { env });
+    assert.equal(r.code, 0, r.err);
+    return r.out.trim();
+  };
   const q = (project, options, action = "question") => ask(state, { project, action, summary: "Stage ready for review", options }).question.ref;
-  const approved = q("pantry", ["approve", "changes"]);
-  record(state, { ref: approved, answer: "approve", source: "cli", by: "cli:test" });
+  const spec = await request("spec");
+  record(state, { ref: spec, answer: "approve", source: "telegram", by: "telegram:test" });
+  const arch = await request("architecture");
+  record(state, { ref: arch, answer: "approve", source: "cli", by: "cli:test" });
+  const launch = await request("launch");
+  record(state, { ref: launch, answer: "approve", source: "cli", by: "cli:test", confirm: tty });
+  const openSpec = await request("spec");
+  const plain = q("pantry", ["approve", "changes"]);
+  record(state, { ref: plain, answer: "approve", source: "cli", by: "cli:test" });
   const changes = q("pantry", ["approve", "changes"]);
   record(state, { ref: changes, answer: "changes", source: "cli", by: "cli:test" });
-  const open = q("pantry", ["approve", "changes"]);
   const other = q("larder", ["approve", "changes"]);
   record(state, { ref: other, answer: "approve", source: "cli", by: "cli:test" });
   const free = q("pantry", []);
   record(state, { ref: free, answer: "approve", source: "cli", by: "cli:test" });
   const lowRisk = q("pantry", ["approve", "changes"], "proposal-low-risk");
   record(state, { ref: lowRisk, answer: "approve", source: "telegram", by: "telegram:test" });
-  const feedback = q("pantry", ["approve", "changes"], "feedback");
-  record(state, { ref: feedback, answer: "approve", source: "cli", by: "cli:test" });
-  // Launch is a deploy question: dashboard tier, so a Telegram answer never counts and a terminal one does.
   const launchChat = q("pantry", ["approve", "changes"], "deploy");
   record(state, { ref: launchChat, answer: "approve", source: "telegram", by: "telegram:test" });
-  const launch = q("pantry", ["approve", "changes"], "deploy");
-  record(state, { ref: launch, answer: "approve", source: "cli", by: "cli:test", confirm: { method: "tty", pid: 1, uid: 1, at: "2026-12-29T00:00:00Z" } });
+  const plainDeploy = q("pantry", ["approve", "changes"], "deploy");
+  record(state, { ref: plainDeploy, answer: "approve", source: "cli", by: "cli:test", confirm: tty });
   const stage = (approval, name = "Spec and prototype") => [{ stage: name, approval }];
-  assert.deepEqual(approvalProblems(stage(approved), "pantry", state), []);
-  assert.deepEqual(approvalProblems(stage(approved, "Architecture"), "pantry", state), []);
-  assert.deepEqual(approvalProblems(stage(lowRisk), "pantry", state), [], "a chat-tier proposal answered on Telegram counts");
-  assert.deepEqual(approvalProblems(stage(launch, "Launch"), "pantry", state), []);
-  assert.deepEqual(approvalProblems(stage(""), "pantry", state), []);
-  for (const [ref, re, name] of [
+  const probs = (ref, name, root = m.dir) => approvalProblems(stage(ref, name), "pantry", state, root);
+  assert.deepEqual(probs(spec), [], "a chat-tier spec approval answered on Telegram counts");
+  assert.deepEqual(probs(arch, "Architecture"), []);
+  assert.deepEqual(probs(launch, "Launch"), []);
+  assert.deepEqual(probs(""), []);
+  for (const [ref, re, name, code = "approval-ref"] of [
     ["Q-999", /not found/],
-    [open, /unanswered/],
+    [openSpec, /unanswered/],
     [other, /belongs to another project \(larder\)/],
     [changes, /answered "changes", not approve/],
-    [free, /did not offer "approve" as an option \(ask with --option approve --option changes\)/],
-    [feedback, /asked with --action feedback; Spec and prototype needs --action question or proposal-low-risk/],
-    [approved, /asked with --action question; Launch needs --action deploy/, "Launch"],
-    [launch, /asked with --action deploy; Architecture needs --action question or proposal-low-risk/, "Architecture"],
+    [free, /did not offer "approve" as an option \(ask with studio product approval request pantry spec\)/],
+    [lowRisk, /asked with --action proposal-low-risk; Spec and prototype needs --action question/],
+    [plain, /asked without a fingerprint of what it approves \(not with studio product approval request\); ask again with studio product approval request pantry spec/],
+    [plainDeploy, /asked without a fingerprint/, "Launch"],
+    [spec, /is the spec approval, not the architecture one/, "Architecture"],
+    [spec, /asked with --action question; Launch needs --action deploy/, "Launch"],
     [launchChat, /unanswered \(or its answer does not count for its tier\)/, "Launch"],
-    [approved, /takes no Director approval/, "Build"],
+    [spec, /takes no Director approval/, "Build"],
   ]) {
-    const p = approvalProblems(stage(ref, name), "pantry", state);
+    const p = probs(ref, name);
     assert.equal(p.length, 1, `${ref} ${name}`);
-    assert.equal(p[0].code, "approval-ref");
+    assert.equal(p[0].code, code);
     assert.match(p[0].message, re);
   }
+  assert.match(probs(spec, "Spec and prototype", null)[0].message, /cannot be verified: the product's working copy is not known here/);
   // one question approves one stage
-  const twice = approvalProblems([{ stage: "Spec and prototype", approval: approved }, { stage: "Architecture", approval: approved }], "pantry", state);
-  assert.equal(twice.length, 1);
+  const twice = approvalProblems([{ stage: "Spec and prototype", approval: spec }, { stage: "Architecture", approval: spec }], "pantry", state, m.dir);
   assert.match(twice[0].message, /already the approval of Spec and prototype; every stage needs its own question/);
-  assert.match(approvalProblems(stage(approved), "pantry", undefined)[0].message, /cannot be verified/);
-  // through the CLI: status and check both report it
-  const m = monorepo();
-  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", "Q-999"], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
-  write(m.dir, { ...productFiles("pantry"), "docs/products/pantry/STATUS.md": STATUS("pantry", { stages }) });
-  const env = { ...m.env, STUDIO_STATE_DIR: state };
-  let r = await run(m, ["status", "pantry"], { env });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /problem approval ref Q-999 not found in the question store/);
-  r = await run(m, ["check", "pantry"], { env });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /approval-ref {2}STATUS.md stage Spec and prototype/);
-  // list --json runs the same check: an unverified approval is not a finished stage.
-  const listed = async (e = env) => JSON.parse((await run(m, ["list", "--json"], { env: e })).out).products.find((p) => p.name === "pantry");
-  let p = await listed();
-  assert.deepEqual([p.current, p.unverified, p.stages[1].verified, p.branch], ["Spec and prototype", 1, false, null]);
-  assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 1, "no question store: nothing verifies");
-  g(m.dir, "checkout", "--quiet", "-b", "try-out");
-  assert.equal((await listed()).branch, "try-out", "the main checkout's branch, when it is not the default branch");
-  g(m.dir, "checkout", "--quiet", "-");
-  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
+  assert.match(approvalProblems(stage(spec), "pantry", undefined)[0].message, /cannot be verified/);
+  // a damaged approval record: the approve does not count
+  const recFile = join(state, "director", "approvals.jsonl");
+  const saved = readFileSync(recFile, "utf8");
+  writeFileSync(recFile, saved.split("\n").filter((l) => !l.includes(`"${arch}"`)).join("\n"));
+  assert.match(probs(arch, "Architecture")[0].message, /has no intact approval record/);
+  writeFileSync(recFile, saved);
+  // Recording the refs in STATUS.md and committing it lapses nothing (STATUS.md is a pointer, not covered).
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", spec], ["Architecture", "approved", "2026-12-22", arch], ["Build", "done", "2026-12-23", ""], ["Launch", "approved", "2026-12-24", launch]];
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages }) });
+  g(m.dir, "commit", "--quiet", "-am", "record the refs");
   assert.equal((await run(m, ["status", "pantry"], { env })).code, 0);
   assert.equal((await run(m, ["check", "pantry"], { env })).code, 0);
+  const listed = async (e = env) => JSON.parse((await run(m, ["list", "--json"], { env: e })).out).products.find((p) => p.name === "pantry");
+  let p = await listed();
+  assert.deepEqual([p.unverified, p.stages.map((x) => x.verified)], [0, [true, true, true, true, true]]);
+  assert.equal(p.approvals.spec.open.ref, openSpec);
+  assert.equal(p.approvals.spec.open.drifted, false);
+  assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 3, "no question store: nothing verifies");
+  // An edit to the approved spec, even uncommitted, lapses the spec approval: its own problem, and the list
+  // stops at the lapsed stage. Launch is bound to its commit, so it stays approved.
+  write(m.dir, { "docs/products/pantry/spec.md": "# Changed spec\n" });
+  let r = await run(m, ["status", "pantry"], { env });
+  assert.equal(r.code, 1);
+  assert.match(r.out, new RegExp(`problem approval ref ${spec} changed since the approval \\(docs/products/pantry/spec.md\\), so it has lapsed; ask again with studio product approval request pantry spec`));
+  r = await run(m, ["check", "pantry"], { env });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /approval-changed {2}STATUS.md stage Spec and prototype/);
   p = await listed();
-  assert.deepEqual([p.current, p.unverified, p.stages[1].verified], ["Architecture", 0, true]);
-  // Any stage with a ref problem counts, not only approved ones: a done Brief with a bogus ref, and a current
-  // stage with one (current stays where STATUS.md says, since nothing before it is unverified).
-  const bogus = stages.map((s) => (s[0] === "Brief" ? [s[0], s[1], s[2], "Q-998"] : s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s));
-  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: bogus }) });
+  assert.deepEqual([p.current, p.unverified, p.stages[1].verified, p.stages[4].verified], ["Spec and prototype", 1, false, true]);
+  assert.equal(p.approvals.spec.open.drifted, true, "the open spec question no longer matches the working copy");
+  g(m.dir, "checkout", "--quiet", "--", "docs/products/pantry/spec.md");
+  // Any stage with a ref problem counts, not only approved ones.
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[0] === "Brief" ? [s[0], s[1], s[2], "Q-998"] : s)) }) });
   assert.equal((await run(m, ["status", "pantry"], { env })).code, 1, "status fails");
   p = await listed();
-  assert.deepEqual([p.current, p.unverified, p.stages[0].verified, p.stages[1].verified], ["Brief", 1, false, true], "and the list is not cleaner");
-  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[0] === "Architecture" ? [s[0], s[1], s[2], "Q-997"] : s[3] === "Q-999" ? [s[0], s[1], s[2], approved] : s)) }) });
-  p = await listed();
-  assert.deepEqual([p.current, p.unverified, p.stages[2].verified], ["Architecture", 1, false]);
+  assert.deepEqual([p.current, p.unverified, p.stages[0].verified], ["Brief", 1, false], "and the list is not cleaner");
 });
 
 test("shotPages and small helpers", () => {

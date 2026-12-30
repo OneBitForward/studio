@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { main } from "../lib/product.js";
 import { main as directorMain } from "../lib/director-cli.js";
 import { ask, findQuestion, record } from "../lib/director.js";
-import { approvalSummary, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords } from "../lib/approvals.js";
+import { approvalSummary, bindingOf, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords } from "../lib/approvals.js";
 import { approvalRecordFor, bindingProblem, recordPayload, recordProblem, sha256, viaOf } from "../lib/approval-record.js";
 import { g, monorepo, productFiles, write } from "./product-fixtures.js";
 
@@ -162,7 +162,9 @@ test("request: the harness's binding goes on the question; spec at chat tier, la
   const l = findQuestion(state, r.out.trim());
   assert.equal(l.action, "deploy");
   assert.equal(l.tier, "dashboard");
-  assert.match(r.err, /and the commit itself/);
+  assert.match(r.err, /for deploying exactly commit [0-9a-f]{7}/);
+  assert.match(r.err, /do not change the files it covers while Q-2 is open/);
+  assert.deepEqual(l.approval.covers, [`docs/products/${NAME}/launch.md`], "launch covers only its checklist");
 });
 
 test("ask: a binding must be well formed, offer exactly approve and changes and use the gate's action", () => {
@@ -279,20 +281,65 @@ test("an answer that does not count (free text, a rejected answer, a second answ
 
 // ---------- launch ----------
 
-test("launch: approved for one commit only; any later commit lapses it, and a Console approval records its source", async () => {
-  const { commit, request, approve, status } = setup();
+test("launch: bound to the commit it was asked at; --commit checks the commit being deployed, later commits and a dirty tree do not matter", async () => {
+  const { m, commit, request, approve, status, run } = setup();
   const c1 = commit({ [`docs/products/${NAME}/launch.md`]: "# Launch checklist\n- [x] backups\n" });
   const ref = await request("launch");
   approve(ref, "approve", "console");
+  const deploy = async (sha) => {
+    const r = await run(["approval", "status", NAME, "launch", "--commit", sha, "--json"]);
+    return { code: r.code, ...JSON.parse(r.out) };
+  };
   let s = await status("launch");
   assert.equal(s.gates[0].state, "approved");
   assert.equal(s.gates[0].via, "console");
   assert.equal(s.gates[0].approvedCommit, c1);
-  commit({ "packages/x.js": "export const x = 1;\n" }, "unrelated to the checklist");
+  // Recording the ref in STATUS.md, an unrelated commit and uncommitted edits: the launch approval stands.
+  const c2 = commit({ [`docs/products/${NAME}/STATUS.md`]: readFileSync(join(m.dir, `docs/products/${NAME}/STATUS.md`), "utf8") + "\n", "packages/x.js": "export const x = 1;\n" }, "record the launch ref");
+  write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# edited, not committed\n", "packages/y.js": "1\n" });
   s = await status("launch");
+  assert.equal(s.code, 0, JSON.stringify(s));
+  assert.equal(s.gates[0].state, "approved");
+  // Deploying the approved commit (full or short id): approved. Any other commit: changed, with the reason.
+  assert.equal((await deploy(c1)).code, 0);
+  assert.equal((await deploy(c1.slice(0, 7))).gates[0].state, "approved");
+  s = await deploy(c2);
   assert.equal(s.code, 1);
-  assert.equal(s.gates[0].state, "changed", "a different commit is a different launch");
-  assert.deepEqual(s.gates[0].changed, ["packages/x.js"]);
+  assert.equal(s.gates[0].state, "changed");
+  assert.match(s.gates[0].note, new RegExp(`the commit to deploy \\(${c2.slice(0, 7)}\\) is not the approved one \\(${c1.slice(0, 7)}\\)`));
+  assert.deepEqual(s.gates[0].changed, [], "the checklist itself is unchanged between them");
+  s = await deploy("0".repeat(40));
+  assert.equal(s.gates[0].state, "changed");
+  assert.match(s.gates[0].note, /is not in this working copy/);
+  const text = await run(["approval", "status", NAME, "launch", "--commit", c2]);
+  assert.equal(text.code, 1);
+  assert.match(text.out, /CHANGED since the approval/);
+  // --commit is for launch only, and takes a commit id.
+  for (const bad of [["spec", "--commit", c1], ["launch", "--commit", "HEAD"], ["--commit", c1]]) {
+    const r = await run(["approval", "status", NAME, ...bad]);
+    assert.equal(r.code, 2, bad.join(" "));
+    assert.match(r.err, /--commit takes the id of the commit being deployed/);
+  }
+});
+
+test("drift: an open approval question whose covered files changed is flagged in status, list and the commit warning", async () => {
+  const { m, state, commit, request, status, run } = setup();
+  const ref = await request("spec");
+  let s = await status("spec");
+  assert.deepEqual(s.gates[0].pending, { ref, drifted: false });
+  let t = await run(["approval", "status", NAME, "spec"]);
+  assert.match(t.out, new RegExp(`open {9}${ref} is waiting for the Director; do not change the files it covers until it is answered`));
+  write(m.dir, { [`${PROTO}/index.html`]: "<!doctype html><title>x</title>\n" });
+  s = await status("spec");
+  assert.equal(s.gates[0].pending.drifted, true, "an uncommitted edit drifts");
+  t = await run(["approval", "status", NAME, "spec"]);
+  assert.match(t.out, new RegExp(`WARNING {6}${ref} is open, and the files changed after this question was asked; what you see in a preview may not be what you approve. Ask the planner to request approval again`));
+  commit({});
+  const w = commitWarnings({ root: m.dir, name: NAME, stateDir: state });
+  assert.equal(w.length, 1);
+  assert.match(w[0], new RegExp(`this commit changed files of Spec and prototype while its approval question ${ref} is open`));
+  const list = JSON.parse((await run(["list", "--json"])).out);
+  assert.deepEqual(list.products.find((x) => x.name === NAME).approvals.spec, { state: "not-approved", open: { ref, drifted: true } });
 });
 
 // ---------- agents and tampering ----------
@@ -341,6 +388,14 @@ test("tampering: an edited, forged, mismatched or deleted record is ignored and 
   otherTime.digest = sha256(recordPayload(otherTime));
   writeFileSync(approvalsFile, `${JSON.stringify(otherTime)}\n`);
   assert.match((await status("spec")).gates[0].problems.join("\n"), /does not match the time of the accepted answer/);
+
+  // The answer came from the terminal: a record that claims Telegram (or the Console) does not stand.
+  for (const via of ["telegram", "console", "console-remote"]) {
+    const otherVia = { ...rec, via };
+    otherVia.digest = sha256(recordPayload(otherVia));
+    writeFileSync(approvalsFile, `${JSON.stringify(otherVia)}\n`);
+    assert.match((await status("spec")).gates[0].problems.join("\n"), /does not match where the accepted answer came from/, via);
+  }
 
   const ghost = { ...rec, ref: "Q-99" };
   ghost.digest = sha256(recordPayload(ghost));
@@ -436,8 +491,6 @@ test("studio product commit path: commitWarnings names the lapsed approval; stat
   assert.equal(w.length, 1);
   assert.match(w[0], /this commit changed what the Director approved for Spec and prototype in Q-1 \(docs\/products\/pantry\/spec.md\): that approval has lapsed/);
   assert.deepEqual(commitWarnings({ root: m.dir, name: NAME, stateDir: "" }), [], "never throws");
-  const st = await run(["status", NAME]);
-  assert.match(st.out, /approval spec: changed since Q-1, so it has lapsed \(studio product approval status pantry spec\)/);
   const list = JSON.parse((await run(["list", "--json"])).out);
   const p = list.products.find((x) => x.name === NAME);
   assert.deepEqual(p.approvals.spec, { state: "changed", ref: "Q-1", approvedAt: p.approvals.spec.approvedAt, changed: 1 });
@@ -458,4 +511,19 @@ test("an approval record that cannot be written: the answer is not recorded eith
   assert.equal(findQuestion(state, ref).status, "answered");
   renameSync(approvalsFile, `${approvalsFile}.gone`);
   assert.deepEqual(readRecords(state), { records: [], problems: [] });
+});
+
+test("stored covers: a question is checked against the paths it covered, not today's gate map", async () => {
+  const { m, state, approve, status, commit } = setup();
+  // A question asked when the spec gate covered spec.md only (as an older gate map might have).
+  const cov = coverage(m.dir, NAME, "spec", { specs: [{ path: SPEC_FILE, required: true }] });
+  const { question } = ask(state, { project: NAME, action: "question", tier: "chat", summary: "Spec ready", options: ["approve", "changes"], approval: bindingOf("spec", cov) });
+  approve(question.ref);
+  assert.equal((await status("spec")).gates[0].state, "approved");
+  commit({ [`${PROTO}/index.html`]: "<!doctype html><title>changed</title>\n" });
+  assert.equal((await status("spec")).gates[0].state, "approved", "the prototype was not covered by this question");
+  commit({ [SPEC_FILE]: "# changed\n" });
+  const s = await status("spec");
+  assert.equal(s.gates[0].state, "changed");
+  assert.deepEqual(s.gates[0].changed, [SPEC_FILE]);
 });

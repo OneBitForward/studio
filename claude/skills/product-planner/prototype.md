@@ -82,5 +82,5 @@ The check fails when (all checked):
 8. a page in the folder is not a screen or state in `map.json` (orphan), or cannot be reached from `index.html`;
 9. `map.json` is not valid JSON, is over 256 KB, or keys are not ids (`S-01`, `F-01`, `R-01`);
 10. `STATUS.md` is malformed, or the character or accent is undecided or not in the design system;
-11. a Director approval ref in `STATUS.md` is not a question in the question store for this product (`studio ask --project <name>`), did not offer `approve` as an option, is unanswered or answered with something other than approve (by the rule of `studio answer get`), was asked with an `--action` that does not fit the stage (Launch needs `deploy`; the others `question` or `proposal-low-risk`), or is used for more than one stage;
+11. a Director approval ref in `STATUS.md` is not a question in the question store for this product (`studio ask --project <name>`), did not offer `approve` as an option, is unanswered or answered with something other than approve (by the rule of `studio answer get`), was not asked with `studio product approval request <name> <gate>` for its stage (so it carries no fingerprint), has a damaged approval record, covers files that changed since (changed since the approval), or is used for more than one stage;
 12. any of the file and page rules above is broken.

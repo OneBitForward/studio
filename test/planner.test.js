@@ -132,7 +132,11 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
 
 test("launch: nested repositories, case variants and nested Claude settings are denied to Edit", () => {
   const deny = composed().permissions.deny;
-  for (const r of [".git", ".git/**", "**/.git", "**/.git/**", ".GIT", ".NPMRC", ".HUSKY/**", "**/.claude/**"]) assert.ok(deny.includes(`Edit(/${WT}/${r})`), r);
+  assert.equal(P.GIT_SPELLINGS.length, 8);
+  assert.equal(new Set(P.GIT_SPELLINGS.map((x) => x.toLowerCase())).size, 1);
+  assert.equal(new Set(P.GIT_SPELLINGS).size, 8, "every mix of cases, once");
+  for (const gname of P.GIT_SPELLINGS) for (const r of [gname, `${gname}/**`, `**/${gname}`, `**/${gname}/**`]) assert.ok(deny.includes(`Edit(/${WT}/${r})`), r);
+  for (const r of [".NPMRC", ".HUSKY/**", "**/.claude/**"]) assert.ok(deny.includes(`Edit(/${WT}/${r})`), r);
 });
 
 test("names, socket and limits: the socket is never the channel's; caps are 1 to 4", () => {

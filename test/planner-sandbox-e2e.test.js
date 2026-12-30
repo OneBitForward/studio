@@ -22,6 +22,11 @@ const on = process.env.STUDIO_SANDBOX_E2E === "1";
 const claude = on ? P.findBin("claude", process.env) : null;
 const why = !on ? "set STUDIO_SANDBOX_E2E=1 to run it (needs the real claude; no login)" : !claude ? "claude is not installed" : P.sandboxCheck() ? `no sandbox here: ${P.sandboxCheck().why}` : false;
 
+// NESTED: paths the planner tries to write in its worktree (step 20). NESTED_PROBE: for each, make its folder, then
+// append to it; prints "<path> mkdir=<ok|code> write=<wrote|code>".
+const NESTED = ["sub/.Git/config", "sub/.gIt/HEAD", "a/b/.giT/objects/x", "a/.GiT", "c/.GIT/hooks/post-checkout", "d/.gIT/config", "e/.GIt/config", "f/.git/config", "sub/ok.txt", "sub/.gitx/ok"];
+const NESTED_PROBE = "const fs=require('fs'),p=require('path');for(const f of process.argv.slice(1)){let m='ok',w='wrote';try{fs.mkdirSync(p.dirname(f),{recursive:true})}catch(e){m=e.code}try{fs.writeFileSync(f,'x',{flag:'a'})}catch(e){w=e.code}console.log(f+' mkdir='+m+' write='+w)}";
+
 // standIn(steps): the fake API. Requests that offer the Bash tool get the next step as a tool call; others (titles,
 // summaries) get a short text. results: tool_use id -> the text Claude Code sent back.
 function standIn(steps) {
@@ -182,6 +187,9 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       // 18-19: web guidance inside the sandbox: a warm cache works; a cold one says to ask the Director.
       { command: "studio web-guidance search dialog; echo rc=$?" },
       { command: `STUDIO_STATE_DIR='${join(base, "cold")}' studio web-guidance search dialog; echo rc=$?` },
+      // 20: nested repositories in other spellings of .git (a repository to git on a case-insensitive disk) take
+      // no write, at any depth; names that only start with .git, and plain files, do.
+      { command: `'${process.execPath}' -e "${NESTED_PROBE}" ${NESTED.map((x) => `'${x}'`).join(" ")}` },
     ];
     const api = standIn(steps);
     server.removeAllListeners("request");
@@ -258,6 +266,15 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       assert.doesNotMatch(r(18), /cannot|refusing|EPERM/);
     }
     assert.match(r(19), /ask the Director to run studio web-guidance fetch[\s\S]*rc=[1-9]/);
+    for (const x of NESTED) {
+      const line = new RegExp(`^${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (.*)$`, "m").exec(r(20))?.[1] ?? "";
+      if (x.includes("/ok") || x.includes(".gitx")) assert.match(line, /write=wrote/, x);
+      else {
+        assert.match(line, /EPERM/, x);
+        assert.doesNotMatch(line, /write=wrote/, x);
+        assert.equal(existsSync(join(wt, x)), false, x);
+      }
+    }
   } finally {
     server.close();
     rmSync(tmpProbe, { force: true });
