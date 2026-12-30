@@ -165,6 +165,7 @@ export const FONT_LICENCES = ["OFL-Inter.txt", "OFL-PlusJakartaSans.txt", "OFL-F
 // The design system files are the vendored copy (see vendor/design-system/VENDOR.json).
 const STATIC = {
   "/console.css": ["console.css", CSS],
+  "/view-transitions.css": ["view-transitions.css", CSS],
   "/app.js": ["app.js", JS],
   "/console-client.js": ["console-client.js", JS],
   "/architecture.css": ["architecture.css", CSS],

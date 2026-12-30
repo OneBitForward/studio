@@ -47,7 +47,7 @@ test("narrow CSS: sticky bar, safe areas, dvh sheet that scrolls inside itself, 
   assert.match(css, /\.studio-bar__page, \.studio-bar__menu, \.studio-menu__close \{ display: none; \}/);
   assert.match(css, /\.studio-shell \.ob-sidebar \{ view-transition-name: studio-menu; \}/);
   assert.match(css, /\.studio-titlebar \{ view-transition-name: studio-header; \}/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*@view-transition \{ navigation: none; \}/);
+  assert.match(readFileSync(new URL("../dashboard/view-transitions.css", import.meta.url), "utf8"), /@media \(prefers-reduced-motion: reduce\) \{\s*@view-transition \{ navigation: none; \}/);
   assert.doesNotMatch(narrow, /\b(transition|animation):/, "the sheet adds no motion of its own");
   // Commands scroll in their own box; forms stack their buttons; inputs keep the design system's 16 px.
   assert.match(css, /\.ob-command--wrap \.ob-command__pre[^{]*\{ white-space: pre;/);
