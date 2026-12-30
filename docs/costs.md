@@ -56,6 +56,8 @@ The Console's **Costs** page (in the Work group, after Lessons) shows, in this o
 - **Upcoming renewals**: the active recurring costs whose next renewal day is within 60 days, by date. A renewal day that has passed is marked: the entry still says it renews then, so either set its next renewal day or end it. Renewal days are never moved on by themselves.
 - **Entries**: a table with each entry's status and the question it was approved in. Choosing an entry shows its history, Edit and End.
 
+The Console's **Products** page shows one line on each product's card, "Costs: €48.50 a month" (the monthly run-rate from the same sums, one figure per currency joined with " + "; "No costs recorded" when there are none; "Costs unavailable" when the ledger cannot be read), linking to `/costs?product=NAME`, and a "Renews 2027-01-05: Web hosting" line for a renewal within 14 days. It only reads the ledger: unlike the Costs page it does not write approved spend questions as entries.
+
 `studio doctor` (and Health in the Console) has a `cost-renewals` check in the Costs group. It warns when an active recurring cost renews within 14 days or its renewal day has passed, and is information otherwise. It never fails and never needs you.
 
 ## Files

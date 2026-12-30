@@ -47,6 +47,7 @@ import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
+import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
@@ -1017,8 +1018,10 @@ export function createServer({
     const products = readProducts(list);
     // Each product's research state, read from the state folder in-process (small files, no command).
     const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
+    // What each product costs: a read of the ledger only (no approval sync, nothing written on a GET).
+    const costs = stateDir && products.state === "ok" ? readProductCosts(stateDir, readQuestions(), localDay(stamp())) : null;
     // The menu's count after this read, not the one from before it.
-    return html(200, productsPage(model, products, { ...ctx, needs: needs(), webUse: readWebUse(sessionList), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, needs: needs(), webUse: readWebUse(sessionList), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
