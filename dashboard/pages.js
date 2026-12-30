@@ -136,6 +136,13 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
   return withCount(ds.nav({ label: "Console", heading: "Studio", items: [home, health, ...rest] }), needsCount(needs));
 }
 
+// barCount: the "Needs you" count on the narrow top bar's Menu button, so it is seen without opening the menu
+// (same number as the menu's own badge; app.js keeps it in step when the menu is swapped).
+function barCount(needs) {
+  const n = needsCount(needs);
+  return n ? `<span class="ob-count" data-bar-count>${n}<span class="ob-visually-hidden"> waiting</span></span>` : "";
+}
+
 const LOADING = `<template id="studio-loading"><div class="studio-loading" aria-hidden="true">
 <span class="ob-skeleton ob-skeleton--text" aria-hidden="true"></span><span class="ob-skeleton ob-skeleton--block" aria-hidden="true"></span><span class="ob-skeleton ob-skeleton--block" aria-hidden="true"></span><span class="ob-skeleton ob-skeleton--text" aria-hidden="true"></span>
 </div></template>`;
@@ -151,19 +158,28 @@ const CONFIRM_DIALOG = `<dialog class="ob-dialog" id="confirm-dialog" aria-label
 
 // layout: the app shell with the sidebar navigation. `css` adds page stylesheets (served files only).
 export function layout({ title, current, body, nav = true, ctx = {}, css = [], dialog = false, refresh = "", fill = false }) {
+  // Wide: the design system's sidebar (brand, menu, theme switch, version). Narrow (console.css): the aside is
+  // a compact top bar (brand, current page, Menu button with the "Needs you" count) and the rest is the
+  // menu sheet, a popover opened by the button without script.
   const sidebar = nav
     ? `<aside class="ob-sidebar">
-<a class="ob-brand" href="${HOME}"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</a>
+<div class="studio-bar">
+<a class="ob-brand" href="${HOME}"><span class="ob-brand__mark">${icon("mark")}</span>${APP}<span class="studio-bar__page" title="${esc(title)}" aria-hidden="true">${esc(title)}</span></a>
+<button type="button" class="ob-button ob-button--secondary studio-bar__menu" popovertarget="studio-menu" aria-controls="studio-menu" aria-expanded="false">${icon("menu")}Menu${barCount(ctx.needs)}</button>
+</div>
+<div class="studio-menu" id="studio-menu" popover>
+<button type="button" class="ob-button ob-button--secondary studio-menu__close" popovertarget="studio-menu" popovertargetaction="hide" autofocus>${icon("close")}Close menu</button>
 ${navMenu(current, ctx.status, ctx.needs)}
 ${themeControl()}
 <p class="ob-sidebar__footer">${esc(versionText(ctx.harness))}</p>
+</div>
 </aside>`
     : `<header class="ob-sidebar studio-bare"><span class="ob-brand"><span class="ob-brand__mark">${icon("mark")}</span>${APP}</span></header>`;
   return `<!doctype html>
 <html lang="en" data-character="crisp" data-accent="graphite">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
