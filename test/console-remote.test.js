@@ -1,7 +1,7 @@
 // Studio Console over Tailscale, end to end through loopback: requests with the stored ts.net Host, as Serve
 // would forward them (Tailscale-User-Login, X-Forwarded-For), against a real question store and confirmation
 // records in a temporary state folder. The identity on every request, the separate __Host- session (minted
-// only on GET /), the own-Host Origin rule, what the ts.net address never offers (key, ticket, identify),
+// on a top-level page load), the own-Host Origin rule, what the ts.net address never offers (key, ticket, identify),
 // the audit provenance, the Settings row, and what stays as it was on 127.0.0.1.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -14,6 +14,7 @@ import { createStudioCommand } from "../dashboard/studio-command.js";
 import { ask, directorConfirmed, findQuestion, paths, readLines } from "../lib/director.js";
 import { removeRemote, writeRemote } from "../lib/console-remote.js";
 import { makeTicket } from "../dashboard/console-session.js";
+import { remoteSessionPage } from "../dashboard/pages.js";
 import { checkAll } from "../lib/repos.js";
 import { confirmRepoCheck, confirmRepoChecks } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
@@ -81,6 +82,8 @@ function localPost(path, fields, headers = {}) {
 }
 const store = (devices = [PHONE, TABLET], over = {}) => writeRemote(stateDir, { v: 1, name: NAME, login: LOGIN, port, devices, at: new Date(T0).toISOString(), ...over });
 const askOne = (q) => ask(stateDir, { project: "reminders", action: "question", ...q }, new Date(T0)).question.ref;
+// NAV: what a browser sends with a typed or bookmarked page load.
+const NAV = { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
 const cookieOf = (r) => (r.headers["set-cookie"] ?? [])[0] ?? "";
 
 before(async () => {
@@ -100,7 +103,7 @@ before(async () => {
   localCookie = cookieOf(await request(`/?k=${server.launchKey}`, { headers: { Host: `127.0.0.1:${port}` } })).split(";")[0];
   store();
   askOne({ summary: "Open at the start", options: ["yes", "no"] }); // so Needs you has a form with the token
-  const first = await remote("/", { headers: { Cookie: undefined, "Sec-Fetch-Site": "none" } });
+  const first = await remote("/", { headers: { Cookie: undefined, ...NAV } });
   remoteCookie = cookieOf(first).split(";")[0];
   csrf = /name="csrf" value="([0-9a-f]+)"/.exec(first.body)[1];
 });
@@ -142,34 +145,187 @@ test("every ts.net request needs the Director's login and an allowlisted device'
   assert.equal((await remote("/", { headers: { Host: `other.example-tailnet.ts.net`, "X-Forwarded-Host": NAME, "X-Forwarded-Proto": "https" } })).status, 421);
 });
 
-test("the remote session: minted only on GET / with an allowed Sec-Fetch-Site; never on a prefetch; __Host- cookie flags", async () => {
-  const fresh = { Cookie: undefined };
-  for (const site of ["none", "same-origin", undefined]) {
-    const r = await remote("/", { headers: { ...fresh, "Sec-Fetch-Site": site } });
-    assert.equal(r.status, 200, String(site));
-    const c = cookieOf(r);
-    assert.match(c, new RegExp(`^${REMOTE_COOKIE}=[0-9a-f]{64}; Secure; HttpOnly; SameSite=Strict; Path=/$`), "no Domain, Secure, HttpOnly, Strict");
+const COOKIE_RE = new RegExp(`^${REMOTE_COOKIE}=[0-9a-f]{64}; Secure; HttpOnly; SameSite=Strict; Path=/$`);
+const HOP = (to) => new RegExp(`<meta http-equiv="refresh" content="0;url=${reEscape(to.replace(/&/g, "&amp;"))}">`);
+const fresh = { Cookie: undefined };
+// renewPhone: these tests start many phone sessions (at most 10 are kept per device); the later tests use a fresh one.
+const renewPhone = async () => {
+  remoteCookie = cookieOf(await remote("/", { headers: { ...fresh, ...NAV } })).split(";")[0];
+};
+// SERVED: the page itself (This machine and a repository page answer 502 while their check has no result here).
+const SERVED = [200, 502];
+
+test("the remote session starts on any top-level page load: typed or from this Console, served at once with the __Host- cookie", async () => {
+  for (const site of ["none", "same-origin"]) {
+    for (const path of ["/", "/settings", "/questions", "/health", "/health/machine?status=fail", `/health/repos/${PRODUCT}`, "/design-system", "/lifecycle", "/architecture?tour=1"]) {
+      const r = await remote(path, { headers: { ...fresh, ...NAV, "Sec-Fetch-Site": site } });
+      assert.ok(SERVED.includes(r.status), `${path} ${site}: ${r.status}`);
+      assert.match(cookieOf(r), COOKIE_RE, "no Domain, Secure, HttpOnly, Strict");
+      assert.doesNotMatch(r.body, /http-equiv="refresh"/, `${path}: the page itself, no hop`);
+      assert.doesNotMatch(r.body, /needs a session/);
+      // The new cookie is a working session.
+      assert.equal((await remote("/settings", { headers: { Cookie: cookieOf(r).split(";")[0] } })).status, 200);
+    }
   }
-  const none = [
-    ["/", { "Sec-Fetch-Site": "cross-site" }],
-    ["/", { "Sec-Fetch-Site": "same-site" }],
-    ["/", { "Sec-Fetch-Site": "none", "Sec-Purpose": "prefetch" }],
-    ["/", { "Sec-Fetch-Site": "none", "Sec-Purpose": "prefetch;prerender" }],
-    ["/", { "Sec-Fetch-Site": "none", Purpose: "prefetch" }],
-    ["/settings", { "Sec-Fetch-Site": "none" }],
-    ["/questions", { "Sec-Fetch-Site": "same-origin" }],
-    ["/health/status", { "Sec-Fetch-Site": "same-origin" }],
+  // A valid session: no new cookie on the next request, even on a page load.
+  await renewPhone();
+  assert.ok(!(await remote("/")).headers["set-cookie"]);
+  assert.ok(!(await remote("/settings", { headers: NAV })).headers["set-cookie"]);
+});
+
+test("sessions of 16 listed devices at their cap all stay valid while one device keeps starting new ones; dead sessions are dropped first", async () => {
+  const devices = Array.from({ length: 16 }, (_, i) => ({ id: `nDEV${String(i).padStart(2, "0")}CNTRL`, name: `dev-${i}`, ips: [`100.64.1.${i + 1}`, `fd7a:115c:a1e0::1:${(i + 1).toString(16)}`] }));
+  const later = new Date(T0 + 900_000).toISOString();
+  store(devices, { at: later }); // a new `remote on`: every earlier session is dead and goes first
+  const as = (d) => ({ "X-Forwarded-For": d.ips[0] });
+  const kept = [];
+  for (const d of devices) {
+    for (let i = 0; i < 3; i++) kept.push([d, cookieOf(await remote("/", { headers: { ...fresh, ...NAV, ...as(d) } })).split(";")[0]]);
+  }
+  // 48 valid sessions; the first device keeps loading pages from links (cross-site, so never with its cookie).
+  for (let i = 0; i < 30; i++) await remote("/settings", { headers: { ...fresh, ...NAV, ...as(devices[0]), "Sec-Fetch-Site": "cross-site" } });
+  for (const [d, c] of kept.slice(3)) assert.equal((await remote("/settings", { headers: { ...as(d), Cookie: c } })).status, 200, `${d.name} stays signed in`);
+  for (const [d, c] of kept.slice(0, 3)) assert.equal((await remote("/settings", { headers: { ...as(d), Cookie: c } })).status, 401, "the minting device's own oldest went");
+  // A device removed from the list: its sessions are dropped at the next mint and never count again.
+  store(devices.slice(1), { at: later });
+  await remote("/", { headers: { ...fresh, ...NAV, ...as(devices[1]) } });
+  store(devices, { at: later });
+  assert.equal((await remote("/settings", { headers: { ...as(devices[0]), Cookie: kept[2][1] } })).status, 401);
+  store();
+  await renewPhone();
+});
+
+test("many page loads without the cookie on one device never sign another device out (at most 3 sessions a device)", async () => {
+  const tablet = { "X-Forwarded-For": TABLET.ips[0] };
+  const tabletCookie = cookieOf(await remote("/", { headers: { ...fresh, ...NAV, ...tablet } })).split(";")[0];
+  const first = cookieOf(await remote("/", { headers: { ...fresh, ...NAV } })).split(";")[0];
+  for (let i = 0; i < 60; i++) await remote("/settings", { headers: { ...fresh, ...NAV, "Sec-Fetch-Site": "cross-site" } });
+  assert.equal((await remote("/settings", { headers: { ...tablet, Cookie: tabletCookie } })).status, 200, "the tablet stays signed in");
+  assert.equal((await remote("/settings", { headers: { Cookie: first } })).status, 401, "the phone's oldest session went first");
+  await renewPhone();
+});
+
+test("a cross-site or same-site page load (a link in another app or site, a reopened tab) starts the session on a hop page with no Console content", async () => {
+  for (const site of ["cross-site", "same-site"]) {
+    const cases = [
+      ["/settings", "/settings"],
+      ["/", "/"],
+      ["/health/machine?status=fail&done=checked", "/health/machine?status=fail"],
+      [`/health/repos/${PRODUCT}?status=confirmed&notice=throttled`, `/health/repos/${PRODUCT}?status=confirmed`],
+      ["/health/machine?status=confirmed", "/health/machine"], // a repository-only filter
+      ["/health/machine?status=%3Cscript%3E", "/health/machine"],
+      ["/architecture?tour=1&x=2", "/architecture?tour=1"],
+      ["/?done=answered", "/"], // a one-shot notice is never carried: no fake "answer recorded"
+      ["/products/created?r=" + "a".repeat(32), "/"],
+      ["/health/status", "/"], // JSON, not a page
+      ["/no-such-page", "/"],
+      ["//evil.example/x", "/"],
+      ["/health/repos/someone/else", "/"], // not a managed repository
+      ["/repos", "/"], // an old address
+      ["/console.css/", "/"],
+    ];
+    for (const [path, to] of cases) {
+      const r = await remote(path, { headers: { ...fresh, ...NAV, "Sec-Fetch-Site": site } });
+      assert.equal(r.status, 200, `${path} ${site}`);
+      assert.match(cookieOf(r), COOKIE_RE, `${path} ${site}`);
+      assert.match(r.body, HOP(to), `${path} ${site} -> ${to}`);
+      assert.doesNotMatch(r.body, /name="csrf"|console-menu|Needs you<\/h1>/, `${path}: no Console content next to the cookie`);
+      assert.ok(!r.headers["speculation-rules"], "not a signed-in page");
+      assert.ok(!r.headers.location, "no redirect: the Strict cookie would not come back along it");
+      // The browser follows the hop from this origin's own page: same-origin, with the cookie.
+      const next = await remote(to, { headers: { ...NAV, "Sec-Fetch-Site": "same-origin", Cookie: cookieOf(r).split(";")[0] } });
+      assert.ok(SERVED.includes(next.status), `${to} after the hop: ${next.status}`);
+      assert.ok(!next.headers["set-cookie"], "no second session");
+    }
+  }
+  // Typed, from this Console or from a browser without fetch metadata: served at once only when the address is
+  // exactly the rebuilt one; a dropped notice or key sends the hop instead.
+  const HTML_ACCEPT = { "Sec-Fetch-Site": undefined, Accept: "text/html,*/*;q=0.8" };
+  for (const [path, headers, to] of [
+    ["/questions?done=checked", HTML_ACCEPT, "/questions"],
+    ["/?done=answered", NAV, "/"],
+    ["/?done=answered", { ...NAV, "Sec-Fetch-Site": "same-origin" }, "/"],
+    ["/settings?x=1", NAV, "/settings"],
+    ["/health/machine?status=fail&notice=throttled", HTML_ACCEPT, "/health/machine?status=fail"],
+  ]) {
+    const r = await remote(path, { headers: { ...fresh, ...headers } });
+    assert.equal(r.status, 200, path);
+    assert.match(cookieOf(r), COOKIE_RE, path);
+    assert.match(r.body, HOP(to), `${path} -> ${to}`);
+    const unstamped = (b) => b.replace(/ data-rendered-at="\d+"/, ""); // the render time differs by a millisecond or so
+    assert.equal(unstamped(r.body), unstamped(remoteSessionPage(to)), `${path}: the hop page only, no page and no notice`);
+  }
+  // A typed address that is not a known page goes to the home page the same way.
+  const typed = await remote("/no-such-page?x=1", { headers: { ...fresh, ...NAV } });
+  assert.match(typed.body, HOP("/"));
+  assert.match(cookieOf(typed), COOKIE_RE);
+  await renewPhone();
+});
+
+test("the hop page only ever names a validated path on this origin", async () => {
+  for (const bad of ["//evil.example", "https://evil.example/", "/\\evil.example", "/x?y=<b>", "javascript:alert(1)", "/a b", "/x#y", "", null, "/%2F%2Fevil", "/x?a=1;url=//evil"]) {
+    assert.match(remoteSessionPage(bad), HOP("/"), String(bad));
+  }
+  assert.match(remoteSessionPage("/health/machine?status=fail"), HOP("/health/machine?status=fail"));
+  assert.match(remoteSessionPage(`/health/repos/${PRODUCT}`), HOP(`/health/repos/${PRODUCT}`));
+});
+
+test("no session from a prefetch, a subresource, a POST or a static file; a browser without fetch metadata only on a page asked for as HTML", async () => {
+  const HTML = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+  const refused = [
+    ["/", { ...NAV, "Sec-Purpose": "prefetch" }],
+    ["/", { ...NAV, "Sec-Purpose": "prefetch;prerender" }],
+    ["/settings", { ...NAV, Purpose: "prefetch" }],
+    ["/design-system", { ...NAV, "Sec-Fetch-Site": "cross-site", "Sec-Purpose": "prefetch" }],
+    ["/settings", { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" }], // fetch()
+    ["/health/status", { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" }],
+    ["/settings", { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image" }],
+    ["/", { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe" }],
+    ["/", { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate" }], // one of the two missing
+    ["/", { "Sec-Fetch-Site": "none", "Sec-Fetch-Dest": "document" }],
+    ["/", { "Sec-Fetch-Site": "none" }], // Site alone is not a navigation
+    // No fetch metadata (an older browser): JSON, unknown addresses, no HTML Accept.
+    ["/health/status", { "Sec-Fetch-Site": undefined, Accept: HTML }],
+    ["/no-such-page", { "Sec-Fetch-Site": undefined, Accept: HTML }],
+    ["/settings", { "Sec-Fetch-Site": undefined, Accept: "*/*" }],
+    ["/settings", { "Sec-Fetch-Site": undefined, Accept: "image/avif,image/webp,*/*" }],
+    ["/settings", { "Sec-Fetch-Site": undefined }],
+    ["/settings", { "Sec-Fetch-Site": undefined, Accept: "application/xtext/html" }],
   ];
-  for (const [path, headers] of none) {
+  for (const [path, headers] of refused) {
     const r = await remote(path, { headers: { ...fresh, ...headers } });
     assert.equal(r.status, 401, `${path} ${JSON.stringify(headers)}`);
     assert.ok(!r.headers["set-cookie"], `${path} ${JSON.stringify(headers)}: no session`);
     assert.match(r.body, /Open the Console&#39;s home page on this device/);
+    assert.match(r.body, /href="\/">Open Needs you<\/a>/);
   }
-  const post = await remote("/", { method: "POST", headers: { ...fresh, Origin: ORIGIN } });
-  assert.ok(!post.headers["set-cookie"]);
-  // A valid session: no new cookie on the next request.
-  assert.ok(!(await remote("/")).headers["set-cookie"]);
+  // Static files and the rules file are public to an identified device and never start a session.
+  for (const path of ["/console.css", "/speculation-rules.json"]) {
+    for (const headers of [NAV, { ...NAV, "Sec-Fetch-Site": "cross-site" }, { "Sec-Fetch-Site": undefined, Accept: HTML }]) {
+      const r = await remote(path, { headers: { ...fresh, ...headers } });
+      assert.equal(r.status, 200, path);
+      assert.ok(!r.headers["set-cookie"], `${path}: no session`);
+    }
+  }
+  // An older browser loading a page as HTML: served at once, with the session.
+  for (const path of ["/", "/settings", `/health/repos/${PRODUCT}`]) {
+    const r = await remote(path, { headers: { ...fresh, "Sec-Fetch-Site": undefined, Accept: HTML } });
+    assert.ok(SERVED.includes(r.status), `${path}: ${r.status}`);
+    assert.match(cookieOf(r), COOKIE_RE, path);
+  }
+  // A POST without a session is refused exactly as before (no session, no change), even as a navigation.
+  const q = askOne({ summary: "No session POST", options: ["yes", "no"] });
+  for (const headers of [{}, { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" }]) {
+    const post = await remotePost("/questions/answer", { ref: q, answer: "yes" }, { ...fresh, ...headers });
+    assert.equal(post.status, 401);
+    assert.ok(!post.headers["set-cookie"]);
+  }
+  assert.equal(findQuestion(stateDir, q).status, "open");
+  // The launch key and tickets stay refused on the ts.net address, even as a cross-site page load.
+  const t = await remote(`/settings?k=${server.launchKey}`, { headers: { ...fresh, ...NAV, "Sec-Fetch-Site": "cross-site" } });
+  assert.equal(t.status, 403);
+  assert.ok(!t.headers["set-cookie"]);
+  await renewPhone();
 });
 
 test("cookies never cross: a local session is refused on the ts.net Host and a remote one on 127.0.0.1", async () => {
@@ -201,13 +357,17 @@ test("every later request is checked again: a shorter list, another port, a brok
   const later = new Date(T0 + 60_000).toISOString();
   store([PHONE, TABLET], { at: later });
   for (const path of ["/settings", "/questions", "/health/status"]) assert.equal((await remote(path)).status, 401, `a session from before off: ${path}`);
-  const fresh = await remote("/", { headers: { Cookie: undefined, "Sec-Fetch-Site": "none" } });
+  const fresh = await remote("/", { headers: { Cookie: undefined, ...NAV } });
   assert.equal(fresh.status, 200);
   const freshCookie = cookieOf(fresh).split(";")[0];
   assert.equal((await remote("/settings", { headers: { Cookie: freshCookie } })).status, 200, "a session minted after on");
   store([PHONE, TABLET], { at: new Date(T0 + 120_000).toISOString() });
   assert.equal((await remote("/settings", { headers: { Cookie: freshCookie } })).status, 401, "and that one ends with the next on");
-  store(); // the settings the other tests use (the stored time their session was minted under)
+  // The settings the other tests use. Sessions from an earlier `remote on` were dropped for good when the later
+  // one minted (the stored time only moves forward in real use), so the phone starts a new one.
+  store();
+  assert.equal((await remote("/settings")).status, 401, "a dropped session is not revived");
+  await renewPhone();
   assert.equal((await remote("/settings")).status, 200);
   assert.equal((await remote("/settings", { headers: { Host: "evil.example-tailnet.ts.net" } })).status, 421, "a sibling node's name");
 });
@@ -345,7 +505,7 @@ test("instant navigation over the ts.net Host: identity first, rules header only
   assert.match(rules.headers["content-type"], /^application\/speculationrules\+json/);
   assert.ok(!rules.headers["set-cookie"]);
   // The GET / that mints a session is a signed-in page too.
-  const minted = await remote("/", { headers: { Cookie: undefined, "Sec-Fetch-Site": "none" } });
+  const minted = await remote("/", { headers: { Cookie: undefined, ...NAV } });
   assert.ok(cookieOf(minted));
   assert.equal(minted.headers["speculation-rules"], RULES);
   // Not signed in: the sign-in page names no rules.

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeBootstrap } from "../dashboard/console-session.js";
@@ -28,9 +28,17 @@ function script(path, body) {
 }
 
 // launchctl and systemctl stubs: every call is logged; `print` and `is-active` succeed while $HOME/loaded
-// exists; `list` prints $HOME/launchctl-list.txt; `show` prints $HOME/systemctl-show.txt.
+// exists; `list` prints $HOME/launchctl-list.txt; `show` prints $HOME/systemctl-show.txt. `bootout` removes
+// $HOME/loaded unless $HOME/bootout-slow exists (launchd still letting go of the job); `bootstrap` and
+// `kickstart` fail with $HOME/<verb>-fail as their message when that file exists.
 const LAUNCHCTL = `printf '%s\\n' "launchctl $*" >> "$HOME/calls.log"
-case "$1" in print) [ -f "$HOME/loaded" ] ;; list) cat "$HOME/launchctl-list.txt" 2>/dev/null; exit 0 ;; *) exit 0 ;; esac`;
+case "$1" in
+  print) [ -f "$HOME/loaded" ] ;;
+  list) cat "$HOME/launchctl-list.txt" 2>/dev/null; exit 0 ;;
+  bootout) [ -f "$HOME/bootout-slow" ] || rm -f "$HOME/loaded"; exit 0 ;;
+  bootstrap|kickstart) if [ -f "$HOME/$1-fail" ]; then cat "$HOME/$1-fail" >&2; exit 5; fi; exit 0 ;;
+  *) exit 0 ;;
+esac`;
 const SYSTEMCTL = `printf '%s\\n' "systemctl $*" >> "$HOME/calls.log"
 case "$2" in is-active) [ -f "$HOME/loaded" ] ;; show) cat "$HOME/systemctl-show.txt" 2>/dev/null; exit 0 ;; *) exit 0 ;; esac`;
 
@@ -39,7 +47,7 @@ function sandbox({ os = "macos", node = true, env = "" } = {}) {
   chmodSync(dir, 0o700);
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "jq", "find", "id", "wc", "touch"]) {
+  for (const t of ["bash", "env", "sh", "awk", "grep", "sed", "cut", "tr", "cat", "dirname", "basename", "git", "mktemp", "rm", "uname", "tail", "head", "readlink", "stat", "date", "mv", "cp", "mkdir", "chmod", "jq", "find", "id", "wc", "touch", "sleep", "cmp"]) {
     const p = which(t);
     if (p) symlinkSync(p, join(bin, t));
   }
@@ -95,10 +103,73 @@ test("install on macOS writes the agent (644), a private log (600 in 700) and lo
   if (which("plutil")) assert.equal(spawnSync("plutil", ["-lint", sb.plist]).status, 0, "a valid property list");
   assert.deepEqual(sb.calls().trim().split("\n"), [`launchctl print gui/${uid}/${LABEL}`, `launchctl bootstrap gui/${uid} ${sb.plist}`]);
   assert.match(r.stdout, /console open {5}sign this machine's browser in/);
-  writeFileSync(join(sb.dir, "loaded"), "");
-  writeFileSync(join(sb.dir, "calls.log"), "");
+});
+
+const BOOTSTRAP_EIO = "Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.\n";
+
+test("install a second time with the service loaded: nothing to do while it runs, kickstart when it is stopped, reload when the file changed", () => {
+  const sb = sandbox();
   assert.equal(sb.run({}, "console", "install").status, 0);
-  assert.deepEqual(sb.calls().trim().split("\n"), [`launchctl print gui/${uid}/${LABEL}`, `launchctl bootout gui/${uid}/${LABEL}`, `launchctl bootstrap gui/${uid} ${sb.plist}`]);
+  writeFileSync(join(sb.dir, "loaded"), "");
+  // launchd would refuse a second bootstrap of a loaded job: the stub fails it as the real one does.
+  writeFileSync(join(sb.dir, "bootstrap-fail"), BOOTSTRAP_EIO);
+  // Loaded, same file, running (a PID): nothing is touched.
+  writeFileSync(join(sb.dir, "launchctl-list.txt"), `PID\tStatus\tLabel\n4242\t0\t${LABEL}\n`);
+  writeFileSync(join(sb.dir, "calls.log"), "");
+  let r = sb.run({}, "console", "install");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /already installed and running; nothing to do/);
+  assert.doesNotMatch(sb.calls(), /bootstrap|bootout|kickstart/);
+  assert.doesNotMatch(r.stdout + r.stderr, /Bootstrap failed|root/);
+  // Loaded, same file, not running (launchd keeps a failing job loaded): kickstart.
+  writeFileSync(join(sb.dir, "launchctl-list.txt"), `PID\tStatus\tLabel\n-\t1\t${LABEL}\n`);
+  writeFileSync(join(sb.dir, "calls.log"), "");
+  r = sb.run({}, "console", "install");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /The Console service was already installed; restarted\./);
+  assert.match(sb.calls(), new RegExp(`launchctl kickstart -k gui/${uid}/${LABEL}`));
+  assert.doesNotMatch(sb.calls(), /bootstrap|bootout/);
+  // Loaded with an older file: rewritten, unloaded, loaded again once launchd has let go of it.
+  writeFileSync(sb.plist, readFileSync(sb.plist, "utf8").replace("<integer>10</integer>", "<integer>99</integer>"));
+  rmSync(join(sb.dir, "bootstrap-fail"));
+  writeFileSync(join(sb.dir, "calls.log"), "");
+  r = sb.run({}, "console", "install");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /already installed; restarted with the updated service file/);
+  assert.match(readFileSync(sb.plist, "utf8"), /<integer>10<\/integer>/);
+  assert.deepEqual(sb.calls().trim().split("\n"), [`launchctl print gui/${uid}/${LABEL}`, `launchctl bootout gui/${uid}/${LABEL}`, `launchctl print gui/${uid}/${LABEL}`, `launchctl bootstrap gui/${uid} ${sb.plist}`]);
+});
+
+test("install: launchd refusing for another reason gives a plain sentence and the next step, exits non-zero, never suggests root", () => {
+  const sb = sandbox();
+  writeFileSync(join(sb.dir, "bootstrap-fail"), BOOTSTRAP_EIO);
+  const r = sb.run({}, "console", "install");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /launchd did not start the Console service \(it said: Bootstrap failed: 5: Input\/output error\)\./);
+  assert.match(r.stdout, /launchctl enable gui\/\d+\/com\.onebitstudio\.console/);
+  assert.match(r.stdout, /Then run: .*console install/);
+  assert.doesNotMatch(r.stdout + r.stderr, /root/i);
+  assert.doesNotMatch(r.stdout, /now runs as a service/);
+  // A job still loaded after a bootout (launchd slow to let go): a plain message, not a raw bootstrap error.
+  const sb2 = sandbox();
+  assert.equal(sb2.run({}, "console", "install").status, 0);
+  writeFileSync(sb2.plist, "old");
+  writeFileSync(join(sb2.dir, "loaded"), "");
+  writeFileSync(join(sb2.dir, "bootout-slow"), "");
+  rmSync(join(sb2.bin, "sleep"));
+  script(join(sb2.bin, "sleep"), "exit 0"); // the 10 s wait runs its 20 rounds at once
+  writeFileSync(join(sb2.dir, "calls.log"), "");
+  const s = sb2.run({}, "console", "install");
+  assert.equal(s.status, 1, s.stdout + s.stderr);
+  assert.match(s.stdout, /launchd is still stopping the old Console service after 10 seconds/);
+  assert.match(s.stdout, /Wait a few seconds, then run: .*console install/);
+  assert.doesNotMatch(sb2.calls(), /bootstrap/);
+  // restart and start use the same plain messages.
+  writeFileSync(join(sb2.dir, "kickstart-fail"), "Could not kickstart service: 113: Could not find specified service\n");
+  rmSync(join(sb2.dir, "bootout-slow"));
+  const k = sb2.run({}, "console", "restart");
+  assert.equal(k.status, 1);
+  assert.match(k.stdout, /launchd did not restart the Console service \(it said: Could not kickstart service: 113: Could not find specified service\)\./);
 });
 
 test("install on Linux: a systemd user unit with Restart=always, enabled and restarted; uninstall removes it", () => {
