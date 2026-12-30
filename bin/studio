@@ -632,6 +632,15 @@ cmd_bench() {
     -u NODE_USE_ENV_PROXY NODE_OPTIONS= node "$REPO/lib/bench.js" "$@"
 }
 
+# cmd_lesson ARGS...: record and read lessons (lib/lessons.js). STUDIO_REPOS lets it check --product against the
+# product monorepo; remove is the Director's own (lib/lessons.js refuses it in an agent or CI session).
+cmd_lesson() {
+  have node || { say "node is required: brew install node"; return 1; }
+  [ "$DRY_RUN" = 1 ] && { say "studio lesson has no --dry-run" >&2; return 2; }
+  state_dir_safe || return 1
+  STUDIO_STATE_DIR="$(state_dir)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" env -u NODE_OPTIONS node "$REPO/lib/lessons.js" "$@"
+}
+
 cmd_help() {
   cat <<'USAGE'
 Usage: studio <command> [--dry-run]
@@ -664,6 +673,11 @@ Commands:
               answer set REF VALUE --source cli (the Director only; also from the Console's Questions page)
   questions   List questions for the Director: questions [--open | --history N] [--json]  (--history: open ones and the newest N settled, 1-200)
               The Director only (terminal or Console): questions withdraw REF [--reason "text"]
+  lesson      Record what went wrong and what fixed it (no secrets, customer data or code):
+                lesson add --stage STAGE --kind correction|review|failure|idea [--product P] "title" --what TEXT --fix TEXT [--ref Q-n|#n|PR-URL]
+                lesson list [--product P] [--stage STAGE] [--kind KIND] [--json] | show L-n [--json]
+              studio lesson help lists the stages, limits and rules. --what - reads stdin.
+              The Director only (terminal or Console): lesson remove L-n [--reason "text"] | remove --from SOURCE --since YYYY-MM-DD
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json] [--autofix] | fix owner/name [check-id] [--json] | fix --merge-ready owner/name
@@ -725,6 +739,7 @@ case "$CMD" in
   ask) cmd_ask ${ARGS[@]+"${ARGS[@]}"} ;;
   answer) cmd_answer ${ARGS[@]+"${ARGS[@]}"} ;;
   questions) cmd_questions ${ARGS[@]+"${ARGS[@]}"} ;;
+  lesson) cmd_lesson ${ARGS[@]+"${ARGS[@]}"} ;;
   notify) cmd_notify ${ARGS[@]+"${ARGS[@]}"} ;;
   channel) cmd_channel ${ARGS[@]+"${ARGS[@]}"} ;;
   bench) cmd_bench ${ARGS[@]+"${ARGS[@]}"} ;;

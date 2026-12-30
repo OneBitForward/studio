@@ -40,6 +40,7 @@ flowchart TB
       health_check["Health check"]
       settings["Machine settings"]
       secrets["Secrets on demand"]
+      lessons["Lessons"]
       local_models["Local models"]
       harness_checkout["Installed harness"]
     end
@@ -97,6 +98,7 @@ flowchart TB
   repo_health -->|"reports on"| product_repos
   brain -->|"follows the planner's stages"| product_kickoff
   remote_access -->|"forwards only your login, from the devices you chose"| dashboard
+  lessons -->|"lessons feed the planned Loop"| learning_loop
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
   class setup_wizard,costs,learning_loop planned
@@ -145,6 +147,7 @@ What the agents stand on: settings, secrets, health checks, local models.
 | Health check (doctor) | A read-only check of everything the studio needs, with a fix for each problem. | Live |
 | Machine settings | A small list of per-machine choices, such as which reviewer to use. | Live |
 | Secrets on demand | Hands a secret to one program for one run, without showing or saving it. | Live |
+| Lessons | What went wrong and what fixed it, recorded each time so the studio can learn from it. | Live |
 | Local models (Ollama) | Small AI models that run on the machine for summaries, drafts, classification, routing and search. | Live |
 | Installed harness | This repository on the machine, kept current with one command. | Live |
 
