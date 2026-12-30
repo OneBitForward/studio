@@ -707,9 +707,12 @@ test("filter tiles: the design system's stat grid as filter buttons, with its pr
   assert.match(b, /<form class="studio-stats" method="get" action="\/health\/machine" id="health-filter" aria-label="Show only checks with this status" data-filter><ul class="ob-stat-grid"><li><button type="submit" name="status" value="pass" data-filter-value="pass" data-filter-note="passed checks" class="ob-stat ob-stat--success" aria-pressed="false">/);
   assert.match(b, /<button type="submit" name="status" value="" data-filter-value="fail" data-filter-note="failing checks" class="ob-stat ob-stat--danger" aria-pressed="true"><span class="ob-stat__label"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-fail"\/><\/svg>Failing<\/span><span class="ob-stat__value">2<\/span><\/button>/);
   assert.match(b, /class="ob-stat ob-stat--needs-you" aria-pressed="false"><span class="ob-stat__label"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<\/span>/);
-  // The look is the design system's own: no tile styling in the Console.
+  // The look is the design system's own: no tile styling in the Console, except the phone layout's compact
+  // rows (inside the narrow container query only; console-mobile.test.js checks them).
   const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
-  assert.doesNotMatch(css, /studio-stat\b|\.ob-stat/);
+  const narrowAt = css.indexOf("@container (width < 760px) {", css.indexOf("Narrow content"));
+  assert.ok(narrowAt > 0);
+  assert.doesNotMatch(css.slice(0, narrowAt), /studio-stat\b|\.ob-stat/);
   const ds = readFileSync(join(ROOT, "dashboard", "vendor", "design-system", "design-system.css"), "utf8");
   assert.match(ds, /\.ob-stat\[aria-pressed="true"\], \.ob-stat\[aria-current="true"\]/);
 });

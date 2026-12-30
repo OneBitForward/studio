@@ -31,7 +31,7 @@
 
   /* The menu stays put while the page scrolls (Director): on wide screens the sidebar is as tall as the
      window and sticks to its top; when the menu is taller than the window it scrolls on its own. Narrow
-     screens keep the design system's top row, which scrolls away with the page. The theme switch,
+     screens have the sticky top bar and menu sheet below. The theme switch,
      navigation status and sub-items are the design system's own (ob-theme-switch, ob-nav__status,
      ob-nav__item / ob-nav__sub). */
   @container (width >= 760px) {
@@ -43,6 +43,80 @@
       block-size: 100dvh;
       overflow-y: auto;
       overscroll-behavior: contain;
+    }
+  }
+  /* Narrow screens (the design system's 760px shell breakpoint): the sidebar becomes a compact sticky top
+     bar (brand, current page, Menu button with the "Needs you" count) and the menu, theme switch and version
+     are a full-height sheet: a popover opened by the button (no script to open it; app.js adds the inert
+     page behind, the dialog role and closing on a link). Wide: the bar wrapper and the sheet are transparent
+     (display: contents), so the sidebar is exactly the design system's. Safe areas (viewport-fit=cover) are
+     handled on the bar, the sheet and the page's bottom padding; dvh, never vh, for the sheet's height. */
+  /* The open sheet is the one thing that scrolls: app.js puts this class on <html> while it is open (never two
+     scrollbars). A class, not a query, so it follows the sheet itself whatever width basis its rules use. */
+  html.studio-menu-open { overflow: hidden; }
+  .studio-bar, .studio-menu { display: contents; }
+  .studio-bar__page, .studio-bar__menu, .studio-menu__close { display: none; }
+  @media (width < 760px) {
+    html { scroll-padding-block-start: 5rem; }
+    .studio-shell:has(.studio-main--fill) { display: flex; flex-direction: column; block-size: 100dvh; }
+    .studio-shell:has(.studio-main--fill) > .ob-shell__layout { flex: 1 1 auto; min-block-size: 0; display: flex; flex-direction: column; }
+  }
+  @container (width < 760px) {
+    /* A block, not a grid: the sticky bar needs the whole page as its containing block, not a one-row area. */
+    .studio-shell > .ob-shell__layout { display: block; }
+    .studio-shell:has(.studio-main--fill) > .ob-shell__layout { display: flex; }
+    .studio-shell .ob-sidebar {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 50;
+      gap: 0;
+      padding-block: max(var(--ob-space-2), env(safe-area-inset-top, 0px)) var(--ob-space-2);
+      padding-inline: max(var(--ob-space-inset), env(safe-area-inset-left, 0px)) max(var(--ob-space-inset), env(safe-area-inset-right, 0px));
+    }
+    .studio-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--ob-space-3); }
+    .studio-bar .ob-brand { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--ob-space-2); min-block-size: 48px; min-inline-size: 0; font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-regular); color: var(--ob-color-text-secondary); line-height: 1.3; }
+    .studio-bar .ob-brand__mark { grid-row: span 2; }
+    .studio-bar__page { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-color-text); font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-semibold); }
+    .studio-bar__menu { display: inline-flex; flex: none; min-block-size: var(--ob-size-touch-target); min-inline-size: var(--ob-size-touch-target); }
+    .studio-bar__menu .ob-count { background: var(--ob-color-accent); color: var(--ob-color-on-accent); }
+    .studio-menu:not(:popover-open) { display: none; }
+    .studio-menu:popover-open {
+      display: flex;
+      flex-direction: column;
+      gap: var(--ob-space-4);
+      box-sizing: border-box;
+      position: fixed;
+      inset: 0;
+      inline-size: 100%;
+      max-inline-size: none;
+      block-size: 100dvh;
+      max-block-size: none;
+      margin: 0;
+      border: 0;
+      padding-block: max(var(--ob-space-4), env(safe-area-inset-top, 0px)) max(var(--ob-space-6), env(safe-area-inset-bottom, 0px));
+      padding-inline: max(var(--ob-space-inset), env(safe-area-inset-left, 0px)) max(var(--ob-space-inset), env(safe-area-inset-right, 0px));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      background: var(--ob-color-surface);
+      color: var(--ob-color-text);
+    }
+    .studio-menu__close { display: inline-flex; align-self: flex-end; min-block-size: var(--ob-size-touch-target); }
+    /* Every entry, with its sub-items and status marks, as a vertical list of full-size touch targets. */
+    .studio-menu .ob-nav { display: grid; overflow: visible; gap: var(--ob-space-1); }
+    .studio-menu .ob-nav__heading { display: block; }
+    .studio-menu .ob-nav__item { display: grid; }
+    .studio-menu .ob-nav__sub, .studio-menu .ob-nav__item:has([aria-current="page"]) > .ob-nav__sub { display: grid; }
+    .studio-menu .ob-nav__sub > li:first-child { padding-inline-start: 0; border-inline-start: 0; }
+    .studio-menu .ob-nav__link, .studio-menu .ob-nav__sub .ob-nav__link { min-block-size: var(--ob-size-touch-target); font-size: var(--ob-font-size-base); white-space: normal; overflow-wrap: anywhere; }
+    .studio-menu .ob-nav__status { margin-inline-start: auto; }
+    .studio-menu .ob-nav__link:has(> .ob-nav__status) { gap: 10px; }
+    .studio-menu .ob-theme-switch { display: flex; align-self: stretch; }
+    .studio-menu .ob-theme-switch__text { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; white-space: nowrap; }
+    .studio-menu .ob-segmented__option > span { min-block-size: var(--ob-size-touch-target); }
+    .studio-menu .ob-sidebar__footer { display: block; margin-block-start: 0; }
+    .studio-main {
+      padding-inline: max(calc(var(--ob-space-inset) + 4px), env(safe-area-inset-left, 0px)) max(calc(var(--ob-space-inset) + 4px), env(safe-area-inset-right, 0px));
+      padding-block-end: calc(var(--ob-space-16) + env(safe-area-inset-bottom, 0px));
     }
   }
   .studio-bare { border-block-end: var(--ob-size-border) solid var(--ob-color-border); }
@@ -233,6 +307,37 @@
   ::view-transition-group(studio-menu), ::view-transition-group(studio-header) { animation: none; }
   ::view-transition-old(studio-menu), ::view-transition-old(studio-header) { display: none; }
   ::view-transition-new(studio-menu), ::view-transition-new(studio-header) { animation: none; }
+
+  /* Narrow content (after the page rules above, so that it wins the ties): touch targets, one-line commands,
+     stacked form buttons, one shrinkable column. */
+  @container (width < 760px) {
+    /* Touch: standalone links and disclosure summaries are full-size targets (links inside a sentence stay inline). */
+    .studio-main :is(.studio-home__head > a, .ob-breadcrumb__item > a, .lc-pager a, .ob-card__footer > a, p > a.ob-link:only-child) { display: inline-flex; align-items: center; min-block-size: var(--ob-size-touch-target); min-inline-size: var(--ob-size-touch-target); }
+    .studio-main summary:not(.ob-check__summary) { padding-block: max(0px, calc((var(--ob-size-touch-target) - 1lh) / 2)); }
+    /* Commands stay on one line and scroll inside their own box; the Copy button is in the header, so it stays visible. */
+    .ob-command--wrap .ob-command__pre, .ob-code--wrap .ob-code__pre { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+    /* Forms: the buttons of a form are full width and stacked with room between them (the confirming one is
+       never a thumb's width from Cancel or Withdraw). */
+    .studio-answer__options, .studio-confirm__actions, .studio-brief__actions, .lc-planner__form, .lc-accept form { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--ob-space-3); }
+    .studio-answer__options > .ob-button, .studio-confirm__actions > .ob-button, .studio-brief__actions > .ob-button, .studio-withdraw__form .ob-button, .studio-setting__form .ob-button, .lc-planner__form .ob-button, .studio-main form[data-recheck] .ob-button { inline-size: 100%; }
+    .studio-setting__row { flex-wrap: wrap; }
+    .studio-setting__row > .ob-select, .studio-setting__row > .ob-input { flex: 1 1 100%; }
+    .studio-brief, .studio-brief__card, .studio-brief__pair { grid-template-columns: minmax(0, 1fr); }
+    .studio-brief__actions > .ob-field__hint { flex-basis: auto; }
+    .studio-brief__money { grid-template-columns: minmax(0, 1fr) minmax(0, 8rem); }
+    /* The filter tiles: one compact row each (label left, number right), two columns; an odd last tile spans both. */
+    .studio-stats .ob-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ob-space-2); }
+    .studio-stats .ob-stat { grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: center; min-block-size: var(--ob-size-touch-target); block-size: auto; padding-block: var(--ob-space-2); padding-inline: var(--ob-space-3); gap: var(--ob-space-2); }
+    .studio-stats .ob-stat-grid > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .studio-stats .ob-stat__value { font-size: var(--ob-font-size-xl); }
+    .studio-stats .ob-stat[aria-pressed="true"] { border-width: 2px; padding-inline: calc(var(--ob-space-3) - 1px); }
+    /* The page's own name is in the top bar and the heading: the breadcrumb keeps only the way back. */
+    .studio-main .ob-breadcrumb__item[aria-current="page"] { display: none; }
+    /* One column that may shrink below its widest content, so a long command scrolls in its own box. */
+    .studio-main { grid-template-columns: minmax(0, 1fr); }
+    .studio-main :is(.lc-commands, .lc-cols, .lc-stage, .ob-card) > * { min-inline-size: 0; }
+    .studio-main :is(.ob-command, .ob-code) { max-inline-size: 100%; }
+  }
 }
 
 /* Cross-document view transitions: progressive enhancement. Browsers without them navigate as before. Not
