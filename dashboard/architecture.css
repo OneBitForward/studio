@@ -9,6 +9,7 @@
     --arch-planned: var(--ob-color-text-tertiary);
     --arch-review: var(--ob-color-warning);
     --arch-live: var(--ob-color-success);
+    --arch-group: var(--ob-color-info);
     display: grid;
     gap: var(--ob-space-6);
     min-inline-size: 0;
@@ -46,6 +47,7 @@
   .lg.s-in-review .swatch { border-style: dashed; border-color: var(--arch-review); }
   .lg.s-planned .swatch { border-style: dotted; border-color: var(--arch-planned); background: transparent; }
   .swatch.machine { border: 1.5px dashed var(--ob-color-accent); background: var(--arch-tint); }
+  .swatch.grp { border: 2px solid var(--arch-group); border-radius: 6px; background: transparent; }
 
   /* How a rule is enforced: a plain text label, styled by kind (the words carry the meaning) */
   .enforced { display: inline-block; padding: 0 var(--ob-space-2); border: var(--ob-size-border) solid var(--arch-line-strong); border-radius: var(--ob-radius-chip); color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-semibold); white-space: normal; }
@@ -80,6 +82,11 @@
   .tab-text { fill: var(--ob-color-text-secondary); font-size: 11px; font-weight: var(--ob-font-weight-bold); letter-spacing: 0.09em; }
   .zone.k-machine .tab-text { fill: var(--ob-color-on-accent); }
   .layer-name { fill: var(--ob-color-text-secondary); font-size: 13.5px; font-weight: var(--ob-font-weight-semibold); }
+  /* A group (the Software Factory): an outline around its parts in each row, with its name on a tab */
+  .grp-box { fill: none; stroke: var(--arch-group); stroke-width: 2; }
+  .grp-tab { fill: var(--ob-color-background); stroke: var(--arch-group); stroke-width: 1.25; }
+  .grp-text { fill: var(--arch-group); font-size: 9.5px; font-weight: var(--ob-font-weight-bold); letter-spacing: 0.08em; }
+  .dimmed .grp { opacity: 0.4; }
   .edge { fill: none; stroke: var(--arch-edge); stroke-width: 1.5; marker-end: url(#arrow); }
   .edge[data-both] { marker-start: url(#arrow); }
   .arrow path { fill: var(--arch-edge); }
@@ -137,6 +144,8 @@
   .chip.s-planned { border-style: dotted; border-color: var(--arch-planned); background: var(--ob-color-background); }
   .chip.s-planned .st { color: var(--arch-planned); }
   .chip:focus-visible { outline: var(--ob-size-focus-ring) solid var(--ob-color-focus); outline-offset: var(--ob-size-focus-offset); }
+  .chip.in-group { box-shadow: 0 0 0 2px var(--arch-group); }
+  .chip-group { color: var(--arch-group); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-bold); letter-spacing: 0.06em; text-transform: uppercase; }
   .chip .badge { position: absolute; inset-block-start: -8px; inset-inline-end: -6px; min-inline-size: 22px; padding: 0 var(--ob-space-1); border-radius: 999px; background: var(--ob-color-accent); color: var(--ob-color-on-accent); font-size: var(--ob-font-size-xs); font-weight: var(--ob-font-weight-bold); line-height: 22px; text-align: center; }
   .chip.has-badge .badge { display: block; }
   .dimmed .chip:not(.current, .path, .selected) { opacity: 0.38; }
@@ -203,6 +212,9 @@
   .zone-block { display: grid; gap: var(--ob-space-3); }
   .zone-h.zone-h { color: var(--ob-color-text-secondary); font-size: var(--ob-font-size-xs); letter-spacing: 0.1em; text-transform: uppercase; }
   .zone-block.k-machine .zone-h { color: var(--ob-color-accent-text); }
+  .group-block { display: grid; gap: var(--ob-space-2); padding: var(--ob-space-3); border: 2px solid var(--arch-group); border-radius: var(--ob-radius-card); scroll-margin-block-start: var(--ob-space-4); }
+  .group-members { display: flex; flex-wrap: wrap; gap: var(--ob-space-1) var(--ob-space-4); margin: 0; padding: 0; list-style: none; font-size: var(--ob-font-size-sm); }
+  .arch-panel .group-members { display: grid; margin-block-start: var(--ob-space-3); }
   .layer-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ob-space-1) var(--ob-space-3); font-size: var(--ob-font-size-base); }
   .layer-h .muted { font-size: var(--ob-font-size-sm); }
   .cards { display: grid; gap: var(--ob-space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }

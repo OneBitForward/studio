@@ -46,10 +46,10 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_OLD, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
-import { DIGEST_RE } from "../lib/planner-guard.js";
-import { homePage, waitingPlanners } from "./home-page.js";
+import { DIGEST_RE } from "../lib/product-lead-guard.js";
+import { homePage, waitingProductLeads } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
@@ -213,21 +213,21 @@ const GALLERY = join(HERE, "vendor", "design-system", "gallery", "index.html");
 // Toasts after a redirect: a fixed code in the URL picks a fixed message; request text is never shown.
 const TOASTS = {
   checked: "Checked again just now.",
-  "planner-started": "The planner started. Attach to it to answer its first prompt.",
-  "planner-started-remote": "The planner started with Remote Control requested: look for it in the Claude app as <product> planner. Its conversation is stored on Anthropic's servers while it is connected. Attach to it once to answer its first prompt.",
-  "planner-stopped": "The planner session was stopped.",
-  "planner-remote": "The planner did not start: Remote Control was requested but your Claude Code settings would switch it off, or turn it on although it was not requested. Run studio product start in a terminal to see which setting.",
-  "planner-brief": "The planner did not start: fill in the brief first.",
-  "planner-cap": "The planner did not start: the most planner sessions allowed are already running.",
-  "planner-running": "The planner is already running.",
-  "planner-login": "The planner did not start: Claude Code is not signed in with a subscription (claude auth login).",
-  "planner-user-allow": "The planner did not start: your Claude Code user settings allow tools beyond MCP. Run studio product start in a terminal to see which rules.",
-  "planner-user-settings": "The planner did not start: your Claude Code user settings file could not be read. Run studio product start in a terminal to see why.",
-  "planner-failed": "The planner command did not succeed. Run it in a terminal to see why.",
-  "planner-hooks-off": "The planner did not start: Claude Code hooks are switched off in your settings or by policy, so the checks guard would not run. Run studio product start in a terminal to see which setting.",
-  "planner-accepted": "Accepted the check files as they are now. The planner's check commands run without asking until they change again.",
-  "planner-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
-  "planner-accept-failed": "The check files were not accepted. Run studio product accept-check-files in a terminal to see why.",
+  "product-lead-started": "The Product Lead started. Attach to it to answer its first prompt.",
+  "product-lead-started-remote": "The Product Lead started with Remote Control requested: look for it in the Claude app as <product> Product Lead. Its conversation is stored on Anthropic's servers while it is connected. Attach to it once to answer its first prompt.",
+  "product-lead-stopped": "The Product Lead session was stopped.",
+  "product-lead-remote": "The Product Lead did not start: Remote Control was requested but your Claude Code settings would switch it off, or turn it on although it was not requested. Run studio product start in a terminal to see which setting.",
+  "product-lead-brief": "The Product Lead did not start: fill in the brief first.",
+  "product-lead-cap": "The Product Lead did not start: the most Product Lead sessions allowed are already running.",
+  "product-lead-running": "The Product Lead is already running.",
+  "product-lead-login": "The Product Lead did not start: Claude Code is not signed in with a subscription (claude auth login).",
+  "product-lead-user-allow": "The Product Lead did not start: your Claude Code user settings allow tools beyond MCP. Run studio product start in a terminal to see which rules.",
+  "product-lead-user-settings": "The Product Lead did not start: your Claude Code user settings file could not be read. Run studio product start in a terminal to see why.",
+  "product-lead-failed": "The Product Lead command did not succeed. Run it in a terminal to see why.",
+  "product-lead-hooks-off": "The Product Lead did not start: Claude Code hooks are switched off in your settings or by policy, so the checks guard would not run. Run studio product start in a terminal to see which setting.",
+  "product-lead-accepted": "Accepted the check files as they are now. The Product Lead's check commands run without asking until they change again.",
+  "product-lead-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
+  "product-lead-accept-failed": "The check files were not accepted. Run studio product accept-check-files in a terminal to see why.",
   "research-started": "The research started. It takes up to 15 minutes; you get a notice when it ends.",
   "research-running": "The research is already running for this product.",
   "research-daily-cap": "The research did not start: it already ran 3 times for this product in the last 24 hours.",
@@ -245,12 +245,12 @@ const TOASTS = {
   "cost-saved": "Cost saved as a new revision.",
   "cost-ended": "Cost ended.",
 };
-// The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
-const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off", "remote-unavailable": "planner-remote", "remote-at-startup": "planner-remote" };
-const PLANNER_TIMEOUT_MS = 60_000;
+// The fixed toast for each refusal code of `studio product start --json`; any other outcome is product-lead-failed.
+const START_TOASTS = { "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
+const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
 // The fixed toast for each refusal code of `studio product research <name> --json`; any other outcome is research-failed.
 const RESEARCH_TOASTS = { running: "research-running", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
-// A planner-sessions read is reused this long, so quick reloads do not start a process each time.
+// A product-lead-sessions read is reused this long, so quick reloads do not start a process each time.
 const SESSIONS_CACHE_MS = 3_000;
 const QREF = /^Q-[1-9][0-9]{0,8}$/;
 
@@ -299,7 +299,7 @@ export function createServer({
   repoConfirm = confirmRepoCheck,
   // The same for a whole settings page at once (confirmRepoChecks).
   repoConfirmMany = confirmRepoChecks,
-  // How long one planner-sessions read is reused by the home and Products pages.
+  // How long one product-lead-sessions read is reused by the home and Products pages.
   sessionsCacheMs = SESSIONS_CACHE_MS,
   // Remote access: how long the stored settings are reused (at most 2 s; tests use 0), and the read-only
   // `tailscale status --json` reader (tests give a fake; null when Tailscale is missing).
@@ -519,7 +519,7 @@ export function createServer({
 
   // ctx: what every signed-in page needs. Only fixed toast codes are honoured. `needs` is the menu's
   // "Needs you" count: open questions (read in-process from the question store, never a process) and the
-  // planner sessions waiting for input as of the last session read (the home and Products pages).
+  // Product Lead sessions waiting for input as of the last session read (the home and Products pages).
   async function context(url) {
     const code = url ? url.searchParams.get("done") : null;
     return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
@@ -536,10 +536,10 @@ export function createServer({
       return null;
     }
   };
-  let plannersWaiting = null; // from the last `studio product sessions --json` that could be read
+  let productLeadsWaiting = null; // from the last `studio product sessions --json` that could be read
   const needs = () => {
     const list = readQuestions();
-    return { questions: list ? openQuestions(list).length : null, planners: plannersWaiting };
+    return { questions: list ? openQuestions(list).length : null, productLeads: productLeadsWaiting };
   };
 
   // cookieValues: every NAME value in the Cookie header (at most MAX_SESSION_COOKIES). A page on
@@ -693,9 +693,9 @@ export function createServer({
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text, "lifecycle");
       if (url.pathname === "/products") return lifecycle(req, url, html, text, "products");
-      // The old /lifecycle/planner/* names are the same routes (one code path, so the same checks).
-      const plannerPath = Object.hasOwn(PLANNER_OLD, url.pathname) ? PLANNER_OLD[url.pathname] : url.pathname;
-      if (plannerPath === PLANNER_START || plannerPath === PLANNER_STOP || plannerPath === PLANNER_ACCEPT) return plannerAction(req, res, { pathname: plannerPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
+      // The old /lifecycle/planner/* and /products/planner/* names are the same routes (one code path, so the same checks).
+      const productLeadPath = Object.hasOwn(PRODUCT_LEAD_OLD, url.pathname) ? PRODUCT_LEAD_OLD[url.pathname] : url.pathname;
+      if (productLeadPath === PRODUCT_LEAD_START || productLeadPath === PRODUCT_LEAD_STOP || productLeadPath === PRODUCT_LEAD_ACCEPT) return productLeadAction(req, res, { pathname: productLeadPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (url.pathname === RESEARCH_VIEW) return researchPageRoute(req, url, html, text, page);
       if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
@@ -994,8 +994,8 @@ export function createServer({
     if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
     const site = req.headers["sec-fetch-site"];
     if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
-    // The Product lifecycle page used to hold the products (and the toast of a planner action): an old address
-    // with a one-shot toast goes on to the page that has them now. (A #products or #planner- fragment is moved
+    // The Product lifecycle page used to hold the products (and the toast of a Product Lead action): an old address
+    // with a one-shot toast goes on to the page that has them now. (A #products, #planner- or #product-lead- fragment is moved
     // by the page itself: the server never sees it.)
     if (which === "lifecycle" && url.searchParams.has("done")) return text(303, "", { Location: `/products${url.search}` });
     const ctx = await context(url);
@@ -1010,7 +1010,7 @@ export function createServer({
     }
     if (validateLifecycle(model).length > 0) return unavailable();
     if (which === "lifecycle") return html(200, lifecyclePage(model, { ...ctx, needs: needs() }));
-    const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
+    const [list, sessionList] = await Promise.all([productList(), productLeadSessions()]);
     const products = readProducts(list);
     // Each product's research state, read from the state folder in-process (small files, no command).
     const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
@@ -1041,7 +1041,7 @@ export function createServer({
     if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...forbidden);
     const name = form.get("name") ?? "";
     if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
-    const r = await studio(["product", "research", name, "--json"], PLANNER_TIMEOUT_MS);
+    const r = await studio(["product", "research", name, "--json"], PRODUCT_LEAD_TIMEOUT_MS);
     let out = null;
     try {
       out = JSON.parse(r.stdout);
@@ -1052,7 +1052,7 @@ export function createServer({
     return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#research-${name}` });
   }
 
-  // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
+  // productLeadSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
   // shared by the Products and home pages, and reused for sessionsCacheMs. Each readable answer
   // updates the menu's count. Start planning and Stop clear it (forgetSessions); a read that was already
   // running when they did is not kept.
@@ -1063,7 +1063,7 @@ export function createServer({
     sessionsKept = null;
     sessionsGen++;
   };
-  const plannerSessions = () => {
+  const productLeadSessions = () => {
     if (sessionsKept && Date.now() - sessionsKept.at < sessionsCacheMs && Date.now() >= sessionsKept.at) return Promise.resolve(sessionsKept.result);
     if (sessionsFlight) return sessionsFlight;
     const gen = sessionsGen;
@@ -1071,7 +1071,7 @@ export function createServer({
     sessionsFlight = studio(["product", "sessions", "--json", "--pending"], PRODUCTS_TIMEOUT_MS)
       .then((r) => {
         const list = readSessionList(r);
-        if (list) plannersWaiting = waitingPlanners(list).length;
+        if (list) productLeadsWaiting = waitingProductLeads(list).length;
         if (gen === sessionsGen && sessionsCacheMs > 0) sessionsKept = { at: Date.now(), result: r };
         return r;
       })
@@ -1087,20 +1087,20 @@ export function createServer({
   // The health view and the waiting kinds are read together, after the sessions read: a first check that
   // finished meanwhile shows its result, and one still running keeps the pending marker.
   async function home(html, ctx) {
-    const sessions = readSessionList(await plannerSessions());
+    const sessions = readSessionList(await productLeadSessions());
     const list = readQuestions();
     const status = board.view();
     const waiting = waitingKinds();
-    const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, planners: plannersWaiting } };
+    const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, productLeads: productLeadsWaiting } };
     return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, drifted: await drifted(list) }));
   }
 
-  // plannerAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
+  // productLeadAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
   // only, same origin, CSRF token, a product name of the strict form. It runs `studio product start <name>
   // --detach --json`, `studio product stop <name>` or `studio product accept-check-files <name> --json --source
   // console` (argument lists, never a shell) and answers 303 back with a fixed toast. Each records where it came
   // from: --source console, or console-remote with the allowlisted device's name over Tailscale.
-  async function plannerAction(req, res, url, { send, text, page, fromConsole, remote, forbidden }) {
+  async function productLeadAction(req, res, url, { send, text, page, fromConsole, remote, forbidden }) {
     if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
     if (!fromConsole()) return await page(403, ...forbidden);
     const form = await readForm(req, res, send);
@@ -1111,35 +1111,35 @@ export function createServer({
     let done;
     const source = remote ? ["--source", "console-remote", "--device", remote.device.name] : ["--source", "console"];
     forgetSessions();
-    if (url.pathname === PLANNER_START) {
-      const r = await studio(["product", "start", name, "--detach", "--json", ...source], PLANNER_TIMEOUT_MS);
+    if (url.pathname === PRODUCT_LEAD_START) {
+      const r = await studio(["product", "start", name, "--detach", "--json", ...source], PRODUCT_LEAD_TIMEOUT_MS);
       let out = null;
       try {
         out = JSON.parse(r.stdout);
       } catch {
         out = null;
       }
-      done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "planner-started-remote" : "planner-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "planner-failed");
-    } else if (url.pathname === PLANNER_ACCEPT) {
+      done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "product-lead-started-remote" : "product-lead-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "product-lead-failed");
+    } else if (url.pathname === PRODUCT_LEAD_ACCEPT) {
       // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
       // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
       const expect = form.get("expect");
       if (typeof expect !== "string" || !DIGEST_RE.test(expect)) return await page(400, "Nothing to accept", "The form did not say which changes to accept. Reload the page.");
-      const r = await studio(["product", "accept-check-files", name, "--json", ...source, "--expect", expect], PLANNER_TIMEOUT_MS);
+      const r = await studio(["product", "accept-check-files", name, "--json", ...source, "--expect", expect], PRODUCT_LEAD_TIMEOUT_MS);
       let out = null;
       try {
         out = JSON.parse(r.stdout);
       } catch {
         out = null;
       }
-      done = r.code === 0 && out?.ok === true && out.accepted === true ? "planner-accepted" : out?.code === "stale" ? "planner-accept-stale" : "planner-accept-failed";
+      done = r.code === 0 && out?.ok === true && out.accepted === true ? "product-lead-accepted" : out?.code === "stale" ? "product-lead-accept-stale" : "product-lead-accept-failed";
     } else {
-      const r = await studio(["product", "stop", name, ...source], PLANNER_TIMEOUT_MS);
-      done = r.code === 0 ? "planner-stopped" : "planner-failed";
+      const r = await studio(["product", "stop", name, ...source], PRODUCT_LEAD_TIMEOUT_MS);
+      done = r.code === 0 ? "product-lead-stopped" : "product-lead-failed";
     }
     forgetSessions(); // the sessions changed: the next view reads them again
-    if (url.pathname === PLANNER_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#planner-${name}` });
+    if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-lead-${name}` });
   }
 
   // readForm: parse a small urlencoded body (at most max bytes). Too large: answer 413 at once, drop the
@@ -1386,7 +1386,7 @@ export function createServer({
   // Console as the source (console, or console-remote over Tailscale). Product names come from `studio product list`
   // (the shared single-flight read); a ref is a link only for a managed repository's pull request or a known question.
   const lessonSource = (remote) => (remote ? "console-remote" : "console");
-  // The same rule as studio lesson add (knownProductNames): the product list and the planner records.
+  // The same rule as studio lesson add (knownProductNames): the product list and the Product Lead records.
   const lessonProducts = async () => {
     const r = readProducts(await productList());
     return knownProductNames(r.state === "ok" ? r.products.map((p) => p.name) : [], stateDir);
@@ -1446,7 +1446,7 @@ export function createServer({
   // ---------- Costs (costs-page.js, lib/costs.js) ----------
   // The page reads the ledger in-process (after writing any approved spend question that has no entry yet); Add, Edit
   // and End call the same lib functions as `studio costs`, with the Console as the source (console, or console-remote
-  // over Tailscale, like lessons). Products for the dropdowns: the same list as lessons (product list, planner records).
+  // over Tailscale, like lessons). Products for the dropdowns: the same list as lessons (product list, Product Lead records).
   const costsBack = (filter, done, keys) => `${COSTS}?${[costQuery(filter, keys), `done=${done}`].filter(Boolean).join("&")}`;
   const costsUnavailable = (html, ctx, status, message) => html(status, errorPage("Costs unavailable", message, ctx, { command: cliCommand(ctx, "costs list"), retry: COSTS, current: "costs" }));
 

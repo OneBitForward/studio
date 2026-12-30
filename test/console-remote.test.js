@@ -419,7 +419,7 @@ test("POST on the ts.net Host needs Origin exactly https://<name>, Sec-Fetch-Sit
   assert.equal((await remotePost("/settings", { key: "STUDIO_CHANNEL", value: "none" }, { Origin: `http://${NAME}` })).status, 403);
   assert.equal((await remotePost("/health/machine/recheck", {}, { "Sec-Fetch-Site": undefined })).status, 403);
   assert.equal((await remotePost("/repos/recheck", {}, { Origin: `http://${NAME}` })).status, 403, "an old address too");
-  assert.equal((await remotePost("/products/planner/start", { name: "x" }, { Origin: `http://${NAME}` })).status, 403, "planner actions too");
+  assert.equal((await remotePost("/products/lead/start", { name: "x" }, { Origin: `http://${NAME}` })).status, 403, "Product Lead actions too");
   const okRes = await remotePost("/questions/answer", { ref: r, answer: "yes", from: "home" });
   assert.equal(okRes.status, 303);
   assert.equal(okRes.headers.location, "/?done=answered");
@@ -614,14 +614,14 @@ test("audit: answers, withdrawals and confirmations over the ts.net Host record 
   assert.deepEqual(lines.map((a) => a.checkId).sort(), ["push-protection", "secret-scanning"]);
 });
 
-test("planner Start, Stop and Accept from a listed device record console-remote and the device name; on this machine console", async () => {
+test("Product Lead Start, Stop and Accept from a listed device record console-remote and the device name; on this machine console", async () => {
   const calls = () => readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const lastProduct = () => calls().filter((c) => c[0] === "product").at(-1);
   const expect = `sha256:${"0".repeat(64)}`;
   const cases = [
-    ["/products/planner/start", {}, ["product", "start", "pantry", "--detach", "--json"]],
-    ["/products/planner/stop", {}, ["product", "stop", "pantry"]],
-    ["/products/planner/accept", { expect }, ["product", "accept-check-files", "pantry", "--json"]],
+    ["/products/lead/start", {}, ["product", "start", "pantry", "--detach", "--json"]],
+    ["/products/lead/stop", {}, ["product", "stop", "pantry"]],
+    ["/products/lead/accept", { expect }, ["product", "accept-check-files", "pantry", "--json"]],
   ];
   for (const [path, extra, head] of cases) {
     assert.equal((await remotePost(path, { name: "pantry", ...extra })).status, 303, path);
@@ -635,8 +635,8 @@ test("planner Start, Stop and Accept from a listed device record console-remote 
   }
   // A refused request runs nothing.
   const before = calls().length;
-  assert.equal((await remotePost("/products/planner/stop", { name: "pantry" }, { "X-Forwarded-For": SERVER.ips[0] })).status, 403);
-  assert.equal((await remotePost("/products/planner/stop", { name: "pantry" }, { Origin: `http://${NAME}` })).status, 403);
+  assert.equal((await remotePost("/products/lead/stop", { name: "pantry" }, { "X-Forwarded-For": SERVER.ips[0] })).status, 403);
+  assert.equal((await remotePost("/products/lead/stop", { name: "pantry" }, { Origin: `http://${NAME}` })).status, 403);
   assert.equal(calls().length, before);
 });
 

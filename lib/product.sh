@@ -12,11 +12,11 @@ cmd_product() {
     set -- "$@" --dry-run
   fi
   # STUDIO_CLI: the studio command the messages print (studio_cmd: "studio" or this checkout's bin/studio).
-  # start | attach | stop | sessions (lib/planner.js) also read the planner session cap and the local ports and Remote Control switches.
+  # start | attach | stop | sessions (lib/product-lead.js) also read the Product Lead session cap and the local ports and Remote Control switches.
   STUDIO_CLI="$(studio_cmd)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" \
-    STUDIO_PLANNER_MAX_SESSIONS="$(config_effective STUDIO_PLANNER_MAX_SESSIONS)" \
-    STUDIO_PLANNER_LOCAL_PORTS="$(config_effective STUDIO_PLANNER_LOCAL_PORTS)" \
-    STUDIO_PLANNER_REMOTE_CONTROL="$(config_effective STUDIO_PLANNER_REMOTE_CONTROL)" \
+    STUDIO_PRODUCT_LEAD_MAX_SESSIONS="$(config_effective STUDIO_PRODUCT_LEAD_MAX_SESSIONS)" \
+    STUDIO_PRODUCT_LEAD_LOCAL_PORTS="$(config_effective STUDIO_PRODUCT_LEAD_LOCAL_PORTS)" \
+    STUDIO_PRODUCT_LEAD_REMOTE_CONTROL="$(config_effective STUDIO_PRODUCT_LEAD_REMOTE_CONTROL)" \
     STUDIO_RESEARCH_MODEL="$(config_effective STUDIO_RESEARCH_MODEL)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
 }
 

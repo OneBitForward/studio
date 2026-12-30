@@ -6,11 +6,11 @@
 import { layout, cliCommand, titlebar } from "./pages.js";
 import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
-import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
+import { STAGE_TITLES, gateFacts, stageTitle, factoryStepStatus } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
-import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
+import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/product-lead-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
 
@@ -50,12 +50,23 @@ function gateBlock(gate) {
   const [asked, tier] = gateFacts(gate);
   const counts = gate.telegram ? badge("pass", "Yes") : badge("fail", "No, never");
   out += `<dl class="lc-facts">
-<div><dt>How the planner asks</dt><dd>${esc(asked)}</dd></div>
+<div><dt>How the Product Lead asks</dt><dd>${esc(asked)}</dd></div>
 <div><dt>Kind of question</dt><dd>${esc(tier)}</dd></div>
 <div><dt>Does a Telegram answer count?</dt><dd>${counts}</dd></div>
 </dl>
 <h5>Where your answer counts</h5><ul class="lc-where">${list(gate.where).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
   return out;
+}
+
+// factoryBlock: the steps of a stage the Software Factory runs (Build), in order, with who does each.
+function factoryBlock(s) {
+  const f = s.factory;
+  if (!f || !list(f.steps).length) return "";
+  return `<section class="lc-factory" aria-labelledby="stage-${esc(s.id)}-factory-h">
+<h4 id="stage-${esc(s.id)}-factory-h">How the ${esc(f.name)} works</h4>
+<p>${esc(f.summary)}</p>
+<ol class="flow-steps">${f.steps.map((st) => `<li>${esc(st.text)}${factoryStepStatus(st) === "planned" ? ` ${lcBadge("planned")}` : ""}<span class="step-parts">${list(st.who).map((r) => esc(roleText(r))).join(", ")}</span></li>`).join("")}</ol>
+</section>`;
 }
 
 function plannedFor(model, id) {
@@ -72,11 +83,12 @@ function stagePane(model, s, i, ctx) {
   if (list(s.evidence).length) built += `<h5>In the studio now</h5>${evidenceList(s.evidence, ctx)}`;
   if (list(s.wouldBe).length) built += `<h5>Not built yet</h5><ul class="lc-missing">${s.wouldBe.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
   if (planned.length) built += `<h5>Agreed and planned</h5><ul class="lc-missing">${planned.map((p) => `<li><a href="#planned-${esc(p.id)}">${esc(p.title)}</a></li>`).join("")}</ul>`;
-  const nav = `<nav class="lc-pager" aria-label="Other stages">${prev ? `<a href="#stage-${esc(prev.id)}" data-stage-link="${esc(prev.id)}">${icon("chevron-left")}Previous: ${esc(prev.title)}</a>` : "<span></span>"}${next ? `<a href="#stage-${esc(next.id)}" data-stage-link="${esc(next.id)}">Next: ${esc(next.title)}${icon("chevron-right")}</a>` : ""}</nav>`;
+  const nav = `<nav class="lc-pager" aria-label="Other stages">${prev ? `<a href="#stage-${esc(prev.id)}" data-stage-link="${esc(prev.id)}">${icon("chevron-left")}Previous: ${esc(stageTitle(prev))}</a>` : "<span></span>"}${next ? `<a href="#stage-${esc(next.id)}" data-stage-link="${esc(next.id)}">Next: ${esc(stageTitle(next))}${icon("chevron-right")}</a>` : ""}</nav>`;
   return `<section class="lc-pane" id="stage-${esc(s.id)}" aria-labelledby="stage-${esc(s.id)}-h" data-pane-stage="${esc(s.id)}">
 <article class="ob-card ob-card__body card lc-stage s-${st}" tabindex="-1">
-<div class="card-head"><h3 id="stage-${esc(s.id)}-h"><span class="lc-step-num" aria-hidden="true">${i + 1}</span><span class="ob-visually-hidden">Stage ${i + 1}: </span>${esc(s.title)}</h3>${lcBadge(s.status)}</div>
+<div class="card-head"><h3 id="stage-${esc(s.id)}-h"><span class="lc-step-num" aria-hidden="true">${i + 1}</span><span class="ob-visually-hidden">Stage ${i + 1}: </span>${esc(stageTitle(s))}</h3>${lcBadge(s.status)}</div>
 <p class="purpose">${esc(s.summary)}</p>
+${factoryBlock(s)}
 <div class="lc-cols">
 <div><h4>What you do</h4><ul class="lc-you-do">${list(s.whatYouDo).map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>
 <div><h4>Who takes part</h4>${whoList(s.who)}</div>
@@ -207,28 +219,32 @@ export function waitingFor(p) {
   if (t === "Validation" && state === "stopped") return { you: false, text: "Stopped: you answered no-go at Validation. Nothing more happens for it unless you decide again." };
   if (t === "Validation" && state === "waiting for Director") return { you: true, text: "you. Read the research and answer go, no-go or change direction on the Questions page." };
   if (t === "Validation" && state === "in progress") return { you: false, text: "The Market Analyst is researching the market, or the Product Lead is summarising it for you." };
-  if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
+  if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the Product Lead's questions about the brief on the Questions page." };
   if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
   if (state === "waiting for Director") return { you: true, text: `you. Answer the open question about ${t} on the Questions page.` };
-  if (state === "changes requested") return { you: false, text: `The planner is making the changes you asked for in ${t}.` };
-  if (state === "in progress") return { you: false, text: `The planner is working on ${t}.` };
-  return { you: false, text: `${t} is next. It starts when a planner session picks the product up.` };
+  if (state === "changes requested") return { you: false, text: `The Product Lead is making the changes you asked for in ${t}.` };
+  if (state === "in progress") return { you: false, text: `The Product Lead is working on ${t}.` };
+  return { you: false, text: `${t} is next. It starts when a Product Lead session picks the product up.` };
 }
 
-// ---------- planner sessions ----------
+// ---------- Product Lead sessions ----------
 
-export const PLANNER_START = "/products/planner/start";
-export const PLANNER_STOP = "/products/planner/stop";
-export const PLANNER_ACCEPT = "/products/planner/accept";
-// The routes before the Products page existed: same handler, so a Console tab opened before the update still works.
-export const PLANNER_OLD = { "/lifecycle/planner/start": PLANNER_START, "/lifecycle/planner/stop": PLANNER_STOP, "/lifecycle/planner/accept": PLANNER_ACCEPT };
+export const PRODUCT_LEAD_START = "/products/lead/start";
+export const PRODUCT_LEAD_STOP = "/products/lead/stop";
+export const PRODUCT_LEAD_ACCEPT = "/products/lead/accept";
+// The older routes: before the Products page existed (/lifecycle/planner/*) and before the planner was renamed the
+// Product Lead (/products/planner/*). Same handler, so a Console tab opened before an update still works.
+export const PRODUCT_LEAD_OLD = Object.freeze({
+  "/lifecycle/planner/start": PRODUCT_LEAD_START, "/lifecycle/planner/stop": PRODUCT_LEAD_STOP, "/lifecycle/planner/accept": PRODUCT_LEAD_ACCEPT,
+  "/products/planner/start": PRODUCT_LEAD_START, "/products/planner/stop": PRODUCT_LEAD_STOP, "/products/planner/accept": PRODUCT_LEAD_ACCEPT,
+});
 const SESSION_STATES = ["running", "waiting for input", "ended"];
 const REMOTE_STATES = ["requested", "off"];
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 // readSessionList: `studio product sessions --json` as the Console uses it: [{name, state, since, guard?}] for
-// well-formed entries only (since: when a waiting planner started waiting, ms, or null; guard: {files, at,
+// well-formed entries only (since: when a waiting Product Lead started waiting, ms, or null; guard: {files, at,
 // waiting} when the checks guard asked in that session, files being labels from the guarded list, checked
 // again here; pending: {files, more, digest} the check files that differ from the baseline now, read live by
 // studio product sessions, with the digest Accept these changes must name; remoteControl: "requested" or "off",
@@ -278,7 +294,7 @@ export function readGuards(result) {
   return new Map(list.filter((x) => x.guard || x.pending).map((x) => [x.name, { guard: x.guard ?? null, pending: x.pending ?? null }]));
 }
 
-// guardLine: why a planner the checks guard stopped is waiting ("it changed package.json scripts, so running
+// guardLine: why a Product Lead the checks guard stopped is waiting ("it changed package.json scripts, so running
 // checks needs your OK"), capitalised for the start of a sentence. Plain text: escape it on display.
 export function guardLine(guard) {
   const t = guardWaitingText(guard.files);
@@ -306,9 +322,9 @@ export function readSessions(result) {
   return list ? new Map(list.map((x) => [x.name, x.state])) : null;
 }
 
-// plannerForm: a POST with the CSRF token and the product name (validated again by the server).
-const plannerForm = (action, name, csrf, label, primary) =>
-  `<form method="post" action="${action}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
+// productLeadForm: a POST with the CSRF token and the product name (validated again by the server).
+const productLeadForm = (action, name, csrf, label, primary) =>
+  `<form method="post" action="${action}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><button type="submit" class="ob-button ${primary ? "ob-button--primary" : "ob-button--secondary"}">${esc(label)}</button></form>`;
 
 // acceptBlock: the check files that differ from the guard's baseline now (pending, read live by the listing).
 // Accept these changes appears only when the whole list is shown here (more 0: every label fits and is one the
@@ -323,13 +339,13 @@ export function acceptBlock(name, pending, ctx, from = "products") {
   const items = pending.files.map((l) => `<li><code>${esc(describe(l))}</code></li>`).join("");
   return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(changedText(pending.files))}. If you agree with these changes, accept them: the check commands then run without asking until these files change again. Accepting does not answer a prompt waiting at its terminal.</p>
 <ul class="small">${items}</ul>
-<form method="post" action="${PLANNER_ACCEPT}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
+<form method="post" action="${PRODUCT_LEAD_ACCEPT}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
 }
 
-// plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
+// productLeadBlock: the Product Lead session of one product: its state, the attach command to copy, Start planning
 // (a kickoff working copy only; studio product start runs there) and Stop.
-function plannerBlock(p, sessions, ctx, guards, remote) {
-  if (!sessions) return `<p class="muted small lc-planner">Planner session: unknown (the session list could not be read).</p>`;
+function productLeadBlock(p, sessions, ctx, guards, remote) {
+  if (!sessions) return `<p class="muted small lc-product-lead">Product Lead session: unknown (the session list could not be read).</p>`;
   const state = sessions.get(p.name) ?? "none";
   const g = state !== "none" ? guards?.get(p.name) : null;
   const guard = g?.guard ?? null;
@@ -337,19 +353,19 @@ function plannerBlock(p, sessions, ctx, guards, remote) {
   const words = { none: "not running", running: "running", "waiting for input": "waiting for input", ended: "ended" }[state];
   const attach = `studio product attach ${p.name}`;
   let detail = "";
-  if (state === "waiting for input" && guard?.waiting) detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> ${esc(guardLine(guard))} Attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the planner")}`;
-  else if (state === "waiting for input") detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the planner")}`;
-  else if (state === "running") detail = cmd(attach, ctx, "Attach to the planner");
-  else if (state === "ended") detail = `<p class="muted small">The planner exited. Start it again, or stop it to clear the session.</p>`;
+  if (state === "waiting for input" && guard?.waiting) detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> ${esc(guardLine(guard))} Attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the Product Lead")}`;
+  else if (state === "waiting for input") detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the Product Lead")}`;
+  else if (state === "running") detail = cmd(attach, ctx, "Attach to the Product Lead");
+  else if (state === "ended") detail = `<p class="muted small">The Product Lead exited. Start it again, or stop it to clear the session.</p>`;
   const actions = [];
-  if ((state === "none" || state === "ended") && p.location === "kickoff") actions.push(plannerForm(PLANNER_START, p.name, ctx.csrf, "Start planning", true));
-  if (state !== "none") actions.push(plannerForm(PLANNER_STOP, p.name, ctx.csrf, "Stop", false));
+  if ((state === "none" || state === "ended") && p.location === "kickoff") actions.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start planning", true));
+  if (state !== "none") actions.push(productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop", false));
   // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
   // card, with the button.
   if (pending) detail += acceptBlock(p.name, pending, ctx);
   if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail;
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
-  return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
+  return `<div class="lc-product-lead" id="product-lead-${esc(p.name)}"><p><strong>Product Lead session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }
 
 function productCard(p, model, ctx, sessions, guards, remote) {
@@ -371,7 +387,7 @@ ${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
 ${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}
-${plannerBlock(p, sessions, ctx, guards, remote)}
+${productLeadBlock(p, sessions, ctx, guards, remote)}
 </li>`;
 }
 
@@ -399,7 +415,7 @@ function productsSection(model, products, ctx, sessions, guards, remote) {
 
 /**
  * productsPage(model, products, ctx, sessions, guards, remote): the Director's products, one card each (its
- * stage, who it waits for, the planner session with Start planning, Stop and Accept these changes), and the
+ * stage, who it waits for, the Product Lead session with Start planning, Stop and Accept these changes), and the
  * New product button. The explanation of the stages is on the Product lifecycle page, which the cards link to.
  */
 export function productsPage(model, products, ctx = {}, sessions = null, guards = null, remote = null) {
@@ -449,7 +465,7 @@ ${stages.map((s, i) => stagePane(model, s, i, ctx)).join("\n")}
 <div class="flow-grid">${list(model.loops).map(loopCard).join("\n")}</div></section>
 <section class="lc-channels" id="channels" aria-labelledby="channels-h"><h2 id="channels-h">Where you answer</h2>
 <div class="flow-grid">${channels}</div>
-${callout("info", "Why Telegram is not a chat with the planner", model.channels?.whyNotChat ?? "")}
+${callout("info", "Why Telegram is not a chat with the Product Lead", model.channels?.whyNotChat ?? "")}
 </section>
 ${planned ? `<section class="lc-planned-list" id="planned" aria-labelledby="planned-h"><h2 id="planned-h">Agreed, not built yet</h2><ul class="cards lc-cards">${planned}</ul></section>` : ""}
 <footer class="arch-foot"><p>${icon("pass")}<span>This page is generated from <code>lifecycle/model.json</code>. The tests fail when a command or file named here stops existing, or when the approvals on this page differ from the code. The same text for GitHub readers: <a class="ob-link" href="${REPO_URL}/blob/main/docs/product-lifecycle.md" rel="noreferrer">docs/product-lifecycle.md</a>.</span></p></footer>

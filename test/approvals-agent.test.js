@@ -1,4 +1,4 @@
-// studio product approval in an agent (planner) session: the working copy comes from the planner's session record
+// studio product approval in an agent (Product Lead) session: the working copy comes from the Product Lead's session record
 // and the checked kickoff worktree, never from the current folder or a path the session gives; a nested repository
 // (".git" in any spelling) on the covered paths is refused. Real git in temporary folders; never the real state.
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { homeAsTilde, main } from "../lib/product.js";
 import { findQuestion, record } from "../lib/director.js";
 import { coverage, nestedGit } from "../lib/approvals.js";
-import * as P from "../lib/planner.js";
+import * as P from "../lib/product-lead.js";
 import { STATUS, approveValidation, g, monorepo, productFiles, use, write } from "./product-fixtures.js";
 
 const NAME = "pantry";
@@ -49,7 +49,7 @@ function fakeRepo(dir, gitName) {
   return head;
 }
 
-test("agent session: --checkout and --repo are refused; the root is the planner's checked kickoff worktree, not the current folder", async () => {
+test("agent session: --checkout and --repo are refused; the root is the Product Lead's checked kickoff worktree, not the current folder", async () => {
   const { m, state, wt, run } = await kickoff();
   const agent = { STUDIO_AGENT: "1" };
   P.writeTarget(P.sessionDir(state, NAME), { repo: "acme/platform", checkout: realpathSync(m.dir), worktree: wt });
@@ -72,7 +72,7 @@ test("agent session: --checkout and --repo are refused; the root is the planner'
   const st = await run(["approval", "status", NAME, "spec", "--json"], { env: agent, cwd: fake });
   assert.equal(JSON.parse(st.out).gates[0].pending[0].ref, q.ref);
   // No session record for the product: the configured checkout's kickoff worktree, still never the current folder.
-  rmSync(join(state, "planner", NAME), { recursive: true, force: true });
+  rmSync(join(state, "product-lead", NAME), { recursive: true, force: true });
   const r2 = await run(["approval", "request", NAME, "spec", "Spec ready"], { env: agent, cwd: fake });
   assert.equal(r2.code, 0, r2.err);
   assert.equal(findQuestion(state, r2.out.trim()).approval.commit, g(wt, "rev-parse", "HEAD"));
@@ -99,7 +99,7 @@ test("agent session: studio product status verifies approvals in the hardened wo
   assert.match(r.out, new RegExp(`problem approval ref ${ref} changed since the approval`));
   // A kickoff worktree that does not hold up is refused outright in an agent session: status never falls back to
   // another working copy.
-  rmSync(join(state, "planner", NAME), { recursive: true, force: true });
+  rmSync(join(state, "product-lead", NAME), { recursive: true, force: true });
   g(wt, "checkout", "--quiet", "--", `docs/products/${NAME}/spec.md`);
   g(wt, "checkout", "--quiet", "-b", "elsewhere");
   for (const cmd of [["status", NAME], ["check", NAME], ["status", NAME, "--checkout", wt]]) {
@@ -109,7 +109,7 @@ test("agent session: studio product status verifies approvals in the hardened wo
   }
 });
 
-test("one root per command: with the product in the main checkout AND the planner's worktree, an agent session uses the worktree for status, check, request and approval status", async () => {
+test("one root per command: with the product in the main checkout AND the Product Lead's worktree, an agent session uses the worktree for status, check, request and approval status", async () => {
   const { m, state, wt, run } = await kickoff();
   P.writeTarget(P.sessionDir(state, NAME), { repo: "acme/platform", checkout: realpathSync(m.dir), worktree: wt });
   const agent = { STUDIO_AGENT: "1" };

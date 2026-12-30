@@ -5,6 +5,7 @@
 // screens get the same stages as a stacked list (renderLifecycleStack). No inline styles.
 import { esc, icon } from "./ui.js";
 import { wrap, roundedPath } from "./architecture-map.js";
+import { stageTitle } from "../lib/lifecycle.js";
 
 export const LC_GEOMETRY = { width: 1120, margin: 24, nodeW: 144, nodeH: 104, nodeY: 84, laneY: 262, laneH: 66, loopRise: 26, loopHalf: 40 };
 
@@ -55,7 +56,7 @@ export function layoutLifecycle(model, g = LC_GEOMETRY) {
 // lifecycleDescription: the diagram in words (for screen readers, and as the caption's source).
 export function lifecycleDescription(model) {
   const stages = list(model.stages);
-  const names = stages.map((s, i) => `${i + 1}, ${s.title} (${LC_STATUS[lcStatus(s.status)].text})`).join("; ");
+  const names = stages.map((s, i) => `${i + 1}, ${stageTitle(s)} (${LC_STATUS[lcStatus(s.status)].text})`).join("; ");
   const review = list(model.loops).find((l) => l && l.id === "review");
   const loopAt = review ? stages.filter((s) => list(review.stages).includes(s.id)).map((s) => s.title).join(" and ") : "";
   const gates = stages.filter((s) => s.gate && s.gate.kind === "approval").map((s) => `${s.title} ends with your approval (${gateLabel(s.gate).toLowerCase()})`);
@@ -63,7 +64,7 @@ export function lifecycleDescription(model) {
     `The stages run from left to right: ${names}.`,
     loopAt ? `A review loop runs inside ${loopAt}: every pull request is checked and reviewed before it is merged.` : "",
     gates.length ? `${gates.join("; ")}.` : "",
-    "Below the stages is you, the Product Director: the planner can ask you a question in any stage.",
+    "Below the stages is you, the Product Director: the Product Lead can ask you a question in any stage.",
   ].filter(Boolean).join(" ");
 }
 
@@ -75,7 +76,7 @@ function nodeSvg(nd) {
   const label = LC_STATUS[st].text;
   const iconX = nd.cx - (label.length * 6.1 + 18) / 2;
   const tspans = lines.map((l, i) => `<tspan x="${nd.cx}"${i ? ' dy="17"' : ""}>${esc(l)}</tspan>`).join("");
-  return `<a class="node lc-node s-${st}" href="#stage-${esc(s.id)}" data-stage="${esc(s.id)}" aria-label="Stage ${nd.index + 1}, ${esc(s.title)}: ${label}">
+  return `<a class="node lc-node s-${st}" href="#stage-${esc(s.id)}" data-stage="${esc(s.id)}" aria-label="Stage ${nd.index + 1}, ${esc(stageTitle(s))}: ${label}">
 <rect class="box" x="${nd.x}" y="${nd.y}" width="${nd.w}" height="${nd.h}" rx="10"/>
 <circle class="lc-num" cx="${nd.x + 18}" cy="${nd.y + 18}" r="11"/><text class="lc-num-text" x="${nd.x + 18}" y="${nd.y + 22}" text-anchor="middle">${nd.index + 1}</text>
 <text class="name" x="${nd.cx}" y="${titleY}" text-anchor="middle">${tspans}</text>
@@ -98,10 +99,10 @@ export function renderLifecycleSvg(model, layout = layoutLifecycle(model)) {
     })
     .join("\n");
   const ln = layout.lane;
-  const lane = `<a class="lc-link lc-lane" href="#loop-question" aria-label="You, the Product Director. Question loop: the planner asks, you answer, in any stage">
+  const lane = `<a class="lc-link lc-lane" href="#loop-question" aria-label="You, the Product Director. Question loop: the Product Lead asks, you answer, in any stage">
 <rect x="${ln.x}" y="${ln.y}" width="${ln.w}" height="${ln.h}" rx="14"/>
 <text class="lc-lane-title" x="${ln.x + 20}" y="${ln.y + 28}">You, the Product Director</text>
-<text class="lc-lane-sub" x="${ln.x + 20}" y="${ln.y + 48}">Question loop: in any stage the planner can ask you a numbered question, and waits for your answer.</text>
+<text class="lc-lane-sub" x="${ln.x + 20}" y="${ln.y + 48}">Question loop: in any stage the Product Lead can ask you a numbered question, and waits for your answer.</text>
 </a>`;
   const nodes = layout.nodes.map(nodeSvg).join("\n");
   return `<svg class="map-svg lc-svg" viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">
@@ -125,9 +126,9 @@ export function renderLifecycleStack(model) {
       const notes = [];
       if (review && list(review.stages).includes(s.id)) notes.push(`<span class="lc-chip-note">${icon("check")}Review loop on every pull request</span>`);
       if (s.gate && s.gate.kind === "approval") notes.push(`<span class="lc-chip-note">${icon("user")}You approve: ${gateLabel(s.gate)}</span>`);
-      return `<li><a class="chip node lc-chip s-${st}" href="#stage-${esc(s.id)}" data-stage="${esc(s.id)}"><span class="chip-name"><span class="lc-chip-num">${i + 1}</span>${esc(s.title)}</span><span class="st">${icon(LC_STATUS[st].icon)}${LC_STATUS[st].text}</span>${notes.join("")}</a></li>`;
+      return `<li><a class="chip node lc-chip s-${st}" href="#stage-${esc(s.id)}" data-stage="${esc(s.id)}"><span class="chip-name"><span class="lc-chip-num">${i + 1}</span>${esc(stageTitle(s))}</span><span class="st">${icon(LC_STATUS[st].icon)}${LC_STATUS[st].text}</span>${notes.join("")}</a></li>`;
     })
     .join("");
   return `<ol class="lc-stack" aria-label="The stages, in order">${items}</ol>
-<a class="chip lc-chip lc-chip--you" href="#loop-question"><span class="chip-name">You, the Product Director</span><span class="lc-chip-note">${icon("info")}In any stage the planner can ask you a question</span></a>`;
+<a class="chip lc-chip lc-chip--you" href="#loop-question"><span class="chip-name">You, the Product Director</span><span class="lc-chip-note">${icon("info")}In any stage the Product Lead can ask you a question</span></a>`;
 }

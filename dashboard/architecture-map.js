@@ -359,8 +359,58 @@ export function layoutMap(model, g = GEOMETRY) {
     height,
     rows: rows.map((r) => ({ layer: r.layer, zone: r.zone, first: r.first, y: r.y, nodes: r.nodes })),
     zones,
+    groups: groupBoxes(model, rows, g, edges),
     edges: edges.map((e) => ({ from: e.from, to: e.to, label: e.label, both: e.both, kind: e.kind, points: e.points })),
   };
+}
+
+// groupBoxes: one outline per run of neighbouring parts of a group in a row (a group crosses zones, so it is
+// drawn around its parts where they are, never as a zone of its own). Each outline carries the group's name on
+// a tab on its bottom edge, or its top edge, placed where no link runs through it.
+export const GROUP_PAD = 6;
+export const groupTabWidth = (name) => Math.round(String(name).length * 6.6 + 16);
+function placeTab(box, w, edges, nodes) {
+  const segs = [];
+  for (const e of edges) {
+    for (let i = 0; i + 1 < e.points.length; i++) {
+      const [a, b] = [e.points[i], e.points[i + 1]];
+      segs.push({ x1: Math.min(a[0], b[0]), x2: Math.max(a[0], b[0]), y1: Math.min(a[1], b[1]), y2: Math.max(a[1], b[1]) });
+    }
+  }
+  const hit = (r, x, y, m) => r.x1 < x + w + m && r.x2 > x - m && r.y1 < y + 16 + m && r.y2 > y - m;
+  const clear = (x, y) => segs.every((r) => !hit(r, x, y, 3)) && nodes.every((n) => !hit({ x1: n.x, x2: n.x + n.w, y1: n.y, y2: n.y + n.h }, x, y, 0));
+  // Positions on the bottom edge, then the top edge; the tab may overhang the outline but keeps 30px on it.
+  const xs = [];
+  for (let x = box.x - w + 30; x <= box.x + box.w - 30; x += 2) xs.push(x);
+  // Inside the outline first, nearest its left end; then overhanging as little as possible.
+  const cost = (x) => Math.max(0, box.x + 6 - x, x + w - (box.x + box.w - 6)) * 10 + Math.abs(x - box.x - 10);
+  xs.sort((a, b) => cost(a) - cost(b));
+  for (const y of [box.y + box.h - 6, box.y - 10]) for (const x of xs) if (clear(x, y)) return { x, y, w };
+  return { x: box.x + 10, y: box.y + box.h - 6, w };
+}
+function groupBoxes(model, rows, g, edges = []) {
+  return list(model.groups).map((gr) => {
+    const boxes = [];
+    for (const r of rows) {
+      let run = null;
+      for (const n of r.nodes) {
+        if (n.part.group !== gr.id) {
+          run = null;
+          continue;
+        }
+        if (!run) {
+          run = { x: n.x - GROUP_PAD, y: n.y - GROUP_PAD, w: 0, h: g.nodeH + 2 * GROUP_PAD, ids: [] };
+          boxes.push(run);
+        }
+        run.w = n.x + n.w + GROUP_PAD - run.x;
+        run.ids.push(n.id);
+      }
+    }
+    const w = groupTabWidth(String(gr.name).toUpperCase());
+    const nodes = rows.flatMap((r) => r.nodes);
+    for (const b of boxes) b.tab = placeTab(b, w, edges, nodes);
+    return { id: gr.id, name: gr.name, boxes };
+  });
 }
 
 // roundedPath: an orthogonal polyline with softened corners.
@@ -414,8 +464,9 @@ export function statusBadge(status, pr) {
   return `<span class="${STATUS_BADGE[s]} arch-status" data-status="${s}">${statusIcon(s)}${STATUS_TEXT[s]}${extra}</span>`;
 }
 
-function nodeSvg(n, g) {
+function nodeSvg(n, g, groupName = {}) {
   const p = n.part;
+  const inGroup = groupName[p.group] ? `, part of the ${groupName[p.group]}` : "";
   const s = statusOf(p.status);
   const lines = wrap(p.short ?? p.name);
   const cx = n.cx;
@@ -426,7 +477,7 @@ function nodeSvg(n, g) {
   const tspans = lines
     .map((l, i) => `<tspan x="${cx}"${i ? ' dy="16"' : ""}>${esc(l)}</tspan>`)
     .join("");
-  return `<a class="node s-${s}" href="#c-${esc(p.id)}" data-id="${esc(p.id)}" aria-label="${esc(p.name)}, ${label}">
+  return `<a class="node s-${s}" href="#c-${esc(p.id)}" data-id="${esc(p.id)}" aria-label="${esc(p.name)}, ${label}${esc(inGroup)}">
 <rect class="box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10"/>
 <text class="name" x="${cx}" y="${nameY}" text-anchor="middle">${tspans}</text>
 <g class="st" transform="translate(${Math.round(iconX)} ${statusY - 11})"><svg class="map-icon" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#ob-icon-${STATUS_ICON[s]}"/></svg><text x="18" y="10.5">${label}</text></g>
@@ -442,7 +493,8 @@ export function mapDescription(model) {
     return `${l.name}: ${parts.join(", ")}.`;
   });
   const machine = list(model.layers).filter((l) => list(model.zones).find((z) => z.id === l.zone)?.kind === "machine").map((l) => l.name);
-  return `The map is drawn in layers from top to bottom. ${layers.join(" ")} The layers ${machine.join(", ")} sit inside a dashed box: the Studio machine. ${list(model.links).length} arrows show who talks to whom; they are listed under Connections. ${names ? "" : ""}`.trim();
+  const groups = list(model.groups).map((gr) => `The ${gr.name} crosses layers and is outlined on the map: ${list(model.components).filter((c) => c.group === gr.id).map((c) => c.name).join(", ")}.`);
+  return `The map is drawn in layers from top to bottom. ${layers.join(" ")} The layers ${machine.join(", ")} sit inside a dashed box: the Studio machine. ${groups.join(" ")} ${list(model.links).length} arrows show who talks to whom; they are listed under Connections. ${names ? "" : ""}`.replace(/  +/g, " ").trim();
 }
 
 export function renderMapSvg(model, layout = layoutMap(model)) {
@@ -467,7 +519,17 @@ export function renderMapSvg(model, layout = layoutMap(model)) {
   const edges = layout.edges
     .map((e) => `<path class="edge k-${e.kind}" d="${roundedPath(e.points)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"${e.both ? ' data-both="1"' : ""}><title>${esc(names[e.from])} ${e.both ? "\u2194" : "\u2192"} ${esc(names[e.to])}: ${esc(e.label)}</title></path>`)
     .join("\n");
-  const nodes = layout.rows.flatMap((r) => r.nodes.map((n) => nodeSvg(n, g))).join("\n");
+  const groupName = Object.fromEntries(list(model.groups).map((gr) => [gr.id, gr.name]));
+  const nodes = layout.rows.flatMap((r) => r.nodes.map((n) => nodeSvg(n, g, groupName))).join("\n");
+  const groups = list(layout.groups)
+    .flatMap((gr) =>
+      gr.boxes.map((b) => {
+        const t = b.tab;
+        return `<g class="grp" data-group="${esc(gr.id)}" aria-hidden="true"><rect class="grp-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="14"/>
+<rect class="grp-tab" x="${t.x}" y="${t.y}" width="${t.w}" height="16" rx="8"/><text class="grp-text" x="${t.x + t.w / 2}" y="${t.y + 11.5}" text-anchor="middle">${esc(gr.name.toUpperCase())}</text></g>`;
+      }),
+    )
+    .join("\n");
   return `<svg class="map-svg" viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="group" aria-labelledby="map-h" aria-describedby="map-desc">
 <defs>
 <marker id="arrow" class="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0.5L10 5L0 9.5z"/></marker>
@@ -475,6 +537,7 @@ export function renderMapSvg(model, layout = layoutMap(model)) {
 </defs>
 <g class="zones">${zones}</g>
 <g class="layer-names">${labels}</g>
+<g class="groups">${groups}</g>
 <g class="edges">${edges}</g>
 <g class="nodes">${nodes}</g>
 </svg>`;
@@ -482,6 +545,7 @@ export function renderMapSvg(model, layout = layoutMap(model)) {
 
 // renderStackMap: the same map as stacked zones and chips, for narrow screens.
 export function renderStackMap(model) {
+  const groupName = Object.fromEntries(list(model.groups).map((gr) => [gr.id, gr.name]));
   const zones = list(model.zones)
     .map((z) => {
       const layers = list(model.layers).filter((l) => l.zone === z.id);
@@ -492,7 +556,8 @@ export function renderStackMap(model) {
             .filter((c) => c.layer === l.id)
             .map((c) => {
               const s = statusOf(c.status);
-              return `<li><a class="chip node s-${s}" href="#c-${esc(c.id)}" data-id="${esc(c.id)}"><span class="chip-name">${esc(c.short ?? c.name)}</span><span class="st">${statusIcon(s)}${STATUS_TEXT[s]}</span><span class="badge" aria-hidden="true"></span></a></li>`;
+              const gr = groupName[c.group] ? `<span class="chip-group">${esc(groupName[c.group])}</span>` : "";
+              return `<li><a class="chip node s-${s}${gr ? " in-group" : ""}" href="#c-${esc(c.id)}" data-id="${esc(c.id)}"><span class="chip-name">${esc(c.short ?? c.name)}</span><span class="st">${statusIcon(s)}${STATUS_TEXT[s]}</span>${gr}<span class="badge" aria-hidden="true"></span></a></li>`;
             })
             .join("");
           const label = l.name === z.name ? "" : `<p class="slayer-name">${esc(l.name)}</p>`;

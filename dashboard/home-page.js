@@ -4,7 +4,7 @@
 // GitHub or runs a process of its own:
 //   - open questions: the question store, read in-process (lib/director.js state, the same reader as
 //     `studio questions`), shown with the Questions page's own cards and forms (pages.js questionCards);
-//   - planner sessions waiting for input: `studio product sessions --json`, shared single-flight with the
+//   - Product Lead sessions waiting for input: `studio product sessions --json`, shared single-flight with the
 //     Products page;
 //   - repository checks that need you, and the health summary: the status board (health-status.js), which
 //     only the background checks write.
@@ -58,29 +58,29 @@ function questionsSection(open, ctx) {
   return section("home-questions", "Open questions", questionCards(open, ctx, "home"), historyLink);
 }
 
-// ---------- b. planner sessions waiting for input ----------
+// ---------- b. Product Lead sessions waiting for input ----------
 
-export const waitingPlanners = (sessions) => (Array.isArray(sessions) ? sessions.filter((s) => s && s.state === WAITING && NAME_RE.test(String(s.name))) : []);
+export const waitingProductLeads = (sessions) => (Array.isArray(sessions) ? sessions.filter((s) => s && s.state === WAITING && NAME_RE.test(String(s.name))) : []);
 
-function plannersSection(sessions, ctx, now) {
+function productLeadsSection(sessions, ctx, now) {
   const products = `<a class="ob-link" href="${PRODUCTS}">Products</a>`;
   if (sessions === null) {
-    return section("home-planners", "Planners waiting for you", callout("warning", "The planner sessions could not be read", "Whether a planner is waiting at its terminal is unknown right now. To see them, run:", { role: "status", extra: codeBlock(cliCommand(ctx, "product sessions"), { label: "List planner sessions" }) }), products);
+    return section("home-product-leads", "Product Leads waiting for you", callout("warning", "The Product Lead sessions could not be read", "Whether a Product Lead is waiting at its terminal is unknown right now. To see them, run:", { role: "status", extra: codeBlock(cliCommand(ctx, "product sessions"), { label: "List Product Lead sessions" }) }), products);
   }
-  const waiting = waitingPlanners(sessions);
+  const waiting = waitingProductLeads(sessions);
   if (!waiting.length) return "";
   const items = waiting.map((s) => {
     const since = sinceTime(s.since, now);
-    return `<li class="ob-card ob-card__body ob-stack studio-home__planner">
+    return `<li class="ob-card ob-card__body ob-stack studio-home__product_lead">
 <h3 class="studio-home__name"><code>${esc(s.name)}</code></h3>
 <p>Waiting for input${since ? ` since ${since}` : ""}. ${s.guard?.waiting ? `${esc(guardLine(s.guard))} ` : ""}Attach to it and answer at its terminal.</p>
-${codeBlock(cliCommand(ctx, `product attach ${s.name}`), { label: "Attach to the planner" })}
-${s.remoteControl === "requested" ? `<p class="small">Remote control was requested at start, so you may also answer it in the Claude app (<code>${esc(s.name)} planner</code>).</p>` : ""}
+${codeBlock(cliCommand(ctx, `product attach ${s.name}`), { label: "Attach to the Product Lead" })}
+${s.remoteControl === "requested" ? `<p class="small">Remote control was requested at start, so you may also answer it in the Claude app (<code>${esc(s.name)} Product Lead</code>).</p>` : ""}
 ${s.guard?.waiting && s.pending ? acceptBlock(s.name, s.pending, ctx, "home") : ""}
-<p><a class="ob-link" href="${PRODUCTS}#planner-${esc(s.name)}">See ${esc(s.name)} on the Products page</a></p>
+<p><a class="ob-link" href="${PRODUCTS}#product-lead-${esc(s.name)}">See ${esc(s.name)} on the Products page</a></p>
 </li>`;
   });
-  return section("home-planners", "Planners waiting for you", `<ul class="studio-home__list">${items.join("\n")}</ul>`, products);
+  return section("home-product-leads", "Product Leads waiting for you", `<ul class="studio-home__list">${items.join("\n")}</ul>`, products);
 }
 
 // ---------- c. repository checks that need you ----------
@@ -152,15 +152,15 @@ function healthSection(view, waiting, now) {
 
 // ---------- the page ----------
 
-// homePage: `questions` are the open questions (null: unreadable), `sessions` the planner sessions
+// homePage: `questions` are the open questions (null: unreadable), `sessions` the Product Lead sessions
 // (lifecycle-page.js readSessionList; null: unreadable), `view` the status board's view and `waiting` the
 // kinds of check whose first run has not finished (server.js waitingKinds).
 export function homePage({ questions = [], sessions = [], view = null, waiting = [] } = {}, ctx = {}) {
   const now = (view && view.now) || Date.now();
-  const needs = [questionsSection(questions, ctx), plannersSection(sessions, ctx, now), reposSection(view, now)].filter(Boolean);
+  const needs = [questionsSection(questions, ctx), productLeadsSection(sessions, ctx, now), reposSection(view, now)].filter(Boolean);
   const empty = needs.length
     ? ""
-    : `<div class="ob-card studio-home__section">${emptyState("Nothing needs you right now.", "Questions from agents, planners waiting at their terminal and repository checks only you can do appear here.", `<p><a class="ob-link" href="/questions#${HISTORY_ID}">Past questions</a></p>`, "pass")}</div>`;
+    : `<div class="ob-card studio-home__section">${emptyState("Nothing needs you right now.", "Questions from agents, Product Leads waiting at their terminal and repository checks only you can do appear here.", `<p><a class="ob-link" href="/questions#${HISTORY_ID}">Past questions</a></p>`, "pass")}</div>`;
   const body = `${titlebar("Needs you", "", "What is waiting for you comes first. Health is summed up at the end.")}
 ${questions === null ? "" : DRAFT_SCOPE}${needs.join("\n")}${empty}
 ${healthSection(view, Array.isArray(waiting) ? waiting : [], now)}`;

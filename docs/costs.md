@@ -5,7 +5,7 @@ The cost ledger records what the studio and its products cost in real money: hos
 ## What an entry holds
 
 - An id (`C-7`), given by the harness.
-- `--product`: a product the studio knows (`studio product list`, or one with a planner session), or `studio` for a shared cost not tied to one product (1Password, GitHub, a domain of the studio itself).
+- `--product`: a product the studio knows (`studio product list`, or one with a Product Lead session), or `studio` for a shared cost not tied to one product (1Password, GitHub, a domain of the studio itself).
 - `--category`: `hosting`, `domain`, `database`, `storage`, `email`, `payments`, `monitoring`, `auth`, `ai-api`, `tools` or `other`.
 - `--what`: what it is for, at most 100 characters. `--provider` (optional): who is paid, at most 60.
 - `--amount`: a positive number with at most two decimals and a dot (`12`, `12.50`), at most 1,000,000.00. It is stored as whole cents, so every sum is exact.
@@ -46,7 +46,7 @@ studio costs list [--product P] [--category C] [--json]
 studio costs show C-7 [--json]      # with its history
 ```
 
-Agents may read the ledger. A planner session may run `studio costs list`, bare or with options (the only costs rules in its allowlist) and reads only its own product's costs: the product is filled in from the session (the kickoff worktree it works in), and another `--product` is refused, as is `studio costs show` of another product's entry. Shared `studio` costs are not shown to it.
+Agents may read the ledger. A Product Lead session may run `studio costs list`, bare or with options (the only costs rules in its allowlist) and reads only its own product's costs: the product is filled in from the session (the kickoff worktree it works in), and another `--product` is refused, as is `studio costs show` of another product's entry. Shared `studio` costs are not shown to it.
 
 The Console's **Costs** page (in the Work group, after Lessons) shows, in this order:
 

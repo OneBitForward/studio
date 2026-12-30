@@ -1,6 +1,6 @@
 ---
-name: implementer-opus
-description: Difficult implementation. Use for cross-cutting changes, concurrency, data models, migrations design, tricky debugging and security-sensitive code.
+name: senior-engineer
+description: Senior Engineer (Software Factory). Difficult implementation. Use for cross-cutting changes, concurrency, data models, migrations design, tricky debugging and security-sensitive code.
 model: opus
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
 import { createStudioCommand } from "../dashboard/studio-command.js";
-import { CONSTRAINT_LIMITS, OUTPUT_LIMIT, composeConstraints, createdFrom, failureFrom, readLooks, plannerCommand, checkForm, formValues, newArgs, failureCommands, newProductPage, createdPage } from "../dashboard/brief-form.js";
+import { CONSTRAINT_LIMITS, OUTPUT_LIMIT, composeConstraints, createdFrom, failureFrom, readLooks, productLeadCommand, checkForm, formValues, newArgs, failureCommands, newProductPage, createdPage } from "../dashboard/brief-form.js";
 import { BRIEF_FIELDS, BRIEF_LIMITS } from "../lib/product.js";
 
 const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
@@ -118,14 +118,14 @@ test("GET /products/new: the form, with labels, hints, limits, the free accents 
   }
   assert.match(b, /id="f-what" name="what" rows="4" autocomplete="off" required/);
   assert.ok(!/<textarea[^>]*maxlength/.test(b), "no maxlength on textareas: it counts UTF-16 units, the server counts code points");
-  assert.match(b, /The studio prepares the product&#39;s own working copy with this brief, then you start the planner\./);
+  assert.match(b, /The studio prepares the product&#39;s own working copy with this brief, then you start the Product Lead\./);
   assert.match(b, /<input class="ob-input studio-brief__short" type="text" id="f-c_time"/);
   for (const [k, max] of Object.entries(CONSTRAINT_LIMITS)) assert.match(b, new RegExp(`id="f-${k}" name="${k}" value="" maxlength="${max}"`), k);
   assert.match(b, /<span class="ob-select"><select id="f-c_currency" name="c_currency"[^>]*><option value="EUR" selected>EUR<\/option><option value="USD">/);
   for (const p of ["web", "ios", "android", "desktop", "api", "other"]) assert.match(b, new RegExp(`<label class="ob-checkbox"><input type="checkbox" id="f-platform-${p}" name="platform" value="${p}">`));
-  // The look: dropdowns in the system's wrapper; only free accents; "Let the planner suggest" first.
-  assert.match(b, /<span class="ob-select"><select id="f-character" name="character" aria-describedby="f-character-hint"><option value="" selected>Let the planner suggest<\/option><option value="crisp">crisp<\/option><option value="soft">soft<\/option><option value="editorial">editorial<\/option><\/select><\/span>/);
-  assert.match(b, /<select id="f-accent" name="accent" aria-describedby="f-accent-hint"><option value="" selected>Let the planner suggest<\/option><option value="violet">violet<\/option><option value="teal">teal<\/option><\/select>/);
+  // The look: dropdowns in the system's wrapper; only free accents; "Let the Product Lead suggest" first.
+  assert.match(b, /<span class="ob-select"><select id="f-character" name="character" aria-describedby="f-character-hint"><option value="" selected>Let the Product Lead suggest<\/option><option value="crisp">crisp<\/option><option value="soft">soft<\/option><option value="editorial">editorial<\/option><\/select><\/span>/);
+  assert.match(b, /<select id="f-accent" name="accent" aria-describedby="f-accent-hint"><option value="" selected>Let the Product Lead suggest<\/option><option value="violet">violet<\/option><option value="teal">teal<\/option><\/select>/);
   assert.ok(!/value="blue"|value="ember"/.test(b), "taken accents are not offered");
   assert.ok(!/<script(?![^>]*src=)/.test(b) && !/ style=| on[a-z]+=/.test(b), "no inline script, style or handler");
   assert.ok(!/Start planning/i.test(b));
@@ -289,16 +289,16 @@ test("create: runs studio product new with an argument list and the brief on std
   assert.equal(brief.constraints, "- Time: 6 weeks\n- Monthly spend limit: 50 EUR\n- Data that must not be collected: location\n- Platforms: Web, iOS, other (smart TV with a newline)");
   const page = await request(c, r.headers.location);
   assert.equal(page.status, 200);
-  assert.match(page.body, /pantry is ready for the planner/);
+  assert.match(page.body, /pantry is ready for the Product Lead/);
   assert.match(page.body, /data-ob-copy-source>[^<]*studio product start pantry<\/code>/);
-  assert.match(page.body, /action="\/products\/planner\/start"[^]*name="csrf" value="[0-9a-f]{64}"[^]*Start planning/);
-  assert.equal((page.body.match(/<form/g) ?? []).length, 1, "one form: Start planning (POST with the CSRF token, to the Products planner route)");
+  assert.match(page.body, /action="\/products\/lead\/start"[^]*name="csrf" value="[0-9a-f]{64}"[^]*Start planning/);
+  assert.equal((page.body.match(/<form/g) ?? []).length, 1, "one form: Start planning (POST with the CSRF token, to the Products Product Lead route)");
   const gone = await request(c, `/products/created?r=${"0".repeat(32)}`);
   assert.match(gone.body, /This result is no longer here/);
   assert.match((await request(c, "/products/created?r=<script>")).body, /no longer here/);
 });
 
-test("create: defaults leave the look to the planner (no --character, no --accent)", async () => {
+test("create: defaults leave the look to the Product Lead (no --character, no --accent)", async () => {
   setScenario({});
   const c = await console_();
   const csrf = await csrfOf(c);
@@ -373,7 +373,7 @@ test("Products page: New product is the primary action, in the heading and the e
 
 // ---------- the module ----------
 
-test("brief-form helpers: looks, constraints, created path, failure text and the planner command", () => {
+test("brief-form helpers: looks, constraints, created path, failure text and the Product Lead command", () => {
   assert.equal(readLooks(null).state, "error");
   assert.equal(readLooks({ timedOut: true }).state, "error");
   assert.equal(readLooks({ code: 0, stdout: "[]" }).state, "error");
@@ -394,11 +394,11 @@ test("brief-form helpers: looks, constraints, created path, failure text and the
   assert.match(failureFrom({ code: 2, stdout: "", stderr: "--brief-stdin: unknown brief key x\n" }).message, /said: --brief-stdin: unknown brief key x/);
   assert.match(failureFrom({ code: null, stdout: "", stderr: "" }).message, /exit unknown/);
   const ctx = { cli: "studio" };
-  assert.equal(plannerCommand(ctx, { name: "pantry", worktree: WT }), "studio product start pantry");
-  assert.equal(plannerCommand({ cli: "~/s/bin/studio" }, { name: "pantry", worktree: WT }), "~/s/bin/studio product start pantry");
+  assert.equal(productLeadCommand(ctx, { name: "pantry", worktree: WT }), "studio product start pantry");
+  assert.equal(productLeadCommand({ cli: "~/s/bin/studio" }, { name: "pantry", worktree: WT }), "~/s/bin/studio product start pantry");
   const created = createdPage({ ...ctx, csrf: "c0ffee" }, { name: "pantry", worktree: WT });
-  assert.match(created, /<form method="post" action="\/products\/planner\/start"><input type="hidden" name="csrf" value="c0ffee"><input type="hidden" name="name" value="pantry"><button type="submit" class="ob-button ob-button--primary">Start planning<\/button><\/form>/);
-  assert.doesNotMatch(created, /product-planner/);
+  assert.match(created, /<form method="post" action="\/products\/lead\/start"><input type="hidden" name="csrf" value="c0ffee"><input type="hidden" name="name" value="pantry"><button type="submit" class="ob-button ob-button--primary">Start planning<\/button><\/form>/);
+  assert.doesNotMatch(created, /product-lead/);
   assert.deepEqual(newArgs({ name: "x1", character: "soft" }), ["product", "new", "x1", "--character", "soft", "--brief-stdin"]);
   assert.equal(failureCommands(ctx, { name: "x1" }, false).length, 1);
   // No worktree path in studio's output: the page says how to find it instead of guessing.
@@ -407,5 +407,5 @@ test("brief-form helpers: looks, constraints, created path, failure text and the
   const form = new URLSearchParams({ ...GOOD });
   const checked = checkForm(formValues(form), looks);
   assert.deepEqual(checked.errors, []);
-  assert.match(newProductPage(ctx, { looks: { ...looks, free: [] } }), /No accent is free; the planner asks you\./);
+  assert.match(newProductPage(ctx, { looks: { ...looks, free: [] } }), /No accent is free; the Product Lead asks you\./);
 });

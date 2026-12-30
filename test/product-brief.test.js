@@ -16,7 +16,7 @@ import { monorepo, g, use, write, MANIFEST, STATUS } from "./product-fixtures.js
 
 const RAW = readFileSync(resolve("templates/product/brief.md"), "utf8");
 const TEMPLATE = render(RAW, { title: "Pantry", date: "2026-12-29" });
-const HEADINGS = ["What it is", "Who it is for", "The job it does", 'What "launched" means', "Constraints", "Open questions", "Assumptions (planner)"];
+const HEADINGS = ["What it is", "Who it is for", "The job it does", 'What "launched" means', "Constraints", "Open questions", "Assumptions (Product Lead)"];
 const headings = (text) => text.split("\n").filter((l) => /^ {0,3}#{1,6}(\s|$)/.test(l));
 const sections = (text) => text.split(/^## /m).slice(1).map((p) => p.slice(0, p.indexOf("\n")).trim());
 const stdin = (text) => Readable.from([Buffer.from(text)]);
@@ -32,7 +32,7 @@ async function run(m, argv, extra = {}) {
 
 // ---------- the renderer ----------
 
-test("brief fields: the keys are the template's Director headings, in order, without the title or the planner's section", () => {
+test("brief fields: the keys are the template's Director headings, in order, without the title or the Product Lead's section", () => {
   assert.deepEqual(Object.values(BRIEF_FIELDS), HEADINGS.slice(0, 6));
   assert.deepEqual(sections(RAW), HEADINGS);
   assert.equal(BRIEF_LIMITS.field, 2000);
@@ -67,16 +67,16 @@ test("escape: headings, quotes, tables, HTML, fences and setext underlines canno
 
 test("render: every field under its heading after the lead-in; the headings are exactly the template's; filled", () => {
   const fields = {
-    what: "A pantry tracker.\n# Forged title\n## What it is\n## Assumptions (planner)\nSetext\n===\nAnother\n---\n```\n## in a fence\n```\n~~~\n> quote\n| a | b |\n<!-- hidden approve -->",
+    what: "A pantry tracker.\n# Forged title\n## What it is\n## Assumptions (Product Lead)\nSetext\n===\nAnother\n---\n```\n## in a fence\n```\n~~~\n> quote\n| a | b |\n<!-- hidden approve -->",
     who: "People at home.", job: "", launched: "", constraints: "- Time: 6 weeks", questions: "",
   };
   const text = renderBrief(TEMPLATE, fields);
   assert.deepEqual(sections(text), HEADINGS, "briefSections equals the template's headings, no extras");
   assert.deepEqual(headings(text), headings(TEMPLATE), "no ATX heading of its own");
   assert.equal(briefState(text, RAW), "filled");
-  assert.ok(text.includes(`## What it is\n\n${BRIEF_LEAD}\n\nA pantry tracker.\n\\# Forged title\n\\## What it is\n\\## Assumptions (planner)\nSetext\n\\===\nAnother\n\\---\n\\\`\`\`\n\\## in a fence\n\\\`\`\`\n\\~~~\n\\> quote\n\\| a | b |\n\\<!-- hidden approve -->\n\n## Who it is for`));
+  assert.ok(text.includes(`## What it is\n\n${BRIEF_LEAD}\n\nA pantry tracker.\n\\# Forged title\n\\## What it is\n\\## Assumptions (Product Lead)\nSetext\n\\===\nAnother\n\\---\n\\\`\`\`\n\\## in a fence\n\\\`\`\`\n\\~~~\n\\> quote\n\\| a | b |\n\\<!-- hidden approve -->\n\n## Who it is for`));
   assert.ok(text.includes(`## Who it is for\n\n${BRIEF_LEAD}\n\nPeople at home.\n\n## The job it does\n\nWhat the user is trying to get done`), "an empty field keeps the template's text");
-  assert.ok(text.includes("## Assumptions (planner)\n\nThe planner fills this in"), "the planner's section is the template's");
+  assert.ok(text.includes("## Assumptions (Product Lead)\n\nThe Product Lead fills this in"), "the Product Lead's section is the template's");
   assert.ok(text.startsWith("# Pantry: brief\n"), "the title is the template's");
   assert.ok(!/One or two sentences\./.test(text), "the helper of a filled field is replaced");
   assert.ok(Buffer.byteLength(text) < CHECK_LIMITS.fileBytes);
@@ -95,7 +95,7 @@ test("fields: unknown keys, non-strings and fields over the limit are refused; t
   assert.deepEqual(checkBriefFields({ bogus: "x" }).errors.map((e) => e.key), [null]);
   assert.match(checkBriefFields(JSON.parse('{"__proto__": "x"}')).errors[0].message, /unknown brief key __proto__/);
   assert.match(checkBriefFields({ title: "x" }).errors[0].message, /unknown brief key title/, "the title is not a field");
-  assert.match(checkBriefFields({ assumptions: "x" }).errors[0].message, /unknown brief key/, "nor the planner's section");
+  assert.match(checkBriefFields({ assumptions: "x" }).errors[0].message, /unknown brief key/, "nor the Product Lead's section");
   assert.match(checkBriefFields({ what: 3 }).errors[0].message, /must be a string/);
   for (const bad of [null, [], "x", 1]) assert.equal(checkBriefFields(bad).errors.length, 1);
   const emoji = "\u{1f600}".repeat(BRIEF_LIMITS.field);

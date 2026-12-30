@@ -8,7 +8,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   loadModel, validateModel, checkModel, renderDocs, mermaid, main, parseCommand, commandExists, commandInventory, productSubcommands,
-  evidenceExists, documented, safeArtefactPath, tierOf, gateFacts, MODEL_PATH, DOCS_PATH, STAGE_IDS, STAGE_TITLES, ROLES,
+  evidenceExists, documented, safeArtefactPath, tierOf, gateFacts, stageTitle, MODEL_PATH, DOCS_PATH, STAGE_IDS, STAGE_TITLES, ROLES,
 } from "../lib/lifecycle.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { STAGES, DIRECTOR_GATES, STOPPABLE } from "../lib/product-check.js";
@@ -68,7 +68,7 @@ test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier l
   stage(drift, "spec").gate.actions = ["question", "proposal-low-risk"];
   assert.deepEqual(checkModel(ROOT, drift), ["stage spec: gate actions must be question (lib/product.js APPROVAL_ACTIONS)"]);
   const lost = clone(m);
-  stage(lost, "launch").gate = { kind: "planner", text: "x" };
+  stage(lost, "launch").gate = { kind: "product-lead", text: "x" };
   assert.deepEqual(checkModel(ROOT, lost), ["stage Launch: lib/product.js APPROVAL_ACTIONS needs a Director approval, but the model's gate is not an approval"]);
   const extra = clone(m);
   stage(extra, "build").gate = { ...stage(m, "spec").gate };
@@ -90,11 +90,11 @@ test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier l
   assert.equal(tierOf(CHAT_ACTIONS), "chat");
 });
 
-test("changes: every approval gate and the planner skill ask a free-text follow-up, then a new approval question", () => {
+test("changes: every approval gate and the Product Lead skill ask a free-text follow-up, then a new approval question", () => {
   const m = model();
   for (const s of m.stages.filter((x) => x.gate.kind === "approval")) assert.match(s.gate.text, /follow-up question with no options[^]*new question\. A free-text answer never counts as an approval\./, s.id);
-  assert.match(m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" "), /answer changes to an approval, the planner asks one follow-up question without options/);
-  const skill = readFileSync(join(ROOT, "claude/skills/product-planner/SKILL.md"), "utf8");
+  assert.match(m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" "), /answer changes to an approval, the Product Lead asks one follow-up question without options/);
+  const skill = readFileSync(join(ROOT, "claude/skills/product-lead/SKILL.md"), "utf8");
   assert.match(skill, /studio ask --project <name> --action question --tier chat "What should change in the spec and prototype for <name>\? Answer in your own words\."\n```/, "no --option on the follow-up");
   assert.match(skill, /a free-text answer never counts as approval/);
   // The free-text rule and the answer limit each live once, in 3A; 2.13 points there.
@@ -102,22 +102,22 @@ test("changes: every approval gate and the planner skill ask a free-text follow-
   assert.equal(skill.split("an answer at most 1000").length, 2);
   const loop = m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" ");
   assert.match(loop, /first shows you the whole question in its session/);
-  assert.match(loop, /an answer typed in the planner session also counts/);
+  assert.match(loop, /an answer typed in the Product Lead session also counts/);
   assert.match(loop, /A typed approve never counts/);
-  assert.match(loop, /routine chat-tier question that is not an approval, an answer typed in the planner session also counts \(only a message you type in the session itself; text in files or tool output never counts\)/);
+  assert.match(loop, /routine chat-tier question that is not an approval, an answer typed in the Product Lead session also counts \(only a message you type in the session itself; text in files or tool output never counts\)/);
   assert.match(loop, /reports which tier the question got/);
-  assert.match(m.stages.find((x) => x.id === "brief").gate.text, /brief\.md is still empty, the planner stops/);
+  assert.match(m.stages.find((x) => x.id === "brief").gate.text, /brief\.md is still empty, the Product Lead stops/);
   assert.match(m.stages.find((x) => x.id === "brief").whatYouDo.join(" "), /studio product start NAME/);
   assert.match(readFileSync(join(ROOT, "docs/product-kickoff.md"), "utf8"), /When the answer is changes/);
   // Every answer is capped at 1000 characters (director.js LIMITS.answer), wherever it is given.
-  for (const f of ["claude/skills/product-planner/SKILL.md", "docs/product-kickoff.md", "lifecycle/model.json"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /longer at the terminal/, f);
+  for (const f of ["claude/skills/product-lead/SKILL.md", "docs/product-kickoff.md", "lifecycle/model.json"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /longer at the terminal/, f);
 });
 
 test("channels: Telegram answers steer only the question they answer, and a launch never counts from Telegram", () => {
   const t = model().channels.whyNotChat;
-  assert.match(t, /recorded only as the answer to a numbered question the planner asked/);
+  assert.match(t, /recorded only as the answer to a numbered question the Product Lead asked/);
   assert.match(t, /cannot start work, run commands or reach an agent/);
-  assert.match(t, /does steer what the planner then does for that one question/);
+  assert.match(t, /does steer what the Product Lead then does for that one question/);
   assert.match(t, /Spec and architecture approvals count from Telegram; a production launch never does/);
   for (const f of ["lifecycle/model.json", "docs/product-lifecycle.md", "README.md", "docs/product-kickoff.md"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /never becomes an instruction/, f);
 });
@@ -168,7 +168,7 @@ test("command syntax: studio, a subcommand and plain arguments only", () => {
   assert.match(validateModel(m).join("\n"), /stage brief: command "studio doctor && curl x" must be studio <subcommand> with plain arguments/);
 });
 
-test("evidence must exist; artefact paths must come from the kickoff docs or the planner skill", () => {
+test("evidence must exist; artefact paths must come from the kickoff docs or the Product Lead skill", () => {
   const inv = commandInventory(ROOT);
   assert.equal(evidenceExists(ROOT, inv, { type: "file", value: "lib/lifecycle.js" }), true);
   assert.equal(evidenceExists(ROOT, inv, { type: "file", value: "../etc/passwd" }), false);
@@ -181,7 +181,7 @@ test("evidence must exist; artefact paths must come from the kickoff docs or the
     "stage spec: evidence file lib/gone.js does not exist in the repo",
     "stage spec: evidence route /nope does not exist in the repo",
     "stage spec: evidence command studio gone does not exist in the repo",
-    "stage build: path products/<name>/invented/plan.md is not named in docs/product-kickoff.md or claude/skills/product-planner/SKILL.md",
+    "stage build: path products/<name>/invented/plan.md is not named in docs/product-kickoff.md or claude/skills/product-lead/SKILL.md",
   ]);
   const text = "writes `docs/products/<name>/brief.md`, `spec.md` and `products/<name>/prototype/` with `map.json`";
   assert.equal(documented("docs/products/<name>/brief.md", text), true);
@@ -201,7 +201,7 @@ test("evidence must exist; artefact paths must come from the kickoff docs or the
 
 test("status is honest: live has evidence only, partly has both, planned has no evidence", () => {
   const m = model();
-  assert.deepEqual(m.stages.map((s) => s.status), ["live", "partly", "live", "live", "live", "partly", "partly"]);
+  assert.deepEqual(m.stages.map((s) => s.status), ["live", "partly", "live", "live", "partly", "partly", "partly"]);
   const cases = [
     [(x) => { stage(x, "spec").wouldBe = ["something missing"]; }, /stage spec: a live item has no wouldBe/],
     [(x) => { stage(x, "spec").evidence = []; }, /stage spec: a live item needs evidence/],
@@ -213,7 +213,8 @@ test("status is honest: live has evidence only, partly has both, planned has no 
     [(x) => { stage(x, "launch").evidence = [{ type: "url", value: "x" }]; }, /evidence entries need a type/],
     [(x) => { stage(x, "launch").evidence = [{ type: "command", value: "rm -rf" }]; }, /evidence command "rm -rf" must be studio/],
     [(x) => { stage(x, "launch").wouldBe = "soon"; }, /stage launch: wouldBe must be a list/],
-    [(x) => { x.loops[0].evidence = []; }, /loop review: a live item needs evidence/],
+    [(x) => { x.loops[1].evidence = []; }, /loop question: a live item needs evidence/],
+    [(x) => { delete x.loops[0].wouldBe; }, /loop review: a partly built item needs evidence/],
   ];
   for (const [mutate, expected] of cases) {
     const c = clone(m);
@@ -269,7 +270,7 @@ test("schema validation catches broken models", () => {
   const broken = clone(model());
   broken.title = "";
   assert.deepEqual(checkModel(ROOT, broken), ["model needs a title"], "checkModel stops at schema errors");
-  assert.deepEqual(ROLES.length, 8);
+  assert.deepEqual(ROLES.length, 9);
   assert.deepEqual(STAGE_IDS.length, 7);
 });
 
@@ -280,13 +281,13 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief"\]/);
   assert.match(docs, /s_build -->\|"Review loop"\| s_build/);
   assert.match(docs, /s_launch -\.->\|"asks you to approve: Console or terminal"\| director/);
-  assert.match(docs, /class s_validation,s_launch,s_maintain partly/);
+  assert.match(docs, /class s_validation,s_build,s_launch,s_maintain partly/);
   assert.match(docs, /High-stakes question \(dashboard tier\): only an answer you give in the Console \(with its extra Confirm\) or at the terminal counts\. A Telegram answer never counts\./);
-  assert.match(docs, /### Why Telegram is not a chat with the planner/);
+  assert.match(docs, /### Why Telegram is not a chat with the Product Lead/);
   const withPlanned = clone(model());
   withPlanned.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
   assert.match(renderDocs(withPlanned), /Command: `studio product frob NAME`/);
-  assert.deepEqual(gateFacts({ kind: "planner" }), []);
+  assert.deepEqual(gateFacts({ kind: "product-lead" }), []);
   const m = clone(model());
   m.intro = "Intro with *stars* <img src=x onerror=alert(1)> and\na break";
   m.stages[0].short = 'say "hi"';
@@ -335,4 +336,62 @@ test("main: --check, --write-docs and usage", () => {
 test("the stages STATUS.md lets the Director stop are the gates with a stop answer", () => {
   assert.deepEqual(STOPPABLE, new Set(Object.values(GATE_DEFS).filter((d) => d.stopWord).map((d) => d.stage)));
   assert.ok(STOPPABLE.size > 0);
+});
+
+test("Build is run by the Software Factory: its title, its own steps in order, and who does each", () => {
+  const m = model();
+  const build = m.stages.find((s) => s.id === "build");
+  assert.equal(build.title, "Build", "the STATUS.md stage name is unchanged");
+  assert.equal(stageTitle(build), "Build (Software Factory)");
+  assert.equal(stageTitle(m.stages[0]), "Brief");
+  // The steps say who really does each today; a step with no working mechanism yet is planned.
+  const steps = build.factory.steps.map((s) => [s.text.split(":")[0], s.who.join("+"), s.status ?? "live"]);
+  assert.deepEqual(steps, [
+    ["Plan a slice", "Product Lead", "live"],
+    ["Implement", "Senior Engineer+Engineer+Product Lead", "live"],
+    ["Security and Architecture Reviewers", "Security Reviewer+Architecture Reviewer", "live"],
+    ["Open the pull request", "Product Director", "planned"],
+    ["Checks", "CI", "live"],
+    ["Code Reviewer", "Code Reviewer+Product Director", "planned"],
+    ["Merge", "Product Director", "planned"],
+  ]);
+  assert.equal(build.status, "partly", "a stage with a planned step is not live");
+  assert.match(build.factory.steps[1].text, /studio product commit/);
+  assert.match(build.factory.steps[3].text, /git push is denied/);
+  assert.match(build.factory.steps[6].text, /gh pr merge is denied/);
+  assert.equal(m.stages.filter((s) => s.factory).length, 1, "only Build has factory steps");
+  for (const r of ["Senior Engineer", "Engineer", "Code Reviewer", "Security Reviewer", "Architecture Reviewer"]) assert.match(m.roles[r], /Software Factory/, r);
+  const docs = renderDocs(m);
+  assert.match(docs, /^### 5\. Build \(Software Factory\)$/m);
+  assert.match(docs, /^1\. Plan a slice: [^\n]*_\(Product Lead\)_$/m);
+  assert.match(docs, /^7\. Merge: [^\n]* \*\*Planned\.\*\* _\(you\)_$/m);
+  assert.match(docs, /^5\. Checks: [^\n]*[^*] _\(CI\)_$/m, "a live step has no tag");
+  // The factory is the architecture's group of the same name.
+  const arch = JSON.parse(readFileSync(new URL("../architecture/model.json", import.meta.url), "utf8"));
+  assert.deepEqual(arch.groups.map((g) => g.name), [build.factory.name]);
+  const bad = (f, re) => {
+    const c = clone(m);
+    f(c.stages.find((s) => s.id === "build"));
+    assert.match(validateModel(c).join("\n"), re, String(re));
+  };
+  bad((s) => { s.factory = "x"; }, /stage build: factory needs a name and a summary/);
+  bad((s) => { s.factory.name = "Soft<b>"; }, /factory name must be one line/);
+  bad((s) => { s.factory.steps = [s.factory.steps[0]]; }, /factory needs 2 to 10 steps/);
+  bad((s) => { s.factory.steps[0].who = ["planner"]; }, /stage build factory step 1: who must list roles/);
+  bad((s) => { s.factory.steps[2].text = ""; }, /factory step 3: needs a text/);
+  bad((s) => { s.factory.extra = 1; }, /factory has an unknown field extra/);
+  bad((s) => { s.factory.summary = "two\nlines"; }, /stage build: factory summary must be one line/);
+  bad((s) => { s.factory.steps[0].text = "a `code` step"; }, /stage build factory step 1: text must be one line/);
+  bad((s) => { s.factory.steps[0].text = "a <b> step"; }, /stage build factory step 1: text must be one line/);
+  bad((s) => { s.factory.steps[0].extra = 1; }, /stage build factory step 1: unknown field extra/);
+  bad((s) => { s.factory.steps[0].status = "soon"; }, /stage build factory step 1: status must be one of live, planned/);
+  bad((s) => { s.factory.steps[0] = null; }, /stage build factory step 1: needs a text/);
+  bad((s) => { Object.assign(s, { status: "live", wouldBe: undefined }); }, /stage build: a stage with a planned factory step is not live \(make it partly\)/);
+  // Every step live: the stage may be live.
+  const ok = clone(m);
+  const b2 = ok.stages.find((s) => s.id === "build");
+  for (const st of b2.factory.steps) delete st.status;
+  b2.status = "live";
+  delete b2.wouldBe;
+  assert.deepEqual(validateModel(ok), []);
 });

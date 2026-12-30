@@ -7,7 +7,7 @@ import { layout, navMenu } from "../dashboard/pages.js";
 
 const css = readFileSync(new URL("../dashboard/console.css", import.meta.url), "utf8");
 const app = readFileSync(new URL("../dashboard/app.js", import.meta.url), "utf8");
-const page = (over = {}) => layout({ title: "Health", current: "health", body: "", ctx: { needs: { questions: 2, planners: 1 } }, ...over });
+const page = (over = {}) => layout({ title: "Health", current: "health", body: "", ctx: { needs: { questions: 2, productLeads: 1 } }, ...over });
 
 test("the sidebar holds a top bar (brand, page name, Menu button) and the menu as a popover sheet", () => {
   const html = page();

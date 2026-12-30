@@ -1,6 +1,6 @@
 // studio lesson: record, list, show and remove lessons (lib/lessons.js). Temp state folders only, never the real one.
 // Anyone may add; only the Director removes. Limits, stripped control characters, refused secret shapes, an
-// append-only store with an audit, ids that never repeat, concurrent adds, the planner source and its allowlist.
+// append-only store with an audit, ids that never repeat, concurrent adds, the Product Lead source and its allowlist.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import * as L from "../lib/lessons.js";
-import * as P from "../lib/planner.js";
+import * as P from "../lib/product-lead.js";
 import { withoutAgentMarkers } from "./agent-env.js";
 import { FAKE } from "./fake-secrets.js";
 
@@ -274,6 +274,21 @@ test("concurrency: adds from several processes at once all land, each with its o
   assert.equal(audit(dir).length, N);
 });
 
+test("list: with no lessons it says so and how to add one; with filters that match nothing it says that; --json stays []", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  assert.equal(await c.run("list"), 0);
+  assert.equal(c.out(), `${L.EMPTY_HINT}\n`);
+  assert.match(c.out(), /^no lessons yet\. Record one with: studio lesson add --stage STAGE /);
+  c.reset();
+  assert.equal(await c.run("list", "--json"), 0);
+  assert.equal(c.out(), "[]\n");
+  await c.run("add", ...BASE);
+  c.reset();
+  assert.equal(await c.run("list", "--stage", "launch"), 0);
+  assert.equal(c.out(), "no lessons match these filters (studio lesson list without them shows every lesson)\n");
+});
+
 test("list and show: newest first, filters, JSON; bad values refused; unknown ids exit 4", async () => {
   const dir = tmp();
   const c = cli(dir, { known: ["notes", "pantry"] });
@@ -328,7 +343,7 @@ test("reading: torn, hand-edited and hostile lines are skipped or cleaned, never
   assert.match(c.err(), /the lesson store is full/);
 });
 
-test("planner allowlist: studio lesson add is its own family and runs outside the sandbox; remove is denied; nothing broader", () => {
+test("Product Lead allowlist: studio lesson add is its own family and runs outside the sandbox; remove is denied; nothing broader", () => {
   assert.equal(P.allowFamilyOf("Bash(studio lesson add *)"), "studio-lessons");
   for (const r of ["Bash(studio lesson *)", "Bash(studio lesson remove *)", "Bash(studio lesson list *)", "Bash(studio lesson add*)", "Bash(studio lesson)"]) assert.equal(P.allowFamilyOf(r), null, r);
   const cat = P.loadCatalogue();
@@ -415,7 +430,7 @@ test("store share: each agent or product-lead source adds at most LIMITS.agentDa
   add("agent", "notes", new Date("2026-12-31T09:00:00Z"));
   add("console", "notes");
   add("director-terminal", "notes");
-  // Old planner lines count as product-lead, whatever their product.
+  // Old Product Lead lines count as product-lead, whatever their product.
   appendFileSync(L.lessonPaths(dir).file, Array.from({ length: 18 }, (_, i) => JSON.stringify({ id: `L-${900 + i}`, ts: T0.toISOString(), stage: "build", kind: "idea", product: "pantry", title: "t", what: "w", fix: "f", source: "planner", commit: "unknown" })).join("\n") + "\n");
   add("product-lead");
   assert.throws(() => add("product-lead", "notes"), /product-lead has recorded 20 lessons today/);

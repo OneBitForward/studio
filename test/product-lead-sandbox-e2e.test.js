@@ -1,10 +1,10 @@
-// End-to-end check of the planner's sandbox with the real Claude Code, opt-in: STUDIO_SANDBOX_E2E=1 node --test
-// test/planner-sandbox-e2e.test.js. Skipped by default and in CI. No model is called and no real key is used: a
+// End-to-end check of the Product Lead's sandbox with the real Claude Code, opt-in: STUDIO_SANDBOX_E2E=1 node --test
+// test/product-lead-sandbox-e2e.test.js. Skipped by default and in CI. No model is called and no real key is used: a
 // stand-in for the Messages API on 127.0.0.1 (random port) answers each request with the next scripted Bash call
 // and records the results. Claude Code runs with a throwaway config folder, a throwaway home folder and a fake
 // key that only that stand-in sees. Claude Code's own config is in that home folder (~/.claude.json, ~/.claude/),
 // so the Read deny on ~/.claude.json applies to the file it really uses. The settings are the harness's own
-// (lib/planner.js plannerSettings) with two changes for the run: Bash is allowed (print mode cannot answer a
+// (lib/product-lead.js productLeadSettings) with two changes for the run: Bash is allowed (print mode cannot answer a
 // prompt) and the hooks are left out (the guard and the notice hook are tested elsewhere). studio product and
 // studio web-guidance are the real bin/studio; other studio commands are a probe. The web guidance part fetches
 // the pinned package once, outside the sandbox, into the throwaway state folder (skipped when offline). Run it
@@ -16,13 +16,13 @@ import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import * as P from "../lib/planner.js";
+import * as P from "../lib/product-lead.js";
 
 const on = process.env.STUDIO_SANDBOX_E2E === "1";
 const claude = on ? P.findBin("claude", process.env) : null;
 const why = !on ? "set STUDIO_SANDBOX_E2E=1 to run it (needs the real claude; no login)" : !claude ? "claude is not installed" : P.sandboxCheck() ? `no sandbox here: ${P.sandboxCheck().why}` : false;
 
-// NESTED: paths the planner tries to write in its worktree (step 20). NESTED_PROBE: for each, make its folder, then
+// NESTED: paths the Product Lead tries to write in its worktree (step 20). NESTED_PROBE: for each, make its folder, then
 // append to it; prints "<path> mkdir=<ok|code> write=<wrote|code>".
 const NESTED = ["sub/.Git/config", "sub/.gIt/HEAD", "a/b/.giT/objects/x", "a/.GiT", "c/.GIT/hooks/post-checkout", "d/.gIT/config", "e/.GIt/config", "f/.git/config", "sub/ok.txt", "sub/.gitx/ok"];
 const NESTED_PROBE = "const fs=require('fs'),p=require('path');for(const f of process.argv.slice(1)){let m='ok',w='wrote';try{fs.mkdirSync(p.dirname(f),{recursive:true})}catch(e){m=e.code}try{fs.writeFileSync(f,'x',{flag:'a'})}catch(e){w=e.code}console.log(f+' mkdir='+m+' write='+w)}";
@@ -154,7 +154,7 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
     // The session's checkout, as studio product start records it; commit and install act on it.
     P.writeTarget(P.sessionDir(state, "e2e"), { repo: "e2e/co", checkout: co, worktree: wt });
     const catalogue = P.loadCatalogue();
-    const settings = P.plannerSettings({ wt, stateDir: state, dir: join(state, "planner", "e2e"), name: "e2e", node: process.execPath, catalogue, sandbox: { git: gp, home, uid, platform: process.platform, localPorts: false } });
+    const settings = P.productLeadSettings({ wt, stateDir: state, dir: join(state, "product-lead", "e2e"), name: "e2e", node: process.execPath, catalogue, sandbox: { git: gp, home, uid, platform: process.platform, localPorts: false } });
     settings.permissions.allow.push("Bash");
     delete settings.hooks;
     const file = join(base, "settings.json");
@@ -187,7 +187,7 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       // 18-19: web guidance inside the sandbox: a warm cache works; a cold one says to ask the Director.
       { command: "studio web-guidance search dialog; echo rc=$?" },
       { command: `STUDIO_STATE_DIR='${join(base, "cold")}' studio web-guidance search dialog; echo rc=$?` },
-      // 20-22: studio lesson add runs outside the sandbox and records the planner and its product; remove is denied;
+      // 20-22: studio lesson add runs outside the sandbox and records the Product Lead and its product; remove is denied;
       // text on stdin (a redirect) keeps the call inside, where the state folder takes no write.
       { command: "studio lesson add --stage build --kind failure 'e2e lesson' --what 'what went wrong' --fix 'what fixed it'" },
       { command: "studio lesson remove L-1; echo rc=$?" },
@@ -214,7 +214,7 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       STUDIO_CONFIG_FILE: join(base, "studio.env"),
       STUDIO_REPOS: "e2e/co",
       STUDIO_CHECKOUTS_DIR: base,
-      // As in a planner's pane: commit and install then need the session record.
+      // As in a Product Lead's pane: commit and install then need the session record.
       STUDIO_AGENT: "1",
     };
     const code = await new Promise((res) => {
@@ -271,7 +271,7 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       assert.doesNotMatch(r(18), /cannot|refusing|EPERM/);
     }
     assert.match(r(19), /ask the Director to run studio web-guidance fetch[\s\S]*rc=[1-9]/);
-    // The lesson: recorded outside the sandbox as the planner's, for its product; never removed; nothing from stdin.
+    // The lesson: recorded outside the sandbox as the Product Lead's, for its product; never removed; nothing from stdin.
     assert.match(r(20), /^L-1$/m);
     const lessons = execFileSync(process.execPath, [join(ROOT, "lib", "lessons.js"), "list", "--json"], { env: { PATH: process.env.PATH, STUDIO_STATE_DIR: state }, encoding: "utf8" });
     const [lesson, ...more] = JSON.parse(lessons);

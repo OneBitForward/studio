@@ -93,17 +93,19 @@ test("rows split after six parts, and parts without columns spread evenly", () =
 });
 
 test("same-row links: neighbours join side to side, others loop below the row", () => {
+  // The Agent team row: security-reviewer, architecture-reviewer, code-reviewer, brain, engineers, web-guidance.
   const layout = layoutMap(MODEL);
-  const side = layout.edges.find((e) => e.from === "brain" && e.to === "implementers");
+  const side = layout.edges.find((e) => e.from === "brain" && e.to === "engineers");
   assert.equal(side.kind, "side");
   assert.equal(side.points.length, 2);
   assert.equal(side.points[0][1], side.points[1][1]);
-  const loop = layout.edges.find((e) => e.from === "brain" && e.to === "security-gate");
+  const loop = layout.edges.find((e) => e.from === "brain" && e.to === "security-reviewer");
   assert.equal(loop.kind, "below");
   const brain = nodesOf(layout).find((n) => n.id === "brain");
   assert.ok(loop.points.every((p) => p[1] >= brain.y + brain.h));
   // A right-to-left neighbour link starts on the left side.
-  const back = layout.edges.find((e) => e.from === "brain" && e.to === "second-reviewer");
+  const back = layout.edges.find((e) => e.from === "brain" && e.to === "code-reviewer");
+  assert.equal(back.kind, "side");
   assert.ok(back.points[0][0] > back.points[1][0]);
 });
 
@@ -246,4 +248,47 @@ test("generated layouts: no NaN or undefined in any path, whatever the shape", (
     assertSaneLayout(layout, `round ${round}`);
     assert.ok(!/NaN|undefined/.test(renderMapSvg(model, layout)), `round ${round}: SVG`);
   }
+});
+
+test("the Software Factory is a group that crosses zones: outlined where its parts are, never a zone of its own", () => {
+  assert.ok(!MODEL.zones.some((z) => z.name === "Software Factory" || z.id === "factory"), "zones are places");
+  assert.ok(!MODEL.layers.some((l) => l.id === "factory"));
+  assert.deepEqual(MODEL.groups.map((g) => [g.id, g.name]), [["software-factory", "Software Factory"]]);
+  const members = MODEL.components.filter((c) => c.group === "software-factory");
+  assert.deepEqual(members.map((c) => `${c.id}@${c.layer}`).sort(), ["architecture-reviewer@team", "branch-rules@repos", "ci-gates@repos", "code-reviewer@team", "engineers@team", "security-reviewer@team"]);
+  assert.deepEqual(["engineers", "code-reviewer", "security-reviewer", "architecture-reviewer"].map((id) => MODEL.components.find((c) => c.id === id).name), ["Senior Engineer and Engineer", "Code Reviewer", "Security Reviewer", "Architecture Reviewer"]);
+  const zoneOf = (c) => MODEL.layers.find((l) => l.id === c.layer).zone;
+  assert.deepEqual([...new Set(members.map(zoneOf))].sort(), ["github", "machine"], "agents on the machine, checks and branch rules on GitHub");
+  const layout = layoutMap(MODEL);
+  const grp = layout.groups.find((g) => g.id === "software-factory");
+  // One outline per run of neighbours: the three reviewers, the engineers (the lead agent sits between), the checks and branch rules.
+  assert.deepEqual(grp.boxes.map((b) => b.ids), [["security-reviewer", "architecture-reviewer", "code-reviewer"], ["engineers"], ["branch-rules", "ci-gates"]]);
+  for (const b of grp.boxes) {
+    for (const id of b.ids) {
+      const n = nodesOf(layout).find((x) => x.id === id);
+      assert.ok(b.x < n.x && b.y < n.y && b.x + b.w > n.x + n.w && b.y + b.h > n.y + n.h, `${id} sits inside its outline`);
+    }
+    for (const n of nodesOf(layout).filter((x) => !b.ids.includes(x.id))) assert.ok(n.x + n.w <= b.x || n.x >= b.x + b.w || n.y + n.h <= b.y || n.y >= b.y + b.h, `${n.id} is outside the outline`);
+  }
+  // Every tab is clear of every link and every part, so the label is never crossed out.
+  for (const b of grp.boxes) {
+    const t = b.tab;
+    const hit = (x1, x2, y1, y2) => x1 < t.x + t.w && x2 > t.x && y1 < t.y + 16 && y2 > t.y;
+    for (const sg of segments(layout)) assert.ok(!hit(Math.min(sg.a[0], sg.b[0]), Math.max(sg.a[0], sg.b[0]), Math.min(sg.a[1], sg.b[1]), Math.max(sg.a[1], sg.b[1])), `tab of ${b.ids[0]} is clear of ${sg.edge}`);
+    for (const n of nodesOf(layout)) assert.ok(!hit(n.x, n.x + n.w, n.y, n.y + n.h), `tab of ${b.ids[0]} is clear of ${n.id}`);
+    assert.ok(t.x < b.x + b.w - 29 && t.x + t.w > b.x + 29, "the tab sits on its outline");
+  }
+  const svg = renderMapSvg(MODEL, layout);
+  assert.equal((svg.match(/<g class="grp" data-group="software-factory" aria-hidden="true">/g) ?? []).length, 3);
+  assert.equal((svg.match(/>SOFTWARE FACTORY<\/text>/g) ?? []).length, 3, "every outline is labelled");
+  assert.match(svg, /aria-label="Code Reviewer, Live, part of the Software Factory"/);
+  assert.ok(!/aria-label="Lead agent, Live, part of/.test(svg));
+  const stack = renderStackMap(MODEL);
+  assert.equal((stack.match(/<span class="chip-group">Software Factory<\/span>/g) ?? []).length, 6, "a badge on each member");
+  assert.ok(!stack.includes("szone-name\">Software Factory"), "not a zone");
+  assert.match(mapDescription(MODEL), /The Software Factory crosses layers and is outlined on the map: [^.]*Senior Engineer and Engineer[^.]*Automatic checks \(CI\)/);
+  // A hostile group name is escaped.
+  const m = clone(MODEL);
+  m.groups[0].name = "<img src=x>";
+  assert.ok(!renderMapSvg(m).includes("<img") && !renderStackMap(m).includes("<img"));
 });

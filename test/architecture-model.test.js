@@ -48,7 +48,7 @@ test("inventory finds every kind of harness piece", () => {
   assert.ok(inv.workflows.includes("templates/product-repo/.github/workflows/studio-quality.yml"));
   assert.ok(inv.config.includes("STUDIO_REVIEWER"));
   for (const r of ["/health", "/health/machine", "/architecture", "/health/machine/recheck", "/settings"]) assert.ok(inv.routes.includes(r), r);
-  assert.ok(inv.agents.includes("claude/agents/security-gate.md"));
+  assert.ok(inv.agents.includes("claude/agents/security-reviewer.md"));
 });
 
 test("an unlisted studio command fails the check (fake command added to bin/studio)", () => {
@@ -98,7 +98,7 @@ test("live evidence must exist; planned or in-review work that now exists must b
     m.components.find((c) => c.id === "remote-access").groundwork = [{ type: "file", value: "lib/gone.sh" }];
     m.ignored.commands.push({ value: "retired", why: "was removed" });
     const errors = checkModel(dir, m);
-    assert.ok(errors.includes("second-reviewer: evidence file review/prompt.md does not exist in the repo"));
+    assert.ok(errors.includes("code-reviewer: evidence file review/prompt.md does not exist in the repo"));
     assert.ok(errors.includes("director-inbox is in-review but file lib/director.js now exists: move it to evidence and set the status to live"));
     assert.ok(errors.includes("setup-wizard is planned but file Brewfile now exists: move it to evidence and set the status to live"));
     assert.ok(errors.includes("remote-access: groundwork file lib/gone.sh does not exist in the repo"));
@@ -124,7 +124,7 @@ test("schema validation catches broken models", () => {
     [(m) => { m.tour[0].title = ""; }, /tour step 1: needs a title and text/],
     [(m) => { m.links.push({ from: "brain", to: "ghost", label: "x" }); }, /link brain -> ghost: both ends must be components/],
     [(m) => { m.links.push({ from: "brain", to: "brain", label: "x" }); }, /a link needs two different components/],
-    [(m) => { m.links.push({ from: "implementers", to: "brain", label: "x" }); }, /duplicate link between implementers and brain/],
+    [(m) => { m.links.push({ from: "engineers", to: "brain", label: "x" }); }, /duplicate link between engineers and brain/],
     [(m) => { m.links[0].label = ""; }, /needs a label/],
     [(m) => { m.components[0].evidence = []; }, /director-phone: a live item needs evidence/],
     [(m) => { m.components.find((c) => c.status === "planned").evidence = [{ type: "file", value: "README.md" }]; }, /a planned item cannot claim evidence/],
@@ -148,6 +148,14 @@ test("schema validation catches broken models", () => {
     [(m) => { m.ignored.secrets = []; }, /ignored.secrets: unknown kind/],
     [(m) => { m.ignored.commands.push({ value: "x" }); }, /ignored.commands: every entry needs a value and a why/],
     [(m) => { m.title = ""; }, /model needs a title/],
+    [(m) => { m.groups = "x"; }, /groups must be a list/],
+    [(m) => { m.groups.push({ id: "g" }); }, /group g: needs an id, a name and a summary/],
+    [(m) => { m.groups.push({ ...m.groups[0] }); }, /duplicate group id: software-factory/],
+    [(m) => { m.groups[0].extra = 1; }, /group software-factory: unknown field extra/],
+    [(m) => { m.groups[0].name = "Soft<b>"; }, /group software-factory: name must be one line/],
+    [(m) => { m.groups[0].summary = "two\nlines"; }, /group software-factory: summary must be one line/],
+    [(m) => { m.components[0].group = "attic"; }, /component director-phone: unknown group attic/],
+    [(m) => { m.groups.push({ id: "solo", name: "Solo", summary: "One part." }); m.components[0].group = "solo"; }, /group solo: needs at least two components/],
   ];
   for (const [mutate, expected] of cases) {
     const m = clone(model());
@@ -261,7 +269,7 @@ test("file evidence with a #fragment or ./ still counts as a reference to the fi
   const m = clone(model());
   const hc = m.components.find((c) => c.id === "health-check");
   hc.evidence = hc.evidence.map((e) => (e.value === "lib/doctor.sh" ? { type: "file", value: "lib/doctor.sh#doctor_collect" } : e));
-  const sr = m.components.find((c) => c.id === "second-reviewer");
+  const sr = m.components.find((c) => c.id === "code-reviewer");
   sr.evidence = sr.evidence.map((e) => (e.value === "lib/review.sh" ? { type: "file", value: "./lib/review.sh" } : e));
   assert.deepEqual(checkModel(ROOT, m), []);
   assert.equal(filePath("lib/x.js#fn"), "lib/x.js");

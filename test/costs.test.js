@@ -162,7 +162,7 @@ test("checkEntry: dropdown values only, known products or studio, sane days, pla
   assert.equal(add(st, { what: "Web\u0007 hosting\u200b" }).what, "Web hosting");
 });
 
-test("only the Director writes: an agent, a planner or the approval source is refused by add, edit and end", () => {
+test("only the Director writes: an agent, a Product Lead or the approval source is refused by add, edit and end", () => {
   const st = fresh();
   add(st, {});
   for (const source of ["agent", "product-lead", "approval", undefined]) {
@@ -335,10 +335,10 @@ test("doctorLine: warn within 14 days or past due, info otherwise or when empty;
 
 // ---------- the CLI ----------
 
-async function cli(argv, { env = {}, stateDir, knownProducts = async () => KNOWN, plannerProduct = async () => null } = {}) {
+async function cli(argv, { env = {}, stateDir, knownProducts = async () => KNOWN, productLeadProduct = async () => null } = {}) {
   let out = "";
   let err = "";
-  const code = await C.main(argv, { env: { STUDIO_STATE_DIR: stateDir, ...env }, stdout: (s) => (out += s), stderr: (s) => (err += s), now: () => NOW, today: () => TODAY, knownProducts, plannerProduct, lockMs: 50 });
+  const code = await C.main(argv, { env: { STUDIO_STATE_DIR: stateDir, ...env }, stdout: (s) => (out += s), stderr: (s) => (err += s), now: () => NOW, today: () => TODAY, knownProducts, productLeadProduct, lockMs: 50 });
   return { code, out, err };
 }
 
@@ -456,7 +456,7 @@ test("bin/studio costs: help lists it; --dry-run is refused", async () => {
   assert.match(dry.stderr, /no --dry-run/);
 });
 
-// ---------- review round: dates, answer day, question store, planner scope, lists that only grow ----------
+// ---------- review round: dates, answer day, question store, Product Lead scope, lists that only grow ----------
 
 test("a cost that starts after today counts in no sum; one whose last day has passed neither counts nor warns, even while marked active", () => {
   const e = (o) => ({ id: "C-1", status: "active", currency: "EUR", amountMinor: 1200, cadence: "monthly", starts: "2026-01-01", ...o });
@@ -521,13 +521,13 @@ test("when the question store cannot be read, approval entries are not counted a
   assert.equal(C.readQuestionStore(st).ok, true);
 });
 
-test("a planner session reads its own product's costs only: filled in, another --product refused, show of another product refused", async () => {
+test("a Product Lead session reads its own product's costs only: filled in, another --product refused, show of another product refused", async () => {
   const st = fresh();
   add(st, { product: "tally" });
   add(st, { product: "notes" });
   add(st, { product: "studio" });
-  const planner = { env: { CLAUDECODE: "1" }, plannerProduct: async () => "tally" };
-  const run = (argv, o = planner) => cli(argv, { stateDir: st, ...o });
+  const lead = { env: { CLAUDECODE: "1" }, productLeadProduct: async () => "tally" };
+  const run = (argv, o = lead) => cli(argv, { stateDir: st, ...o });
   let r = await run(["list", "--json"]);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(JSON.parse(r.out).entries.map((e) => e.product), ["tally"]);
@@ -542,10 +542,10 @@ test("a planner session reads its own product's costs only: filled in, another -
   r = await run(["show", "C-2"]);
   assert.equal(r.code, 2);
   assert.match(r.err, /reads the costs of tally only/);
-  // Another agent (not in a planner worktree) and the Director read everything.
-  r = await run(["list", "--json"], { env: { CLAUDECODE: "1" }, plannerProduct: async () => null });
+  // Another agent (not in a Product Lead worktree) and the Director read everything.
+  r = await run(["list", "--json"], { env: { CLAUDECODE: "1" }, productLeadProduct: async () => null });
   assert.equal(JSON.parse(r.out).entries.length, 3);
-  r = await run(["list", "--json"], { plannerProduct: async () => "tally" });
+  r = await run(["list", "--json"], { productLeadProduct: async () => "tally" });
   assert.equal(JSON.parse(r.out).entries.length, 3, "no agent markers: the Director's terminal");
 });
 
@@ -669,8 +669,8 @@ test("an approval entry's question ref never changes; a hand-added ref is confir
   assert.match(r.out, new RegExp(`\\n${row.id}\\tactive\\ttally\\thosting\\t€12\\.00 a month\\t-\\tapproved ${q.ref}\\t`));
 });
 
-test("planner allowlist: studio costs list in its bare form and with options, nothing broader", async () => {
-  const P = await import("../lib/planner.js");
+test("Product Lead allowlist: studio costs list in its bare form and with options, nothing broader", async () => {
+  const P = await import("../lib/product-lead.js");
   assert.equal(P.allowFamilyOf("Bash(studio costs list)"), "studio-costs-read");
   assert.equal(P.allowFamilyOf("Bash(studio costs list *)"), "studio-costs-read");
   for (const r of ["Bash(studio costs *)", "Bash(studio costs list*)", "Bash(studio costs add *)", "Bash(studio costs show *)"]) assert.notEqual(P.allowFamilyOf(r), "studio-costs-read", r);
