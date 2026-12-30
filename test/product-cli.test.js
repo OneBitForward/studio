@@ -663,7 +663,7 @@ test("approval refs in STATUS.md must be fingerprinted, standing, unchanged appr
   record(state, { ref: arch, answer: "approve", source: "cli", by: "cli:test" });
   const launch = await request("launch");
   record(state, { ref: launch, answer: "approve", source: "cli", by: "cli:test", confirm: tty });
-  const openSpec = await request("spec");
+  const openPlain = q("pantry", ["approve", "changes"]);
   const plain = q("pantry", ["approve", "changes"]);
   record(state, { ref: plain, answer: "approve", source: "cli", by: "cli:test" });
   const changes = q("pantry", ["approve", "changes"]);
@@ -686,7 +686,7 @@ test("approval refs in STATUS.md must be fingerprinted, standing, unchanged appr
   assert.deepEqual(probs(""), []);
   for (const [ref, re, name, code = "approval-ref"] of [
     ["Q-999", /not found/],
-    [openSpec, /unanswered/],
+    [openPlain, /unanswered/],
     [other, /belongs to another project \(larder\)/],
     [changes, /answered "changes", not approve/],
     [free, /did not offer "approve" as an option \(ask with studio product approval request pantry spec\)/],
@@ -724,8 +724,6 @@ test("approval refs in STATUS.md must be fingerprinted, standing, unchanged appr
   let p = await listed();
   assert.equal(p.unverified, 0);
   assert.ok(p.stages.every((x) => x.verified));
-  assert.equal(p.approvals.spec.open.ref, openSpec);
-  assert.equal(p.approvals.spec.open.drifted, false);
   assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 3, "no question store: nothing verifies");
   // An edit to the approved spec, even uncommitted, lapses the spec approval: its own problem, and the list
   // stops at the lapsed stage. Launch is bound to its commit, so it stays approved.
@@ -738,10 +736,24 @@ test("approval refs in STATUS.md must be fingerprinted, standing, unchanged appr
   assert.match(r.out, /approval-changed {2}STATUS.md stage Spec and prototype/);
   p = await listed();
   assert.deepEqual([p.current, p.unverified, p.stages[1].verified, p.stages[4].verified], ["Spec and prototype", 1, false, true]);
-  assert.equal(p.approvals.spec.open.drifted, true, "the open spec question no longer matches the working copy");
   g(m.dir, "checkout", "--quiet", "--", "docs/products/pantry/spec.md");
+  // A newer spec request still open: the recorded approval is under review, so status, check and list all stop
+  // counting it until the newer question is answered.
+  const again = await request("spec");
+  r = await run(m, ["status", "pantry"], { env });
+  assert.equal(r.code, 1);
+  assert.match(r.out, new RegExp(`problem approval ref ${spec} no longer counts: ${again} asks for this approval again and is still open`));
+  assert.equal((await run(m, ["check", "pantry"], { env })).code, 1);
+  p = await listed();
+  assert.deepEqual([p.stages[1].verified, p.approvals.spec.open], [false, [{ ref: again, drifted: false }]]);
+  record(state, { ref: again, answer: "changes", source: "cli", by: "cli:test" });
+  assert.match((await run(m, ["status", "pantry"], { env })).out, new RegExp(`problem approval ref ${spec} no longer counts: ${again} was answered "changes"`));
+  const again2 = await request("spec");
+  record(state, { ref: again2, answer: "approve", source: "cli", by: "cli:test" });
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((x) => (x[3] === spec ? [x[0], x[1], x[2], again2] : x)) }) });
+  assert.equal((await run(m, ["status", "pantry"], { env })).code, 0, "the newer approval stands");
   // Any stage with a ref problem counts, not only approved ones.
-  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((s) => (s[0] === "Brief" ? [s[0], s[1], s[2], "Q-998"] : s)) }) });
+  write(m.dir, { "docs/products/pantry/STATUS.md": STATUS("pantry", { stages: stages.map((x) => (x[0] === "Brief" ? [x[0], x[1], x[2], "Q-998"] : x[3] === spec ? [x[0], x[1], x[2], again2] : x)) }) });
   assert.equal((await run(m, ["status", "pantry"], { env })).code, 1, "status fails");
   p = await listed();
   assert.deepEqual([p.current, p.unverified, p.stages[0].verified], ["Brief", 1, false], "and the list is not cleaner");

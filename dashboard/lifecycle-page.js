@@ -10,7 +10,7 @@ import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
-import { GATES, GATE_STAGE } from "../lib/approval-record.js";
+import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -118,8 +118,9 @@ export function readApprovals(v) {
     if (!g || typeof g !== "object" || !APPROVAL_STATES.includes(g.state)) continue;
     const approvedAt = typeof g.approvedAt === "string" && ISO.test(g.approvedAt) ? g.approvedAt : null;
     if (g.state !== "not-approved" && !(Q_REF.test(g.ref ?? "") && approvedAt)) continue;
-    const open = g.open && typeof g.open === "object" && Q_REF.test(g.open.ref ?? "") && typeof g.open.drifted === "boolean" ? { ref: g.open.ref, drifted: g.open.drifted } : null;
-    out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}), ...(open ? { open } : {}) };
+    // open: every open approval question of the gate, and whether its files changed since it was asked.
+    const open = (Array.isArray(g.open) ? g.open : []).filter((o) => o && typeof o === "object" && Q_REF.test(o.ref ?? "") && typeof o.drifted === "boolean").slice(0, 10).map((o) => ({ ref: o.ref, drifted: o.drifted }));
+    out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}), ...(open.length ? { open } : {}) };
   }
   return Object.keys(out).length ? out : null;
 }
@@ -132,7 +133,7 @@ export function readDrifted(result) {
   const r = readProducts(result);
   const out = new Set();
   if (r.state !== "ok") return out;
-  for (const p of r.products) for (const g of GATES) if (p.approvals?.[g]?.open?.drifted) out.add(p.approvals[g].open.ref);
+  for (const p of r.products) for (const g of GATES) for (const o of p.approvals?.[g]?.open ?? []) if (o.drifted) out.add(o.ref);
   return out;
 }
 
@@ -143,8 +144,8 @@ function approvalList(p) {
     const a = p.approvals[g];
     const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : `<span class="muted">Not approved yet</span>`;
     const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
-    const open = a.open ? ` <span class="small">${a.open.drifted ? `${badge("warn", `${a.open.ref} open, files changed since it was asked`)}` : `<span class="muted">${esc(a.open.ref)} waiting for you</span>`}</span>` : "";
-    return `<li><span class="lc-approvals__gate">${esc(GATE_STAGE[g])}:</span> ${what}${ref}${open}</li>`;
+    const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
+    return `<li><span class="lc-approvals__gate">${esc(GATE_DEFS[g].stage)}:</span> ${what}${ref}${open}</li>`;
   });
   return `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>`;
 }

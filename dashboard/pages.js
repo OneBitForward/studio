@@ -5,7 +5,7 @@ import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 import { effectiveTier } from "../lib/director.js";
-import { GATE_STAGE, bindingProblem } from "../lib/approval-record.js";
+import { GATE_DEFS, bindingProblem } from "../lib/approval-record.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -482,15 +482,15 @@ export function coverageBlock(q, drifted = false) {
   const sha = esc(b.commit.slice(0, 7));
   const n = `${b.count} file${b.count === 1 ? "" : "s"}`;
   const where = b.covers.map((c) => `<code>${esc(c)}</code>`).join(", ");
-  const what = b.gate === "launch"
-    ? `deploying exactly commit <code>${sha}</code>, with its launch checklist (${where}). The deploy step checks that the commit being deployed is this one; anything else needs a new approval.`
+  const what = GATE_DEFS[b.gate].bindsCommit
+    ? `deploying exactly commit <code>${sha}</code>, with its launch checklist (${where}). Before deploying, the planner checks that the commit it deploys is this one; anything else needs a new approval.`
     : `${n} as committed at <code>${sha}</code>, in ${where}. If any of them changes afterwards, this approval lapses and the planner asks you again.`;
   const more = b.count - b.files.length;
   const list = b.files.length
     ? `<details class="studio-coverage__files"><summary>The files</summary><ul class="small">${b.files.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul>${more > 0 ? `<p class="small ob-text-secondary">and ${more} more</p>` : ""}</details>`
     : "";
   const warn = drifted ? callout("warning", "The files changed after this question was asked", "What you see in a preview may not be what you approve. Ask the planner to request approval again.", { role: "status" }) : "";
-  return `<div class="studio-coverage"><p><strong>What you approve (${esc(GATE_STAGE[b.gate])}):</strong> ${what}</p>${warn}${list}</div>`;
+  return `<div class="studio-coverage"><p><strong>What you approve (${esc(GATE_DEFS[b.gate].stage)}):</strong> ${what}</p>${warn}${list}</div>`;
 }
 
 function questionItem(q, ctx, from) {

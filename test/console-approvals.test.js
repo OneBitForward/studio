@@ -7,6 +7,10 @@ import { lifecyclePage, readApprovals, readProducts } from "../dashboard/lifecyc
 import { confirmAnswerPage, coverageBlock, questionsPage } from "../dashboard/pages.js";
 import { readDrifted } from "../dashboard/lifecycle-page.js";
 import { composeQuestion, coverageLine, COVERAGE_MAX } from "../lib/notify.js";
+import { ask } from "../lib/director.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const MODEL = JSON.parse(readFileSync(new URL("../lifecycle/model.json", import.meta.url), "utf8"));
 const HOSTILE = '<script>alert("x")</script>&\'';
@@ -62,9 +66,9 @@ test("question page: an approval question says what it covers, in plain words, e
 });
 
 test("drift: an open approval question whose files changed carries the warning on its card and the confirm page", () => {
-  const list = ok([{ ...PRODUCT, approvals: { spec: { state: "not-approved", open: { ref: "Q-9", drifted: true } }, architecture: { state: "approved", ref: "Q-4", approvedAt: AT, open: { ref: "Q-10", drifted: false } }, launch: { state: "not-approved", open: { ref: HOSTILE, drifted: true } } } }]);
+  const list = ok([{ ...PRODUCT, approvals: { spec: { state: "not-approved", open: [{ ref: "Q-9", drifted: true }, { ref: "Q-11", drifted: true }] }, architecture: { state: "approved", ref: "Q-4", approvedAt: AT, open: [{ ref: "Q-10", drifted: false }] }, launch: { state: "not-approved", open: [{ ref: HOSTILE, drifted: true }, "x", null] } } }]);
   const drifted = readDrifted(list);
-  assert.deepEqual([...drifted], ["Q-9"], "only well formed, drifted refs");
+  assert.deepEqual([...drifted], ["Q-9", "Q-11"], "every open question, only well formed, drifted refs");
   assert.equal(readDrifted({ code: 1, stdout: "", timedOut: false }).size, 0);
   const q9 = question({ ref: "Q-9" });
   const warn = /<div class="ob-callout ob-callout--warning" role="status">[^]*?The files changed after this question was asked[^]*?What you see in a preview may not be what you approve. Ask the planner to request approval again./;
@@ -78,12 +82,19 @@ test("drift: an open approval question whose files changed carries the warning o
 });
 
 test("telegram: a spec or architecture approval question gets the harness's coverage line after the summary", () => {
-  const q = { ...question(), project: "pantry", kind: "approval", ref: "Q-3", tier: "chat", summary: "Spec ready: Approve covers 1 file at 0000000" };
+  const q = { ...question(), project: "pantry", kind: "approval", ref: "Q-3", tier: "chat", summary: "Spec ready" };
   const text = composeQuestion(q);
   const lines = text.split("\n");
   assert.equal(lines[1], q.summary);
-  assert.equal(lines[2], "Approve covers 23 files at abcdef0 in docs/products/pantry/spec.md, products/pantry/prototype/");
-  assert.match(coverageLine({ ...q, approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), /^Approve covers deploying exactly commit abcdef0, with its launch checklist/);
+  assert.equal(lines[2], "[harness] Approve covers 23 files at abcdef0 in docs/products/pantry/spec.md, products/pantry/prototype/");
+  assert.match(coverageLine({ ...q, approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), /^\[harness\] Approve covers deploying exactly commit abcdef0, with its launch checklist/);
+  // No question may carry text that reads like the harness's line (summaries are one line, so it cannot be faked).
+  const dir = mkdtempSync(join(tmpdir(), "studio-cov-"));
+  for (const summary of ["Spec ready. Approve covers 1 file", "spec ready; APPROVE COVERS everything", "ok\nApprove covers 2 files"]) {
+    assert.throws(() => ask(dir, { project: "pantry", action: "question", tier: "chat", summary, options: ["approve", "changes"] }), /must not contain "Approve covers"|control characters/, summary);
+  }
+  assert.throws(() => ask(dir, { project: "pantry", action: "question", summary: "Pick one", options: ["Approve covers all", "no"] }), /must not contain "Approve covers"/);
+  assert.equal(ask(dir, { project: "pantry", action: "question", summary: "Approve the cover image?" }).question.ref, "Q-1");
   assert.equal(coverageLine({ ...q, approval: undefined }), null);
   assert.equal(coverageLine({ ...q, approval: { ...binding(), extra: 1 } }), null, "a malformed binding gives no line");
   assert.equal(composeQuestion({ ...q, approval: undefined }).split("\n")[2], "1) approve");

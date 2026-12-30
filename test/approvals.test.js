@@ -4,10 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { main } from "../lib/product.js";
+import { approvalProblems, main } from "../lib/product.js";
 import { main as directorMain } from "../lib/director-cli.js";
-import { ask, findQuestion, record } from "../lib/director.js";
-import { approvalSummary, bindingOf, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords } from "../lib/approvals.js";
+import { ask, findQuestion, record, withdraw } from "../lib/director.js";
+import { approvalSummary, bindingOf, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords, withGitCache } from "../lib/approvals.js";
 import { approvalRecordFor, bindingProblem, recordPayload, recordProblem, sha256, viaOf } from "../lib/approval-record.js";
 import { STATUS, g, monorepo, productFiles, write } from "./product-fixtures.js";
 
@@ -232,16 +232,42 @@ test("approve -> unchanged -> edit -> lapsed (changed paths listed) -> re-approv
   assert.equal(s.gates[0].ref, ref2);
 });
 
-test("a later approval question of the gate answered changes withdraws the approval", async () => {
-  const { request, approve, status } = setup();
-  approve(await request("spec"));
+test("one decision per gate: the newest open or answered approval question decides (status and the STATUS.md ref check agree)", async () => {
+  const { m, state, request, approve, status } = setup();
+  const refCheck = (ref) => approvalProblems([{ stage: "Spec and prototype", approval: ref }], NAME, state, m.dir);
+  const q1 = await request("spec");
+  approve(q1);
   assert.equal((await status("spec")).gates[0].state, "approved");
-  const later = await request("spec");
-  assert.equal((await status("spec")).gates[0].state, "approved", "still open: nothing changes");
-  approve(later, "changes");
-  const s = await status("spec");
+  assert.deepEqual(refCheck(q1), []);
+  // A newer request still open: the approval in Q-1 is under review and does not count until it is answered.
+  const q2 = await request("spec");
+  let s = await status("spec");
+  assert.equal(s.code, 1);
   assert.equal(s.gates[0].state, "not-approved");
-  assert.match(s.gates[0].note, /was answered "changes"/);
+  assert.equal(s.gates[0].decidedBy, q2);
+  assert.match(s.gates[0].note, new RegExp(`${q2} asks for this approval again and is still open, so the earlier approval in ${q1} is under review`));
+  assert.match(refCheck(q1)[0].message, new RegExp(`no longer counts: ${q2} asks for this approval again`));
+  // Answered changes (approve, then changes): Q-1 stays withdrawn, in status and in the ref check alike.
+  approve(q2, "changes");
+  s = await status("spec");
+  assert.equal(s.gates[0].state, "not-approved");
+  assert.match(s.gates[0].note, new RegExp(`${q2} was answered "changes", after the approval in ${q1}, so that approval no longer counts`));
+  assert.match(refCheck(q1)[0].message, /no longer counts: .*answered "changes"/);
+  assert.equal(refCheck(q1)[0].code, "approval-ref");
+  // The other order (changes, then approve): the newer approval stands, and only it.
+  const q3 = await request("spec");
+  approve(q3);
+  s = await status("spec");
+  assert.equal(s.gates[0].state, "approved");
+  assert.equal(s.gates[0].ref, q3);
+  assert.deepEqual(refCheck(q3), []);
+  assert.match(refCheck(q1)[0].message, new RegExp(`no longer counts: the newer approval question ${q3} decides the gate`));
+  // A withdrawn newer question is no decision: Q-3 still stands.
+  const q4 = await request("spec");
+  assert.equal((await status("spec")).gates[0].state, "not-approved");
+  withdraw(state, { ref: q4, confirm: { method: "cli", at: new Date().toISOString(), pid: 1, uid: 1 } });
+  assert.equal((await status("spec")).gates[0].state, "approved");
+  assert.deepEqual(refCheck(q3), []);
 });
 
 test("approval is per product and per gate; a chat-tier Telegram approve counts and is recorded as telegram", async () => {
@@ -300,13 +326,15 @@ test("launch: bound to the commit it was asked at; --commit checks the commit be
   s = await status("launch");
   assert.equal(s.code, 0, JSON.stringify(s));
   assert.equal(s.gates[0].state, "approved");
-  // Deploying the approved commit (full or short id): approved. Any other commit: changed, with the reason.
+  // Deploying the approved commit by its full id: approved, and the output names the full id.
   assert.equal((await deploy(c1)).code, 0);
-  assert.equal((await deploy(c1.slice(0, 7))).gates[0].state, "approved");
+  const plain = await run(["approval", "status", NAME, "launch", "--commit", c1]);
+  assert.match(plain.out, new RegExp(`for deploying exactly commit ${c1}$`, "m"));
+  // Any other commit: changed, with the reason and both full ids.
   s = await deploy(c2);
   assert.equal(s.code, 1);
   assert.equal(s.gates[0].state, "changed");
-  assert.match(s.gates[0].note, new RegExp(`the commit to deploy \\(${c2.slice(0, 7)}\\) is not the approved one \\(${c1.slice(0, 7)}\\)`));
+  assert.match(s.gates[0].note, new RegExp(`the commit to deploy \\(${c2}\\) is not the approved one: the approval covers deploying exactly ${c1}`));
   assert.deepEqual(s.gates[0].changed, [], "the checklist itself is unchanged between them");
   s = await deploy("0".repeat(40));
   assert.equal(s.gates[0].state, "changed");
@@ -314,24 +342,28 @@ test("launch: bound to the commit it was asked at; --commit checks the commit be
   const text = await run(["approval", "status", NAME, "launch", "--commit", c2]);
   assert.equal(text.code, 1);
   assert.match(text.out, /CHANGED since the approval/);
-  // --commit is for launch only, and takes a commit id.
-  for (const bad of [["spec", "--commit", c1], ["launch", "--commit", "HEAD"], ["--commit", c1]]) {
+  // A tag named like the approved commit's short id, pointing at another commit: git would resolve the tag first,
+  // so a short id (or any ref name) is refused and only the full id is taken.
+  g(m.dir, "tag", c1.slice(0, 7), c2);
+  g(m.dir, "tag", c1.slice(0, 12), c2);
+  for (const bad of [["spec", "--commit", c1], ["launch", "--commit", "HEAD"], ["--commit", c1], ["launch", "--commit", c1.slice(0, 7)], ["launch", "--commit", c1.slice(0, 12)], ["launch", "--commit", c1.toUpperCase()], ["launch", "--commit", `${c1}^{commit}`]]) {
     const r = await run(["approval", "status", NAME, ...bad]);
     assert.equal(r.code, 2, bad.join(" "));
-    assert.match(r.err, /--commit takes the id of the commit being deployed/);
+    assert.match(r.err, /--commit takes the full 40 or 64 character id of the commit being deployed \(never a short id, branch or tag\)/);
   }
+  assert.equal((await deploy(c1)).gates[0].state, "approved", "the full id is the commit, whatever tags exist");
 });
 
 test("drift: an open approval question whose covered files changed is flagged in status, list and the commit warning", async () => {
   const { m, state, commit, request, status, run } = setup();
   const ref = await request("spec");
   let s = await status("spec");
-  assert.deepEqual(s.gates[0].pending, { ref, drifted: false });
+  assert.deepEqual(s.gates[0].pending, [{ ref, drifted: false }]);
   let t = await run(["approval", "status", NAME, "spec"]);
   assert.match(t.out, new RegExp(`open {9}${ref} is waiting for the Director; do not change the files it covers until it is answered`));
   write(m.dir, { [`${PROTO}/index.html`]: "<!doctype html><title>x</title>\n" });
   s = await status("spec");
-  assert.equal(s.gates[0].pending.drifted, true, "an uncommitted edit drifts");
+  assert.equal(s.gates[0].pending[0].drifted, true, "an uncommitted edit drifts");
   t = await run(["approval", "status", NAME, "spec"]);
   assert.match(t.out, new RegExp(`WARNING {6}${ref} is open, and the files changed after this question was asked; what you see in a preview may not be what you approve. Ask the planner to request approval again`));
   commit({});
@@ -339,7 +371,14 @@ test("drift: an open approval question whose covered files changed is flagged in
   assert.equal(w.length, 1);
   assert.match(w[0], new RegExp(`this commit changed files of Spec and prototype while its approval question ${ref} is open`));
   const list = JSON.parse((await run(["list", "--json"])).out);
-  assert.deepEqual(list.products.find((x) => x.name === NAME).approvals.spec, { state: "not-approved", open: { ref, drifted: true } });
+  assert.deepEqual(list.products.find((x) => x.name === NAME).approvals.spec, { state: "not-approved", open: [{ ref, drifted: true }] });
+  // Every open question is checked, not only the newest: an older one keeps its own drift.
+  const newer = await request("spec");
+  s = await status("spec");
+  assert.deepEqual(s.gates[0].pending.map((p) => [p.ref, p.drifted]), [[newer, false], [ref, true]]);
+  t = await run(["approval", "status", NAME, "spec"]);
+  assert.match(t.out, new RegExp(`WARNING {6}${ref} is open`));
+  assert.match(t.out, new RegExp(`open {9}${newer} is waiting`));
 });
 
 // ---------- agents and tampering ----------
@@ -544,4 +583,23 @@ test("preview: a lapsed approval is a warning there, not a refusal (the changed 
   assert.match(r.err, new RegExp(`^warning STATUS.md stage Spec and prototype: approval ref ${ref} changed since the approval \\(docs/products/pantry/spec.md\\)`, "m"));
   const st = await run(["status", NAME]);
   assert.equal(st.code, 1, "status still reports it");
+});
+
+test("cost: one load keeps each gate's result per (root, gate, commit); git's safe config is read once per working copy in one entry point", async () => {
+  const { m, state, request, approve } = setup();
+  approve(await request("spec"));
+  const loaded = loadApprovals(state);
+  const a = gateStatus({ root: m.dir, name: NAME, gate: "spec", loaded });
+  assert.equal(gateStatus({ root: m.dir, name: NAME, gate: "spec", loaded }), a, "the same result object: not computed again");
+  assert.equal(approvalSummary(m.dir, NAME, state, loaded).spec.state, "approved");
+  assert.equal(loaded.statusCache.size, 3, "one entry per gate, shared by status and the summary");
+  assert.ok(!Object.keys(loaded).includes("statusCache"), "the cache is not part of the data");
+  // withGitCache: the config read is shared inside it and dropped after it.
+  const calls = [];
+  const seen = withGitCache(() => {
+    calls.push(coverage(m.dir, NAME, "spec").fingerprint, coverage(m.dir, NAME, "spec").fingerprint);
+    return withGitCache(() => coverage(m.dir, NAME, "spec").fingerprint);
+  });
+  assert.equal(seen, calls[0]);
+  assert.equal(calls[0], calls[1]);
 });

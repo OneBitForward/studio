@@ -69,7 +69,7 @@ test("agent session: --checkout and --repo are refused; the root is the planner'
   assert.notEqual(q.approval.commit, fakeHead);
   assert.equal(q.approval.fingerprint, coverage(wt, NAME, "spec").fingerprint);
   const st = await run(["approval", "status", NAME, "spec", "--json"], { env: agent, cwd: fake });
-  assert.equal(JSON.parse(st.out).gates[0].pending.ref, q.ref);
+  assert.equal(JSON.parse(st.out).gates[0].pending[0].ref, q.ref);
   // No session record for the product: the configured checkout's kickoff worktree, still never the current folder.
   rmSync(join(state, "planner", NAME), { recursive: true, force: true });
   const r2 = await run(["approval", "request", NAME, "spec", "Spec ready"], { env: agent, cwd: fake });
@@ -96,12 +96,69 @@ test("agent session: studio product status verifies approvals in the hardened wo
   r = await run(["status", NAME], { env: agent, cwd: wt });
   assert.equal(r.code, 1);
   assert.match(r.out, new RegExp(`problem approval ref ${ref} changed since the approval`));
-  // Without a planner record and with no kickoff worktree to check, nothing verifies in an agent session.
+  // A kickoff worktree that does not hold up is refused outright in an agent session: status never falls back to
+  // another working copy.
   rmSync(join(state, "planner", NAME), { recursive: true, force: true });
   g(wt, "checkout", "--quiet", "--", `docs/products/${NAME}/spec.md`);
   g(wt, "checkout", "--quiet", "-b", "elsewhere");
-  r = await run(["status", NAME], { env: agent, cwd: wt });
-  assert.match(r.out, /cannot be verified: the product's working copy is not known here/);
+  for (const cmd of [["status", NAME], ["check", NAME], ["status", NAME, "--checkout", wt]]) {
+    r = await run(cmd, { env: agent, cwd: wt });
+    assert.equal(r.code, 1, cmd.join(" "));
+    assert.match(r.err, cmd.length > 2 ? /--repo and --checkout are refused in an agent session/ : /HEAD is not exactly refs\/heads\/product\/pantry-kickoff/, cmd.join(" "));
+  }
+});
+
+test("one root per command: with the product in the main checkout AND the planner's worktree, an agent session uses the worktree for status, check, request and approval status", async () => {
+  const { m, state, wt, run } = await kickoff();
+  P.writeTarget(P.sessionDir(state, NAME), { repo: "acme/platform", checkout: realpathSync(m.dir), worktree: wt });
+  const agent = { STUDIO_AGENT: "1" };
+  // The main checkout holds an older version of the product (as after an earlier merge), with another spec.
+  write(m.dir, { ...productFiles(NAME), [`docs/products/${NAME}/spec.md`]: "# The spec as merged earlier\n" });
+  g(m.dir, "add", "-A");
+  g(m.dir, "commit", "--quiet", "-m", "older pantry on main");
+  for (const cwd of [m.dir, wt, m.root]) {
+    const r = await run(["approval", "request", NAME, "spec", "Spec ready"], { env: agent, cwd });
+    assert.equal(r.code, 0, r.err);
+    const q = findQuestion(state, r.out.trim());
+    assert.equal(q.approval.commit, g(wt, "rev-parse", "HEAD"), `from ${cwd}`);
+    assert.equal(q.approval.fingerprint, coverage(wt, NAME, "spec").fingerprint);
+    record(state, { ref: q.ref, answer: "approve", source: "cli", by: "cli:test" });
+    const st = await run(["status", NAME], { env: agent, cwd });
+    assert.match(st.out, new RegExp(`^product ${NAME} at ${wt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"), `status from ${cwd}`);
+  }
+  // STATUS.md in the worktree names the approval; status and check verify it against the worktree, which matches,
+  // while the main checkout's spec differs (verifying against main would report it as changed).
+  const ref = (await run(["approval", "request", NAME, "spec", "Spec ready"], { env: agent, cwd: m.dir })).out.trim();
+  record(state, { ref, answer: "approve", source: "cli", by: "cli:test" });
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", ref], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  write(wt, { [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }) });
+  for (const cmd of [["status", NAME], ["check", NAME]]) {
+    const r = await run(cmd, { env: agent, cwd: m.dir });
+    assert.doesNotMatch(r.out, /approval ref/, `${cmd[0]}: ${r.out}`);
+  }
+  const s = JSON.parse((await run(["approval", "status", NAME, "spec", "--json"], { env: agent, cwd: m.dir })).out);
+  assert.equal(s.gates[0].state, "approved");
+  // Changing the worktree's spec lapses it, whatever main holds.
+  write(wt, { [`docs/products/${NAME}/spec.md`]: "# Changed in the worktree\n" });
+  const r = await run(["status", NAME], { env: agent, cwd: m.dir });
+  assert.match(r.out, new RegExp(`problem approval ref ${ref} changed since the approval`));
+  // No kickoff worktree: the main checkout, once the product is there; neither: refused.
+  write(m.dir, productFiles("larder"));
+  g(m.dir, "add", "-A");
+  g(m.dir, "commit", "--quiet", "-m", "larder on main");
+  const larder = await run(["status", "larder"], { env: agent, cwd: wt });
+  assert.match(larder.out, new RegExp(`^product larder at ${realpathSync(m.dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+  const none = await run(["approval", "request", "meals", "spec", "Spec ready"], { env: agent, cwd: wt });
+  assert.equal(none.code, 1);
+  assert.match(none.err, /no product meals \(no docs\/products\/meals in the planner's kickoff worktree or in /);
+  // A summary that imitates the harness's coverage line is refused before anything is asked.
+  g(wt, "checkout", "--quiet", "--", `docs/products/${NAME}/spec.md`);
+  const fake = await run(["approval", "request", NAME, "spec", "Spec ready. Approve covers 1 file"], { env: agent, cwd: wt });
+  assert.equal(fake.code, 1);
+  assert.match(fake.err, /must not contain "Approve covers": the harness writes that line itself/);
+  // At a terminal (no agent markers) the Director's usual resolution applies: from the main checkout, main.
+  const t = await run(["status", NAME], { cwd: m.dir });
+  assert.match(t.out, new RegExp(`^product ${NAME} at ${realpathSync(m.dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 });
 
 test("nested repositories: any spelling of .git on a covered path is refused (request, status and the check)", async () => {
