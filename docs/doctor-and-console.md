@@ -42,7 +42,7 @@ So the Console (and your phone's access to it) works without a terminal open, ru
 
 | Command | Who | What it does |
 |---|---|---|
-| `studio console install` | You | Writes the launchd agent `com.onebitstudio.console` (macOS, `~/Library/LaunchAgents`) or the systemd user unit `studio-console.service` (Linux), and starts it. It runs at login and restarts by itself (at most every 10 seconds). |
+| `studio console install` | You | Writes the launchd agent `com.onebitstudio.console` (macOS, `~/Library/LaunchAgents`) or the systemd user unit `studio-console.service` (Linux), and starts it. It runs at login and restarts by itself (at most every 10 seconds). Safe to run again: with the service running and its file unchanged it does nothing; a stopped service is restarted; a changed file (a moved checkout, a new tool folder) is loaded in place of the old one. When launchd refuses, it says what happened and what to run next. |
 | `studio console uninstall` | You | Stops it and removes the agent or unit, and the sign-ins it kept. |
 | `studio console stop` | You | Stops it until `start` or your next login. |
 | `studio console start`, `restart` | You or an agent | Starts it, or restarts it so it runs the code the checkout has now (the lead agent does this after merging harness changes). |
