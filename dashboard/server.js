@@ -14,6 +14,10 @@
 // in the private state directory, a challenge that proves this server holds the key, and a one-time
 // ticket the browser exchanges for the cookie).
 //
+// Sessions end SESSION_MS (7 days) after they were minted. The Console service (studio console install,
+// STUDIO_CONSOLE_SERVICE=1) keeps them and the CSRF token in the state folder so a restart does not sign anyone
+// out (console-session.js saveSessions: cookie hashes only); a Console in a terminal keeps them in memory only.
+//
 // Signing in (key or ticket): GET /?k=… or /?t=… sets the cookie and answers 303 to /console/signed-in,
 // a page without the credential in its address that moves on (meta refresh) to the page asked for. The
 // hop is needed because a ticket arrives from a file: page (the launch file), a cross-site navigation:
@@ -38,7 +42,7 @@ import { createServer as createHttpServer } from "node:http";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
@@ -67,7 +71,7 @@ import { ConfirmError } from "../lib/confirmations.js";
 import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { createRemoteReader, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
-import { autoOpen, createTicketCheck, identifyProof, isNonce, pruneLaunchFiles, removeBootstrap, removeLaunchFile, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
+import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..");
@@ -266,13 +270,38 @@ export function createServer({
   // `tailscale status --json` reader (tests give a fake; null when Tailscale is missing).
   remoteCacheMs = 1000,
   liveStatus = readLiveStatus,
+  // The Console service keeps its signed-in sessions and CSRF token in the state folder, so a restart does
+  // not sign anyone out (console-session.js saveSessions: cookie hashes only, absolute expiry). Off: memory only.
+  keepSessions = false,
 } = {}) {
-  const csrf = randomBytes(32).toString("hex");
+  const stored = keepSessions && stateDir ? loadSessions(stateDir) : null;
+  // The stored token is reused only while a stored session is still live (open pages of that session can
+  // still post); with none left a fresh one is made.
+  const csrf = stored && (stored.local.length || stored.remote.length) ? stored.csrf : randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
   const ticketOk = createTicketCheck(launchKey);
-  const sessions = [];
-  // Remote sessions, each bound to the Tailscale login and the device (stable node ID) it was minted for.
-  const remoteSessions = [];
+  // Local sessions: {h: SHA-256 of the cookie value, exp: absolute expiry}. Every session ends SESSION_MS
+  // after it was minted, whatever happens in between.
+  const sessions = stored?.local ?? [];
+  // Remote sessions, each also bound to the Tailscale login, the device (stable node ID) and the `remote on`
+  // time it was minted for.
+  const remoteSessions = stored?.remote ?? [];
+  const persistSessions = () => {
+    if (!keepSessions || !stateDir) return;
+    try {
+      saveSessions(stateDir, { csrf, local: sessions, remote: remoteSessions });
+    } catch (e) {
+      console.error(`could not save the Console sessions (a restart will sign you out): ${e.message}`);
+    }
+  };
+  const mint = (list, extra = {}) => {
+    const sid = randomBytes(32).toString("hex");
+    list.push({ h: sessionHash(sid), exp: Date.now() + SESSION_MS, ...extra });
+    if (list.length > MAX_SESSIONS) list.shift();
+    persistSessions();
+    return sid;
+  };
+  const current = (s) => s.exp > Date.now();
   // The stored remote settings (null: remote access is off), read again at most every remoteCacheMs.
   const remoteSettings = createRemoteReader(stateDir, { cacheMs: remoteCacheMs, now: Date.now });
   // The last readable `tailscale status --json`, for the live device check (defence in depth: a device that
@@ -477,7 +506,10 @@ export function createServer({
 
   function authenticated(req) {
     let ok = false;
-    for (const given of cookieValues(req)) for (const s of sessions) if (safeEqual(given, s)) ok = true; // no early exit
+    for (const given of cookieValues(req)) {
+      const h = sessionHash(given);
+      for (const s of sessions) if (safeEqual(h, s.h) && current(s)) ok = true; // no early exit
+    }
     return ok;
   }
 
@@ -486,7 +518,8 @@ export function createServer({
   function remoteAuthenticated(req, who) {
     let ok = false;
     for (const given of cookieValues(req, REMOTE_COOKIE)) {
-      for (const s of remoteSessions) if (safeEqual(given, s.sid) && s.login === who.login && s.id === who.device.id && s.at === who.at) ok = true; // no early exit
+      const h = sessionHash(given);
+      for (const s of remoteSessions) if (safeEqual(h, s.h) && current(s) && s.login === who.login && s.id === who.device.id && s.at === who.at) ok = true; // no early exit
     }
     return ok;
   }
@@ -561,9 +594,7 @@ export function createServer({
         const valid = byKey ? safeEqual(url.searchParams.get("k"), launchKey) : ticketOk(ticket);
         if (!valid) return html(401, unauthorizedPage({ cli: cli() }));
         if (!byKey) server.onTicketUsed?.(ticket.split(".")[1]);
-        const sid = randomBytes(32).toString("hex");
-        sessions.push(sid);
-        if (sessions.length > MAX_SESSIONS) sessions.shift();
+        const sid = mint(sessions);
         const to = Object.hasOwn(SIGNED_IN, url.pathname.slice(1)) ? url.pathname.slice(1) : "home";
         return send(303, "text/plain; charset=utf-8", "", {
           Location: `/console/signed-in?to=${to}`,
@@ -580,9 +611,7 @@ export function createServer({
         if (!remoteAuthenticated(req, remote)) {
           // mayMintRemote refuses a prefetch or prerender, so a speculative request never starts a session.
           if (!mayMintRemote(req, url)) return html(401, remoteSignInPage());
-          const sid = randomBytes(32).toString("hex");
-          remoteSessions.push({ sid, login: remote.login, id: remote.device.id, at: remote.at });
-          if (remoteSessions.length > MAX_SESSIONS) remoteSessions.shift();
+          const sid = mint(remoteSessions, { login: remote.login, id: remote.device.id, at: remote.at });
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
         }
       } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
@@ -1270,13 +1299,53 @@ function readLiveStatus() {
   });
 }
 
-// Run directly: studio console (or studio dashboard). Loopback only.
+// heldBy STATE PORT: the Console already running for this user (from its session file, alive and answering
+// its identity challenge), when it is the service or listens on PORT; else null. Never throws.
+export async function heldBy(stateDir, port, { alive = pidAlive, identify = checkIdentity } = {}) {
+  let record;
+  try {
+    ({ record } = readBootstrap(stateDir));
+  } catch {
+    return null;
+  }
+  if (!record || !alive(record.pid) || !(record.service || record.port === port)) return null;
+  return (await identify(record.port, record.key)) ? record : null;
+}
+
+// heldMessage RECORD: why a Console started in a terminal does not start.
+export function heldMessage(record) {
+  if (record.service) return `Studio Console already runs as a background service (port ${record.port}), so this one does not start.\nOpen it signed in with: studio console open\nTo run it in this terminal instead, stop the service first: studio console stop`;
+  return `Studio Console already runs on port ${record.port} (started in another terminal), so this one does not start.\nOpen it signed in with: studio console open`;
+}
+
+// capLog FILE MAX: the service's log, when over MAX bytes, is copied to FILE.1 and emptied in place. The
+// service's output is opened for appending (studio console run), so later lines go to the start of the
+// emptied file. Only a regular file (never a symbolic link) is touched; never throws.
+export const LOG_MAX = 1024 * 1024;
+export function capLog(file, max = LOG_MAX) {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size <= max) return false;
+    copyFileSync(file, `${file}.1`);
+    truncateSync(file, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+const LOG_CHECK_MS = 10 * MINUTE;
+const FOREGROUND_POLL_MS = 10_000;
+
+// Run directly: studio console (or studio dashboard), or the Console service (studio console run, with
+// STUDIO_CONSOLE_SERVICE=1: no browser, no launch link in its log, sessions kept across restarts). Loopback only.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.STUDIO_DASHBOARD_PORT || 4317);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error("invalid port");
     process.exit(2);
   }
+  const service = process.env.STUDIO_CONSOLE_SERVICE === "1";
+  const head = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(process.env.STUDIO_CONSOLE_HEAD ?? "") ? process.env.STUDIO_CONSOLE_HEAD : undefined;
   // The last repository check's summary (written by `studio repo check` next to the settings file) seeds the menu.
   const settingsFile = process.env.STUDIO_CONFIG_FILE || join(REPO, "machine.local.env");
   let confirmations = null;
@@ -1285,7 +1354,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } catch {
     // no usable state folder: nothing shows as confirmed
   }
-  const server = createServer({ repoStatusFile: join(dirname(settingsFile), ".repo-health.json"), stateDir: confirmations });
+  // A Console in a terminal does not start next to the service, or on a port a running Console holds.
+  const held = !service && confirmations ? await heldBy(confirmations, port) : null;
+  if (held) {
+    console.error(heldMessage(held));
+    process.exit(3);
+  }
+  // The service does not start next to a Console running in a terminal (on any port): it says so once and
+  // waits, without touching the session file, until that one stops (no exit, so no restart loop in launchd).
+  if (service && confirmations) {
+    let fg = await foregroundConsole(confirmations);
+    if (fg) console.log(`A Studio Console runs in a terminal (port ${fg.port}); the service waits until it stops (Ctrl-C in that terminal).`);
+    while (fg) {
+      await new Promise((r) => setTimeout(r, FOREGROUND_POLL_MS));
+      fg = await foregroundConsole(confirmations);
+    }
+  }
+  // The service's log stays bounded during a long run too.
+  const serviceLog = service && /^\/[A-Za-z0-9_./+@:-]+$/.test(process.env.STUDIO_CONSOLE_LOG ?? "") ? process.env.STUDIO_CONSOLE_LOG : null;
+  if (serviceLog) setInterval(() => capLog(serviceLog), LOG_CHECK_MS).unref();
+  const server = createServer({ repoStatusFile: join(dirname(settingsFile), ".repo-health.json"), stateDir: confirmations, keepSessions: service });
   let stateDir = null;
   const cleanup = () => {
     if (stateDir) {
@@ -1295,16 +1383,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     stateDir = null;
   };
   server.on("error", (e) => {
-    console.error(`Studio Console could not start: ${e.message}`);
+    if (e.code === "EADDRINUSE") console.error(`Studio Console could not start: port ${port} is already in use by another program.${service ? "" : " Choose another with --port N, or change STUDIO_DASHBOARD_PORT."}`);
+    else console.error(`Studio Console could not start: ${e.message}`);
     process.exit(1);
   });
   server.listen(port, "127.0.0.1", async () => {
-    // The launch link is a credential: print it here only.
-    console.log(`Studio Console: open http://127.0.0.1:${port}/?k=${server.launchKey}`);
+    // The launch link is a credential: printed to the terminal only, never into the service's log.
+    if (service) console.log(`Studio Console service listening on http://127.0.0.1:${port}${head ? ` (code ${head.slice(0, 12)})` : ""}`);
+    else console.log(`Studio Console: open http://127.0.0.1:${port}/?k=${server.launchKey}`);
     // The session file lets `studio console open` sign a browser in later (same user only).
     try {
       stateDir = stateDirOf();
-      writeBootstrap(stateDir, { port, key: server.launchKey });
+      writeBootstrap(stateDir, { port, key: server.launchKey, ...(service ? { service: true, started: Date.now() } : {}), head });
       // Launch files: left over from an earlier run, used (deleted at once) or older than a minute.
       pruneLaunchFiles(stateDir, { maxAgeMs: 0 });
       server.onTicketUsed = (nonce) => stateDir && removeLaunchFile(stateDir, nonce);
@@ -1313,11 +1403,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       stateDir = null;
       console.log(`(studio console open will not find this Console: ${e.message})`);
     }
-    console.log("Press Ctrl-C to stop. To open it signed in from another terminal: studio console open");
+    console.log(service ? "To open it signed in: studio console open" : "Press Ctrl-C to stop. To open it signed in from another terminal: studio console open");
     server.startBackground();
     // Opening the browser goes through a launch file (the ticket never appears in a program's
     // arguments); without a usable state directory there is no launch file, so nothing is opened.
-    if (shouldAutoOpen() && !(await autoOpen({ stateDir, port, key: server.launchKey }))) console.log("Could not open a browser; open the link above.");
+    if (!service && shouldAutoOpen() && !(await autoOpen({ stateDir, port, key: server.launchKey }))) console.log("Could not open a browser; open the link above.");
   });
   process.on("exit", cleanup);
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
