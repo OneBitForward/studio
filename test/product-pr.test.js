@@ -1495,3 +1495,77 @@ test("next: a rebaseline that reports { ok: false } is not done; the transition 
   assert.equal(n.at(-1).nextDone, true);
   assert.equal(n.at(-1).nextTarget, null);
 });
+
+test("worker: the held credential-warning review is the harness's own; retry uses a new nonce and never adopts it", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  let held = true;
+  const markers = [];
+  const runReview = async (a) => {
+    markers.push(a.marker);
+    if (!(held && a.kind === "security")) return fake.deps(k).runReview(a);
+    // The warning review lib/review.sh posts: fixed text, the marker and a "secret" stamp.
+    const id = 600;
+    fake.S.reviews.set(a.pr, [...(fake.S.reviews.get(a.pr) ?? []), { id, user: { login: ME, id: 1 }, state: "COMMENTED", body: `held\n\n<!-- ${a.marker} -->\n<!-- studio-findings:v1:secret: -->` }]);
+    return { ok: false, secret: true, postedIds: [id], error: "x" };
+  };
+  await work(k, fake, { runReview, maxSteps: 3 });
+  assert.equal(current(k).question.reason, "secret");
+  assert.ok(current(k).reviewIds.includes(600), "recorded as the harness's own at once");
+  held = false;
+  fake.S.answers.set("Q-1", { answer: "retry" });
+  assert.equal(await work(k, fake, { runReview }), "merged");
+  assert.equal(fake.S.asked.length, 1, "never asked about its own warning (not foreign, not held again)");
+  const sec = markers.filter((m) => m.startsWith("studio-review:security:"));
+  assert.equal(sec.length, 2);
+  assert.notEqual(sec[0].split(":")[3], sec[1].split(":")[3], "a new nonce after retry");
+});
+
+test("worker: a review posted for a head that was replaced keeps its id as the harness's own", async () => {
+  const k = await kickoff();
+  const head = commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  let posted = null;
+  const runReview = async (a) => {
+    const r = await fake.deps(k).runReview(a);
+    if (a.kind === "code" && posted === null) {
+      posted = r.reviewIds[0];
+      // A ship records a newer head while the review was being posted.
+      const c = g(k.m.bare, "commit-tree", "-p", head, "-m", "newer", `${head}^{tree}`);
+      const rs = readSlices(k.state, NAME);
+      Object.assign(rs.slices.at(-1), { pushedSha: c, reviews: {} });
+      writeSlices(k.state, NAME, rs.slices);
+    }
+    return r;
+  };
+  await work(k, fake, { runReview, maxSteps: 2 });
+  assert.ok(Number.isSafeInteger(posted));
+  assert.ok(current(k).reviewIds.includes(posted), "the old head's review is still the harness's own");
+  assert.equal(current(k).reviews.code, undefined, "its result is not kept for the newer head");
+});
+
+test("ship: the secret-history question records its request key before asking, and a crash never asks twice", async () => {
+  const k = await kickoff();
+  const fake = ["ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("");
+  commitIn(k.wt, { ...DOCS, [`products/${NAME}/src/config.js`]: `export const key = "${fake}";\n` }, "add");
+  commitIn(k.wt, { [`products/${NAME}/src/config.js`]: "export const key = process.env.KEY;\n" }, "remove");
+  const store = [];
+  let crash = true;
+  const ask = async (q) => {
+    store.push({ ref: `Q-${70 + store.length}`, requestKey: q.requestKey });
+    if (crash) throw new Error("crashed after studio ask");
+    return store.at(-1).ref;
+  };
+  const findRequest = (key) => store.filter((x) => x.requestKey === key).at(-1) ?? null;
+  const r1 = await ship(k, {}, { ctx: { ask, findRequest } });
+  assert.equal(r1.ok, false);
+  crash = false;
+  refusedWith(await ship(k, {}, { ctx: { ask, findRequest } }), /\(Q-70\)/);
+  assert.equal(store.length, 1, "asked once");
+  assert.match(store[0].requestKey, /^studio-pr:pantry:0:[0-9a-f]{40}$/);
+  refusedWith(await ship(k, {}, { ctx: { ask, findRequest } }), /\(Q-70\)/);
+  assert.equal(store.length, 1);
+});

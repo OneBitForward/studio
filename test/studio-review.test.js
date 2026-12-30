@@ -16,6 +16,8 @@ const STUBS = {
   gh: `#!/bin/sh
 echo "gh $*" >> "$STUB_LOG/gh.log"
 if [ "$1" = pr ]; then
+  if [ -n "$STUB_MOVE" ] && [ -e "$STUB_LOG/pr.seen" ]; then printf '{"headRefOid":"%s","baseRefName":"main"}\\n' "$STUB_MOVE"; exit 0; fi
+  touch "$STUB_LOG/pr.seen"
   printf '{"headRefOid":"%s","baseRefName":"main"}\\n' "$STUB_HEAD_SHA"
 elif [ "$1" = api ]; then
   if [ -n "$STUB_422" ] && [ ! -e "$STUB_LOG/422.done" ]; then touch "$STUB_LOG/422.done"; echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1; fi
@@ -489,3 +491,14 @@ for (const confined of [false, true]) {
     if (confined) rmSync(f.other, { recursive: true, force: true });
   });
 }
+
+test("a head that moved while the reviewer ran: the review is not posted (exit 5)", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+  f.env.STUB_MOVE = "1".repeat(40);
+  const out = join(f.root, "r.json");
+  const r = f.review("7", "--sha", f.head, "--json-out", out);
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /moved while the codex reviewer ran; nothing was posted/);
+  assert.equal(f.payloads().length, 0);
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).results[0].posted, false);
+});

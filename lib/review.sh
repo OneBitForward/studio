@@ -224,6 +224,13 @@ review_stamp() {
       else .body += "\n<!-- studio-findings:v1:\($st): -->" end' "$file" >"$file.stamped" && mv "$file.stamped" "$file"
 }
 
+# review_head_still PR SHA: the pull request's head is still SHA, read again just before posting.
+review_head_still() {
+  local now
+  now="$(gh pr view "$1" --json headRefOid 2>/dev/null | jq -r '.headRefOid // empty')" || return 1
+  [ "$now" = "$2" ]
+}
+
 # review_post PR PAYLOAD_FILE FALLBACK_FILE: post one review. Only when GitHub rejects the
 # inline positions (HTTP 422) retry once with the FALLBACK_FILE, which has every finding in the body.
 # The new review's id lands in PAYLOAD_FILE.id (empty when GitHub did not say).
@@ -437,6 +444,11 @@ cmd_review() {
       jq . "$payload"
       say "review $label: $summary (not posted)"
       review_result "$label" "$model" true "$parsed" false "" "$findings" "$secret"
+    elif ! review_head_still "$pr" "$sha"; then
+      # The pull request moved on while the reviewer ran: a review of the old head is not posted.
+      say "the head of PR #$pr moved while the $label reviewer ran; nothing was posted"
+      review_result "$label" "$model" true "$parsed" false "" "$findings" "$secret"
+      rc=5
     elif review_post "$pr" "$payload" "$payload.plain"; then
       say "review $label: $summary (posted to PR #$pr)"
       review_result "$label" "$model" true "$parsed" true "$(cat "$payload.id" 2>/dev/null)" "$findings" "$secret"
