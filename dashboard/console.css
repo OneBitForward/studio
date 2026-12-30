@@ -366,7 +366,10 @@
   .studio-cost-fields > legend { padding: 0; margin-block-end: var(--ob-space-2); }
   .studio-cost-table tbody tr[aria-current="true"] > * { background: var(--ob-color-surface-raised); }
   .studio-cost-table td, .studio-cost-history td { vertical-align: top; }
-  .studio-spend { margin: 0; overflow-wrap: anywhere; }
+  .studio-spend { display: grid; gap: var(--ob-space-1); margin: 0; padding: var(--ob-space-3); border: 1px solid var(--ob-color-border-strong); border-radius: var(--ob-radius-control); background: var(--ob-color-surface-raised); overflow-wrap: anywhere; }
+  .studio-spend > p { margin: 0; }
+  .studio-spend__label { font-weight: var(--ob-font-weight-semibold); }
+  .studio-spend__cost { font-size: var(--ob-font-size-lg); font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
   /* The tables scroll in their own box (ob-table-scroll); in a narrow box each row becomes a small card with the
      column names beside the values, so a phone never scrolls sideways (the page keeps its one vertical scrollbar). */
   .studio-cost-wrap { container-type: inline-size; min-inline-size: 0; }

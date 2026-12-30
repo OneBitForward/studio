@@ -71,7 +71,8 @@ import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
-import { LessonError, addLesson, knownProductNames, listLessons, removeLesson } from "../lib/lessons.js";
+import { LessonError, addLesson, listLessons, removeLesson } from "../lib/lessons.js";
+import { knownProductNames } from "../lib/products-known.js";
 import { COSTS, COSTS_ADD, COSTS_EDIT, COSTS_END, costQuery, costsPage, parseCostFilter } from "./costs-page.js";
 import { CostError, addCost, costView, editCost, endCost, localDay, readLedger, syncApprovals } from "../lib/costs.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
@@ -1416,7 +1417,7 @@ export function createServer({
     }
     const view = costView(ledger.entries, { product: filter.product, category: filter.category, today: localDay(stamp()) });
     const refs = { knownQuestion: (ref) => Boolean(questions && questions.some((q) => q && q.ref === ref)) };
-    return html(status, costsPage(view, ctx, { all: ledger.entries.length, filter, products: await lessonProducts(), currency: costCurrency, refs, values, error, errorFor, skipped: ledger.skipped }));
+    return html(status, costsPage(view, ctx, { all: ledger.entries.length, filter, products: await lessonProducts(), currency: costCurrency, refs, values, error, errorFor, skipped: ledger.skipped, storeUnreadable: questions === null }));
   }
 
   const COST_FIELDS = ["product", "category", "what", "provider", "amount", "currency", "cadence", "starts", "renews", "ends", "approval", "note"];

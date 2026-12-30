@@ -234,13 +234,14 @@ test("a spend question shows its cost on the card; the Director's Approve in the
   const q = ask(stateDir, { project: "tally", action: "spend", summary: "Approve hosting for tally?", spend: { amount: "12", cadence: "monthly", category: "hosting", what: "Web hosting", provider: "Provider X", product: "tally" } }, new Date(T0)).question;
   const plain = ask(stateDir, { project: "tally", action: "spend", summary: "Buy a domain?", options: ["yes", "no"] }, new Date(T0)).question;
   let r = await request("/questions");
-  assert.match(r.body, /<p class="studio-spend"><strong>Cost:<\/strong> €12\.00 a month, hosting, Provider X, for tally — about €144\.00 a year\./);
-  assert.match(r.body, /<p class="studio-spend"><strong>Cost:<\/strong> no amount given\./);
+  // The structured cost is the first thing in the card's body, labelled, above the agent's words.
+  assert.match(r.body, /<div class="ob-card__body ob-stack">\n<div class="studio-spend"><p class="studio-spend__label">Approve records exactly this:<\/p><p class="studio-spend__cost">€12\.00 a month, hosting, Provider X, for tally — about €144\.00 a year<\/p><p class="ob-text-secondary">For: Web hosting\. This, not the summary, is what Approve records under Costs\.<\/p><\/div>/);
+  assert.match(r.body, /<div class="studio-spend"><p class="studio-spend__label">Cost: no amount given<\/p>/);
   // The confirm step shows it too; the answer then records the cost once.
   r = await post("/questions/answer", { ref: q.ref, answer: "Approve" });
   assert.equal(r.status, 200);
   assert.match(r.body, /Confirm Approve/);
-  assert.match(r.body, /€12\.00 a month, hosting/);
+  assert.match(r.body, /<div class="ob-card__body ob-stack">\n<div class="studio-spend"><p class="studio-spend__label">Approve records exactly this:<\/p><p class="studio-spend__cost">€12\.00 a month, hosting/);
   r = await post("/questions/answer", { ref: q.ref, answer: "Approve", step: "confirm" });
   assert.equal(r.status, 303);
   assert.equal(ledger().length, 1);
@@ -300,4 +301,38 @@ test("costsPage and spendLine escape every value; spendLine is empty for other q
   assert.ok(!html.includes("<script>alert"));
   assert.equal(spendLine({ action: "deploy" }), "");
   assert.ok(!spendLine({ action: "spend", spend: { amountMinor: 100, currency: "EUR", cadence: "monthly", category: "hosting", product: "tally", what: HOSTILE } }).includes("<script>"));
+});
+
+test("an entry that starts later or whose last day has passed says so and counts in no sum; an unreadable question store gets its own callout", async () => {
+  reset();
+  const now = new Date(T0);
+  const add = (o) => C.addCost(stateDir, { ...VALID, renews: "", ...o }, { source: "console", known: ["tally"], now, today: TODAY });
+  add({ what: "Counted" });
+  add({ what: "Later", starts: "2099-01-01" });
+  add({ what: "Lapsed", starts: "2026-01-01", ends: "2026-01-31" });
+  let r = await request("/costs");
+  assert.match(r.body, /Starts 2099-01-01/);
+  assert.match(r.body, /Ended 2026-01-31/);
+  assert.match(r.body, /<dt>Monthly run-rate<\/dt><dd>€12\.00<\/dd>/);
+  // An approval entry, then a question store that cannot be read: the callout says why it is not counted.
+  const q = ask(stateDir, { project: "tally", action: "spend", summary: "Approve?", spend: { amount: "5", cadence: "monthly", category: "email", what: "Mail", product: "tally" } }, now).question;
+  const { record } = await import("../lib/director.js");
+  record(stateDir, { ref: q.ref, answer: "Approve", source: "console", by: "console", confirm: { method: "console", at: now.toISOString() } }, now);
+  r = await request("/costs");
+  assert.match(r.body, /<dt>Monthly run-rate<\/dt><dd>€17\.00<\/dd>/);
+  const { paths } = await import("../lib/director.js");
+  const qfile = paths(stateDir).questions;
+  const saved = readFileSync(qfile);
+  rmSync(qfile);
+  mkdirSync(qfile);
+  try {
+    r = await request("/costs");
+    assert.equal(r.status, 200);
+    assert.match(r.body, /The question store could not be read/);
+    assert.doesNotMatch(r.body, /entry not counted/);
+    assert.match(r.body, /<dt>Monthly run-rate<\/dt><dd>€12\.00<\/dd>/);
+  } finally {
+    rmSync(qfile, { recursive: true });
+    writeFileSync(qfile, saved);
+  }
 });

@@ -6,7 +6,7 @@
 import { esc, plural, badge, callout, codeBlock, emptyState, icon, select, tableScroll, ds } from "./ui.js";
 import { layout, titlebar, cliCommand } from "./pages.js";
 import { ID_RE, QREF_RE, RENEWAL_DAYS } from "../lib/costs.js";
-import { CADENCES, CADENCE_LABELS, CATEGORIES, CATEGORY_LABELS, CURRENCIES, DEFAULT_CURRENCY, SHARED, TEXT_LIMITS, formatMoney } from "../lib/spend.js";
+import { CADENCES, CADENCE_LABELS, CATEGORIES, CATEGORY_LABELS, CURRENCIES, DEFAULT_CURRENCY, SHARED, TEXT_LIMITS, endedBy, formatMoney, startedBy } from "../lib/spend.js";
 import { NAME_RE } from "../lib/product-check.js";
 
 export const COSTS = "/costs";
@@ -48,9 +48,13 @@ const day = (d) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `<t
 // refLink: a question ref links to the Questions page only when the question exists.
 const refLink = (ref, knownQuestion) => (typeof ref === "string" && QREF_RE.test(ref) ? (knownQuestion(ref) ? `<a class="ob-link" href="/questions">${esc(ref)}</a>` : `<code>${esc(ref)}</code>`) : "");
 
-function statusBadge(e) {
+// statusBadge(e, today): a cost that starts later or whose last day has passed counts in no sum, so it says so.
+function statusBadge(e, today) {
   if (e.unbacked) return badge("fail", "Not backed by an approval");
-  return e.status === "active" ? badge("pass", "Active") : badge("info", "Ended");
+  if (e.status !== "active") return badge("info", "Ended");
+  if (!startedBy(e, today)) return badge("info", `Starts ${e.starts}`);
+  if (endedBy(e, today)) return badge("info", `Ended ${e.ends}`);
+  return badge("pass", "Active");
 }
 
 // ---------- the sums ----------
@@ -68,7 +72,7 @@ function totalsSection(view, filter) {
   return `<section class="studio-section" aria-labelledby="cost-sums-h">
 <h2 id="cost-sums-h">What it costs${scope ? `: ${esc(scope)}` : ""}</h2>
 ${view.totals.length ? `<ul class="studio-cost-totals">${cards}</ul>` : `<p class="ob-text-secondary">Nothing is counted${scope ? " for this filter" : ""} yet.</p>`}
-<p class="ob-text-secondary">Monthly run-rate: the active monthly costs plus a twelfth of the active yearly ones. Yearly projection: the same for a whole year. One-off: costs paid once, started this calendar year. Each currency on its own: amounts are never converted or added across currencies.</p>
+<p class="ob-text-secondary">Monthly run-rate: the active monthly costs plus a twelfth of the active yearly ones. Yearly projection: the same for a whole year. One-off: costs paid once, started this calendar year. A cost that starts after today, or whose last day has passed, counts in none of them. Each currency on its own: amounts are never converted or added across currencies.</p>
 </section>`;
 }
 
@@ -113,7 +117,7 @@ ${td("What", `${esc(e.what)}${e.provider ? `<br><span class="ob-text-secondary">
 ${td("Product", esc(productLabel(e.product)))}
 ${td("Category", esc(CATEGORY_LABELS[e.category]))}
 ${td("Amount", `${money(e.amountMinor, e.currency)} ${cadenceWord(e)}`, "studio-cost-num")}
-${td("Status", statusBadge(e))}
+${td("Status", statusBadge(e, view.today))}
 ${td("Renews", e.renews ? day(e.renews) : e.ends ? `ends ${day(e.ends)}` : "&ndash;")}
 ${td("Approved in", e.approval ? refLink(e.approval, refs.knownQuestion) : "&ndash;")}
 </tr>`).join("\n");
@@ -182,7 +186,7 @@ const asValues = (e) => ({ product: e.product, category: e.category, what: e.wha
 
 const SOURCE_LABEL = { "director-terminal": "your terminal", console: "the Console", "console-remote": "the Console (remote)", approval: "your approval" };
 
-function entryDetail(e, ctx, filter, opts, refs, { values, error = "", which = "" } = {}) {
+function entryDetail(e, ctx, filter, opts, refs, today, { values, error = "", which = "" } = {}) {
   const history = e.history.map((r) => `<tr><th scope="row">Revision ${esc(String(r.rev))}</th>${td("When", esc(r.ts.replace("T", " ").slice(0, 16)))}${td("From", esc(SOURCE_LABEL[r.source] ?? r.source))}${td("Amount", `${money(r.amountMinor, r.currency)} ${cadenceWord(r)}`, "studio-cost-num")}${td("Status", `${esc(r.status)}${r.ends ? `, ends ${day(r.ends)}` : ""}`)}${td("Note", r.note ? esc(r.note) : "&ndash;")}</tr>`).join("\n");
   const historyTable = `<table class="ob-table studio-cost-history"><caption class="ob-visually-hidden">History of ${esc(e.id)}</caption><thead><tr><th scope="col">Revision</th><th scope="col">When</th><th scope="col">From</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Note</th></tr></thead><tbody>${history}</tbody></table>`;
   const back = costHref(filter, ["product", "category"]);
@@ -198,7 +202,7 @@ function entryDetail(e, ctx, filter, opts, refs, { values, error = "", which = "
     : "";
   const editError = which === "edit" ? error : "";
   return `<section class="ob-card studio-cost-entry" id="cost-entry" aria-labelledby="cost-entry-h">
-<header class="ob-card__header studio-question__head">${statusBadge(e)}<h2 class="ob-card__title" id="cost-entry-h"><code>${esc(e.id)}</code> ${esc(e.what)}</h2></header>
+<header class="ob-card__header studio-question__head">${statusBadge(e, today)}<h2 class="ob-card__title" id="cost-entry-h"><code>${esc(e.id)}</code> ${esc(e.what)}</h2></header>
 <div class="ob-card__body ob-stack">
 ${unbacked}${which === "end" && error ? callout("danger", "Not ended", error, { role: "alert" }) : ""}
 <dl class="studio-values"><div><dt>Product</dt><dd>${esc(productLabel(e.product))}</dd></div><div><dt>Category</dt><dd>${esc(CATEGORY_LABELS[e.category])}</dd></div><div><dt>Amount</dt><dd>${money(e.amountMinor, e.currency)} ${cadenceWord(e)}</dd></div>${e.provider ? `<div><dt>Provider</dt><dd>${esc(e.provider)}</dd></div>` : ""}<div><dt>Starts</dt><dd>${day(e.starts)}</dd></div>${e.approval ? `<div><dt>Approved in</dt><dd>${refLink(e.approval, refs.knownQuestion)}</dd></div>` : ""}</dl>
@@ -229,14 +233,16 @@ ${codeBlock(cliCommand(ctx, 'ask --project tally --action spend --amount 12 --ca
  * costView of the ledger; all: whether any entry exists at all; products: the names for the dropdowns; currency: the
  * default (STUDIO_CURRENCY); errorFor: "add", "edit" or "end", where a refusal is shown with what was typed.
  */
-export function costsPage(view, ctx = {}, { all = 0, filter = { product: "", category: "", entry: "" }, products = [], currency = DEFAULT_CURRENCY, refs = {}, values, error = "", errorFor = "", skipped = 0 } = {}) {
+export function costsPage(view, ctx = {}, { all = 0, filter = { product: "", category: "", entry: "" }, products = [], currency = DEFAULT_CURRENCY, refs = {}, values, error = "", errorFor = "", skipped = 0, storeUnreadable = false } = {}) {
   const r = { knownQuestion: refs.knownQuestion ?? (() => false) };
   const names = [...new Set([...products, ...view.entries.map((e) => e.product)])].filter((n) => n !== SHARED && NAME_RE.test(n)).sort();
   const opts = { products: names, currency: CURRENCIES.includes(currency) ? currency : DEFAULT_CURRENCY };
   const entry = filter.entry ? view.entries.find((e) => e.id === filter.entry) : null;
   const unbacked = view.entries.filter((e) => e.unbacked).length;
+  const fromApproval = view.entries.some((e) => e.origin === "approval");
   const notes = [
-    unbacked ? callout("warning", `${plural(unbacked, "entry", "entries")} not counted`, "They say they came from an approval the question store does not show. Open one to see why.", { role: "status" }) : "",
+    storeUnreadable && fromApproval ? callout("warning", "The question store could not be read", "Costs that came from an approval cannot be confirmed right now, so they show as not backed and are left out of the sums. They count again once the store can be read; check it with studio questions.", { role: "status" }) : "",
+    unbacked && !(storeUnreadable && fromApproval) ? callout("warning", `${plural(unbacked, "entry", "entries")} not counted`, "They say they came from an approval the question store does not show. Open one to see why.", { role: "status" }) : "",
     skipped ? callout("info", "Some ledger lines were skipped", `${plural(skipped, "line")} in the ledger file are not valid entries (edited by hand, or cut off). They are ignored.`, { role: "status" }) : "",
     filter.entry && !entry ? callout("info", "No such entry here", `${filter.entry} is not in this list. It may not exist, or the filter hides it.`, { role: "status" }) : "",
   ].join("");
@@ -249,7 +255,7 @@ ${productTiles(view, filter)}
 ${categoryForm(filter)}
 </section>
 ${renewalsSection(view, filter)}
-${entry ? entryDetail(entry, ctx, filter, opts, r, errorFor === "edit" || errorFor === "end" ? { values: errorFor === "edit" ? values : undefined, error, which: errorFor } : {}) : ""}
+${entry ? entryDetail(entry, ctx, filter, opts, r, view.today, errorFor === "edit" || errorFor === "end" ? { values: errorFor === "edit" ? values : undefined, error, which: errorFor } : {}) : ""}
 ${entriesTable(view, filter, r)}` : emptyHelp(ctx)}`;
   return layout({ title: "Costs", current: "costs", body, ctx });
 }

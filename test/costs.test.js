@@ -223,7 +223,12 @@ test("ask --action spend with an amount: the spend block stored, exactly Approve
   assert.throws(() => askSpend(st, { amount: "1.234" }), /--amount must be/);
   assert.throws(() => askSpend(st, { cadence: "daily" }), /--cadence must be one of/);
   assert.throws(() => askSpend(st, { product: "Not A Name" }), /--product must be/);
-  assert.throws(() => askSpend(st, { what: "" }), /--what must not be empty|--what must be text/);
+  assert.throws(() => askSpend(st, { what: "" }), /--what is required/);
+  // The same word rules as a ledger entry, at ask time (lib/spend.js cleanCostText).
+  assert.throws(() => askSpend(st, { what: "pay someone@example.com" }), /--what contains an email address/);
+  assert.throws(() => askSpend(st, { provider: "<b>x</b>" }), /--provider must be plain words/);
+  assert.throws(() => askSpend(st, { what: "x".repeat(101) }), /--what is too long/);
+  assert.equal(askSpend(st, { what: "Web\u200b hosting\u0007" }).spend.what, "Web hosting");
   assert.throws(() => askSpend(st, { what: `key ${FAKE.sk}` }), /secret/);
   // Without the fields a spend question works as before.
   assert.equal(ask(st, { project: "tally", action: "spend", summary: "Buy a domain?", options: ["yes", "no"] }, NOW).question.spend, undefined);
@@ -330,10 +335,10 @@ test("doctorLine: warn within 14 days or past due, info otherwise or when empty;
 
 // ---------- the CLI ----------
 
-async function cli(argv, { env = {}, stateDir, knownProducts = async () => KNOWN } = {}) {
+async function cli(argv, { env = {}, stateDir, knownProducts = async () => KNOWN, plannerProduct = async () => null } = {}) {
   let out = "";
   let err = "";
-  const code = await C.main(argv, { env: { STUDIO_STATE_DIR: stateDir, ...env }, stdout: (s) => (out += s), stderr: (s) => (err += s), now: () => NOW, today: () => TODAY, knownProducts });
+  const code = await C.main(argv, { env: { STUDIO_STATE_DIR: stateDir, ...env }, stdout: (s) => (out += s), stderr: (s) => (err += s), now: () => NOW, today: () => TODAY, knownProducts, plannerProduct, lockMs: 50 });
   return { code, out, err };
 }
 
@@ -432,7 +437,8 @@ test("studio ask --action spend: the flags, the product from --project or studio
   assert.match(err, /for --action spend only/);
   // The Director approves at the terminal (no agent markers): the cost is recorded at once, once.
   assert.equal(await run(["answer", "set", ref, "Approve", "--source", "cli"], { USER: "director" }), 0, err);
-  assert.match(err, /^recorded cost C-1 for Q-1\n$/);
+  // The cost is printed first (before anything is recorded), then the entry it became.
+  assert.match(err, /^Q-1: Approve records exactly this: £12\.00 a month, hosting, Provider X, for tally — about £144\.00 a year \(Web hosting\)\nrecorded cost C-1 for Q-1\n$/);
   assert.equal(await run(["answer", "set", ref, "Approve", "--source", "cli"]), 1);
   assert.match(err, /already answered/);
   assert.equal(lines(st).length, 1);
@@ -448,4 +454,164 @@ test("bin/studio costs: help lists it; --dry-run is refused", async () => {
   const dry = spawnSync(join(ROOT, "bin", "studio"), ["costs", "list", "--dry-run"], { env, encoding: "utf8" });
   assert.equal(dry.status, 2);
   assert.match(dry.stderr, /no --dry-run/);
+});
+
+// ---------- review round: dates, answer day, question store, planner scope, lists that only grow ----------
+
+test("a cost that starts after today counts in no sum; one whose last day has passed neither counts nor warns, even while marked active", () => {
+  const e = (o) => ({ id: "C-1", status: "active", currency: "EUR", amountMinor: 1200, cadence: "monthly", starts: "2026-01-01", ...o });
+  const future = [e({ starts: "2026-12-31" }), e({ cadence: "yearly", starts: "2027-03-01" }), e({ cadence: "one-off", starts: "2026-12-31" })];
+  assert.deepEqual(S.totals(future, TODAY), []);
+  assert.equal(S.totals([e({ starts: TODAY })], TODAY)[0].monthlyMinor, 1200, "starting today counts today");
+  assert.equal(S.totals([e({ cadence: "one-off", starts: TODAY })], TODAY)[0].oneOffMinor, 1200);
+  // Last day yesterday, still active, renewal day passed: no sum, no renewal.
+  const lapsed = e({ ends: "2026-12-29", renews: "2026-12-15" });
+  assert.deepEqual(S.totals([lapsed], TODAY), []);
+  assert.deepEqual(S.renewals([lapsed], TODAY, 60), []);
+  assert.deepEqual(S.renewals([e({ ends: TODAY, renews: "2026-12-15" })], TODAY, 60).map((r) => r.overdue), [true], "last day today: still running");
+  // A future-starting entry still lists its first renewal (it is coming).
+  assert.equal(S.renewals([e({ starts: "2027-01-10", renews: "2027-01-10" })], TODAY, 60).length, 1);
+  assert.equal(C.statusWord(e({ starts: "2027-01-10" }), TODAY), "starts 2027-01-10");
+  assert.equal(C.statusWord(lapsed, TODAY), "ended 2026-12-29");
+  assert.equal(C.statusWord(e({ status: "ended" }), TODAY), "ended");
+  assert.equal(C.statusWord(e({}), TODAY), "active");
+});
+
+test("doctorLine: an active entry past its last day gives no warning; a future one counts as not active yet", () => {
+  const st = fresh();
+  add(st, { starts: "2026-11-01", renews: "2026-12-20", ends: "2026-12-29" });
+  assert.match(C.doctorLine(st, { today: TODAY }), /^info\t/);
+});
+
+test("an approval entry starts on the local day of the Director's answer, not the day it is written (across a year boundary)", () => {
+  const st = fresh();
+  const q = askSpend(st, {});
+  const answered = new Date(2026, 11, 31, 23, 30); // 31 December, 23:30 local time
+  record(st, { ref: q.ref, answer: "Approve", source: "console", by: "console", confirm: { method: "console", at: answered.toISOString() } }, answered);
+  const [row] = C.syncApprovals(st, { now: new Date(2027, 0, 2, 9, 0) });
+  assert.equal(row.starts, "2026-12-31");
+  // It is a cost that ran in 2026: on 2 January it counts in the 2027 run-rate (recurring), and as a one-off it
+  // would have been last year's.
+  assert.equal(C.costView(entries(st), { today: "2027-01-02" }).totals[0].monthlyMinor, 1200);
+});
+
+test("when the question store cannot be read, approval entries are not counted and doctor and list say why", async () => {
+  const st = fresh();
+  const q = askSpend(st, {});
+  approve(st, q.ref);
+  C.syncApprovals(st, { now: NOW });
+  add(st, { what: "Manual" });
+  const { paths: dpaths } = await import("../lib/director.js");
+  const qfile = dpaths(st).questions;
+  const saved = readFileSync(qfile);
+  const { rmSync, mkdirSync: mk, writeFileSync: wf } = await import("node:fs");
+  rmSync(qfile);
+  mk(qfile); // a folder where the file should be: the store cannot be read
+  try {
+    assert.equal(C.readQuestionStore(st).ok, false);
+    const [status, title, , fix] = C.doctorLine(st, { today: TODAY }).split("\t");
+    assert.deepEqual([status, title, fix], ["info", "costs not fully checked: the question store could not be read", "bin/studio questions"]);
+    const r = await cli(["list", "--json"], { stateDir: st });
+    assert.match(r.err, /question store could not be read/);
+    assert.equal(JSON.parse(r.out).totals[0].monthlyMinor, 1200, "only the manual entry");
+  } finally {
+    rmSync(qfile, { recursive: true });
+    wf(qfile, saved);
+  }
+  assert.equal(C.readQuestionStore(st).ok, true);
+});
+
+test("a planner session reads its own product's costs only: filled in, another --product refused, show of another product refused", async () => {
+  const st = fresh();
+  add(st, { product: "tally" });
+  add(st, { product: "notes" });
+  add(st, { product: "studio" });
+  const planner = { env: { CLAUDECODE: "1" }, plannerProduct: async () => "tally" };
+  const run = (argv, o = planner) => cli(argv, { stateDir: st, ...o });
+  let r = await run(["list", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out).entries.map((e) => e.product), ["tally"]);
+  r = await run(["list", "--product", "tally"]);
+  assert.equal(r.code, 0);
+  for (const other of ["notes", "studio"]) {
+    r = await run(["list", "--product", other]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /works on tally; it reads the costs of tally only/);
+  }
+  assert.equal((await run(["show", "C-1"])).code, 0);
+  r = await run(["show", "C-2"]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /reads the costs of tally only/);
+  // Another agent (not in a planner worktree) and the Director read everything.
+  r = await run(["list", "--json"], { env: { CLAUDECODE: "1" }, plannerProduct: async () => null });
+  assert.equal(JSON.parse(r.out).entries.length, 3);
+  r = await run(["list", "--json"], { plannerProduct: async () => "tally" });
+  assert.equal(JSON.parse(r.out).entries.length, 3, "no agent markers: the Director's terminal");
+});
+
+test("studio costs show never writes: an approved spend question gets its entry from list, not show", async () => {
+  const st = fresh();
+  add(st, {});
+  const q = askSpend(st, {});
+  approve(st, q.ref);
+  await cli(["show", "C-1"], { stateDir: st });
+  assert.equal(lines(st).length, 1);
+  await cli(["list"], { stateDir: st });
+  assert.equal(lines(st).length, 2);
+});
+
+test("a full ledger or a busy lock during studio answer set: the answer is still recorded, and the next list writes the entry", async () => {
+  const { mkdirSync: mk, rmSync, truncateSync, writeFileSync: wf } = await import("node:fs");
+  for (const how of ["busy", "full"]) {
+    const st = fresh();
+    const q = askSpend(st, {});
+    const p = C.costPaths(st);
+    mk(p.dir, { recursive: true, mode: 0o700 });
+    if (how === "busy") {
+      mk(p.lock);
+      wf(join(p.lock, "owner"), `${process.pid} test`); // held by a live process: never broken as stale
+    }
+    else wf(p.file, `${"x".repeat(C.LIMITS.storeBytes)}\n`);
+    let err = "";
+    let out = "";
+    const code = await directorMain(["answer", "set", q.ref, "Approve", "--source", "cli"], { env: { STUDIO_STATE_DIR: st, USER: "director" }, stdout: (s) => (out += s), stderr: (s) => (err += s), now: () => NOW, knownProducts: async () => KNOWN, costLockMs: 50 });
+    assert.equal(code, 0, `${how}: ${err}`);
+    assert.match(err, /was not written yet .*studio costs list writes it/, how);
+    assert.equal(JSON.parse(out).answer, "Approve");
+    assert.equal(state(st).find((x) => x.ref === q.ref).answer.answer, "Approve");
+    if (how === "busy") rmSync(p.lock, { recursive: true });
+    else truncateSync(p.file, 0);
+    await cli(["list"], { stateDir: st });
+    assert.deepEqual(C.readLedger(st, { questions: state(st) }).entries.map((e) => [e.approval, Boolean(e.unbacked)]), [[q.ref, false]], how);
+  }
+});
+
+test("studio questions shows a spend question's cost line (text and --json); Telegram's text carries it too", async () => {
+  const st = fresh();
+  const q = askSpend(st, { provider: "Provider X" });
+  ask(st, { project: "tally", action: "spend", summary: "Buy a domain?", options: ["yes", "no"] }, NOW);
+  let out = "";
+  await directorMain(["questions"], { env: { STUDIO_STATE_DIR: st }, stdout: (s) => (out += s), stderr: () => {}, now: () => NOW });
+  assert.match(out, /^Q-1\topen\ttally[^\n]*\n\tApprove records exactly this: €12\.00 a month, hosting, Provider X, for tally — about €144\.00 a year \(Web hosting\)\nQ-2[^\n]*\n\tCost: no amount given; Approve records nothing under Costs\n$/);
+  out = "";
+  await directorMain(["questions", "--json"], { env: { STUDIO_STATE_DIR: st }, stdout: (s) => (out += s), stderr: () => {}, now: () => NOW });
+  assert.deepEqual(JSON.parse(out).map((x) => x.costLine), ["Approve records exactly this: €12.00 a month, hosting, Provider X, for tally — about €144.00 a year (Web hosting)", "Cost: no amount given; Approve records nothing under Costs"]);
+  const { composeQuestion } = await import("../lib/notify.js");
+  const text = composeQuestion(state(st).find((x) => x.ref === q.ref));
+  assert.match(text, /\nApprove records exactly this: €12\.00 a month/);
+  assert.match(text, /Answers sent in this chat are not accepted/);
+  assert.equal(S.spendText({ action: "deploy" }), "");
+});
+
+test("the category and currency lists only grow; a line with a value this version does not know is skipped, never mapped to other; effective is reserved", () => {
+  for (const v of ["hosting", "domain", "database", "storage", "email", "payments", "monitoring", "auth", "ai-api", "tools", "other"]) assert.ok(S.CATEGORIES.includes(v), v);
+  for (const v of ["EUR", "USD", "GBP", "RON", "CHF"]) assert.ok(S.CURRENCIES.includes(v), v);
+  const st = fresh();
+  add(st, {});
+  const good = JSON.parse(lines(st)[0]);
+  appendFileSync(C.costPaths(st).file, [{ ...good, id: "C-2", category: "rent" }, { ...good, id: "C-3", currency: "JPY" }, { ...good, id: "C-4", effective: "2027-01-01" }, { ...good, id: "C-5", effective: "soon" }].map((o) => JSON.stringify(o)).join("\n") + "\n");
+  const { entries: list, skipped } = C.readLedger(st);
+  assert.deepEqual(list.map((e) => e.id), ["C-4", "C-1"]);
+  assert.equal(list[0].effective, "2027-01-01");
+  assert.equal(skipped, 3);
 });

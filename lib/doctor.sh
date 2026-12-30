@@ -685,8 +685,6 @@ doctor_agent_web_tools() {
   fi
 }
 
-# doctor_web_guidance: the pinned Modern Web Guidance skill is linked, its cached package matches the sha512 in
-# config/agent-tools.json, and no upstream auto-updating install sits next to it. Read-only (lib/web-guidance.js check).
 # doctor_costs: a warning when an active recurring cost renews within 14 days or its renewal day has passed (lib/costs.js
 # doctor-line, read-only); information otherwise. Never a FAIL and never "needs you": the Director decides what to do.
 doctor_costs() {
@@ -708,6 +706,8 @@ EOF_COSTS
   esac
 }
 
+# doctor_web_guidance: the pinned Modern Web Guidance skill is linked, its cached package matches the sha512 in
+# config/agent-tools.json, and no upstream auto-updating install sits next to it. Read-only (lib/web-guidance.js check).
 doctor_web_guidance() {
   if ! have node; then
     info web-guidance agents "Modern Web Guidance not checked: node is not installed"

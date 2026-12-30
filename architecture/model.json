@@ -692,6 +692,10 @@
         },
         {
           "type": "file",
+          "value": "lib/products-known.js"
+        },
+        {
+          "type": "file",
           "value": "dashboard/lessons-page.js"
         },
         {

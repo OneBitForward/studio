@@ -6,7 +6,7 @@ import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 import { effectiveTier } from "../lib/director.js";
 import { GATE_DEFS, bindingProblem, shortFingerprint } from "../lib/approval-record.js";
-import { describeSpend, readSpend } from "../lib/spend.js";
+import { SPEND_LABEL, describeSpend, readSpend } from "../lib/spend.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -538,9 +538,10 @@ export function coverageBlock(q, drifted = false) {
 export function spendLine(q) {
   if (!q || q.action !== "spend") return "";
   const s = readSpend(q.spend);
+  // The structured cost is the prominent line, above the agent's own words: it is what the ledger gets.
   return s
-    ? `<p class="studio-spend"><strong>Cost:</strong> ${esc(describeSpend(s))}. <span class="ob-text-secondary">${esc(s.what)}. Approve records it under Costs.</span></p>`
-    : `<p class="studio-spend"><strong>Cost:</strong> no amount given. <span class="ob-text-secondary">Approving records nothing under Costs; add it there yourself if it costs money.</span></p>`;
+    ? `<div class="studio-spend"><p class="studio-spend__label">${esc(SPEND_LABEL)}</p><p class="studio-spend__cost">${esc(describeSpend(s))}</p><p class="ob-text-secondary">For: ${esc(s.what)}. This, not the summary, is what Approve records under Costs.</p></div>`
+    : `<div class="studio-spend"><p class="studio-spend__label">Cost: no amount given</p><p class="ob-text-secondary">Approving records nothing under Costs; add it there yourself if it costs money.</p></div>`;
 }
 
 function questionItem(q, ctx, from) {
@@ -555,8 +556,8 @@ function questionItem(q, ctx, from) {
   return `<li class="ob-card studio-question" data-kind="${kind}">
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
-<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
-${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}${spendLine(q)}
+${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
+${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
 ${ref ? withdrawForm(ref, ctx, from) : ""}
@@ -573,8 +574,8 @@ export function confirmAnswerPage(q, answer, ctx = {}, from = "questions") {
 <section class="ob-card studio-confirm" aria-labelledby="confirm-h">
 <header class="ob-card__header studio-question__head">${badge("warn", "High-stakes")}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
-<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
-${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}${spendLine(q)}
+${spendLine(q)}<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
+${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
 <form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
 <button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
 <a class="ob-button ob-button--ghost" href="${back}">Cancel</a>
