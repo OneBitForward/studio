@@ -77,7 +77,7 @@ function applyFilter(m, filter) {
     bar.hidden = !filter;
     bar.querySelector("[data-filter-text]").textContent = filter ? `Showing ${note} only.` : "";
   }
-  for (const input of document.querySelectorAll("form[data-recheck] input[name=status]")) input.value = filter;
+  for (const input of document.querySelectorAll("form[data-recheck] input[name=status], form.studio-confirm-form input[name=status]")) input.value = filter;
   history.replaceState(null, "", m.filterUrl(location.href, filter));
   announce(filter ? `Showing ${note} only: ${plan.shown} of ${plan.total}.` : `Showing all ${plan.total} checks.`);
 }
