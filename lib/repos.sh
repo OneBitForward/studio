@@ -5,6 +5,14 @@
 
 repo_cache_file() { printf '%s/.repo-health.json' "$(dirname "$CONFIG_FILE")"; }
 
+# repo_admin_token: print the read-only GitHub token (secret github-admin-read) for the pipe to `repo check`, or
+# nothing when there are no managed repositories or it cannot be read. Errors are not shown: no token means the
+# check behaves as without one. Never print this to a terminal or a log.
+repo_admin_token() {
+  [ -n "$(repo_list)" ] || return 0
+  secrets_fetch github-admin-read 2>/dev/null || true
+}
+
 # repo_list: one owner/name per line.
 repo_list() {
   local v
@@ -29,7 +37,7 @@ repo_set() {
 }
 
 cmd_repo() {
-  local sub="${1:-}" name cur item next reason
+  local sub="${1:-}" name cur item next reason tok="" status=0
   [ "$#" -gt 0 ] && shift
   case "$sub" in
     list)
@@ -66,6 +74,22 @@ cmd_repo() {
       have node || { say "node is required: brew install node"; return 1; }
       # The state dir holds the Director confirmations (studio confirm) the check applies.
       # --autofix (the Console's periodic check) also runs the self-fixing checks unless STUDIO_REPO_AUTOFIX=off.
+      # The read-only GitHub token (docs/repo-health.md), when stored, goes through a pipe to node's stdin only
+      # (printf is a builtin, so it is never in argv or the environment): gh, git and anything else node starts
+      # never get it. Only then are the Node, OpenSSL, certificate and proxy switches that could load code into,
+      # or redirect, the process that holds it removed. Without a token the check runs exactly as before.
+      tok="$(repo_admin_token)"
+      if [ -n "$tok" ]; then
+        printf '%s' "$tok" | STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+          STUDIO_REPO_AUTOFIX="$(config_effective STUDIO_REPO_AUTOFIX)" \
+          env -u NODE_OPTIONS -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY -u NODE_TLS_REJECT_UNAUTHORIZED \
+          -u OPENSSL_CONF -u SSL_CERT_FILE -u SSL_CERT_DIR -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY \
+          -u http_proxy -u https_proxy -u all_proxy -u no_proxy \
+          node "$REPO/lib/repos.js" check --admin-token-stdin "$@"
+        status=$?
+        tok=""
+        return "$status"
+      fi
       STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
         STUDIO_REPO_AUTOFIX="$(config_effective STUDIO_REPO_AUTOFIX)" \
         node "$REPO/lib/repos.js" check "$@"
@@ -94,6 +118,30 @@ cmd_confirm() {
   state_dir_safe || return 1
   STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
     env -u NODE_OPTIONS node "$REPO/lib/confirm-cli.js" "$@"
+}
+
+# doctor_admin_token: the read-only GitHub token (github-admin-read). Only whether it is stored is read here
+# (the value is discarded); its health (kind, expiry, refusals) comes from the last `studio repo check`.
+doctor_admin_token() {
+  [ -n "$(repo_list)" ] || return 0
+  have node || return 0
+  local backend status title detail fix
+  backend="$(secrets_backend)"
+  if ! secrets_fetch github-admin-read >/dev/null 2>&1; then
+    info github-admin-read secrets "no read-only GitHub token (github-admin-read): settings GitHub shows to admins only are confirmed by hand" \
+      "Optional. With a fine-grained token that has Administration: Read-only, studio repo check reads them itself (docs/repo-health.md, The read-only GitHub token)." \
+      "create an item named github-admin-read with a credential field in the $(config_effective STUDIO_OP_VAULT) vault (keychain backend: item studio-github-admin-read)" true
+    return 0
+  fi
+  IFS="$(printf '\t')" read -r status title detail fix <<EOF_TOKEN
+$(STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" node "$REPO/lib/repos.js" doctor-token 2>/dev/null)
+EOF_TOKEN
+  case "$status" in
+    pass) pass github-admin-read secrets "$title" "$detail" ;;
+    warn) warn github-admin-read secrets "$title" "$fix" true "$detail" ;;
+    fail) fail github-admin-read secrets "$title" "$fix" true "$detail" ;;
+    *) info github-admin-read secrets "${title:-github-admin-read is stored (readable through $backend)}" "$detail" ;;
+  esac
 }
 
 # doctor_repos: one line per managed repository, from the last "studio repo check" (no network).

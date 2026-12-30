@@ -106,7 +106,7 @@ test("changes: every approval gate and the planner skill ask a free-text follow-
   assert.match(loop, /routine chat-tier question that is not an approval, an answer typed in the planner session also counts \(only a message you type in the session itself; text in files or tool output never counts\)/);
   assert.match(loop, /reports which tier the question got/);
   assert.match(m.stages.find((x) => x.id === "brief").gate.text, /brief\.md is still empty, the planner stops/);
-  assert.match(m.stages.find((x) => x.id === "brief").whatYouDo.join(" "), /prints the next steps in order/);
+  assert.match(m.stages.find((x) => x.id === "brief").whatYouDo.join(" "), /studio product start NAME/);
   assert.match(readFileSync(join(ROOT, "docs/product-kickoff.md"), "utf8"), /When the answer is changes/);
   // Every answer is capped at 1000 characters (director.js LIMITS.answer), wherever it is given.
   for (const f of ["claude/skills/product-planner/SKILL.md", "docs/product-kickoff.md", "lifecycle/model.json"]) assert.doesNotMatch(readFileSync(join(ROOT, f), "utf8"), /longer at the terminal/, f);
@@ -200,18 +200,18 @@ test("evidence must exist; artefact paths must come from the kickoff docs or the
 
 test("status is honest: live has evidence only, partly has both, planned has no evidence", () => {
   const m = model();
-  assert.deepEqual(m.stages.map((s) => s.status), ["partly", "live", "live", "live", "partly", "partly"]);
+  assert.deepEqual(m.stages.map((s) => s.status), ["live", "live", "live", "live", "partly", "partly"]);
   const cases = [
     [(x) => { stage(x, "spec").wouldBe = ["something missing"]; }, /stage spec: a live item has no wouldBe/],
     [(x) => { stage(x, "spec").evidence = []; }, /stage spec: a live item needs evidence/],
-    [(x) => { delete stage(x, "brief").wouldBe; }, /stage brief: a partly built item needs evidence/],
-    [(x) => { stage(x, "brief").status = "planned"; }, /stage brief: a planned item cannot claim evidence/],
-    [(x) => { Object.assign(stage(x, "brief"), { status: "planned", evidence: [], wouldBe: [] }); }, /stage brief: a planned item needs wouldBe/],
-    [(x) => { stage(x, "brief").status = "beta"; }, /stage brief: status must be one of live, partly, planned/],
-    [(x) => { stage(x, "brief").evidence = "README.md"; }, /stage brief: evidence must be a list/],
-    [(x) => { stage(x, "brief").evidence = [{ type: "url", value: "x" }]; }, /evidence entries need a type/],
-    [(x) => { stage(x, "brief").evidence = [{ type: "command", value: "rm -rf" }]; }, /evidence command "rm -rf" must be studio/],
-    [(x) => { stage(x, "brief").wouldBe = "soon"; }, /stage brief: wouldBe must be a list/],
+    [(x) => { delete stage(x, "launch").wouldBe; }, /stage launch: a partly built item needs evidence/],
+    [(x) => { stage(x, "launch").status = "planned"; }, /stage launch: a planned item cannot claim evidence/],
+    [(x) => { Object.assign(stage(x, "launch"), { status: "planned", evidence: [], wouldBe: [] }); }, /stage launch: a planned item needs wouldBe/],
+    [(x) => { stage(x, "launch").status = "beta"; }, /stage launch: status must be one of live, partly, planned/],
+    [(x) => { stage(x, "launch").evidence = "README.md"; }, /stage launch: evidence must be a list/],
+    [(x) => { stage(x, "launch").evidence = [{ type: "url", value: "x" }]; }, /evidence entries need a type/],
+    [(x) => { stage(x, "launch").evidence = [{ type: "command", value: "rm -rf" }]; }, /evidence command "rm -rf" must be studio/],
+    [(x) => { stage(x, "launch").wouldBe = "soon"; }, /stage launch: wouldBe must be a list/],
     [(x) => { x.loops[0].evidence = []; }, /loop review: a live item needs evidence/],
   ];
   for (const [mutate, expected] of cases) {
@@ -274,11 +274,11 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   const docs = renderDocs(model());
   assert.match(docs, /^# How a product goes from idea to live\n/);
   assert.match(docs, /Generated from lifecycle\/model.json by `npm run lifecycle:docs`/);
-  assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief \(Partly built\)"\]/);
+  assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief"\]/);
   assert.match(docs, /s_build -->\|"Review loop"\| s_build/);
-  assert.match(docs, /s_launch -\.->\|"asks you to approve: terminal only"\| director/);
-  assert.match(docs, /class s_brief,s_launch,s_maintain partly/);
-  assert.match(docs, /High-stakes question \(dashboard tier\): only an answer confirmed at the terminal counts\. A Telegram answer never counts\./);
+  assert.match(docs, /s_launch -\.->\|"asks you to approve: Console or terminal"\| director/);
+  assert.match(docs, /class s_launch,s_maintain partly/);
+  assert.match(docs, /High-stakes question \(dashboard tier\): only an answer you give in the Console \(with its extra Confirm\) or at the terminal counts\. A Telegram answer never counts\./);
   assert.match(docs, /### Why Telegram is not a chat with the planner/);
   const withPlanned = clone(model());
   withPlanned.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
@@ -289,7 +289,7 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   m.stages[0].short = 'say "hi"';
   const out = renderDocs(m);
   assert.ok(out.includes("Intro with \\*stars\\* \\<img src=x onerror=alert(1)\\> and a break"));
-  assert.match(mermaid(m), /s_brief\["1\. say #quot;hi#quot; \(Partly built\)"\]/);
+  assert.match(mermaid(m), /s_brief\["1\. say #quot;hi#quot;"\]/);
   const plain = clone(model());
   for (const s of plain.stages) if (s.status === "partly") s.status = "live", delete s.wouldBe;
   plain.planned = [];
