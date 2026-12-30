@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync, chmodSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -164,22 +164,60 @@ test("--no-post prints the payload and posts nothing", opts, () => {
   assert.match(r.stdout, /not posted/);
 });
 
-test("unparsed output falls back to one summary comment", opts, () => {
-  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: "I found problems but forgot the JSON [see above" });
-  const r = f.review("7");
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /unparsed/);
-  const [p] = f.payloads();
-  assert.match(p.body, /unparsed/);
-  assert.match(p.body, /forgot the JSON/);
-  assert.deepEqual(p.comments, []);
+test("unparsed output posts a fixed line only, never the reviewer's text", opts, () => {
+  for (const out of ["I found problems but forgot the JSON [see above", "Looks fine to me: [] and nothing else", "Here you go:\n```json\n" + findings + "\n```\n", findings + "\nalso this"]) {
+    const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: out });
+    const r = f.review("7", "--json-out", join(f.root, "r.json"));
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /unparsed/);
+    const [p] = f.payloads();
+    assert.match(p.body, /\*\*unparsed\*\*: the reviewer's output was not exactly one JSON array of findings, so none of it is posted\./);
+    assert.doesNotMatch(p.body, /forgot|fine to me|In diff|also this/);
+    assert.deepEqual(p.comments, []);
+    const j = JSON.parse(readFileSync(join(f.root, "r.json"), "utf8"));
+    assert.equal(j.results[0].parsed, false);
+    assert.deepEqual(j.results[0].findings, []);
+  }
 });
 
-test("JSON inside a code fence with prose is still extracted", opts, () => {
-  const out = "Here you go:\n```json\n" + findings + "\n```\n";
-  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: out });
+test("only exactly one JSON array parses, optionally inside one code fence", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: "```json\n" + findings + "\n```\n" });
   assert.equal(f.review("7").status, 0);
   assert.equal(f.payloads()[0].comments.length, 2);
+});
+
+test("a severity other than high, medium or low is unknown and counts as high", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: JSON.stringify([{ path: "a.txt", line: 5, severity: "critical", title: "Bad", body: "x" }, { path: "a.txt", line: 6, title: "No severity", body: "y" }]) });
+  const r = f.review("7", "--json-out", join(f.root, "r.json"));
+  assert.equal(r.status, 0);
+  const j = JSON.parse(readFileSync(join(f.root, "r.json"), "utf8"));
+  assert.deepEqual(j.results[0].findings.map((x) => x.severity), ["unknown", "unknown"]);
+  assert.deepEqual(j.results[0].counts, { high: 2, medium: 0, low: 0 });
+});
+
+test("findings are cleaned and defanged before they are posted: no mention, no issue link, no HTML", opts, () => {
+  const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: JSON.stringify([{ path: "a.txt", line: 20, severity: "low", title: "fixes #12 @someone", body: "<img src=x> closes GH-3" }]) });
+  assert.equal(f.review("7").status, 0);
+  const [p] = f.payloads();
+  assert.doesNotMatch(p.body, /#12|@someone|<img|GH-3/);
+  assert.match(p.body, /\uff0312/);
+});
+
+test("a credential shape in a reviewer's output posts a fixed line only and exits 6", opts, () => {
+  const fake = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
+  for (const out of [JSON.stringify([{ path: "a.txt", line: 5, severity: "low", title: "key", body: `found ${fake}` }]), `not json ${fake}`]) {
+    const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: out });
+    const r = f.review("7", "--json-out", join(f.root, "r.json"));
+    assert.equal(r.status, 6, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout + r.stderr, new RegExp(fake));
+    const [p] = f.payloads();
+    assert.match(p.body, /looked like it held a credential, so none of it is posted or kept/);
+    assert.doesNotMatch(JSON.stringify(p), new RegExp(fake));
+    assert.deepEqual(p.comments, []);
+    const raw = readFileSync(join(f.root, "r.json"), "utf8");
+    assert.doesNotMatch(raw, new RegExp(fake));
+    assert.equal(JSON.parse(raw).results[0].secret, true);
+  }
 });
 
 test("claude reviewer uses the configured model, read-only tools and no API key", opts, () => {
@@ -313,4 +351,60 @@ test("--sha, --prompt security and --json-out: bound to the exact head, the secu
   assert.deepEqual([j.results[0].reviewer, j.results[0].ok, j.results[0].parsed, j.results[0].posted, j.results[0].reviewId], ["codex", true, true, true, 4242]);
   assert.deepEqual(j.results[0].counts, { high: 1, medium: 1, low: 2 });
   assert.match(f.payloads()[0].body, /^Security review by Codex/);
+});
+
+// A stub Claude that tries to read planted fake credentials outside the reviewed tree (the test's own HOME, the
+// state folder, the checkout) and a file inside it; it records what it could read.
+const PROBE = `#!/bin/sh
+echo "claude $*" >> "$STUB_LOG/claude.log"
+pwd -P > "$STUB_LOG/claude.cwd"
+cat > /dev/null
+for f in "$HOME/.config/fake/credentials" "$STUB_STATE/secret.txt" "$STUB_WORK/a.txt" "./a.txt" "./.studio-pr.diff"; do
+  if cat "$f" > /dev/null 2>&1; then echo "read $f" >> "$STUB_LOG/probe"; else echo "denied $f" >> "$STUB_LOG/probe"; fi
+done
+[ -e ./.git ] && echo "git present" >> "$STUB_LOG/probe"
+echo '[]'
+`;
+
+function confinedFixture() {
+  const f = fixture("STUDIO_REVIEWER=codex\n");
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "studio-review-home-")));
+  const state = realpathSync(mkdtempSync(join(tmpdir(), "studio-review-state-")));
+  mkdirSync(join(home, ".config", "fake"), { recursive: true });
+  writeFileSync(join(home, ".config", "fake", "credentials"), "fake credential\n");
+  writeFileSync(join(state, "secret.txt"), "fake state secret\n");
+  const stub = join(f.root, "stubs", "claude");
+  writeFileSync(stub, PROBE);
+  chmodSync(stub, 0o755);
+  Object.assign(f.env, { HOME: home, STUDIO_STATE_DIR: state, STUB_STATE: state, STUB_WORK: realpathSync(f.work) });
+  return f;
+}
+
+test("--confined: the Claude reviewer only, in an exported tree, denied the home folder, the state folder and the checkout", { skip: (!hasJq && "jq not installed") || (process.platform !== "darwin" && "sandbox-exec is macOS only") }, () => {
+  const f = confinedFixture();
+  const r = f.review("7", "--confined", "--json-out", join(f.root, "r.json"));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(existsSync(join(f.log, "codex.log")), false, "never Codex, whatever STUDIO_REVIEWER says");
+  const args = f.read("claude.log");
+  for (const flag of ["--restricted", "--safe-mode", "--strict-mcp-config", "--tools Read,Grep,Glob", "--permission-mode dontAsk", "--no-session-persistence", "--settings"]) assert.ok(args.includes(flag), flag);
+  const probe = f.read("probe");
+  assert.match(probe, /denied .*\.config\/fake\/credentials/);
+  assert.match(probe, /denied .*secret\.txt/);
+  assert.match(probe, /denied .*\/work\/a\.txt/);
+  assert.match(probe, /read \.\/a\.txt/);
+  assert.match(probe, /read \.\/\.studio-pr\.diff/);
+  assert.doesNotMatch(probe, /git present/);
+  assert.match(f.read("claude.cwd"), /^\/private\/tmp\/studio-review-tree\.[A-Za-z0-9]+\/src$/m);
+  assert.equal(JSON.parse(readFileSync(join(f.root, "r.json"), "utf8")).confined, true);
+  // The throwaway tree is gone afterwards.
+  assert.equal(existsSync(f.read("claude.cwd").trim()), false);
+});
+
+test("--confined refuses where there is no OS sandbox, and reviews nothing", { skip: (!hasJq && "jq not installed") || (process.platform === "darwin" && "macOS has sandbox-exec") }, () => {
+  const f = confinedFixture();
+  const r = f.review("7", "--confined");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout + r.stderr, /a confined review needs macOS's sandbox-exec/);
+  assert.equal(existsSync(join(f.log, "probe")), false);
+  assert.equal(f.payloads().length, 0);
 });

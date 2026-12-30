@@ -3,16 +3,29 @@
 # Sourced by bin/studio. Needs REPO, say, have, config_effective, config_validate.
 # Bash 3.2 compatible.
 #
-#   studio review <pr> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE]
+#   studio review <pr> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE] [--confined]
 #     --sha       review only when the PR head is exactly this commit (exit 5 otherwise; nothing is run or posted)
 #     --prompt    code (review/prompt.md, the default) or security (review/security-prompt.md); same output format
 #     --json-out  also write the result as JSON to FILE (studio product pr stores the findings by severity):
-#                 {v: 1, pr, sha, prompt, results: [{reviewer, model, ok, parsed, posted, reviewId, counts, findings}]}
+#                 {v: 1, pr, sha, prompt, confined, results: [{reviewer, model, ok, parsed, secret, posted, reviewId,
+#                 counts, findings}]}
+#     --confined  for code nobody here wrote (studio product pr): the Claude reviewer only, in a throwaway export of
+#                 the reviewed tree (no .git, links as plain files), with file tools confined to it (claude
+#                 --restricted, Read/Grep/Glob only, no MCP, no web) and, on macOS, under sandbox-exec, which denies
+#                 reading the home folder (except Claude's own login and settings), the state folder and the checkout.
+#                 Codex is never used here: its read-only sandbox still reads the whole disk and runs commands.
+#
+# Every reviewer's output goes through lib/review-guard.js before anything is posted or stored: only exactly one
+# JSON array parses; findings are cleaned, bounded and defanged; a credential shape anywhere posts a fixed line only
+# (exit 6). Unparsed output is never posted either: a fixed line says so.
 
 REVIEW_TMP=""
 REVIEW_TOP=""
+REVIEW_TREE=""
 
 review_cleanup() {
+  [ -n "$REVIEW_TREE" ] && rm -rf "$REVIEW_TREE"
+  REVIEW_TREE=""
   [ -n "$REVIEW_TMP" ] || return 0
   if [ -n "$REVIEW_TOP" ] && [ -d "$REVIEW_TMP/wt" ]; then
     git -C "$REVIEW_TOP" worktree remove --force "$REVIEW_TMP/wt" >/dev/null 2>&1 || true
@@ -79,35 +92,70 @@ review_run() {
   return "$rc"
 }
 
-# review_slice TEXT: from the first [ to the last ].
-review_slice() {
-  local s="$1"
-  case "$s" in *\[*) ;; *) return 1 ;; esac
-  case "$s" in *\]*) ;; *) return 1 ;; esac
-  s="[${s#*\[}"
-  printf '%s' "${s%\]*}]"
+# review_profile TREE: the sandbox-exec profile of a confined review (macOS). Reads in the home folder are denied
+# except what Claude Code itself needs to start and sign in (its settings and login, the keychain, its install);
+# the state folder and the reviewed checkout are denied wherever they are; writes in the home folder are denied
+# except Claude's own settings. The network stays open (Claude's model endpoint): the reviewer has no network tool.
+review_profile() {
+  local tree="$1" home cdir bin bindir p state=""
+  # The sandbox matches real paths (/tmp is /private/tmp on macOS): every path is resolved first.
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 1
+  cdir="${CLAUDE_CONFIG_DIR:-$home/.claude}"
+  [ -d "$cdir" ] && cdir="$(cd "$cdir" && pwd -P)"
+  if [ -n "${STUDIO_STATE_DIR:-}" ]; then state="$(cd "$STUDIO_STATE_DIR" 2>/dev/null && pwd -P)" || state="$STUDIO_STATE_DIR"; fi
+  bin="$(command -v claude)" || return 1
+  bin="$(realpath "$bin" 2>/dev/null || printf '%s' "$bin")"
+  bindir="$(dirname "$bin")"
+  for p in "$home" "$cdir" "$bindir" "$tree" "$REVIEW_TOP" "$state"; do
+    case "$p" in *[!A-Za-z0-9_./@+-]*) return 1 ;; esac
+  done
+  printf '(version 1)\n(allow default)\n'
+  printf '(deny file-read* (subpath "%s"))\n' "$home"
+  printf '(deny file-write* (subpath "%s"))\n' "$home"
+  printf '(allow file-read* (literal "%s") (subpath "%s") (literal "%s.json") (literal "%s/.claude.json") (subpath "%s/Library/Keychains") (subpath "%s/Library/Preferences") (subpath "%s/.local/share/claude") (subpath "%s"))\n' "$home" "$cdir" "$cdir" "$home" "$home" "$home" "$home" "$bindir"
+  printf '(allow file-write* (subpath "%s") (literal "%s/.claude.json") (regex #"^%s/\\.claude\\.json\\..*"))\n' "$cdir" "$home" "$(printf '%s' "$home" | sed 's/[.+]/\\&/g')"
+  printf '(deny file-read* (subpath "%s"))\n' "$REVIEW_TOP"
+  [ -n "$state" ] && printf '(deny file-read* (subpath "%s"))\n' "$state"
+  printf '(allow file-read* (subpath "%s"))\n(allow file-write* (subpath "%s/tmp"))\n' "$tree" "$tree"
 }
 
-# review_parse FILE: print normalized findings JSON (compact array). Return 1 when unparsable.
-review_parse() {
-  local raw cand ok='type == "array" and (length == 0 or any(.[]; type == "object"))'
-  raw="$(cat "$1")"
-  for cand in "$raw" "$(review_slice "$raw" 2>/dev/null || true)"; do
-    [ -n "$cand" ] || continue
-    if printf '%s' "$cand" | jq -e "$ok" >/dev/null 2>&1; then
-      printf '%s' "$cand" | jq -c '
-        [ .[] | select(type == "object") | {
-            path: ((.path // "") | tostring),
-            line: ((.line // null) | if type == "number" then floor elif type == "string" then (tonumber? // null) else null end),
-            severity: ((.severity // "low") | tostring | ascii_downcase | if . == "high" or . == "medium" or . == "low" then . else "low" end),
-            title: ((.title // "(untitled)") | tostring),
-            body: ((.body // "") | tostring) } ]
-        | sort_by(if .severity == "high" then 0 elif .severity == "medium" then 1 else 2 end)
-        | .[:10]'
-      return 0
-    fi
+# review_export TREE: the PR head's files, from the index of that commit, into TREE/src: no .git, symbolic links as
+# plain files holding their target text, no hooks, fsmonitor or filter of any configured driver.
+review_export() {
+  local tree="$1" idx="$REVIEW_TMP/export.index" names d
+  local -a cfg=(-c core.hooksPath=/dev/null -c core.fsmonitor= -c core.symlinks=false -c core.attributesFile=/dev/null)
+  names="$(git -C "$REVIEW_TOP" config --name-only --get-regexp '^filter\.' 2>/dev/null || true)"
+  for d in $(printf '%s\n' "$names" | sed -n 's/^filter\.\(.*\)\.[^.]*$/\1/p' | sort -u); do
+    case "$d" in *[!A-Za-z0-9_.-]*) return 1 ;; esac
+    cfg+=(-c "filter.$d.smudge=" -c "filter.$d.process=" -c "filter.$d.required=false")
   done
-  return 1
+  mkdir -p "$tree/src" "$tree/tmp" || return 1
+  GIT_INDEX_FILE="$idx" git -C "$REVIEW_TOP" "${cfg[@]}" read-tree "$sha" || return 1
+  GIT_INDEX_FILE="$idx" git -C "$REVIEW_TOP" "${cfg[@]}" checkout-index -a -f --prefix="$tree/src/" || return 1
+}
+
+# review_run_confined TREE PROMPT_FILE OUT_FILE: the Claude reviewer, confined to TREE/src (see the header).
+review_run_confined() {
+  local tree="$1" prompt="$2" out="$3" model bin rc=0
+  model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
+  [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] || { say "a confined review needs macOS's sandbox-exec; this machine has none, so nothing was reviewed"; return 1; }
+  review_profile "$tree" >"$REVIEW_TMP/claude.sb" || { say "could not write the review sandbox profile"; return 1; }
+  printf '%s\n' '{"permissions":{"deny":["Read(~/**)","Bash","WebFetch","WebSearch","Edit","Write"]},"disableAllHooks":true}' >"$REVIEW_TMP/claude.settings.json"
+  bin="$(command -v claude)"
+  bin="$(realpath "$bin" 2>/dev/null || printf '%s' "$bin")"
+  (cd "$tree/src" && env "${REVIEW_UNSET[@]}" STUDIO_AGENT=1 TMPDIR="$tree/tmp" /usr/bin/sandbox-exec -f "$REVIEW_TMP/claude.sb" "$bin" -p \
+    --model "$model" --restricted --safe-mode --strict-mcp-config \
+    --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob" \
+    --settings "$REVIEW_TMP/claude.settings.json" \
+    --permission-mode dontAsk --no-session-persistence \
+    <"$prompt" >"$out" 2>"$out.log") || rc=$?
+  return "$rc"
+}
+
+# review_guard FILE: lib/review-guard.js on one reviewer's raw output: one JSON line
+# {parsed, secret, kind, findings, counts}. Fails (status 1) when the guard cannot run: the caller posts nothing.
+review_guard() {
+  env -u NODE_OPTIONS node "$REPO/lib/review-guard.js" parse "$1"
 }
 
 # review_payload HEADER SHA FINDINGS VALID: print the review JSON payload.
@@ -129,12 +177,9 @@ review_payload() {
       }'
 }
 
-# review_payload_unparsed HEADER SHA RAW_FILE
-review_payload_unparsed() {
-  jq -n --arg header "$1" --arg sha "$2" --rawfile raw "$3" '
-    {commit_id: $sha, event: "COMMENT",
-     body: ($header + "\n\n**unparsed**: the reviewer output was not a JSON array. Raw output:\n\n````\n" + $raw[:60000] + "\n````"),
-     comments: []}'
+# review_payload_fixed HEADER SHA TEXT: a review with fixed text only (nothing a reviewer wrote).
+review_payload_fixed() {
+  jq -n --arg header "$1" --arg sha "$2" --arg text "$3" '{commit_id: $sha, event: "COMMENT", body: ($header + "\n\n" + $text), comments: []}'
 }
 
 # review_post PR PAYLOAD_FILE FALLBACK_FILE: post one review. Only when GitHub rejects the
@@ -153,22 +198,24 @@ review_post() {
   return 0
 }
 
-# review_result LABEL MODEL OK PARSED POSTED ID FINDINGS: one result line for --json-out.
+# review_result LABEL MODEL OK PARSED POSTED ID FINDINGS [SECRET]: one result line for --json-out. An unknown
+# severity counts as high.
 review_result() {
-  jq -nc --arg reviewer "$1" --arg model "$2" --argjson ok "$3" --argjson parsed "$4" --argjson posted "$5" --arg id "$6" --argjson f "$7" '
-    {reviewer: $reviewer, model: $model, ok: $ok, parsed: $parsed, posted: $posted,
+  jq -nc --arg reviewer "$1" --arg model "$2" --argjson ok "$3" --argjson parsed "$4" --argjson posted "$5" --arg id "$6" --argjson f "$7" --argjson secret "${8:-false}" '
+    {reviewer: $reviewer, model: $model, ok: $ok, parsed: $parsed, secret: $secret, posted: $posted,
      reviewId: (if $id == "" then null else ($id | tonumber) end),
-     counts: {high: ($f | map(select(.severity == "high")) | length), medium: ($f | map(select(.severity == "medium")) | length), low: ($f | map(select(.severity == "low")) | length)},
+     counts: {high: ($f | map(select(.severity == "high" or .severity == "unknown")) | length), medium: ($f | map(select(.severity == "medium")) | length), low: ($f | map(select(.severity == "low")) | length)},
      findings: $f}' >>"$REVIEW_TMP/results.jsonl"
 }
 
 cmd_review() {
-  local pr="" post=1 a reviewer reason rc=0 info sha base basesha wt label model header want="" kind=code jsonout="" promptfile
-  local usage="usage: studio review <pr-number> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE]"
+  local pr="" post=1 a reviewer reason rc=0 info sha base basesha wt label model header want="" kind=code jsonout="" promptfile confined=0 tree=""
+  local usage="usage: studio review <pr-number> [--no-post] [--sha FULL-SHA] [--prompt code|security] [--json-out FILE] [--confined]"
   while [ $# -gt 0 ]; do
     a="$1"
     case "$a" in
       --no-post) post=0 ;;
+      --confined) confined=1 ;;
       --sha | --prompt | --json-out)
         [ $# -ge 2 ] || { say "$usage"; return 2; }
         case "$a" in
@@ -205,11 +252,13 @@ cmd_review() {
     say "STUDIO_REVIEWER is invalid ($reviewer): $reason"
     return 2
   fi
+  # A confined review is the Claude reviewer's alone (see the header), whatever STUDIO_REVIEWER says.
+  [ "$confined" = 1 ] && reviewer=claude
   if [ "$reviewer" = none ]; then
     say "STUDIO_REVIEWER is none: no second review requested."
     return 0
   fi
-  for a in git gh jq; do
+  for a in git gh jq node; do
     have "$a" || { say "$a not on PATH. Install it with: brew install $a"; return 1; }
   done
   case "$reviewer" in codex | both) have codex || { say "codex not on PATH. Install it with: $(os_cli_install_hint codex)"; return 1; } ;; esac
@@ -252,6 +301,14 @@ cmd_review() {
     return 1
   fi
   valid="$(review_valid_lines "$REVIEW_TMP/pr.diff" | jq -R -s -c 'split("\n") | map(select(length > 0))')" || { say "could not read the PR diff"; return 1; }
+  if [ "$confined" = 1 ]; then
+    # Outside the home folder, which the sandbox denies (TMPDIR often lies inside it).
+    tree="$(mktemp -d /tmp/studio-review-tree.XXXXXX)" || return 1
+    REVIEW_TREE="$tree"
+    tree="$(cd "$tree" && pwd -P)" || return 1
+    review_export "$tree" || { say "could not export the PR head for a confined review"; return 1; }
+    cp "$REVIEW_TMP/pr.diff" "$tree/src/.studio-pr.diff"
+  fi
   review_prompt "$basesha" "$promptfile" >"$REVIEW_TMP/prompt.md"
   : >"$REVIEW_TMP/results.jsonl"
 
@@ -267,11 +324,16 @@ cmd_review() {
     [ "$kind" = security ] && header="${header/Second review/Security review}"
     local out="$REVIEW_TMP/$label.out" payload="$REVIEW_TMP/$label.json" findings summary
     if [ "$label" = claude ]; then
-      cp "$REVIEW_TMP/pr.diff" "$wt/.studio-pr.diff"
+      [ "$confined" = 1 ] || cp "$REVIEW_TMP/pr.diff" "$wt/.studio-pr.diff"
       { cat "$REVIEW_TMP/prompt.md"; printf '\nYou have no shell. The output of that git diff command is in the file .studio-pr.diff in the current directory. Read it, and read other files for context.\n'; } >"$REVIEW_TMP/prompt.claude.md"
     fi
-    local parsed=true
-    if ! review_run "$label" "$wt" "$REVIEW_TMP/prompt.md" "$out"; then
+    local parsed=true secret=false guard ran=0
+    if [ "$confined" = 1 ]; then
+      review_run_confined "$tree" "$REVIEW_TMP/prompt.claude.md" "$out" && ran=1
+    else
+      review_run "$label" "$wt" "$REVIEW_TMP/prompt.md" "$out" && ran=1
+    fi
+    if [ "$ran" = 0 ]; then
       say "FAIL    $label reviewer did not complete"
       review_result "$label" "$model" false false false "" "[]"
       rc=3
@@ -283,12 +345,26 @@ cmd_review() {
       rc=3
       continue
     fi
-    if findings="$(review_parse "$out")"; then
+    if ! guard="$(review_guard "$out")"; then
+      say "FAIL    the $label reviewer's output could not be checked; nothing was posted"
+      review_result "$label" "$model" false false false "" "[]"
+      rc=3
+      continue
+    fi
+    findings="$(printf '%s' "$guard" | jq -c '.findings')"
+    if [ "$(printf '%s' "$guard" | jq -r '.secret')" = true ]; then
+      review_payload_fixed "$header" "$sha" "The reviewer's output looked like it held a credential, so none of it is posted or kept. The Product Director decides what happens next." >"$payload"
+      cp "$payload" "$payload.plain"
+      summary="held: the output looked like it held a credential ($(printf '%s' "$guard" | jq -r '.kind'))"
+      secret=true
+      parsed=false
+      findings="[]"
+    elif [ "$(printf '%s' "$guard" | jq -r '.parsed')" = true ]; then
       review_payload "$header" "$sha" "$findings" "$valid" >"$payload"
       review_payload "$header" "$sha" "$findings" "[]" >"$payload.plain"
-      summary="$(printf '%s' "$findings" | jq -r '"\(map(select(.severity == "high")) | length) high, \(map(select(.severity == "medium")) | length) medium, \(map(select(.severity == "low")) | length) low"')"
+      summary="$(printf '%s' "$guard" | jq -r '"\(.counts.high) high, \(.counts.medium) medium, \(.counts.low) low"')"
     else
-      review_payload_unparsed "$header" "$sha" "$out" >"$payload"
+      review_payload_fixed "$header" "$sha" "**unparsed**: the reviewer's output was not exactly one JSON array of findings, so none of it is posted." >"$payload"
       cp "$payload" "$payload.plain"
       summary="unparsed output"
       parsed=false
@@ -298,18 +374,19 @@ cmd_review() {
       say "would post to PR #$pr ($label):"
       jq . "$payload"
       say "review $label: $summary (not posted)"
-      review_result "$label" "$model" true "$parsed" false "" "$findings"
+      review_result "$label" "$model" true "$parsed" false "" "$findings" "$secret"
     elif review_post "$pr" "$payload" "$payload.plain"; then
       say "review $label: $summary (posted to PR #$pr)"
-      review_result "$label" "$model" true "$parsed" true "$(cat "$payload.id" 2>/dev/null)" "$findings"
+      review_result "$label" "$model" true "$parsed" true "$(cat "$payload.id" 2>/dev/null)" "$findings" "$secret"
     else
       say "FAIL    could not post the $label review to PR #$pr"
-      review_result "$label" "$model" true "$parsed" false "" "$findings"
+      review_result "$label" "$model" true "$parsed" false "" "$findings" "$secret"
       rc=4
     fi
+    [ "$secret" = true ] && [ "$rc" = 0 ] && rc=6
   done
   if [ -n "$jsonout" ]; then
-    if ! { jq -s --argjson pr "$pr" --arg sha "$sha" --arg prompt "$kind" '{v: 1, pr: $pr, sha: $sha, prompt: $prompt, results: .}' "$REVIEW_TMP/results.jsonl" >"$jsonout.tmp" && mv "$jsonout.tmp" "$jsonout"; }; then
+    if ! { jq -s --argjson pr "$pr" --arg sha "$sha" --arg prompt "$kind" --argjson confined "$([ "$confined" = 1 ] && echo true || echo false)" '{v: 1, pr: $pr, sha: $sha, prompt: $prompt, confined: $confined, results: .}' "$REVIEW_TMP/results.jsonl" >"$jsonout.tmp" && mv "$jsonout.tmp" "$jsonout"; }; then
       say "FAIL    could not write $jsonout"
       rc=4
     fi

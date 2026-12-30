@@ -110,6 +110,13 @@ test("state: 0600 file in 0700 folders, damaged files read as problems, never as
   assert.equal(S.statusLine(S.readSlices(state, "pantry")), null);
   const s = S.newSlice(1, "x", "product/pantry/01-x");
   s.pushedSha = "a".repeat(40);
+  // A pushed slice without its repository, base branch or checkout is damaged, never "repos/undefined".
+  for (const k of ["repo", "base", "checkout"]) {
+    const d = { ...s, repo: "acme/platform", base: "main", checkout: "/x/platform", [k]: undefined };
+    assert.match(S.sliceProblem(d), /bad (repository|base branch|checkout)/, k);
+  }
+  Object.assign(s, { repo: "acme/platform", base: "main", checkout: "/x/platform" });
+  assert.equal(S.sliceProblem(s), null);
   S.writeSlices(state, "pantry", [s]);
   assert.equal(statSync(join(state, "product-pr", "pantry", "slices.json")).mode & 0o777, 0o600);
   assert.equal(statSync(join(state, "product-pr")).mode & 0o777, 0o700);
@@ -117,7 +124,7 @@ test("state: 0600 file in 0700 folders, damaged files read as problems, never as
   for (const st of S.STATES) {
     s.state = st;
     s.pr = { number: 4 };
-    s.question = { ref: "Q-3" };
+    s.question = { ref: "Q-3", key: "director:x", reason: "director" };
     S.writeSlices(state, "pantry", [s]);
     assert.match(S.statusLine(S.readSlices(state, "pantry")), /^slice 01 \(x\) PR #4: /, st);
   }
@@ -149,4 +156,55 @@ test("state: 0600 file in 0700 folders, damaged files read as problems, never as
   // An oversized file.
   writeFileSync(file, "x".repeat(1024 * 1024 + 1));
   assert.match(S.readSlices(state, "pantry").problem, /at most 1 MB/);
+});
+
+test("cleanSummary and defang: no protocol-relative link, no reference definition, nothing that closes an issue or mentions anyone", () => {
+  for (const bad of ["see //evil.example/x", "go (//evil.example)", "[a]: /x", "  [ref]: https://x", "[x][ref]"]) assert.throws(() => R.cleanSummary(bad), R.TextRefused, bad);
+  assert.equal(R.cleanSummary("Fixes #12, closes GH-3 and thanks @someone"), "Fixes \uff0312, closes GH\u20113 and thanks \uff20someone");
+  assert.equal(R.cleanSummary("paths like products/pantry/a//b stay"), "paths like products/pantry/a//b stay");
+  const body = R.prBody({ name: "pantry", n: 1, slug: "x", summary: "", accepted: [{ kind: "code", title: "resolves #4 <b>", path: "products/pantry/a.js", line: 2 }] });
+  assert.doesNotMatch(body, /#4|<b>/);
+  assert.doesNotMatch(R.mergeMessage({ name: "pantry", n: 1, slug: "x" }), /#\d/);
+});
+
+test("packageJsonChanges and lockfileChanges: what in a dependency change needs the Director", () => {
+  const j = (o) => JSON.stringify(o);
+  assert.deepEqual(R.packageJsonChanges(j({ dependencies: { a: "1.0.0" } }), j({ dependencies: { a: "1.0.1" } })), [], "a plain version change is the dependency policy's");
+  assert.deepEqual(R.packageJsonChanges(j({ dependencies: { a: "1.0.0" } }), j({ dependencies: { a: "npm:b@1.0.0" } })), ["a now from npm:b@1.0.0"]);
+  assert.deepEqual(R.packageJsonChanges(j({}), j({ devDependencies: { c: "git+https://x/y.git" } })), ["new dependency c"]);
+  assert.deepEqual(R.packageJsonChanges(j({ dependencies: { c: "1.0.0" } }), j({ devDependencies: { c: "file:../c" } })), ["c from file:../c"]);
+  assert.deepEqual(R.packageJsonChanges(j({ dependencies: { d: "1.0.0" } }), j({ dependencies: { d: "x/y" } })), ["d now from x/y"]);
+  assert.deepEqual(R.packageJsonChanges(j({ scripts: { a: "1" } }), j({ scripts: { a: "2" } })), ["changed scripts"]);
+  assert.deepEqual(R.packageJsonChanges(j({ scripts: { a: "1", b: "2" } }), j({ scripts: { b: "2", a: "1" } })), [], "key order is no change");
+  assert.deepEqual(R.packageJsonChanges(null, "[]"), ["a package.json that is not a JSON object"]);
+  assert.deepEqual(R.packageJsonChanges(null, j({ overrides: { e: "1.0.0" } })), ["new dependency e"]);
+  const lock = (pk) => j({ lockfileVersion: 3, packages: { "": {}, ...pk } });
+  const reg = (n, v) => ({ version: v, resolved: `https://registry.npmjs.org/${n}/-/${n}-${v}.tgz` });
+  assert.deepEqual(R.lockfileChanges(lock({ "node_modules/a": reg("a", "1.0.0") }), lock({ "node_modules/a": reg("a", "1.0.1") })), []);
+  assert.deepEqual(R.lockfileChanges(lock({}), lock({ "node_modules/a": reg("a", "1.0.0"), "node_modules/a/node_modules/b": reg("b", "1.0.0") })), ["new package a", "new package b"]);
+  assert.deepEqual(R.lockfileChanges(lock({ "node_modules/a": reg("a", "1.0.0") }), lock({ "node_modules/a": { ...reg("evil", "1.0.0"), name: "evil" } })), ["alias a for evil", "new package evil"]);
+  assert.deepEqual(R.lockfileChanges(lock({ "node_modules/a": reg("a", "1.0.0") }), lock({ "node_modules/a": { version: "1.0.0", resolved: "git+ssh://git@github.com/x/a.git#abc" } })), ["a from outside the npm registry"]);
+  assert.deepEqual(R.lockfileChanges(null, "{}"), ["a package-lock.json that is not a v2 or v3 lockfile"]);
+});
+
+test("the migration and deploy file names the threat model lists", () => {
+  const d = R.directorPaths(["products/p/db/migrate/1.rb", "products/p/prisma/schema.prisma", "products/p/src/db/schema.ts", "products/p/infra/main.tf", "products/p/terraform/x.json", "products/p/serverless.yml", "products/p/railway.json", "products/p/k8s/deploy.yaml", "products/p/Procfile", "products/p/netlify.toml", "products/p/render.yaml", "products/p/src/app.ts"]);
+  assert.deepEqual(d.migration, ["products/p/db/migrate/1.rb", "products/p/prisma/schema.prisma", "products/p/src/db/schema.ts"]);
+  assert.deepEqual(d.deploy, ["products/p/infra/main.tf", "products/p/terraform/x.json", "products/p/serverless.yml", "products/p/railway.json", "products/p/k8s/deploy.yaml", "products/p/Procfile", "products/p/netlify.toml", "products/p/render.yaml"]);
+});
+
+test("review-guard: exactly one JSON array; unknown severity; credential shapes fail closed", async () => {
+  const G = await import("../lib/review-guard.js");
+  assert.deepEqual(G.parseReviewOutput("[]"), []);
+  assert.deepEqual(G.parseReviewOutput("```json\n[]\n```"), []);
+  for (const bad of ["prose [] prose", "[] trailing", "```\n[]\n```\nmore", "[1]", "[[]]", "{}", ""]) assert.equal(G.parseReviewOutput(bad), null, bad);
+  const r = G.guardReview(JSON.stringify([{ severity: "critical", title: "x", body: "y", path: "a" }]));
+  assert.equal(r.findings[0].severity, "unknown");
+  assert.deepEqual(r.counts, { high: 1, medium: 0, low: 0 });
+  const k = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
+  for (const raw of [`no json ${k}`, JSON.stringify([{ severity: "low", title: k, body: "" }])]) {
+    const s = G.guardReview(raw);
+    assert.equal(s.secret, true);
+    assert.deepEqual(s.findings, []);
+  }
 });

@@ -1,6 +1,7 @@
 // studio product pr (lib/product-pr.js, lib/product-pr-worker.js): ship, the worker's state machine, status, findings
 // and next. Real git with a local bare "origin" (the fixture's github.com URL is rewritten to it); GitHub is a fake
 // client that reads that bare repository. No network, no real repository, no real state folder.
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
@@ -199,7 +200,7 @@ function fakeGitHub(m, { me = ME } = {}) {
     const id = S.ids++;
     S.reviews.set(pr, [...(S.reviews.get(pr) ?? []), { id, user: { login: me, id: 1 }, state: "COMMENTED" }]);
     S.threads.set(pr, [...(S.threads.get(pr) ?? []), ...fs.map((f, i) => ({ id: `T${id}-${i}`, isResolved: false, reviewId: id, author: me }))]);
-    return reviewResult({ v: 1, pr, sha, prompt: kind, results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: id, findings: fs }] }, sha);
+    return reviewResult({ v: 1, pr, sha, prompt: kind, confined: true, results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: id, findings: fs }] }, sha);
   };
   S.asked = [];
   S.answers = new Map();
@@ -226,7 +227,16 @@ function fakeGitHub(m, { me = ME } = {}) {
   return { S, gh, send, deps };
 }
 
-const tokenOf = (k) => readSlices(k.state, NAME).slices.at(-1).worker.token;
+// A worker clears its own record when it stops; a test that runs one again records a fresh one first, as ship does.
+const tokenOf = (k) => {
+  const r = readSlices(k.state, NAME);
+  const s = r.slices.at(-1);
+  if (!s.worker) {
+    s.worker = { pid: process.pid, token: randomBytes(16).toString("hex"), startedAt: new Date().toISOString() };
+    writeSlices(k.state, NAME, r.slices);
+  }
+  return s.worker.token;
+};
 const current = (k) => readSlices(k.state, NAME).slices.at(-1);
 const work = (k, fake, extra) => runWorker(NAME, tokenOf(k), fake.deps(k, extra));
 
@@ -462,7 +472,7 @@ test("worker: a migration, deploy configuration or a new dependency waits for th
   for (const [files, action, re] of [
     [{ [`products/${NAME}/db/migrations/001.sql`]: "create table x (id int);\n" }, "migration", /database migration/],
     [{ [`products/${NAME}/Dockerfile`]: "FROM scratch\n" }, "deploy", /deploy configuration/],
-    [{ [`products/${NAME}/package.json`]: `${JSON.stringify({ name: "pantry", dependencies: { leftpad: "1.0.0" } })}\n` }, "question", /new direct dependencies \(leftpad\)/],
+    [{ [`products/${NAME}/package.json`]: `${JSON.stringify({ name: "pantry", dependencies: { leftpad: "1.0.0" } })}\n` }, "question", /dependency changes \(new dependency leftpad\)/],
   ]) {
     const k = await kickoff();
     commitIn(k.wt, { ...DOCS, ...files });
@@ -478,10 +488,12 @@ test("worker: a migration, deploy configuration or a new dependency waits for th
     fake.S.answers.set("Q-1", { answer: "Merge" });
     assert.equal(await work(k, fake), "held");
     assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false);
-    // Shipping the same head again never asks again.
+    // Shipping the same head again resumes the worker, which never asks again about this head.
     const again = await ship(k);
-    assert.equal(again.spawned.length, 0);
+    assert.equal(again.ok, true);
+    assert.equal(await work(k, fake), "held");
     assert.equal(fake.S.asked.length, 1);
+    assert.match(current(k).lastError, /answered "Merge" for this commit/);
   }
   const k = await kickoff();
   commitIn(k.wt, { ...DOCS, [`products/${NAME}/fly.toml`]: "app = 'x'\n" });
@@ -755,10 +767,15 @@ test("status, findings and the command line: usage, malformed state never throws
 
 test("reviewResult: only a complete, parsed, posted review of exactly this head counts", () => {
   const sha = "b".repeat(40);
-  const r = (x) => ({ v: 1, sha, results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: 7, findings: [], ...x }] });
+  const r = (x) => ({ v: 1, sha, confined: true, results: [{ reviewer: "claude", ok: true, parsed: true, posted: true, reviewId: 7, findings: [], ...x }] });
   assert.equal(reviewResult(r({}), sha).ok, true);
+  assert.match(reviewResult({ ...r({}), confined: false }, sha).error, /did not run confined/);
+  assert.equal(reviewResult({ ...r({}), confined: false }, sha, { confined: false }).ok, true);
+  const secret = reviewResult(r({ ok: false, secret: true }), sha);
+  assert.equal(secret.secret, true);
+  assert.match(secret.error, /looked like it held a credential/);
   assert.match(reviewResult(r({}), "c".repeat(40)).error, /no result for this commit/);
-  assert.match(reviewResult({ v: 1, sha, results: [] }, sha).error, /no Code Reviewer is configured/);
+  assert.match(reviewResult({ v: 1, sha, confined: true, results: [] }, sha).error, /no Code Reviewer is configured/);
   assert.match(reviewResult(r({ ok: false }), sha).error, /did not complete/);
   assert.match(reviewResult(r({ parsed: false }), sha).error, /not a list of findings/);
   assert.match(reviewResult(r({ posted: false }), sha).error, /could not be posted/);
@@ -780,7 +797,7 @@ test("the worker's children: tokens never reach them; ask parses the ref; the re
     if (args[0] === "ask") return cb(null, "asked\nQ-17\n");
     if (args[0] === "review") {
       const out = args[args.indexOf("--json-out") + 1];
-      writeFileSync(out, JSON.stringify({ v: 1, sha: args[args.indexOf("--sha") + 1], results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: 3, findings: [{ severity: "low", title: "t" }] }] }));
+      writeFileSync(out, JSON.stringify({ v: 1, confined: true, sha: args[args.indexOf("--sha") + 1], results: [{ reviewer: "codex", ok: true, parsed: true, posted: true, reviewId: 3, findings: [{ severity: "low", title: "t" }] }] }));
       return cb(null, "");
     }
     return cb(null, "");
@@ -801,6 +818,7 @@ test("the worker's children: tokens never reach them; ask parses the ref; the re
   assert.deepEqual(r.counts, { high: 0, medium: 0, low: 1 });
   const rc = calls.at(-1);
   assert.deepEqual(rc.args.slice(0, 6), ["review", "4", "--sha", sha, "--prompt", "security"]);
+  assert.equal(rc.args.at(-1), "--confined");
   assert.equal(rc.opts.cwd, k.m.dir);
   assert.equal(rc.opts.env.ANTHROPIC_API_KEY, undefined);
   const failing = makeRunReview({ ...env, STUDIO_STATE_DIR: k.state }, { run: (b, a, o, cb) => cb(Object.assign(new Error("x"), { code: 5 })), studio: "/bin/studio" });
@@ -870,7 +888,7 @@ test("prCommand: ship prints the slice and how to follow it; --summary-stdin rea
   assert.match(err.join("\n"), /the validation approval does not stand at this commit/);
   // status after a few states, in text.
   const s = readSlices(k.state, NAME).slices;
-  Object.assign(s.at(-1), { state: "needs-director", pr: { number: 3, url: "u" }, checks: { sha: s.at(-1).pushedSha, state: "red", failed: ["ci"] }, reviews: { code: { sha: "d".repeat(40), high: 1, medium: 0, low: 0, findings: [] } }, question: { ref: "Q-2", reason: "director", action: "deploy", answered: null }, lastError: "x", worker: null });
+  Object.assign(s.at(-1), { state: "needs-director", pr: { number: 3, url: "u" }, checks: { sha: s.at(-1).pushedSha, state: "red", failed: ["ci"] }, reviews: { code: { sha: "d".repeat(40), high: 1, medium: 0, low: 0, findings: [] } }, question: { ref: "Q-2", key: "director:x", reason: "director", action: "deploy", answered: null }, lastError: "x", worker: null });
   writeSlices(k.state, NAME, s);
   const st = ctxFor(k.m);
   assert.equal(await PR.prCommand(["status", NAME], st.ctx, depsFor()), 0);
@@ -898,4 +916,258 @@ test("worker: a withdrawn question, a question that cannot be asked, and no answ
   let t = Date.now();
   assert.equal(await work(k, fake, { now: () => (t += 61 * 60_000) }), "waiting-for-director");
   assert.equal(fake.S.asked.length, 2);
+});
+
+// ---------- the review round: history, dependencies, tiers, foreign activity, locks, resume, approvals ----------
+
+test("ship: a secret in any commit being published is refused, even when a later commit removes it; the Director is asked once per head", async () => {
+  const k = await kickoff();
+  const fake = ["ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("");
+  commitIn(k.wt, { ...DOCS, [`products/${NAME}/src/config.js`]: `export const key = "${fake}";\n` }, "add");
+  const bad = g(k.wt, "rev-parse", "--short=7", "HEAD");
+  commitIn(k.wt, { [`products/${NAME}/src/config.js`]: "export const key = process.env.KEY;\n" }, "remove");
+  const asked = [];
+  const ask = async (q) => {
+    asked.push(q);
+    return "Q-41";
+  };
+  const r = await ship(k, {}, { ctx: { ask } });
+  refusedWith(r, new RegExp(`not pushed: commit ${bad} looks like it holds a GitHub token .*must not ship.*\\(Q-41\\)`));
+  assert.ok(!r.error.message.includes(fake.slice(4, 12)), "the secret itself is never shown");
+  assert.equal(g(k.m.bare, "branch", "--list", "product/*"), "", "nothing pushed");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].tier, "dashboard");
+  assert.equal(asked[0].kind, "blocker");
+  assert.ok(!asked[0].summary.includes(fake.slice(4, 12)));
+  refusedWith(await ship(k, {}, { ctx: { ask } }), /\(Q-41\)/);
+  assert.equal(asked.length, 1, "one question per head");
+  // A secret in a commit message is published too.
+  const k2 = await kickoff();
+  commitIn(k2.wt, DOCS, `docs\n\ntoken = ${fake}`);
+  refusedWith(await ship(k2, {}, { ctx: { ask } }), /looks like it holds a .* \(its message\)/);
+  // Bounded: more commits than the limit refuses.
+  assert.throws(() => PR.historySecrets(k2.wt, g(k2.wt, "rev-parse", "HEAD~1"), g(k2.wt, "rev-parse", "HEAD"), { commits: 0, bytes: 1024 }), /more than 0 commits/);
+  assert.throws(() => PR.historySecrets(k2.wt, g(k2.wt, "rev-parse", "HEAD~1"), g(k2.wt, "rev-parse", "HEAD"), { commits: 10, bytes: 10 }), /could not be scanned/);
+});
+
+test("ship: gitleaks runs with the harness's config, no ignore file of the repository, over the published commits only", async () => {
+  const { chmodSync } = await import("node:fs");
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  const bin = join(k.m.root, "bin");
+  mkdirSync(bin);
+  const p = join(bin, "gitleaks");
+  writeFileSync(p, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(k.m.root, "gitleaks.args")}"\nexit 0\n`);
+  chmodSync(p, 0o755);
+  assert.equal((await ship(k, {}, { ctx: { gitleaks: p } })).ok, true);
+  const args = (await import("node:fs")).readFileSync(join(k.m.root, "gitleaks.args"), "utf8").split("\n");
+  assert.equal(args[args.indexOf("--gitleaks-ignore-path") + 1], "/dev/null");
+  assert.match(args[args.indexOf("--config") + 1], /config\/gitleaks\.toml$/);
+  assert.ok(args.some((a) => /^--log-opts=[0-9a-f]{40}\.\.[0-9a-f]{40}$/.test(a)));
+  assert.equal(args.at(-2), k.wt);
+});
+
+test("worker: dependency changes (alias, git source, scripts, a new locked package) ask at dashboard tier", async () => {
+  const pkg = (o) => `${JSON.stringify({ name: "pantry", ...o })}\n`;
+  for (const [before, after, re] of [
+    [{ dependencies: { a: "1.0.0" } }, { dependencies: { a: "npm:evil@1.0.0" } }, /a now from npm:evil/],
+    [{ dependencies: { a: "1.0.0" } }, { dependencies: { a: "github:x/y" } }, /a now from github:x\/y/],
+    [{ scripts: { test: "x" } }, { scripts: { test: "x", postinstall: "y" } }, /changed scripts/],
+  ]) {
+    const k = await kickoff();
+    commitIn(k.wt, { ...DOCS, [`products/${NAME}/package.json`]: pkg(before) });
+    assert.equal((await ship(k)).ok, true);
+    const fake = fakeGitHub(k.m);
+    await work(k, fake);
+    // The first slice adds the file; a fix changes it, which is what is compared.
+    fake.S.findings = { code: [], security: [] };
+    assert.equal(current(k).state, "needs-director");
+    fake.S.answers.set("Q-1", { answer: "merge" });
+    await work(k, fake);
+    assert.equal(current(k).state, "merged");
+    use(k.m);
+    await PR.next({ name: NAME }, ctxFor(k.m).ctx, depsFor());
+    commitIn(k.wt, { [`products/${NAME}/package.json`]: pkg(after) });
+    assert.equal((await ship(k, { slug: "deps" })).ok, true);
+    const f2 = fakeGitHub(k.m);
+    f2.S.pulls = fake.S.pulls;
+    f2.S.next = fake.S.next;
+    await work(k, f2, { maxSteps: 3 });
+    assert.equal(current(k).state, "needs-director");
+    const q = f2.S.asked.at(-1);
+    assert.equal(q.tier, "dashboard");
+    assert.match(q.summary, re);
+  }
+});
+
+test("worker: someone else's review activity is one dashboard question per head; retry with a thread still open holds without asking again", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  fake.S.pulls.set(1, { number: 1, state: "open", head: `product/${NAME}/01-kickoff-docs`, author: ME, body: "" });
+  fake.S.next = 2;
+  fake.S.reviews.set(1, [{ id: 5, user: { login: "someone", id: 9 }, state: "COMMENTED" }]);
+  fake.S.threads.set(1, [{ id: "TF", isResolved: false, reviewId: 5, author: "someone" }]);
+  await work(k, fake, { maxSteps: 3 });
+  assert.equal(fake.S.asked.length, 1);
+  assert.equal(fake.S.asked[0].tier, "dashboard");
+  // More comments on the same head: still one question.
+  fake.S.reviews.set(1, [...fake.S.reviews.get(1), { id: 6, user: { login: "someone", id: 9 }, state: "COMMENTED" }]);
+  fake.S.threads.set(1, [...fake.S.threads.get(1), { id: "TG", isResolved: false, reviewId: 6, author: "someone" }]);
+  await work(k, fake, { maxSteps: 3 });
+  assert.equal(fake.S.asked.length, 1);
+  fake.S.answers.set("Q-1", { answer: "retry" });
+  assert.equal(await work(k, fake), "held");
+  assert.equal(fake.S.asked.length, 1);
+  assert.match(current(k).lastError, /from someone else still open on #1; resolve or dismiss it on GitHub/);
+  assert.equal(fake.S.threads.get(1)[0].isResolved, false);
+  // Resolved by the Director on GitHub: shipping the same head resumes, the reviews are acknowledged, it merges.
+  for (const t of fake.S.threads.get(1)) t.isResolved = true;
+  assert.equal((await ship(k)).ok, true);
+  assert.equal(await work(k, fake), "merged");
+  assert.equal(fake.S.asked.length, 1);
+});
+
+test("worker: a reviewer's output that looked like a credential holds the slice for the Director (dashboard tier, a blocker); retry reviews again", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  let held = true;
+  const runReview = async (a) => (held && a.kind === "security" ? { ok: false, secret: true, error: "x" } : fake.deps(k).runReview(a));
+  await work(k, fake, { runReview, maxSteps: 3 });
+  assert.equal(current(k).state, "needs-director");
+  const q = fake.S.asked[0];
+  assert.equal(q.tier, "dashboard");
+  assert.equal(q.kind, "blocker");
+  assert.match(q.summary, /looked like it held a credential, so nothing of it was posted or kept/);
+  held = false;
+  fake.S.answers.set("Q-1", { answer: "retry" });
+  assert.equal(await work(k, fake, { runReview }), "merged");
+});
+
+test("worker: a lock held longer than its wait is retried, never taken as superseded; a stopped worker leaves no pid behind", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  const { withLock } = await import("../lib/product-pr-state.js");
+  let release;
+  const held = withLock(k.state, NAME, () => new Promise((r) => (release = r)));
+  let slept = 0;
+  const run = work(k, fake, {
+    sleep: async () => {
+      slept += 1;
+      if (slept === 1) release();
+    },
+    lockWaitMs: 50,
+    maxSteps: 40,
+  });
+  // The worker's own lock wait is shortened by holding it only briefly: the step that cannot save waits and retries.
+  assert.equal(await run, "merged");
+  await held;
+  assert.equal(current(k).worker, null);
+});
+
+test("ship on the same head resumes ci-failed, changes-needed and needs-director; resume() re-validates the state", async () => {
+  const k = await kickoff();
+  const head = commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  fake.S.checks.set(head, "failure");
+  assert.equal(await work(k, fake), "ci-failed");
+  assert.equal(current(k).worker, null);
+  fake.S.checks.set(head, "success");
+  const again = await ship(k);
+  assert.equal(again.spawned.length, 1, "a re-run CI that turned green resumes on the same head");
+  assert.equal(await work(k, fake), "merged");
+  // resume refuses a damaged state file.
+  const file = join(k.state, "product-pr", NAME, "slices.json");
+  const s = JSON.parse((await import("node:fs")).readFileSync(file, "utf8"));
+  delete s.slices[0].repo;
+  writeFileSync(file, JSON.stringify(s));
+  await assert.rejects(PR.resume(NAME, ctxFor(k.m).ctx), /damaged|bad repository/);
+});
+
+test("ship: a worker whose pid was reused by another process is not alive", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  const first = await ship(k);
+  assert.equal(first.spawned.length, 1);
+  assert.equal(typeof first.slice.worker.pstart, "string");
+  const r = readSlices(k.state, NAME);
+  r.slices.at(-1).worker.pstart = "Thu Jan  1 00:00:00 1970";
+  r.slices.at(-1).state = "error";
+  writeSlices(k.state, NAME, r.slices);
+  const again = await ship(k);
+  assert.equal(again.spawned.length, 1, "same pid, other start time: a new worker");
+});
+
+test("next: an ignored local file the merge would overwrite refuses; check files main already holds are the new baseline", async () => {
+  const guard = await import("../lib/product-lead-guard.js");
+  const k = await kickoff();
+  const dir = join(k.state, "product-lead", NAME);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  assert.equal(guard.writeBaseline(dir, k.wt).ok, true);
+  commitIn(k.wt, DOCS);
+  const deps = { ...depsFor(), guard };
+  use(k.m);
+  const { ctx } = ctxFor(k.m);
+  assert.equal((await PR.ship({ name: NAME, slug: "kickoff-docs" }, ctx, deps)).at(-1).state, "pushed");
+  const fake = fakeGitHub(k.m);
+  assert.equal(await work(k, fake), "merged");
+  // Another product's change merged to main meanwhile: the root package.json's scripts and a new ignored path.
+  const other = join(k.m.root, "other");
+  g(k.m.root, "clone", "--quiet", k.m.bare, other);
+  write(other, { "package.json": `${JSON.stringify({ name: "fixture", private: true, scripts: { test: "true", lint: "x" } }, null, 2)}\n`, "products/larder/notes.md": "x\n" });
+  g(other, "add", "-A");
+  g(other, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "--quiet", "-m", "larder");
+  g(other, "push", "--quiet", "origin", "HEAD:main");
+  // A local file at a path main now adds (ignored, so git status does not show it) would be overwritten.
+  write(k.m.dir, { ".git/info/exclude": "products/larder/\n" });
+  write(k.wt, { "products/larder/notes.md": "mine\n" });
+  assert.equal(g(k.wt, "status", "--porcelain", "--untracked-files=all"), "", "git status does not show it");
+  await assert.rejects(PR.next({ name: NAME }, ctx, deps), /would overwrite local files that git does not track \(products\/larder\/notes\.md\)/);
+  (await import("node:fs")).rmSync(join(k.wt, "products", "larder"), { recursive: true });
+  await PR.next({ name: NAME }, ctx, deps);
+  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, [], "main's reviewed content is accepted");
+  // The session's own later change still waits for the Director.
+  write(k.wt, { "package.json": `${JSON.stringify({ name: "fixture", private: true, scripts: { test: "evil" } }, null, 2)}\n` });
+  assert.deepEqual(guard.pendingChanges(dir, k.wt).changed, ["package.json#scripts"]);
+});
+
+test("the real approvals: Spec and Architecture still stand, unchanged, after a squash merge and next", async () => {
+  const approvals = await import("../lib/approvals.js");
+  const { record } = await import("../lib/director.js");
+  const { productFiles, STATUS } = await import("./product-fixtures.js");
+  const k = await kickoff();
+  commitIn(k.wt, { ...productFiles(NAME), [`docs/products/${NAME}/architecture.md`]: "# Architecture\n\nOne service.\n" }, "product");
+  const { approveValidation } = await import("./product-fixtures.js");
+  const v = approveValidation(k.state, k.wt, NAME);
+  const refs = { validation: v };
+  for (const gate of ["spec", "architecture"]) {
+    const r = approvals.requestApproval({ stateDir: k.state, root: k.wt, name: NAME, gate, summary: `${gate} ready` });
+    record(k.state, { ref: r.question.ref, answer: "approve", source: "cli", by: "cli:test" });
+    refs[gate] = r.question.ref;
+  }
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", refs.validation], ["Spec and prototype", "approved", "2026-12-21", refs.spec], ["Architecture", "approved", "2026-12-22", refs.architecture], ["Build", "in progress", "", ""], ["Launch", "not started", "", ""]];
+  commitIn(k.wt, { [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }) }, "status");
+  const state = () => {
+    const loaded = approvals.loadApprovals(k.state);
+    return Object.fromEntries(["validation", "spec", "architecture"].map((gate) => [gate, approvals.gateStatus({ root: k.wt, name: NAME, gate, loaded }).state]));
+  };
+  assert.deepEqual(state(), { validation: "approved", spec: "approved", architecture: "approved" });
+  use(k.m);
+  const deps = { ...depsFor(), approvals };
+  const { ctx } = ctxFor(k.m);
+  assert.equal((await PR.ship({ name: NAME, slug: "product" }, ctx, deps)).at(-1).state, "pushed");
+  const fake = fakeGitHub(k.m);
+  assert.equal(await work(k, fake), "merged");
+  await PR.next({ name: NAME }, ctx, deps);
+  assert.notEqual(g(k.wt, "rev-parse", "HEAD"), current(k).mergedSha, "the kickoff branch is the squash merge on main now");
+  assert.deepEqual(state(), { validation: "approved", spec: "approved", architecture: "approved" });
+  // And the next slice ships on them.
+  commitIn(k.wt, { [`products/${NAME}/src/a.js`]: "export const a = 1;\n" });
+  assert.equal((await PR.ship({ name: NAME, slug: "first-code" }, ctx, deps)).at(-1).n, 2);
 });
