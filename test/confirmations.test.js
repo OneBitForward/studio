@@ -135,14 +135,33 @@ test("writeRecord {via}: the audit line says where the confirmation came from; a
   const cp = C.confirmationPaths(dir);
   const r = rec();
   for (const via of ["tty", "telegram", "", 5]) {
-    assert.throws(() => C.writeRecord(dir, r, T0, { via }), /via must be one of: cli, console/, String(via));
+    assert.throws(() => C.writeRecord(dir, r, T0, { via }), /via must be one of: cli, console, console-remote/, String(via));
   }
   assert.equal(existsSync(cp.audit), false, "no audit line for a refused via");
   C.writeRecord(dir, r, T0, { via: "console" });
   C.writeRecord(dir, r, T0 + 1000, { via: "cli" });
   const audit = readFileSync(cp.audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(audit.map((a) => [a.action, a.via]), [["confirm", "console"], ["confirm", "cli"]]);
-  assert.deepEqual(C.CONFIRM_VIA, ["cli", "console"]);
+  assert.deepEqual(C.CONFIRM_VIA, ["cli", "console", "console-remote"]);
+});
+
+test("writeRecord via console-remote: names its device (a validated device name), and only it does", () => {
+  const dir = state();
+  const cp = C.confirmationPaths(dir);
+  const r = rec();
+  for (const [opts, why] of [
+    [{ via: "console-remote" }, "no device"],
+    [{ via: "console-remote", device: "My Phone" }, "not a device name"],
+    [{ via: "console-remote", device: "<script>" }, "markup"],
+    [{ via: "console-remote", device: "phone\n{\"action\":\"clear\"}" }, "a line break"],
+    [{ via: "console-remote", device: 7 }, "not text"],
+    [{ via: "console", device: "phone" }, "a device on a local confirmation"],
+    [{ device: "phone" }, "a device without via"],
+  ]) assert.throws(() => C.writeRecord(dir, r, T0, opts), /names its device, and only it does/, why);
+  assert.equal(existsSync(cp.audit), false, "nothing written");
+  C.writeRecord(dir, r, T0, { via: "console-remote", device: "phone" });
+  const [line] = readFileSync(cp.audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual([line.action, line.via, line.device], ["confirm", "console-remote", "phone"]);
 });
 
 test("writeRecord: folder 700, file 600, atomic, audited; readRecords and loadValid see it until it expires", () => {

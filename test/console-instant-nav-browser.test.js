@@ -12,7 +12,7 @@ import { createServer } from "../dashboard/server.js";
 const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => p && existsSync(p));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("headless Chrome: page changes use a view transition, the menu prefetches only listed pages, no CSP violation", { skip: CHROME ? false : "Chrome is not installed", timeout: 90_000 }, async () => {
+test("headless Chrome: page changes use a view transition, the menu prefetches only listed pages, no CSP violation", { skip: CHROME ? false : "Chrome is not installed", timeout: 180_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "studio-instant-"));
   const home = join(dir, "home");
   mkdirSync(home);
@@ -28,7 +28,12 @@ process.exit(9);
 `);
   chmodSync(stub, 0o755);
   const server = createServer({ studioBin: stub, harnessStatus: async () => null });
-  server.prependListener("request", (req) => seen.push({ path: req.url.split("?")[0], purpose: req.headers["sec-purpose"], dest: req.headers["sec-fetch-dest"], mode: req.headers["sec-fetch-mode"] }));
+  // done: the response was sent in full (a prefetch that is ready makes the click's navigation instant).
+  server.prependListener("request", (req, res) => {
+    const r = { path: req.url.split("?")[0], purpose: req.headers["sec-purpose"], dest: req.headers["sec-fetch-dest"], mode: req.headers["sec-fetch-mode"] };
+    seen.push(r);
+    res.on("finish", () => Object.defineProperty(r, "done", { value: true, enumerable: false }));
+  });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
   assert.ok(port !== 4317 && port !== 4318);
@@ -61,9 +66,18 @@ process.exit(9);
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const S = (m, p) => send(m, p, sessionId);
     const value = async (expr) => (await S("Runtime.evaluate", { expression: expr, returnByValue: true })).result?.value;
-    const settle = async (expr) => {
-      for (let i = 0; i < 60; i++) {
+    // settle EXPR [ms]: wait until EXPR is true in the page, up to a generous deadline (a busy machine, such as
+    // the full suite running in parallel, is slow; a real failure still fails, just later).
+    const settle = async (expr, ms = 20_000) => {
+      for (const end = Date.now() + ms; Date.now() < end; ) {
         if (await value(expr)) return true;
+        await wait(100);
+      }
+      return false;
+    };
+    const until = async (fn, ms = 20_000) => {
+      for (const end = Date.now() + ms; Date.now() < end; ) {
+        if (await fn()) return true;
         await wait(100);
       }
       return false;
@@ -85,10 +99,12 @@ process.exit(9);
         }
       });`,
     });
+    const vtLog = async () => JSON.parse((await value(`sessionStorage.getItem("vt") || "[]"`)) ?? "[]");
     // Sign in with the launch key, then wait for the home page the hop lands on.
     await S("Page.navigate", { url: `http://127.0.0.1:${port}/?k=${server.launchKey}` });
     assert.ok(await settle(`location.pathname === "/" && document.readyState === "complete"`));
-    const vtLog = async () => JSON.parse((await value(`sessionStorage.getItem("vt") || "[]"`)) ?? "[]");
+    // The home page's own arrival (a replace from the sign-in hop) has settled before the first click.
+    assert.ok(await until(async () => { const l = (await vtLog()).at(-1); return l && l.path === "/" && (!l.vt || l.finished !== null); }));
     const centre = (href) => value(`(() => { const a = document.querySelector('.ob-sidebar a.ob-nav__link[href="${href}"]'); const r = a.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     const hover = async (href) => {
       const box = await centre(href);
@@ -96,13 +112,21 @@ process.exit(9);
       return box;
     };
     const click = async (href) => {
+      const from = seen.length;
       const box = await hover(href);
-      // moderate eagerness: a short hover starts the prefetch
-      for (let i = 0; i < 30 && !seen.some((r) => r.path === href && r.purpose); i++) await wait(100);
+      // moderate eagerness: a short hover starts the prefetch. Wait until it has been answered in full, so the
+      // click below does not race it (an unanswered prefetch can make the navigation miss the transition).
+      await until(() => seen.slice(from).some((r) => r.path === href && r.purpose && r.done), 10_000);
+      const arrivals = (await vtLog()).length;
       await S("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 });
       await S("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 });
       assert.ok(await settle(`location.pathname === "${href}" && document.readyState === "complete"`), `arrived at ${href}`);
-      await wait(500);
+      // The arrival is recorded, and its transition (if any) has settled, before the next click.
+      assert.ok(await until(async () => {
+        const log = await vtLog();
+        const last = log.at(-1);
+        return log.length > arrivals && last.path === href && (!last.vt || last.finished !== null);
+      }), `${href}: the arrival and its transition settled`);
     };
     const before = seen.length;
     await click("/architecture");

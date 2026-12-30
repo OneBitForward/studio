@@ -1,6 +1,6 @@
 {
   "description": "Claude Code permission rules the harness manages. studio link adds every rule in deny to permissions.deny in the user's Claude settings (~/.claude/settings.json): add-only, never removing, reordering or changing anything else, and never adding allow rules or hooks. studio doctor (claude-deny-rules) checks they are present. Change this list only in a pull request the Product Director approved (a harness rule).",
-  "approved": "Product Director, 2026-12-29: block agents from running the upstream Modern Web Guidance package directly; they use studio web-guidance (pinned, offline, sandboxed). Product Director, 2026-12-29: block agents from running studio confirm; only the Director records a confirmation, on a terminal. Product Director, 2026-12-29: block agents from running studio questions withdraw; only the Director withdraws a question, on a terminal. Pending the Product Director's approval in this pull request (security gate, 2026-12-29): block agents from accepting a planner's changed check files (studio product accept-check-files); only the Director accepts them.",
+  "approved": "Product Director, 2026-12-29: block agents from running the upstream Modern Web Guidance package directly; they use studio web-guidance (pinned, offline, sandboxed). Product Director, 2026-12-29: block agents from running studio confirm; only the Director records a confirmation, on a terminal. Product Director, 2026-12-29: block agents from running studio questions withdraw; only the Director withdraws a question, on a terminal. Product Director, 2026-12-30: block agents from running studio console remote (and its alias studio dashboard remote) and from changing Tailscale serve or funnel; only the Director turns remote access on or off, on a terminal. Product Director, 2026-12-30: block agents from accepting a planner's changed check files (studio product accept-check-files); only the Director accepts them.",
   "deny": [
     "Bash(npx *modern-web-guidance*)",
     "Bash(pnpx *modern-web-guidance*)",
@@ -31,6 +31,24 @@
     "Bash(./bin/studio product accept-check-files*)",
     "Bash(/*/bin/studio product accept-check-files*)",
     "Bash(~/*/bin/studio product accept-check-files*)",
-    "Bash(../*/bin/studio product accept-check-files*)"
+    "Bash(../*/bin/studio product accept-check-files*)",
+    "Bash(studio console remote*)",
+    "Bash(bin/studio console remote*)",
+    "Bash(./bin/studio console remote*)",
+    "Bash(/*/bin/studio console remote*)",
+    "Bash(~/*/bin/studio console remote*)",
+    "Bash(../*/bin/studio console remote*)",
+    "Bash(studio dashboard remote*)",
+    "Bash(bin/studio dashboard remote*)",
+    "Bash(./bin/studio dashboard remote*)",
+    "Bash(/*/bin/studio dashboard remote*)",
+    "Bash(~/*/bin/studio dashboard remote*)",
+    "Bash(../*/bin/studio dashboard remote*)",
+    "Bash(tailscale serve*)",
+    "Bash(tailscale funnel*)",
+    "Bash(*/Tailscale serve*)",
+    "Bash(*/Tailscale funnel*)",
+    "Bash(*/tailscale serve*)",
+    "Bash(*/tailscale funnel*)"
   ]
 }

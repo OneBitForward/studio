@@ -107,11 +107,11 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     assert.match(page.body, text, done);
     assert.ok(!page.body.includes("<script>:"), "refusal text never reaches the page");
   }
-  assert.deepEqual(calls().filter((c) => c[1] === "start").at(-1), ["product", "start", "pantry", "--detach", "--json"]);
+  assert.deepEqual(calls().filter((c) => c[1] === "start").at(-1), ["product", "start", "pantry", "--detach", "--json", "--source", "console"]);
   writeFileSync(join(dir, "stop.code"), "0");
   let r = await request("/lifecycle/planner/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
   assert.equal(r.headers.location, "/lifecycle?done=planner-stopped#planner-pantry");
-  assert.deepEqual(calls().at(-1), ["product", "stop", "pantry"]);
+  assert.deepEqual(calls().at(-1), ["product", "stop", "pantry", "--source", "console"]);
   writeFileSync(join(dir, "stop.code"), "1");
   r = await request("/lifecycle/planner/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
   assert.equal(r.headers.location, "/lifecycle?done=planner-failed#planner-pantry");

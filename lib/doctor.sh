@@ -867,6 +867,38 @@ doctor_studio_on_path() {
   fi
 }
 
+# doctor_console_remote: remote access over Tailscale (lib/console-remote.js doctor, which reads only
+# `tailscale status --json` and `tailscale serve status --json`). On: the node's whole serve config must be
+# exactly the Console's one handler; the Director's untagged devices that are not on the list, and listed
+# devices that are gone or changed, are warnings. Off: nothing may forward to the Console's port.
+doctor_console_remote() {
+  if ! have node; then
+    info console-remote machine "remote access not checked: node is not installed"
+    return 0
+  fi
+  local out kind st name title fix detail
+  out="$(STUDIO_STATE_DIR="$(state_dir)" STUDIO_DASHBOARD_PORT="$(config_effective STUDIO_DASHBOARD_PORT)" env -u NODE_OPTIONS node "$REPO/lib/console-remote.js" doctor 2>/dev/null)" || {
+    warn console-remote machine "remote access could not be checked" "bin/studio console remote status"
+    return 0
+  }
+  # Fields are separated by the unit separator (0x1f), not a tab: a tab is whitespace to read, which would
+  # merge an empty field into the next one.
+  while IFS=$'\x1f' read -r kind st name title fix detail; do
+    case "$kind:$st" in
+      main:pass) pass console-remote machine "$title" "$detail" ;;
+      main:info) info console-remote machine "$title" "$detail" ;;
+      main:fail) fail console-remote machine "$title" "$fix" true "$detail" ;;
+      main:warn) warn console-remote machine "$title" "$fix" true "$detail" ;;
+      unlisted:warn) warn "console-remote-unlisted-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
+      stale:warn) warn "console-remote-stale-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
+      selfcheck:warn) warn console-remote-selfcheck machine "$title" "$fix" true "$detail" ;;
+      *) ;;
+    esac
+  done <<REMOTE
+$out
+REMOTE
+}
+
 doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
@@ -922,6 +954,7 @@ doctor_collect() {
   else
     warn tailscale machine "Tailscale not installed" "$(os_brew_install_hint tailscale tailscale-app)"
   fi
+  doctor_console_remote
   doctor_secrets
   doctor_github
   doctor_repos

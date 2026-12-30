@@ -77,7 +77,7 @@ test("wrap and textWidth", () => {
 test("rows split after six parts, and parts without columns spread evenly", () => {
   const m = clone(MODEL);
   for (const c of m.components) delete c.col;
-  m.components.push(...["a", "b", "c"].map((id) => ({ id: `x-${id}`, layer: "planned", name: id, short: id, purpose: "p", description: "d", status: "planned", evidence: [] })));
+  m.components.push(...["a", "b", "c", "d"].map((id) => ({ id: `x-${id}`, layer: "planned", name: id, short: id, purpose: "p", description: "d", status: "planned", evidence: [] })));
   const rows = mapRows(m);
   assert.equal(rows.filter((r) => r.layer.id === "planned").length, 2);
   const layout = layoutMap(m);

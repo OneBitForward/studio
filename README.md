@@ -70,6 +70,7 @@ This machine, and the processes that run on it as your user, are trusted. The ha
 - [Repository health](docs/repo-health.md): what Repositories health checks and how to confirm what GitHub hides
 - [GitHub repository setup](docs/github-setup.md): the admin checklist
 - [Threat model](docs/threat-model.md): what the harness defends against and what it does not
+- [Studio Console from your phone](docs/console-remote.md): remote access over Tailscale, its checks and the live verification checklist
 - [Modern Web Guidance](docs/web-guidance.md): the pinned, offline browser guidance and its deny rules
 - [Setup](docs/setup.md): installing, the `studio` command on PATH, Turborepo telemetry
 - [Commands and settings](docs/commands-and-settings.md): every command and every per-machine setting
