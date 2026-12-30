@@ -16,7 +16,7 @@ Use local Qwen3 Coder 30B for bounded routine tasks when it can meet the same qu
 
 Agents and reviewers can open Chrome to test local changes.
 
-Capture durable instructions and decisions from the Product Director when they are given. Update this file for working agreements and the relevant plan, specification or backlog for product decisions. When a correction exposes a recurring failure, record the rule that prevents it and add a regression check when the behavior can be tested. Replace superseded guidance and leave private details and conversation transcripts out of Git.
+Capture durable instructions and decisions from the Product Director when they are given. Update this file for working agreements and the relevant plan, specification or backlog for product decisions. When a correction exposes a recurring failure, record the rule that prevents it and add a regression check when the behavior can be tested. Record such corrections, sent-back reviews and costly failures as lessons with `studio lesson add` ([docs/lessons.md](docs/lessons.md)). Replace superseded guidance and leave private details and conversation transcripts out of Git.
 
 ## Dependencies
 

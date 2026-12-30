@@ -247,6 +247,23 @@ if (a[0] === "product" && a[1] === "new") {
     await settle(`location.pathname === "/questions" && location.search === "?done=answered" && document.readyState === "complete"`, "the answer is recorded");
     await removed_(AK);
 
+    // ---- the Lessons page's Add form ----
+    const LK = "studio.draft.v1:/lessons/add";
+    await go("/lessons");
+    await value(`document.querySelector("details.studio-lesson-add").open = true`);
+    await fill("#la-title", "Lesson drafts are kept");
+    await fill("#la-what", "The text was typed and then the tab closed.");
+    await saved_(LK, "the tab closed");
+    await restart();
+    await reload();
+    await settle(`document.getElementById("la-what")?.value === "The text was typed and then the tab closed." && document.getElementById("la-title").value === "Lesson drafts are kept" && !!document.querySelector(".studio-draft")`, "the lesson draft is back after a restart");
+    await fill("#la-fix", "Kept in the browser.");
+    await saved_(LK, "Kept in the browser");
+    await value(`document.querySelector("form.studio-lesson-add__form button[type=submit]").click()`);
+    await settle(`location.pathname === "/lessons" && /done=lesson-added/.test(location.search) && document.readyState === "complete"`, "the lesson is recorded");
+    await removed_(LK);
+    assert.equal(await value(`document.querySelectorAll("li.studio-lesson").length`), 1);
+
     // ---- no console error or CSP violation anywhere ----
     const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "") && !/status of (422|403)/.test(e.params.entry.text)) || e.method === "Runtime.exceptionThrown") // a cross-document view transition the test's own quick reload or submit cut short is the browser's, not the page's
       .filter((e) => !/ViewTransition/.test(e.params.exceptionDetails?.exception?.description ?? ""));

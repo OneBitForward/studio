@@ -70,6 +70,8 @@ import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
+import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
+import { LessonError, addLesson, knownProductNames, listLessons, removeLesson } from "../lib/lessons.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
@@ -84,10 +86,12 @@ const PRODUCTS_TIMEOUT_MS = 15_000;
 // New product (brief-form.js): the form's body may be larger than any other; studio product new may fetch and
 // run the product generator. Results are kept in memory for an hour, at most MAX_CREATED of them.
 const NEW_PRODUCT_MAX_BODY = 192 * 1024;
+// A lesson's what and fix are up to 1500 characters each; percent-encoded non-Latin text takes up to 9 bytes a character.
+const LESSON_MAX_BODY = 64 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
 // The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
-const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" } }));
+const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" }, [LESSONS_ADD]: { back: LESSONS, draft: LESSONS_ADD } }));
 const CREATED_MS = 60 * 60 * 1000;
 const MAX_CREATED = 20;
 const MINUTE = 60_000;
@@ -224,6 +228,8 @@ const TOASTS = {
   withdrawn: "Question withdrawn.",
   "withdrawn-unsent": "Question withdrawn, but its Telegram notice could not be queued. Run studio questions withdraw for it again in a terminal to finish.",
   confirmed: "Marked as checked. It now counts as confirmed by you until the confirmation expires.",
+  "lesson-added": "Lesson recorded.",
+  "lesson-removed": "Lesson removed.",
 };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
 const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off", "remote-unavailable": "planner-remote", "remote-at-startup": "planner-remote" };
@@ -237,7 +243,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products"];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", LESSONS];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -286,6 +292,8 @@ export function createServer({
   // The Console service keeps its signed-in sessions and CSRF token in the state folder, so a restart does
   // not sign anyone out (console-session.js saveSessions: cookie hashes only, absolute expiry). Off: memory only.
   keepSessions = false,
+  // Lessons: how long an Add or Remove waits for the store's lock (undefined: the director default; tests shorten it).
+  lessonLockMs,
 } = {}) {
   const stored = keepSessions && stateDir ? loadSessions(stateDir) : null;
   // The stored token is reused only while a stored session is still live (open pages of that session can
@@ -688,6 +696,9 @@ export function createServer({
         "/questions": "GET",
         "/questions/answer": "POST",
         "/questions/withdraw": "POST",
+        "/lessons": "GET", // LESSONS
+        "/lessons/add": "POST", // LESSONS_ADD
+        "/lessons/remove": "POST", // LESSONS_REMOVE
         "/repos/confirm": "POST",
         "/repos/confirm-group": "POST",
         "/design-system": "GET",
@@ -712,6 +723,7 @@ export function createServer({
         if (url.pathname === HOME) return home(html, ctx);
         if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled", waiting: waitingKinds() }));
         if (url.pathname === "/questions") return questions(html, ctx);
+        if (url.pathname === LESSONS) return lessonsView(html, ctx, { filter: parseLessonFilter((k) => url.searchParams.get(k)), added: url.searchParams.get("done") === "lesson-added" });
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
         if (url.pathname === NEW_PRODUCT) return newProduct(html, ctx);
         if (url.pathname === CREATED) return html(200, createdPage(ctx, createdResult(url.searchParams.get("r"))));
@@ -722,7 +734,7 @@ export function createServer({
       // A refused POST from a form that keeps a draft says the text is saved and links back (savedNote).
       const refused = async () => html(403, statusPage(FORBIDDEN[0], FORBIDDEN[1], await context(), savedNote(DRAFT_FORMS[url.pathname])));
       if (!fromConsole()) return await refused();
-      const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : MAX_BODY);
+      const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : url.pathname === LESSONS_ADD ? LESSON_MAX_BODY : MAX_BODY);
       if (!form) return;
       if (!safeEqual(form.get("csrf"), csrf)) return await refused();
       if (url.pathname === NEW_PRODUCT) return createProduct(html, send, form);
@@ -731,6 +743,8 @@ export function createServer({
       const fromOverview = form.get("from") === "overview";
       if (url.pathname === "/questions/answer") return await answerQuestion(html, send, form, remote);
       if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form, remote);
+      if (url.pathname === LESSONS_ADD) return await addLessonRoute(html, send, form, remote);
+      if (url.pathname === LESSONS_REMOVE) return await removeLessonRoute(html, send, form, remote);
       if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form, remote);
       if (url.pathname === "/repos/confirm-group") return await confirmGroup(html, send, form, remote);
       if (url.pathname === MACHINE_RECHECK) {
@@ -855,6 +869,7 @@ export function createServer({
       if (filter) q.set("status", filter);
     }
     if (path === "/architecture" && url.searchParams.get("tour") === "1") q.set("tour", "1");
+    if (path === LESSONS) for (const [k, v] of new URLSearchParams(filterQuery(parseLessonFilter((k) => url.searchParams.get(k))))) q.set(k, v);
     const query = q.toString();
     return `${path}${query ? `?${query}` : ""}`;
   }
@@ -1290,6 +1305,68 @@ export function createServer({
       return redirect(send, `${RETURN_TO[from]}?done=withdrawn-unsent`);
     }
     return redirect(send, `${RETURN_TO[from]}?done=withdrawn`);
+  }
+
+  // ---------- Lessons (lessons-page.js, lib/lessons.js) ----------
+  // The page reads the store in-process; Add and Remove call the same lib functions as `studio lesson`, with the
+  // Console as the source (console, or console-remote over Tailscale). Product names come from `studio product list`
+  // (the shared single-flight read); a ref is a link only for a managed repository's pull request or a known question.
+  const lessonSource = (remote) => (remote ? "console-remote" : "console");
+  // The same rule as studio lesson add (knownProductNames): the product list and the planner records.
+  const lessonProducts = async () => {
+    const r = readProducts(await productList());
+    return knownProductNames(r.state === "ok" ? r.products.map((p) => p.name) : [], stateDir);
+  };
+  const lessonsBack = (filter, done) => `${LESSONS}?${[filterQuery(filter), `done=${done}`].filter(Boolean).join("&")}`;
+  const lessonsUnavailable = (html, ctx, status, message) => html(status, errorPage("Lessons unavailable", message, ctx, { command: cliCommand(ctx, "lesson list"), retry: LESSONS, current: "lessons" }));
+
+  async function lessonsView(html, ctx, { filter, values, error = "", status = 200, added = false } = {}) {
+    if (!stateDir) return lessonsUnavailable(html, ctx, 503, "This Console was started without its state folder. Start it with studio console.");
+    let all;
+    try {
+      all = listLessons(stateDir);
+    } catch {
+      return lessonsUnavailable(html, ctx, 502, "Could not read the lesson store.");
+    }
+    const products = await lessonProducts();
+    const questions = readQuestions();
+    const refs = { isManaged: (repo) => board.isManaged(repo), knownQuestion: (ref) => Boolean(questions && questions.some((q) => q && q.ref === ref)) };
+    return html(status, lessonsPage(all, ctx, { filter, products, refs, values, error, added }));
+  }
+
+  // addLessonRoute: the Director's "Add a lesson" form. Validated by lib/lessons.js (limits, secret shapes, a known
+  // product); a refusal shows the form again with what was typed and the reason. The filters come back either way.
+  async function addLessonRoute(html, send, form, remote) {
+    const ctx = await context();
+    const filter = parseLessonFilter((k) => form.get(`f-${k}`));
+    const values = {};
+    for (const k of ["stage", "kind", "product", "title", "what", "fix", "ref"]) values[k] = (form.get(k) ?? "").slice(0, 4096);
+    if (!stateDir) return lessonsUnavailable(html, ctx, 503, "This Console was started without its state folder. Start it with studio console.");
+    try {
+      const known = values.product ? await lessonProducts() : [];
+      addLesson(stateDir, { ...values, product: values.product || undefined, ref: values.ref || undefined }, { source: lessonSource(remote), commit: ctx.harness?.commit ?? "unknown", known, now: stamp(), lockMs: lessonLockMs });
+    } catch (e) {
+      if (e instanceof LessonError) return lessonsView(html, ctx, { filter, values, error: e.message, status: e.code === 1 ? 503 : 422 });
+      throw e;
+    }
+    return redirect(send, lessonsBack(filter, "lesson-added"));
+  }
+
+  // removeLessonRoute: the Director removes a lesson (its text leaves the store; the audit keeps that it was removed).
+  async function removeLessonRoute(html, send, form, remote) {
+    const ctx = await context();
+    const filter = parseLessonFilter((k) => form.get(`f-${k}`));
+    const refuse = (status, message) => html(status, statusPage("Not removed", message, ctx));
+    if (!stateDir) return refuse(503, "This Console was started without its state folder. Start it with studio console.");
+    const id = form.get("id") ?? "";
+    if (!/^L-[1-9][0-9]{0,8}$/.test(id)) return refuse(400, "That is not a lesson id.");
+    try {
+      removeLesson(stateDir, id, { source: lessonSource(remote), now: stamp(), lockMs: lessonLockMs });
+    } catch (e) {
+      if (e instanceof LessonError) return refuse(e.code === 4 ? 404 : e.code === 1 ? 503 : 400, e.message);
+      throw e;
+    }
+    return redirect(send, lessonsBack(filter, "lesson-removed"));
   }
 
   // confirmCheck: the Director confirms a repository check by hand (POST repo, check, days 1-180, default

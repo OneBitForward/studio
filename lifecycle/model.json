@@ -628,6 +628,12 @@
           "who": [
             "planner session"
           ]
+        },
+        {
+          "text": "When your answer corrects something the planner got wrong, it also records a lesson with studio lesson add: what went wrong and what fixed it, listed on the Lessons page of the Console.",
+          "who": [
+            "planner session"
+          ]
         }
       ],
       "status": "live",
@@ -647,6 +653,14 @@
         {
           "type": "route",
           "value": "/questions"
+        },
+        {
+          "type": "command",
+          "value": "studio lesson"
+        },
+        {
+          "type": "route",
+          "value": "/lessons"
         },
         {
           "type": "route",

@@ -37,7 +37,7 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
   assert.deepEqual(block().excludedCommands, [
     "studio ask *", "studio answer get *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
     "studio product status *", "studio product check *", "studio product preview *", "studio product approval status *", "studio product list", "studio product list *", "studio notify *",
-    "studio product commit pantry -m *", "studio product install pantry", "studio product approval request pantry *",
+    "studio product commit pantry -m *", "studio product install pantry", "studio product approval request pantry *", "studio lesson add *",
   ]);
   // Each is an allow rule of the session, so an exclusion never runs anything that would otherwise ask.
   const rules = P.sessionRules(catalogue, "pantry");

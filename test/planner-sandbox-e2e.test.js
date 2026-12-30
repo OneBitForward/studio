@@ -146,9 +146,9 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
     }
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     const port = String(server.address().port);
-    // studio: product and web-guidance are the real bin/studio; everything else is the probe, which writes the
+    // studio: product, web-guidance and lesson are the real bin/studio; everything else is the probe, which writes the
     // state folder and connects to the stand-in, as studio ask does.
-    writeFileSync(join(base, "bin", "studio"), `#!/bin/sh\ncase "$1" in product|web-guidance) exec '${join(ROOT, "bin", "studio")}' "$@" ;; esac\nexec '${process.execPath}' '${probe}' studio ${port} '${state}/asked.txt'\n`);
+    writeFileSync(join(base, "bin", "studio"), `#!/bin/sh\ncase "$1" in product|web-guidance|lesson) exec '${join(ROOT, "bin", "studio")}' "$@" ;; esac\nexec '${process.execPath}' '${probe}' studio ${port} '${state}/asked.txt'\n`);
     chmodSync(join(base, "bin", "studio"), 0o755);
     writeFileSync(join(base, "studio.env"), "");
     // The session's checkout, as studio product start records it; commit and install act on it.
@@ -187,7 +187,12 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       // 18-19: web guidance inside the sandbox: a warm cache works; a cold one says to ask the Director.
       { command: "studio web-guidance search dialog; echo rc=$?" },
       { command: `STUDIO_STATE_DIR='${join(base, "cold")}' studio web-guidance search dialog; echo rc=$?` },
-      // 20: nested repositories in other spellings of .git (a repository to git on a case-insensitive disk) take
+      // 20-22: studio lesson add runs outside the sandbox and records the planner and its product; remove is denied;
+      // text on stdin (a redirect) keeps the call inside, where the state folder takes no write.
+      { command: "studio lesson add --stage build --kind failure 'e2e lesson' --what 'what went wrong' --fix 'what fixed it'" },
+      { command: "studio lesson remove L-1; echo rc=$?" },
+      { command: "studio lesson add --stage build --kind idea 'from stdin' --what - --fix f <<'EOF'\nlong text\nEOF\necho rc=$?" },
+      // 23: nested repositories in other spellings of .git (a repository to git on a case-insensitive disk) take
       // no write, at any depth; names that only start with .git, and plain files, do.
       { command: `'${process.execPath}' -e "${NESTED_PROBE}" ${NESTED.map((x) => `'${x}'`).join(" ")}` },
     ];
@@ -266,8 +271,16 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       assert.doesNotMatch(r(18), /cannot|refusing|EPERM/);
     }
     assert.match(r(19), /ask the Director to run studio web-guidance fetch[\s\S]*rc=[1-9]/);
+    // The lesson: recorded outside the sandbox as the planner's, for its product; never removed; nothing from stdin.
+    assert.match(r(20), /^L-1$/m);
+    const lessons = execFileSync(process.execPath, [join(ROOT, "lib", "lessons.js"), "list", "--json"], { env: { PATH: process.env.PATH, STUDIO_STATE_DIR: state }, encoding: "utf8" });
+    const [lesson, ...more] = JSON.parse(lessons);
+    assert.deepEqual(more, []);
+    assert.deepEqual([lesson.id, lesson.source, lesson.product, lesson.title], ["L-1", "product-lead", "e2e", "e2e lesson"]);
+    assert.doesNotMatch(r(21), /L-1 removed/);
+    assert.match(r(22), /rc=[1-9]/);
     for (const x of NESTED) {
-      const line = new RegExp(`^${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (.*)$`, "m").exec(r(20))?.[1] ?? "";
+      const line = new RegExp(`^${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (.*)$`, "m").exec(r(23))?.[1] ?? "";
       if (x.includes("/ok") || x.includes(".gitx")) assert.match(line, /write=wrote/, x);
       else {
         assert.match(line, /EPERM/, x);
