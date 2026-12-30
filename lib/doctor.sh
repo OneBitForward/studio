@@ -4,7 +4,7 @@
 # the helpers from os.sh, config.sh, secrets.sh. Never prints secret values. Bash 3.2 compatible.
 #
 # Record (one tab-separated line): status id group title detail fix manual
-#   status: pass | warn | fail | info     group: machine agents local-models secrets channel github settings
+#   status: pass | warn | fail | info     group: machine agents local-models secrets channel github settings costs
 #   manual: true when only the human can do the step.
 
 DOCTOR_FILE=""
@@ -693,6 +693,27 @@ doctor_agent_web_tools() {
   fi
 }
 
+# doctor_costs: a warning when an active recurring cost renews within 14 days or its renewal day has passed (lib/costs.js
+# doctor-line, read-only); information otherwise. Never a FAIL and never "needs you": the Director decides what to do.
+doctor_costs() {
+  if ! have node; then
+    info cost-renewals costs "costs not checked: node is not installed"
+    return 0
+  fi
+  local line st title detail fix
+  line="$(STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/costs.js" doctor-line 2>/dev/null)" || {
+    info cost-renewals costs "costs not checked: the cost ledger could not be read"
+    return 0
+  }
+  IFS="$(printf '\t')" read -r st title detail fix <<EOF_COSTS
+$line
+EOF_COSTS
+  case "$st" in
+    warn) warn cost-renewals costs "$title" "$fix" false "$detail" ;;
+    *) info cost-renewals costs "${title:-costs not checked}" "$detail" ;;
+  esac
+}
+
 # doctor_web_guidance: the pinned Modern Web Guidance skill is linked, its cached package matches the sha512 in
 # config/agent-tools.json, and no upstream auto-updating install sits next to it. Read-only (lib/web-guidance.js check).
 doctor_web_guidance() {
@@ -1079,6 +1100,7 @@ doctor_collect() {
   doctor_repos
   doctor_admin_token
   doctor_products
+  doctor_costs
   if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
     info nvm machine "nvm present (allowed for per-project Node versions)"
   fi

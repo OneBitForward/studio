@@ -70,7 +70,7 @@ test("doctor --json has the documented record shape", { skip: !hasJq }, () => {
   const r = sb.json();
   assert.equal(typeof r.doc.version, "string");
   assert.equal(r.doc.os, "macos");
-  const groups = ["machine", "agents", "local-models", "secrets", "channel", "github", "settings"];
+  const groups = ["machine", "agents", "local-models", "secrets", "channel", "github", "settings", "costs"];
   const ids = new Set();
   for (const c of r.checks) {
     assert.deepEqual(Object.keys(c).sort(), ["detail", "fix", "group", "id", "manual", "status", "title"]);
@@ -552,4 +552,21 @@ test("turbo telemetry: only when turbo is installed; info (never a warning) whil
   assert.ok(Date.now() - t0 < 25_000);
   const broken = sandbox({ stubs: { turbo: "exit 1" } });
   assert.equal(byId(broken.json(), "turbo-telemetry"), undefined, "a turbo that cannot answer is not reported");
+});
+
+test("cost-renewals: information with an empty ledger, a warning (never manual, never a failure) when a recurring cost renews within 14 days", { skip: !hasJq }, async () => {
+  const { addCost, localDay } = await import("../lib/costs.js");
+  const sb = sandbox();
+  const state = join(sb.dir, "state");
+  mkdirSync(state, { mode: 0o700 });
+  const empty = byId(sb.json({ STUDIO_STATE_DIR: state }), "cost-renewals");
+  assert.deepEqual([empty.status, empty.group, empty.title], ["info", "costs", "no costs recorded"]);
+  const today = localDay(new Date());
+  const soon = new Date(Date.parse(`${today}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
+  addCost(state, { product: "studio", category: "domain", what: "Studio domain", amount: "15", cadence: "yearly", starts: today, renews: soon }, { source: "console", known: [] });
+  const r = sb.json({ STUDIO_STATE_DIR: state });
+  const c = byId(r, "cost-renewals");
+  assert.deepEqual([c.status, c.group, c.title], ["warn", "costs", "1 recurring cost renews within 14 days or is past due"]);
+  assert.equal(c.manual, false);
+  assert.match(JSON.stringify(c), /C-1 Studio domain on/);
 });

@@ -807,6 +807,13 @@
           "who": [
             "Product Lead"
           ]
+        },
+        {
+          "text": "A question about spending money says what it costs (for example 12 euros a month for hosting). When you approve it, the cost is recorded on the Costs page of the Console by itself; you can also add, change or end costs there.",
+          "who": [
+            "Product Lead",
+            "Product Director"
+          ]
         }
       ],
       "status": "live",
@@ -834,6 +841,14 @@
         {
           "type": "route",
           "value": "/lessons"
+        },
+        {
+          "type": "command",
+          "value": "studio costs"
+        },
+        {
+          "type": "route",
+          "value": "/costs"
         },
         {
           "type": "route",

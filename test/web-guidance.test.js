@@ -625,7 +625,8 @@ function studioHome() {
   mkdirSync(join(home, "brew", "bin"), { recursive: true });
   mkdirSync(fake);
   writeFileSync(join(fake, "brew"), `#!/bin/sh\n[ "$1" = --prefix ] && printf '%s\\n' '${join(home, "brew")}'\nexit 0\n`, { mode: 0o755 });
-  const env = { PATH: `${fake}:${join(home, "brew", "bin")}:${process.env.PATH}`, HOME: home, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(home, "claude"), STUDIO_OS: "macos", STUDIO_SKIP_NETWORK_CHECK: "1" };
+  // STUDIO_BIN_DIR names that folder too, so the link is made there even from a worktree.
+  const env = { PATH: `${fake}:${join(home, "brew", "bin")}:${process.env.PATH}`, HOME: home, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(home, "claude"), STUDIO_BIN_DIR: join(home, "brew", "bin"), STUDIO_OS: "macos", STUDIO_SKIP_NETWORK_CHECK: "1" };
   const run = (...args) => spawnSync(studio, args, { env, encoding: "utf8" });
   return { home, run };
 }

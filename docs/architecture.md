@@ -41,6 +41,7 @@ flowchart TB
       settings["Machine settings"]
       secrets["Secrets on demand"]
       lessons["Lessons"]
+      costs["Costs"]
       local_models["Local models"]
       harness_checkout["Installed harness"]
     end
@@ -66,7 +67,6 @@ flowchart TB
   subgraph zone_next["Coming next"]
     subgraph layer_planned["Planned"]
       setup_wizard["Setup wizard (Planned)"]
-      costs["Costs (Planned)"]
       learning_loop["The Loop (Planned)"]
     end
   end
@@ -103,7 +103,7 @@ flowchart TB
   classDef planned stroke-dasharray: 2 3,opacity:0.8
   classDef group0 stroke-width:3px
   class security_reviewer,architecture_reviewer,code_reviewer,engineers,branch_rules,ci_gates group0
-  class setup_wizard,costs,learning_loop planned
+  class setup_wizard,learning_loop planned
 ```
 
 ## Parts, layer by layer
@@ -150,6 +150,7 @@ What the agents stand on: settings, secrets, health checks, local models.
 | Machine settings | A small list of per-machine choices, such as which reviewer to use. | Live |
 | Secrets on demand | Hands a secret to one program for one run, without showing or saving it. | Live |
 | Lessons | What went wrong and what fixed it, recorded each time so the studio can learn from it. | Live |
+| Costs | What the studio and its products cost in money, so every recurring cost stays visible. | Live |
 | Local models (Ollama) | Small AI models that run on the machine for summaries, drafts, classification, routing and search. | Live |
 | Installed harness | This repository on the machine, kept current with one command. | Live |
 
@@ -186,7 +187,6 @@ Agreed pieces that are not built yet.
 | Part | What it does | Status |
 | --- | --- | --- |
 | Setup wizard | A guided first-time setup in Studio Console, starting with this tour. | Planned |
-| Costs | A view of subscription usage, so spend stays visible. | Planned |
 | The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
 
 ## Groups across layers

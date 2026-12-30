@@ -725,6 +725,16 @@ cmd_lesson() {
   STUDIO_STATE_DIR="$(state_dir)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" env -u NODE_OPTIONS node "$REPO/lib/lessons.js" "$@"
 }
 
+# cmd_costs ARGS...: the cost ledger (lib/costs.js): what the studio and its products cost in money. list and show for
+# anyone; add, edit and end are the Director's own (lib/costs.js refuses them in an agent or CI session). STUDIO_REPOS
+# lets it check --product against the product monorepo; STUDIO_CURRENCY is the default currency.
+cmd_costs() {
+  have node || { say "node is required: brew install node"; return 1; }
+  [ "$DRY_RUN" = 1 ] && { say "studio costs has no --dry-run" >&2; return 2; }
+  state_dir_safe || return 1
+  STUDIO_STATE_DIR="$(state_dir)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_CURRENCY="$(config_effective STUDIO_CURRENCY)" env -u NODE_OPTIONS node "$REPO/lib/costs.js" "$@"
+}
+
 cmd_help() {
   cat <<'USAGE'
 Usage: studio <command> [--dry-run]
@@ -755,6 +765,8 @@ Commands:
                     "summary" [--option A --option B ...] [--link URL]
               ACTION: question | feedback | proposal-low-risk (chat allowed), or
                       deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
+              With --action spend: --amount N --cadence one-off|monthly|yearly --category C --what TEXT
+                [--currency X] [--provider TEXT] [--product P]; the Director's Approve records it under costs
   answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet, 8 when withdrawn)
               answer set REF VALUE --source cli (the Director only; also from the Console's Questions page)
   questions   List questions for the Director: questions [--open | --history N] [--json]  (--history: open ones and the newest N settled, 1-200)
@@ -764,6 +776,11 @@ Commands:
                 lesson list [--product P] [--stage STAGE] [--kind KIND] [--json] | show L-n [--json]
               studio lesson help lists the stages, limits and rules. --what - reads stdin.
               The Director only (terminal or Console): lesson remove L-n [--reason "text"] | remove --from SOURCE --since YYYY-MM-DD
+  costs       What the studio and its products cost in money (hosting, domains, services; not the Claude subscription):
+                costs list [--product P] [--category C] [--json] | show C-n [--json]
+              The Director only (terminal or Console): costs add --product P --category C --what TEXT --amount N --cadence K ...
+                | edit C-n [options] | end C-n [--on DAY]   (studio costs help lists every option)
+              An approved spend question asked with --amount becomes a cost by itself.
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json] [--autofix] | fix owner/name [check-id] [--json] | fix --merge-ready owner/name
@@ -827,6 +844,7 @@ case "$CMD" in
   answer) cmd_answer ${ARGS[@]+"${ARGS[@]}"} ;;
   questions) cmd_questions ${ARGS[@]+"${ARGS[@]}"} ;;
   lesson) cmd_lesson ${ARGS[@]+"${ARGS[@]}"} ;;
+  costs) cmd_costs ${ARGS[@]+"${ARGS[@]}"} ;;
   notify) cmd_notify ${ARGS[@]+"${ARGS[@]}"} ;;
   channel) cmd_channel ${ARGS[@]+"${ARGS[@]}"} ;;
   bench) cmd_bench ${ARGS[@]+"${ARGS[@]}"} ;;

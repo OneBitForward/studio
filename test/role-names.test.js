@@ -22,6 +22,7 @@ export const ALLOWED = Object.freeze({
   "dashboard/lifecycle-page.js": "the /lifecycle/planner/* and /products/planner/* route aliases",
   "dashboard/server.js": "comments on the route and address aliases",
   "docs/commands-and-settings.md": "Renamed keys: the STUDIO_PLANNER_* config aliases",
+  "docs/doctor-and-console.md": "the old #planner- Console address that is still moved on",
   "docs/lessons.md": "the planner lesson source alias",
   "docs/product-kickoff.md": "the <state>/planner folder alias",
   "docs/setup.md": "the Renamed roles table of every alias",

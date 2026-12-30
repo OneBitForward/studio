@@ -320,7 +320,7 @@ test("route: the Products page renders the products with the security headers; t
   assert.match(r.body, /<code>pantry<\/code>/);
   assert.match(readFileSync(join(dir, "calls.log"), "utf8"), /\["product","list","--json"\]/);
   const links = [...r.body.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/", "/products", "/questions", "/health", "/health/machine", "/lessons", "/lifecycle", "/architecture", "/design-system", "/settings"]);
+  assert.deepEqual(links, ["/", "/products", "/questions", "/health", "/health/machine", "/lessons", "/costs", "/lifecycle", "/architecture", "/design-system", "/settings"]);
   assert.match(r.body, /href="\/products" aria-current="page"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-products"\/>/, "Products has its own box icon, not the Copy icon");
   assert.match(r.body, /<p class="ob-nav__heading">Work<\/p>[^]*<div class="studio-nav__ref"><p class="ob-nav__heading">Reference<\/p>/);
   // The Product lifecycle page reads no products and starts no process.

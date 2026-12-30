@@ -413,6 +413,7 @@ Between the Product Lead and you, in every stage. The Product Lead never guesses
 6. The Product Lead picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(Product Lead)_
 7. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(Product Lead)_
 8. When your answer corrects something the Product Lead got wrong, it also records a lesson with studio lesson add: what went wrong and what fixed it, listed on the Lessons page of the Console. _(Product Lead)_
+9. A question about spending money says what it costs (for example 12 euros a month for hosting). When you approve it, the cost is recorded on the Costs page of the Console by itself; you can also add, change or end costs there. _(Product Lead, you)_
 
 ## Where you answer
 
