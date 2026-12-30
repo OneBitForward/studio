@@ -287,7 +287,7 @@ export function newProductPage(ctx, { looks, values = EMPTY, errors = [], failur
   const [first, ...rest] = TEXT_FIELDS;
   const body = `${head}
 ${errorSummary(errors)}${fail}
-<form class="studio-brief" method="post" action="${NEW_PRODUCT}" data-busy="Creating" aria-labelledby="brief-form-h">
+<form class="studio-brief" method="post" action="${NEW_PRODUCT}" data-draft="${NEW_PRODUCT}"${errors.length || failure ? " data-draft-server" : ""} data-busy="Creating" aria-labelledby="brief-form-h">
 <input type="hidden" name="csrf" value="${esc(ctx.csrf)}">
 <h2 class="ob-visually-hidden" id="brief-form-h">The brief</h2>
 <section class="ob-card ob-card__body studio-brief__card" aria-labelledby="brief-name-h">
@@ -337,6 +337,7 @@ ${callout("info", "This result is no longer here", "The Console keeps the result
     return layout({ title: "New product", current: "lifecycle", body, ctx });
   }
   const body = `${titlebar(`${result.name} is ready for the planner`, "", "", above)}
+<span data-draft-clear="${NEW_PRODUCT}" hidden></span>
 ${callout("success", "Product created", `The working copy of ${result.name} is ready, with your brief in docs/products/${result.name}/brief.md. Nothing was committed or pushed.`, { role: "status" })}
 <section class="ob-card ob-card__body ob-stack studio-brief__next" aria-labelledby="next-h">
 <h2 id="next-h">Next: start the planner</h2>
