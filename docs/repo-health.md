@@ -78,6 +78,84 @@ That file only supplies results: which repositories are managed always comes fro
 repository page answers 404; a failed read is retried with the next re-check. The file is read
 only when it is a small regular file (no symbolic link, FIFO or device).
 
+## Checks that fix themselves
+
+Four checks fix themselves: `deps-npmrc`, `workflows-pinned`, `workflows-current` and `workflows-present`.
+The list is fixed in code (`FIXABLE` in `lib/repo-fix.js`), not in the catalogue. Nothing else is ever
+fixed this way: not a rule that would get looser, not an unclear pin finding, not `main-runs`, `coverage`,
+pull requests, STATUS.md approvals or GitHub settings.
+
+```
+studio repo fix owner/name [check-id] [--dry-run] [--json]
+studio repo fix --merge-ready owner/name [--dry-run] [--json]
+```
+
+**Fix.** For each of the four checks that warns or fails on a product repository, a fixer turns the
+default branch's files into edits of its own paths only: `deps-npmrc` adds the missing
+`ignore-scripts=true`, `min-release-age=14` and `update-notifier=false` lines to the root `.npmrc` (or creates it) and changes nothing
+else. A line outside the allowed list, or a value that would have to change, is left to you. The pin
+fixers move studio reusable-workflow pins to studio `main` (a branch or tag becomes the SHA, an old SHA the
+current one, with the comment `studio #N (main)`). `workflows-present` adds the caller templates that are missing,
+and never overwrites a file. The harness writes one commit through GitHub's API (no clone, no local
+checkout) on the branch `studio-fix/<check-id>` and opens one pull request, or reuses the open one. When the
+fix has changed (studio moved on), it adds a commit on top that also brings in the base, so the branch only
+moves forward: no force push. If you close the pull request, the harness leaves the check to you until you
+delete the branch.
+
+A branch is only rewritten when its content differs from the fixer's output for the current studio `main`
+(an open pin pull request with an older target is brought up to date; the merge step runs first in every run,
+so a pull request that is already green merges before it would be rewritten). `workflows-present` renders the
+templates with the configured harness repository and the product's own default branch. A failed read (a 5xx answer,
+for example) or any other refusal leaves the pull request as it is until the next run.
+`workflows-current` is fixed only when the check warns or fails, so the fixer uses the check's judgement:
+a studio commit that changes none of the shared paths does not open a pin pull request.
+
+**Trust.** Whatever lands on studio `main` reaches each product's checks without a further human step.
+Studio `main`'s protections (required checks, reviews, branch rules) are therefore what protects the products.
+
+**Order.** The shared checks of the pinned studio commit judge every fix, so the pin goes first. While
+a pin check is a problem, or a Dependabot pin update is open, `deps-npmrc` waits. An older pin can reject
+what the current rules ask for (an `.npmrc` key the old dependency policy does not know yet). If
+Dependabot already has a pin update open, `workflows-current` uses that pull request and does not open its own.
+
+**Merge.** `--merge-ready` looks at every open pull request and merges only two kinds:
+
+- a `studio-fix/<check-id>` pull request opened by this machine's `gh` account, whose files, read again from
+  the API, are exactly what that fixer produces for the current default branch. For the pin fixers the
+  studio commit is the one the changed lines introduce (each line compared with its own file on the default
+  branch, so a line copied within the file does not count and the same pin in another file does not hide it). It must be on studio `main`, the same as or newer
+  than every pin already on the default branch, and the same as or newer than the studio commit the harness
+  used when it wrote the branch (kept in `repo-fix/written.json` in the state folder; without that record only the current
+  studio `main` counts). So a pushed older commit is never merged, also when the base pins a branch or has
+  no caller yet, and the next run puts the branch back with a commit on top. A pull request the harness
+  wrote stays mergeable while studio moves on, so it cannot be chased forever;
+- a Dependabot pull request (login, numeric id and type checked) whose only changed lines are studio pin
+  lines, all moved to one commit that is on studio `main` and newer than each old pin.
+
+Every decision reads the single pull request (`pulls/<n>`; the list leaves fields out), and every changed
+file must be plain added or modified with tree mode `100644` (no symbolic link, executable or submodule).
+It merges (squash) only when every required check of the default branch is green on the head commit (only
+the latest run of each check, by name, app and check suite, so a failure that was re-run green counts as
+green, a same-named job in another workflow is judged on its own, and a run not finished yet makes it wait; for commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
+reviewer's latest review asks for changes. A full page of rules or reviews cannot be judged, so it waits.
+When the rules require an approving review or a code owner's review that is not there, it does not try;
+when GitHub refuses the merge (anything but "the head moved"), it does not retry silently. Either way the
+check shows "Needs you: review and merge" with the link, and you get the one notice per head. The merge names that head commit, so GitHub refuses
+if it moved. Branch rules still apply. The only branch it deletes is its own merged `studio-fix/*` (and then its record in `written.json`). A red
+check or an open thread sends you one notice (`studio notify`, with the link) per pull request head. A head
+is remembered only once the notice went out (`repo-fix/escalations.json` in the state folder), so a failed send is tried again. If a new head fails
+again, the harness asks you (`studio ask --action question`). A fix pull request that is refused for a reason
+a rewrite does not repair (a file turned into a symbolic link, a read that keeps failing) gets the same one
+notice per head once it was refused on two runs in a row.
+
+**When it runs.** The Console's background repository check runs `studio repo check --json --autofix`. With
+the setting `STUDIO_REPO_AUTOFIX` on (the default; `off` only reports), that runs the merge step and then the
+fixers for every managed product repository. A check whose pull request is open shows as "Fixing itself"
+with the link, and counts as information, not as a warning. Each such check without an open pull request has a
+"Fix now" button (a protected POST to `/health/repos/fix`, like Re-check) that runs `studio repo fix` for
+that check and shows the new pull request at once (the plain Re-check keeps its one-a-minute limit); if nothing was fixed, the page says why with one of a few fixed messages. If a fixer could not run, the check says why ("Not fixed by itself yet"). Agents may run
+`studio repo fix`. The studio repository itself is never fixed this way.
+
 ## What counts as a pass
 
 A check passes only when everything it covers was read and understood:
