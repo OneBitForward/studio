@@ -344,7 +344,7 @@ test("POST /repos/confirm: Mark as checked on the repository page; the CLI's con
   await server.health.repos.refresh();
   const pageUrl = `/health/repos/${PRODUCT}`;
   const before = (await request(pageUrl)).body;
-  const row = (html, id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}">[^]*?</details></li>`).exec(html)[0];
+  const row = (html, id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}" id="check-${id}">[^]*?</details></li>`).exec(html)[0];
   assert.match(row(before, "secret-scanning"), /<button type="submit" class="ob-button ob-button--primary">Mark as checked<\/button><a class="ob-link" href="https:\/\/github.com\/example-org\/example-repo\/settings\/security_analysis"/);
   assert.match(row(before, "secret-scanning"), /data-needs-you/);
   assert.doesNotMatch(before, /confirmed by you/);
@@ -352,7 +352,7 @@ test("POST /repos/confirm: Mark as checked on the repository page; the CLI's con
   assert.equal((await server.health.repos.refresh({ manual: true })).throttled, true);
   const r = await post("/repos/confirm", { repo: PRODUCT, check: "secret-scanning" });
   assert.equal(r.status, 303, r.body);
-  assert.equal(r.headers.location, `/health/repos/${PRODUCT}?done=confirmed`);
+  assert.equal(r.headers.location, `/health/repos/${PRODUCT}?done=confirmed#check-secret-scanning`);
   const [rec] = C.loadValid(stateDir, T0);
   assert.equal(rec.checkId, "secret-scanning");
   assert.equal(rec.confirmedAt, new Date(T0).toISOString());
@@ -393,4 +393,39 @@ test("POST /repos/confirm: Mark as checked on the repository page; the CLI's con
   assert.equal(nc.status, 409);
   assert.match(nc.body, /\(read-failed\)\. Only settings GitHub shows to admins only can be confirmed/);
   assert.equal(C.loadValid(stateDir, T0).length, 2);
+});
+
+test("POST /repos/confirm keeps the page's filter: each filter value, an invalid one, and the empty-after-action case", async () => {
+  const gh = fakeGh(healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info() }));
+  writeFileSync(join(dir, "report.json"), JSON.stringify(await checkAll([PRODUCT], { gh, rules, catalogue, harness: HARNESS, now: () => new Date(T0) })));
+  await server.health.repos.refresh();
+  const pageUrl = `/health/repos/${PRODUCT}`;
+  // The form on a filtered page carries the filter; on the unfiltered page it carries none.
+  const filtered = (await request(`${pageUrl}?status=manual`)).body;
+  assert.match(filtered, /name="check" value="secret-scanning"><input type="hidden" name="status" value="manual">/);
+    assert.match((await request(pageUrl)).body, /name="check" value="secret-scanning"><input type="hidden" name="status" value=""><button/);
+  const where = (check, status) => post("/repos/confirm", { repo: PRODUCT, check, ...(status === undefined ? {} : { status }) });
+  const ids = ["secret-scanning", "push-protection", "code-scanning", "dependabot-alerts"];
+  // Every known value comes back in the redirect (the check may or may not be confirmable; try until one is).
+  let n = 0;
+  for (const f of ["pass", "warn", "fail", "manual", "confirmed"]) {
+    const r = await where(ids[n % 2], f);
+    if (r.status !== 303) continue;
+    n++;
+    const row = f === "confirmed" ? `#check-${ids[(n - 1) % 2]}` : "";
+    assert.equal(r.headers.location, `/health/repos/${PRODUCT}?done=confirmed&status=${f}${row}`);
+  }
+  assert.ok(n >= 1);
+  // Invalid values never come back: no filter at all.
+  for (const bad of ["", "nope", "__proto__", `manual${HOSTILE}`, "manual&done=x", "../x"]) {
+    const r = await where("secret-scanning", bad);
+    assert.equal(r.status, 303);
+    assert.doesNotMatch(r.headers.location, /status=/);
+    assert.match(r.headers.location, /^\/health\/repos\/example-org\/example-repo\?done=confirmed#check-secret-scanning$/);
+  }
+  // Empty after the action: the page still asks for the filter and offers Show all checks.
+  const page = (await request(`${pageUrl}?status=fail&done=confirmed`)).body;
+  assert.match(page, /aria-pressed="true"/);
+  assert.match(page, /<div data-filter-empty>/);
+  assert.match(page, /name="status" value="" class="ob-button ob-button--secondary ob-button--sm">Show all checks/);
 });

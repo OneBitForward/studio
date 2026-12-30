@@ -573,7 +573,7 @@ test("rule (d): Health starts with the status summary, then grouped checks with 
   assert.match(html, /model qwen3 installed[^]*?That one local model/, "prefix entries cover ids with a variable part");
   // An id the catalogue does not know renders its own text, escaped.
   const unknown = items.find((li) => li.includes("Unknown &lt;script&gt;"));
-  assert.match(unknown, /^warn" data-key="brand-new-check"><details class="ob-check">/);
+  assert.match(unknown, /^warn" data-key="brand-new-check" id="check-brand-new-check"><details class="ob-check">/);
   assert.match(unknown, /<span class="ob-check__title">Unknown &lt;script&gt;[^<]*<\/span><span class="studio-check__detail">Own detail &lt;script&gt;/);
   assert.match(unknown, /chmod 600 &lt;script&gt;/);
   assert.ok(!unknown.includes("What this checks"));
