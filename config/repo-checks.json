@@ -8,7 +8,8 @@
       "Ask a repository admin to give that account at least read access (write for agents that open pull requests).",
       "Check that the name in STUDIO_REPOS is spelled owner/name exactly."
     ],
-    "settings": "/settings/access"
+    "settings": "/settings/access",
+    "page": "Collaborators and access"
   },
   "rules-pull-request": {
     "title": "Pull request required",
@@ -19,7 +20,8 @@
       "Edit the ruleset that targets the default branch (or create one with Enforcement status set to Active).",
       "Turn on Require a pull request before merging, then save."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "page": "Rules → the main ruleset"
   },
   "rules-required-checks": {
     "title": "Required status checks",
@@ -31,7 +33,8 @@
       "Add each missing check by its exact name (copy it from the list on this page). A check can only be added after it has run once, so open or re-run a pull request first if it is not offered.",
       "Remove names that do not exist any more, since a required check that never reports blocks every merge, then save."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "page": "Rules → the main ruleset"
   },
   "rules-thread-resolution": {
     "title": "Review threads must be resolved",
@@ -42,7 +45,8 @@
       "Edit the ruleset for the default branch, open Require a pull request before merging.",
       "Turn on Require conversation resolution before merging, then save."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "page": "Rules → the main ruleset"
   },
   "rules-no-force-push": {
     "title": "Force pushes blocked",
@@ -52,7 +56,8 @@
       "Open the repository rulesets page with the link below.",
       "Edit the ruleset for the default branch and turn on Block force pushes, then save."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "page": "Rules → the main ruleset"
   },
   "rules-no-deletion": {
     "title": "Branch deletion blocked",
@@ -62,7 +67,8 @@
       "Open the repository rulesets page with the link below.",
       "Edit the ruleset for the default branch and turn on Restrict deletions, then save."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "page": "Rules → the main ruleset"
   },
   "workflows-present": {
     "title": "Shared workflows called",
@@ -74,7 +80,8 @@
       "Open a pull request, let CI run, and merge it."
     ],
     "settings": "/actions",
-    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below.",
+    "page": "Actions → recent runs"
   },
   "workflows-pinned": {
     "title": "Shared workflows pinned to a commit",
@@ -86,7 +93,8 @@
       "Open a pull request and merge it after CI passes."
     ],
     "settings": "/actions",
-    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below.",
+    "page": "Actions → recent runs"
   },
   "workflows-current": {
     "title": "Shared workflows up to date",
@@ -97,7 +105,8 @@
       "Review the studio changes between the two commits (the compare link below), then merge after CI passes."
     ],
     "settings": "/pulls",
-    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below.",
+    "page": "Pull requests"
   },
   "workflows-other-unpinned": {
     "title": "Other workflows pinned",
@@ -109,7 +118,8 @@
       "If it is a warning that says the harness dependencies are missing, run studio update on this machine and check again.",
       "If it is a warning that something could not be read, run the check again later. If it stays, the detail names what could not be read."
     ],
-    "settings": "/actions"
+    "settings": "/actions",
+    "page": "Actions → recent runs"
   },
   "workflows-token-permissions": {
     "title": "Workflow token read-only",
@@ -121,6 +131,7 @@
       "Turn off Allow GitHub Actions to create and approve pull requests, then save."
     ],
     "settings": "/settings/actions",
+    "page": "Actions → General",
     "attest": "the default workflow token is read-only and GitHub Actions cannot create or approve pull requests",
     "reasons": {
       "admin-only": {
@@ -136,7 +147,8 @@
       "Open the failing run with the link below and read the failing job log.",
       "Fix the cause in a pull request, or revert the change that broke it."
     ],
-    "settings": "/actions"
+    "settings": "/actions",
+    "page": "Actions → recent runs"
   },
   "dependency-graph": {
     "title": "Dependency graph",
@@ -147,7 +159,8 @@
       "Find Dependency graph and click Enable.",
       "Re-run this check. Add dependency-review as a required check only after it has passed once."
     ],
-    "settings": "/settings/security_analysis"
+    "settings": "/settings/security_analysis",
+    "page": "Code security settings"
   },
   "secret-scanning": {
     "title": "Secret scanning",
@@ -158,6 +171,7 @@
       "Under Secret protection find Secret scanning and make sure it says Enabled."
     ],
     "settings": "/settings/security_analysis",
+    "page": "Code security settings",
     "attest": "secret scanning is enabled",
     "reasons": {
       "admin-only": {
@@ -174,6 +188,7 @@
       "Under Secret protection find Push protection and make sure it says Enabled."
     ],
     "settings": "/settings/security_analysis",
+    "page": "Code security settings",
     "attest": "secret scanning push protection is enabled",
     "reasons": {
       "admin-only": {
@@ -190,6 +205,7 @@
       "Under Dependabot find Dependabot alerts and make sure it says Enabled."
     ],
     "settings": "/settings/security_analysis",
+    "page": "Code security settings",
     "attest": "Dependabot alerts are enabled",
     "reasons": {
       "admin-only-404": {
@@ -206,6 +222,7 @@
       "Under Dependabot find Dependabot security updates and make sure it says Enabled."
     ],
     "settings": "/settings/security_analysis",
+    "page": "Code security settings",
     "attest": "Dependabot security updates are enabled and not paused",
     "reasons": {
       "admin-only": {
@@ -224,7 +241,8 @@
       "Open the coverage-check run from the Actions page with the link below.",
       "Add tests for the files named in the job summary, then open a pull request."
     ],
-    "settings": "/actions"
+    "settings": "/actions",
+    "page": "Actions → recent runs"
   },
   "gh": {
     "title": "GitHub CLI",
@@ -245,7 +263,8 @@
       "Open each ruleset that covers the default branch.",
       "Set Enforcement status to Active, then save."
     ],
-    "settings": "/settings/rules"
+    "settings": "/settings/rules",
+    "page": "Rules → the main ruleset"
   },
   "ruleset-bypass": {
     "title": "Ruleset bypass list",
@@ -257,6 +276,7 @@
       "Remove any actor that should not be able to bypass the rules, or confirm that each one is intended."
     ],
     "settings": "/settings/rules",
+    "page": "Rules → the main ruleset",
     "attest": "nobody can bypass the rulesets that cover the default branch, or every actor on their bypass lists is intended",
     "reasons": {
       "admin-only": {
@@ -273,7 +293,8 @@
       "Scroll to the Pull Requests section.",
       "Turn on Automatically delete head branches."
     ],
-    "settings": "/settings"
+    "settings": "/settings",
+    "page": "General settings"
   },
   "deps-npmrc": {
     "title": "npm install settings",

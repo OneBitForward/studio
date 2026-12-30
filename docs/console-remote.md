@@ -29,7 +29,7 @@ Check it any time with `studio console remote status` or `studio doctor`; `studi
 
 - **Turn on Tailnet Lock** (Tailscale admin console → Settings → Tailnet Lock). Then a new device needs a signature from one of your trusted devices, so a takeover of your Tailscale or identity-provider account alone cannot add a device to your tailnet.
 - **Keep key expiry on** for your devices (the default), so a device you forgot about drops out.
-- **Tag servers.** A server signed in as you carries your identity, so Tailscale would vouch for requests from it with your login. The Console still refuses it (it is not on your list), and `studio doctor` warns about each of your untagged devices that is not on the list: "tag servers so they carry no user identity, or leave as is: they get 403". A tagged node carries no user identity at all.
+- **Tag servers.** A server signed in as you carries your identity, so Tailscale would vouch for requests from it with your login. The Console still refuses it (it is not on your list), and `studio doctor` shows one information line (`console-remote-unlisted`, never a warning and never under "Needs you") naming your untagged devices that are not on the list: not being on the list is the normal, safe state. If you run a server signed in as you, tag it so it carries no user identity at all; that is a recommendation, not something the doctor asks for.
 
 ## What the Console checks
 
@@ -50,7 +50,7 @@ The stored settings are `STUDIO_STATE_DIR/console/remote.json` (0600 in a 0700 f
 
 `studio doctor` (`console-remote`, read-only: `tailscale status --json` and `tailscale serve status --json` only):
 
-- **On:** fail unless this machine's whole Serve config is exactly one web handler, `<name>:443` → `http://127.0.0.1:<console port>`: no other ports or paths, no plain HTTP (`--http`), no TCP or TLS-terminated TCP forwarders, no Services, no app capabilities, Funnel off everywhere, no foreground `tailscale serve` session. Fail when Tailscale is not running, when this machine's Tailscale name is not the stored one, or when the Console's port changed. Warn for each of your untagged devices that is not on the list (`console-remote-unlisted-<name>`) and for each listed device that no longer exists or has other addresses (`console-remote-stale-<name>`).
+- **On:** fail unless this machine's whole Serve config is exactly one web handler, `<name>:443` → `http://127.0.0.1:<console port>`: no other ports or paths, no plain HTTP (`--http`), no TCP or TLS-terminated TCP forwarders, no Services, no app capabilities, Funnel off everywhere, no foreground `tailscale serve` session. Fail when Tailscale is not running, when this machine's Tailscale name is not the stored one, or when the Console's port changed. Show one information line for your untagged devices that are not on the list (`console-remote-unlisted`; not a warning) and warn for each listed device that no longer exists or has other addresses (`console-remote-stale-<name>`).
 - **Off:** fail if any Serve handler forwards to the Console's port. Otherwise warn when the Serve config is not empty or Funnel is on anywhere: something else on this machine is shared over Tailscale (Funnel: on the public internet), and `remote on` would refuse to start next to it.
 
 ## Residual risks
