@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as G from "../lib/planner-guard.js";
 import * as P from "../lib/planner.js";
-import { readSessionList, readGuards, lifecyclePage, readProducts, readSessions } from "../dashboard/lifecycle-page.js";
+import { readSessionList, readGuards, productsPage, readProducts, readSessions } from "../dashboard/lifecycle-page.js";
 import { homePage } from "../dashboard/home-page.js";
 import { sandbox, hasTmux } from "./planner-fixtures.js";
 
@@ -999,7 +999,7 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   const model = JSON.parse(readFileSync(join(ROOT, "lifecycle/model.json"), "utf8"));
   const stages = ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: i ? "not started" : "in progress" }));
   const products = readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "example-org/monorepo", products: ["pantry", "meals", "notes"].map((name) => ({ name, location: "kickoff", branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages, leftover: false })) }) });
-  const page = lifecyclePage(model, products, { csrf: "t" }, readSessions(r), guards);
+  const page = productsPage(model, products, { csrf: "t" }, readSessions(r), guards);
   assert.match(page, /<strong>Waiting at its terminal:<\/strong> It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it and answer there\./);
   assert.match(card0(page, "meals"), /it changed 3 check files, more than this page can show\. Review the whole list and accept it at a terminal:/, "the card shows what is pending now, not the guard's older record");
   assert.match(card0(page, "meals"), /studio product accept-check-files meals/);
@@ -1007,14 +1007,14 @@ test("Console: the card and the Needs you row say why the guard stopped the plan
   assert.ok(!page.toLowerCase().includes("<script>/package.json"), "the planted name is never shown");
   // Accept these changes: the labels listed above a POST form with the token, on the card and the Needs you row.
   const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|<section|<\/section>|$)`).exec(page)[0];
-  assert.match(card("pantry"), /<ul class="small"><li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li><\/ul>\n<form method="post" action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><button[^>]*>Accept these changes<\/button><\/form>/);
+  assert.match(card("pantry"), /<ul class="small"><li><code>package\.json scripts<\/code><\/li><li><code>packages\/ui\+x\/package\.json lint-staged<\/code><\/li><\/ul>\n<form method="post" action="\/products\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><button[^>]*>Accept these changes<\/button><\/form>/);
   // The listing could not compare in time: the terminal command, no button.
-  const unk = lifecyclePage(model, products, { csrf: "t" }, readSessions(out([{ name: "pantry", state: "running", pending: { unknown: true } }])), readGuards(out([{ name: "pantry", state: "running", pending: { unknown: true } }])));
+  const unk = productsPage(model, products, { csrf: "t" }, readSessions(out([{ name: "pantry", state: "running", pending: { unknown: true } }])), readGuards(out([{ name: "pantry", state: "running", pending: { unknown: true } }])));
   assert.match(card0(unk, "pantry"), /could not compare the check files in time\. Run this to see what changed and accept it:[^]*studio product accept-check-files pantry/);
   assert.doesNotMatch(card0(unk, "pantry"), /Accept these changes/);
   assert.doesNotMatch(card("notes"), /Accept these changes/, "no button without a valid label");
   assert.match(page, /Accepting does not answer a prompt waiting at its terminal/);
-  assert.match(home, /action="\/lifecycle\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><input type="hidden" name="from" value="home"><button/);
+  assert.match(home, /action="\/products\/planner\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><input type="hidden" name="from" value="home"><button/);
   assert.equal((home.match(/Accept these changes/g) ?? []).length, 1, "only the row whose guard names files");
   assert.ok(!/ on[a-z]+=/.test(page + home), "no inline handlers");
 });

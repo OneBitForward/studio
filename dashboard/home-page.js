@@ -5,13 +5,13 @@
 //   - open questions: the question store, read in-process (lib/director.js state, the same reader as
 //     `studio questions`), shown with the Questions page's own cards and forms (pages.js questionCards);
 //   - planner sessions waiting for input: `studio product sessions --json`, shared single-flight with the
-//     Product lifecycle page;
+//     Products page;
 //   - repository checks that need you, and the health summary: the status board (health-status.js), which
 //     only the background checks write.
 // Sections without anything in them are left out; when none of the first three has anything, one calm
 // empty state says so. Every dynamic value goes through esc().
 import { esc, plural, badge, callout, codeBlock, emptyState } from "./ui.js";
-import { layout, titlebar, questionCards, cliCommand, HISTORY_ID } from "./pages.js";
+import { layout, titlebar, questionCards, DRAFT_SCOPE, cliCommand, HISTORY_ID } from "./pages.js";
 import { relativeTime } from "./health-ui.js";
 import { repoHref, statusOfCounts } from "./health-status.js";
 import { isValidRepo } from "../lib/repos.js";
@@ -23,7 +23,7 @@ import { acceptBlock, guardLine } from "./lifecycle-page.js";
 // never <main>, so nothing typed into a form on this page is lost.
 export const HOME_HEALTH_ID = "home-health";
 const WAITING = "waiting for input";
-const LIFECYCLE = "/lifecycle";
+const PRODUCTS = "/products";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n) => String(n).padStart(2, "0");
@@ -63,9 +63,9 @@ function questionsSection(open, ctx) {
 export const waitingPlanners = (sessions) => (Array.isArray(sessions) ? sessions.filter((s) => s && s.state === WAITING && NAME_RE.test(String(s.name))) : []);
 
 function plannersSection(sessions, ctx, now) {
-  const lifecycle = `<a class="ob-link" href="${LIFECYCLE}#products">Product lifecycle</a>`;
+  const products = `<a class="ob-link" href="${PRODUCTS}">Products</a>`;
   if (sessions === null) {
-    return section("home-planners", "Planners waiting for you", callout("warning", "The planner sessions could not be read", "Whether a planner is waiting at its terminal is unknown right now. To see them, run:", { role: "status", extra: codeBlock(cliCommand(ctx, "product sessions"), { label: "List planner sessions" }) }), lifecycle);
+    return section("home-planners", "Planners waiting for you", callout("warning", "The planner sessions could not be read", "Whether a planner is waiting at its terminal is unknown right now. To see them, run:", { role: "status", extra: codeBlock(cliCommand(ctx, "product sessions"), { label: "List planner sessions" }) }), products);
   }
   const waiting = waitingPlanners(sessions);
   if (!waiting.length) return "";
@@ -77,10 +77,10 @@ function plannersSection(sessions, ctx, now) {
 ${codeBlock(cliCommand(ctx, `product attach ${s.name}`), { label: "Attach to the planner" })}
 ${s.remoteControl === "requested" ? `<p class="small">Remote control was requested at start, so you may also answer it in the Claude app (<code>${esc(s.name)} planner</code>).</p>` : ""}
 ${s.guard?.waiting && s.pending ? acceptBlock(s.name, s.pending, ctx, "home") : ""}
-<p><a class="ob-link" href="${LIFECYCLE}#planner-${esc(s.name)}">See ${esc(s.name)} on the Product lifecycle page</a></p>
+<p><a class="ob-link" href="${PRODUCTS}#planner-${esc(s.name)}">See ${esc(s.name)} on the Products page</a></p>
 </li>`;
   });
-  return section("home-planners", "Planners waiting for you", `<ul class="studio-home__list">${items.join("\n")}</ul>`, lifecycle);
+  return section("home-planners", "Planners waiting for you", `<ul class="studio-home__list">${items.join("\n")}</ul>`, products);
 }
 
 // ---------- c. repository checks that need you ----------
@@ -162,7 +162,7 @@ export function homePage({ questions = [], sessions = [], view = null, waiting =
     ? ""
     : `<div class="ob-card studio-home__section">${emptyState("Nothing needs you right now.", "Questions from agents, planners waiting at their terminal and repository checks only you can do appear here.", `<p><a class="ob-link" href="/questions#${HISTORY_ID}">Past questions</a></p>`, "pass")}</div>`;
   const body = `${titlebar("Needs you", "", "What is waiting for you comes first. Health is summed up at the end.")}
-${needs.join("\n")}${empty}
+${questions === null ? "" : DRAFT_SCOPE}${needs.join("\n")}${empty}
 ${healthSection(view, Array.isArray(waiting) ? waiting : [], now)}`;
   return layout({ title: "Needs you", current: "home", body, ctx });
 }

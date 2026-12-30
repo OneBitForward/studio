@@ -120,7 +120,7 @@ async function post(path, fields) {
   return request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin() }, body });
 }
 
-const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/nope"];
+const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/lifecycle", "/products", "/design-system", "/nope"];
 async function renderAll() {
   const out = {};
   for (const p of PAGES) out[p] = (await request(p)).body;
@@ -167,8 +167,8 @@ test("every page: one h1, landmarks, labelled controls, named buttons, tables wi
     assert.equal((html.match(/<h1\b/g) || []).length, 1, `${p}: one h1`);
     assert.match(html, /<html lang="en" data-character="crisp" data-accent="graphite">/, p);
     assert.match(html, /<main\b[^>]*id="main"/, `${p}: main landmark`);
-    if (p !== "401") assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p>/, `${p}: navigation landmark`);
-    assert.equal((html.match(/<symbol id="ob-icon-/g) || []).length, 20, `${p}: the icon sprite, once`);
+    if (p !== "401") assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Work<\/p>/, `${p}: navigation landmark`);
+    assert.equal((html.match(/<symbol id="ob-icon-/g) || []).length, 21, `${p}: the icon sprite, once`);
     assert.match(html, /<script src="\/vendor\/design-system\/theme-init.js"><\/script>\n<link rel="preload" href="\/vendor\/design-system\/fonts\/inter-latin.woff2" as="font" type="font\/woff2" crossorigin>\n<link rel="stylesheet" href="\/vendor\/design-system\/fonts-inter.css">\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">/, `${p}: theme before first paint, then the one Inter preload and the crisp fonts`);
     // Crisp: Inter only. The gallery's every-family stylesheet and the heading faces never load on a Console page.
     assert.ok(!/fonts\.css"|fraunces|plus-jakarta|fonts-soft|fonts-editorial/.test(html), `${p}: only fonts-inter.css`);
@@ -409,9 +409,10 @@ test("rule (b): a FIFO or a symbolic link at models_cache.json is refused at onc
   const cache = join(d, "models_cache.json");
   execFileSync("mkfifo", [cache]);
   // In a child process, so a regression (a blocking open) fails on the timeout instead of hanging the suite.
-  const probe = `import("${new URL("../dashboard/settings-controls.js", import.meta.url).href}").then((m) => { console.log(JSON.stringify([m.codexModels(${JSON.stringify(d)}), m.readBounded(${JSON.stringify(cache)}, 10)])); })`;
+  // The module URL and paths go in as arguments, never spliced into the code string.
+  const probe = `import(process.argv[1]).then((m) => { console.log(JSON.stringify([m.codexModels(process.argv[2]), m.readBounded(process.argv[3], 10)])); })`;
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, ["-e", probe], { encoding: "utf8", timeout: 1000 });
+  const r = spawnSync(process.execPath, ["-e", probe, new URL("../dashboard/settings-controls.js", import.meta.url).href, d, cache], { encoding: "utf8", timeout: 1000 });
   assert.equal(r.status, 0, `FIFO read did not return within 1 s (${r.signal || r.stderr})`);
   assert.deepEqual(JSON.parse(r.stdout), [null, null]);
   assert.ok(Date.now() - t0 < 1000);

@@ -1,6 +1,6 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
-import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
+import { PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
@@ -10,15 +10,21 @@ export { esc, plural, fixParts, renderFix, catalogueEntry };
 
 export const APP = "Studio Console";
 
-// The Console's entry page ("Needs you", home-page.js) is the first menu item; then Health and its areas;
-// then these. Health's sub-entries come from the status board (data, not code).
+// The menu has two groups. "Work" is what is used every day, in this order: Needs you (the Console's entry
+// page, home-page.js), Products, Questions, Health (its sub-entries come from the status board: data, not
+// code). "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
 export const HOME = "/";
-const NAV = [
+const WORK_BEFORE_HEALTH = [
+  ["/products", "products", "Products", "info"],
   ["/questions", "questions", "Questions", "info"],
-  ["/settings", "settings", "Settings", "menu"],
-  ["/architecture", "architecture", "Architecture", "monitor"],
+];
+// LESSONS SLOT: the Lessons page goes here, right after Health, as the last item of the Work group.
+const WORK_AFTER_HEALTH = [];
+const REFERENCE = [
   ["/lifecycle", "lifecycle", "Product lifecycle", "help"],
+  ["/architecture", "architecture", "Architecture", "monitor"],
   ["/design-system", "design-system", "Design system", "mark"],
+  ["/settings", "settings", "Settings", "menu"],
 ];
 
 // shellQuote: a path as one shell word (only when it needs quoting).
@@ -132,8 +138,18 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
     ...(children.length ? { children } : {}),
   };
   const home = { href: HOME, label: "Needs you", icon: "user", current: current === "home" };
-  const rest = NAV.map(([href, key, label, ic]) => ({ href, label, icon: ic, current: current === key }));
-  return withCount(ds.nav({ label: "Console", heading: "Studio", items: [home, health, ...rest] }), needsCount(needs));
+  const work = [home, ...WORK_BEFORE_HEALTH.map(item), health, ...WORK_AFTER_HEALTH.map(item)];
+  // One <nav> with two lists: the design system renders the first; the Reference group (a label and a list,
+  // pushed to the bottom of the menu by console.css) closes it.
+  const top = ds.nav({ label: "Console", heading: "Work", items: work });
+  const reference = `<div class="studio-nav__ref"><p class="ob-nav__heading">Reference</p><ul class="ob-nav">${REFERENCE.map((r) => ds.navItem(item(r))).join("")}</ul></div>`;
+  // Products: the Console's own box symbol (ui.js); the renderer only knows the design system's icons, so it is swapped in here.
+  const own = top.replace(/(<a class="ob-nav__link" href="\/products"[^>]*><svg class="ob-icon" aria-hidden="true"><use href=")#ob-icon-info"/, `$1#${PRODUCTS_ICON}"`);
+  return withCount(own.replace(/<\/nav>$/, `${reference}</nav>`), needsCount(needs));
+
+  function item([href, key, label, ic]) {
+    return { href, label, icon: ic, current: current === key };
+  }
 }
 
 // barCount: the "Needs you" count on the narrow top bar's Menu button, so it is seen without opening the menu
@@ -183,6 +199,7 @@ ${themeControl()}
 <meta name="color-scheme" content="light dark">
 ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/view-transitions.css">
 <script src="${VENDOR}/theme-init.js"></script>
 <link rel="preload" href="${VENDOR}/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${VENDOR}/fonts-inter.css">
@@ -261,11 +278,17 @@ export function versionUpdate(harness, ctx = {}) {
 
 // ---------- status and error pages ----------
 
+// savedNote: shown on a refusal of a form that keeps a draft in the browser (app.js). Without script it claims
+// only what is certain; app.js checks the browser's storage (the draft key or key prefix in `draft`) and then says
+// that the text is saved, or, with no draft found, that the Back button is the way to keep what was typed.
+export const savedNote = ({ back, draft } = {}, label = "Go back to the form") =>
+  back ? `<div data-draft-refused="${esc(draft)}"><p data-draft-text>Nothing was sent. Go back to the form &mdash; if this browser saved a draft, it is restored there.</p><p data-draft-back><a class="ob-button ob-button--secondary" href="${esc(back)}">${esc(label)}</a></p></div>` : "";
+
 // unauthorizedPage: no session. The one thing to do is a command: `studio console open` opens this
 // browser signed in to the Console that is running (and says how to start it when none is).
-export function unauthorizedPage(ctx = {}) {
+export function unauthorizedPage(ctx = {}, back = "") {
   const body = `${titlebar("Sign in to Studio Console")}
-${callout("info", "This page needs a session", "In a terminal on this machine, run studio console open. It opens this page signed in.", { role: "alert", extra: codeBlock(cliCommand(ctx, "console open"), { label: "Open Studio Console" }) })}
+${callout("info", "This page needs a session", "In a terminal on this machine, run studio console open. It opens this page signed in.", { role: "alert", extra: `${codeBlock(cliCommand(ctx, "console open"), { label: "Open Studio Console" })}${savedNote(back, "Go back to the form (after you sign in)")}` })}
 <p class="ob-text-secondary">The Console is not running? Start it, and it opens your browser signed in:</p>
 ${codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" })}`;
   return layout({ title: "Sign in needed", current: "", body, nav: false, ctx });
@@ -282,12 +305,13 @@ ${callout("danger", "This device may not use Studio Console", "Studio Console ov
 // remoteSignInPage: an allowlisted device without a session, on a request that may not start one (a POST, a
 // prefetch, a subresource). Any page load starts one; the link is such a page load.
 // With full: the session store is full (cannot happen with the per-device cap; a plain message if it does).
-export function remoteSignInPage({ full = false } = {}) {
+// back: the form a refused POST came from, when it keeps a draft in the browser (savedNote).
+export function remoteSignInPage({ full = false, back = "" } = {}) {
   const [head, text] = full
     ? ["Too many sessions", "The Console cannot start another session right now. At the Studio machine, run studio console remote on again (it ends every remote session), then open this page again."]
     : ["This page needs a session", "Open the Console's home page on this device to start one."];
   const body = `${titlebar("Open Studio Console")}
-${callout("info", head, text, { role: "alert" })}
+${callout("info", head, text, { role: "alert", extra: full ? "" : savedNote(back, "Go back to the form (after you open the home page)") })}
 <p><a class="ob-link" href="${HOME}">Open Needs you</a></p>`;
   return layout({ title: "Sign in needed", current: "", body, nav: false });
 }
@@ -446,7 +470,8 @@ const fromField = (from) => (returnFrom(from) === "questions" ? "" : hidden("fro
 // secondary, because the confirm step carries its primary button. A plain form POST (works without script);
 // the server checks the answer against the question again.
 function answerForm(q, ref, ctx, headId, from) {
-  const base = `<form method="post" action="/questions/answer" class="studio-answer" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
+  const draft = Array.isArray(q.options) && q.options.length ? "" : ` data-draft="question:${esc(ref)}:${Number.isFinite(Date.parse(q.ts)) ? Date.parse(q.ts) : 0}"`;
+  const base = `<form method="post" action="/questions/answer" class="studio-answer"${draft} aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
   if (Array.isArray(q.options) && q.options.length) {
     const twice = needsConfirmStep(q);
     const buttons = q.options
@@ -536,6 +561,10 @@ function historyItem(q) {
 // openQuestions LIST: the open ones, in the order given.
 export const openQuestions = (list) => (Array.isArray(list) ? list.filter((q) => q && q.status === "open") : []);
 
+// Marks a page that lists every open question: app.js drops saved answer drafts of questions not listed
+// (answered, withdrawn or gone). Left out when the page has no list, so nothing is dropped by mistake.
+export const DRAFT_SCOPE = `<span data-draft-scope="question:" hidden></span>`;
+
 // questionCards: the open questions as the Questions page shows them (answer, confirm step, Withdraw), for
 // that page and for the home page (`from` names the page, so a POST returns there).
 export const questionCards = (open, ctx = {}, from = "questions") =>
@@ -553,7 +582,7 @@ export function questionsPage(list, ctx = {}) {
     ? `<section class="studio-section" id="${HISTORY_ID}" aria-labelledby="history-h"><h2 id="history-h">History</h2><ul class="studio-history">${past.map(historyItem).join("\n")}</ul></section>`
     : "";
   const body = `${titlebar("Questions", "", "Open questions from agents for the Product Director. Answer them here. Routine ones can also be answered in Telegram; high-stakes ones only here or in a terminal.")}
-${content}
+${DRAFT_SCOPE}${content}
 ${history}`;
   return layout({ title: "Questions", current: "questions", body, ctx });
 }

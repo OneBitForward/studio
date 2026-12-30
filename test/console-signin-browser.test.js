@@ -3,14 +3,12 @@
 // Runs when Chrome is installed (CHROME_PATH, or the usual macOS and Linux locations); skipped otherwise.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
 import { removeLaunchFile, signInFile } from "../dashboard/console-session.js";
-
-const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => p && existsSync(p));
+import { CHROME, launchBrowser } from "./browser-fixtures.js";
 
 test("headless Chrome: the launch file signs in once, and no ticket stays in the address or the history", { skip: CHROME ? false : "Chrome is not installed", timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "studio-signin-"));
@@ -22,32 +20,11 @@ test("headless Chrome: the launch file signs in once, and no ticket stays in the
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
   const launch = signInFile(state, port, server.launchKey);
-  const chrome = spawn(CHROME, ["--headless=new", "--use-mock-keychain", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  let browser;
   try {
-    const wsUrl = await new Promise((resolve, reject) => {
-      let buf = "";
-      chrome.stderr.on("data", (d) => {
-        buf += d;
-        const m = /DevTools listening on (ws:\S+)/.exec(buf);
-        if (m) resolve(m[1]);
-      });
-      chrome.on("exit", () => reject(new Error("Chrome exited")));
-    });
-    const ws = new WebSocket(wsUrl);
-    await new Promise((r) => ws.addEventListener("open", r));
-    let id = 0;
-    const pending = new Map();
-    ws.addEventListener("message", (ev) => {
-      const m = JSON.parse(ev.data);
-      if (m.id && pending.has(m.id)) {
-        pending.get(m.id)(m);
-        pending.delete(m.id);
-      }
-    });
-    const send = (method, params = {}, sessionId) => new Promise((r) => { const i = ++id; pending.set(i, (m) => r(m.result ?? {})); ws.send(JSON.stringify({ id: i, method, params, sessionId })); });
-    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-    const S = (m, p) => send(m, p, sessionId);
+    browser = await launchBrowser(dir);
+    const { send } = browser;
+    const S = await browser.page();
     const value = async (expr) => (await S("Runtime.evaluate", { expression: expr, returnByValue: true })).result?.value;
     const settle = async (want) => {
       for (let i = 0; i < 50; i++) {
@@ -79,11 +56,8 @@ test("headless Chrome: the launch file signs in once, and no ticket stays in the
     for (let i = 0; i < 50 && !(await send("Runtime.evaluate", { expression: "document.readyState === 'complete' && document.title", returnByValue: true }, s2)).result?.value; i++) await new Promise((r) => setTimeout(r, 100));
     const title = (await send("Runtime.evaluate", { expression: "document.title", returnByValue: true }, s2)).result.value;
     assert.match(title, /^Sign in needed/);
-    ws.close();
   } finally {
-    const exited = chrome.exitCode === null ? new Promise((r) => chrome.once("exit", r)) : null;
-    chrome.kill();
-    await exited;
+    await browser?.close();
     server.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inline, PRIVACY, readResearch, renderDocument, researchBlock, researchPage, researchView } from "../dashboard/research-view.js";
-import { lifecyclePage, readProducts } from "../dashboard/lifecycle-page.js";
+import { productsPage, readProducts } from "../dashboard/lifecycle-page.js";
 import { createServer } from "../dashboard/server.js";
 import { writePrivate, writeStatus } from "../lib/research-state.js";
 
@@ -35,7 +35,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.equal(researchBlock(P, undefined, ctx), "", "no state folder: no block");
   const none = researchBlock(P, null, ctx);
   assert.match(none, /Validation research:<\/strong> not run yet/);
-  assert.match(none, /action="\/lifecycle\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
+  assert.match(none, /action="\/products\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
   assert.match(PRIVACY, /DuckDuckGo/);
   assert.match(PRIVACY, /cannot recognise every name/, "no promise the harness cannot keep");
@@ -46,13 +46,13 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.doesNotMatch(running, /<form/, "no second start while one runs");
   const done = researchBlock(P, { state: "done", finishedAt: "2026-12-30T10:20:00.000Z", recommendation: "no-go" }, ctx);
   assert.match(done, /recommendation <strong>no-go<\/strong>/);
-  assert.match(done, /href="\/lifecycle\/research\?name=pantry">View research</);
+  assert.match(done, /href="\/products\/research\?name=pantry">View research</);
   assert.match(done, />Run research again</);
   assert.doesNotMatch(researchBlock(P, { state: "done", recommendation: "<b>go</b>" }, ctx), /<b>|recommendation/);
   assert.match(researchBlock(P, { state: "failed", message: HOSTILE }, ctx), /failed: &lt;script&gt;/);
   assert.doesNotMatch(researchBlock({ ...P, location: "main" }, null, ctx), /<form/, "a product in the main checkout has no kickoff branch to research");
-  // On the lifecycle page, through ctx.research; waiting text for the Validation states.
-  const page = lifecyclePage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [P] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", null]]) });
+  // On the Products page, through ctx.research; waiting text for the Validation states.
+  const page = productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [P] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", null]]) });
   assert.match(page, /id="research-pantry"/);
   assert.match(page, /The market research runs, or the planner is summarising it/);
 });
@@ -122,9 +122,9 @@ process.exit(9);
   port = server.address().port;
   const r = await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } });
   cookie = r.headers["set-cookie"][0].split(";")[0];
-  const page = await request("/lifecycle");
+  const page = await request("/products");
   assert.match(page.body, />Run research</);
-  csrf = /action="\/lifecycle\/research\/start"[^]*?name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
+  csrf = /action="\/products\/research\/start"[^]*?name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
 });
 after(() => server.close());
 
@@ -140,39 +140,39 @@ test("route: Run research needs POST, the same origin and the CSRF token, and ru
   ];
   for (const [out, done, text] of cases) {
     writeFileSync(join(dir, "research.json"), JSON.stringify(out));
-    const r = await request("/lifecycle/research/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+    const r = await request("/products/research/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
     assert.equal(r.status, 303, done);
-    assert.equal(r.headers.location, `/lifecycle?done=${done}#research-pantry`);
+    assert.equal(r.headers.location, `/products?done=${done}#research-pantry`);
     assert.deepEqual(calls().at(-1), ["product", "research", "pantry", "--json"]);
     const page = await request(r.headers.location.replace(/#.*$/, ""));
     assert.match(page.body, text, done);
     assert.ok(!page.body.includes("<script>"));
   }
   const n = calls().length;
-  assert.equal((await request("/lifecycle/research/start")).status, 405);
-  assert.equal((await request("/lifecycle/research/start", { method: "POST", headers: origin(), body: "csrf=wrong&name=pantry" })).status, 403);
-  assert.equal((await request("/lifecycle/research/start", { method: "POST", headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" }, body: `csrf=${csrf}&name=pantry` })).status, 403);
+  assert.equal((await request("/products/research/start")).status, 405);
+  assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: "csrf=wrong&name=pantry" })).status, 403);
+  assert.equal((await request("/products/research/start", { method: "POST", headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" }, body: `csrf=${csrf}&name=pantry` })).status, 403);
   for (const name of ["Pantry", "../x", "a--b", "pantry%20--repo%20x", ""]) {
-    assert.equal((await request("/lifecycle/research/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=${name}` })).status, 400, name);
+    assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=${name}` })).status, 400, name);
   }
   assert.equal(calls().length, n, "nothing ran for a refused request");
 });
 
 test("route: the research view needs a session, renders escaped, refuses a bad name", async () => {
-  assert.equal((await request("/lifecycle/research?name=pantry", { headers: { Cookie: undefined } })).status, 401);
+  assert.equal((await request("/products/research?name=pantry", { headers: { Cookie: undefined } })).status, 401);
   writeStatus(st, "pantry", { state: "done", finishedAt: "2026-12-30T10:00:00Z", recommendation: "go" });
   writePrivate(join(st, "research", "pantry", "validation.md"), `# pantry: validation research\n\n## Sources\nPricing — https://shop.example.com/pricing ${HOSTILE}\n`);
-  const r = await request("/lifecycle/research?name=pantry");
+  const r = await request("/products/research?name=pantry");
   assert.equal(r.status, 200);
   assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   assert.match(r.body, /rel="noopener noreferrer nofollow"/);
   assert.match(r.body, /\(shop\.example\.com\)/);
   assert.ok(!r.body.includes(HOSTILE));
-  assert.equal((await request("/lifecycle/research?name=..%2Fx")).status, 400);
-  assert.equal((await request("/lifecycle/research", { method: "POST", headers: origin(), body: "" })).status, 405);
-  assert.equal((await request("/lifecycle/research?name=pantry", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
-  const page = await request("/lifecycle");
-  assert.match(page.body, /href="\/lifecycle\/research\?name=pantry">View research</);
+  assert.equal((await request("/products/research?name=..%2Fx")).status, 400);
+  assert.equal((await request("/products/research", { method: "POST", headers: origin(), body: "" })).status, 405);
+  assert.equal((await request("/products/research?name=pantry", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  const page = await request("/products");
+  assert.match(page.body, /href="\/products\/research\?name=pantry">View research</);
 });
 
 test("stale: after a failed or running rerun, the stored document is marked as the previous research everywhere", async () => {

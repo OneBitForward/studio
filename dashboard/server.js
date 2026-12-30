@@ -46,7 +46,7 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_OLD, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
 import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
@@ -55,7 +55,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, repoFixRun, FIXABLE_CHECKS, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, savedNote, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -87,6 +87,8 @@ const PRODUCTS_TIMEOUT_MS = 15_000;
 const NEW_PRODUCT_MAX_BODY = 192 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
+// The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
+const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" } }));
 const CREATED_MS = 60 * 60 * 1000;
 const MAX_CREATED = 20;
 const MINUTE = 60_000;
@@ -130,7 +132,7 @@ const HEADERS = {
 // file (the shared, cached harness read every page makes aside) and starts no check and no other process.
 // Every page reads the open questions for the menu's badge, so a prefetched page can be a little behind;
 // app.js renders a prefetched page again once when it is more than 20 seconds old (data-rendered-at on
-// <main>). Home, Questions, Settings and Product lifecycle are not listed and are refused to a prefetch
+// <main>). Home, Questions, Settings and Products are not listed and are refused to a prefetch
 // because they run a subprocess (sessions, questions, settings, products) or show live decisions; This
 // machine and the repository pages may also start a first check.
 const SPECULATION_PATH = "/speculation-rules.json";
@@ -164,6 +166,7 @@ export const FONT_LICENCES = ["OFL-Inter.txt", "OFL-PlusJakartaSans.txt", "OFL-F
 // The design system files are the vendored copy (see vendor/design-system/VENDOR.json).
 const STATIC = {
   "/console.css": ["console.css", CSS],
+  "/view-transitions.css": ["view-transitions.css", CSS],
   "/app.js": ["app.js", JS],
   "/console-client.js": ["console-client.js", JS],
   "/architecture.css": ["architecture.css", CSS],
@@ -244,7 +247,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", RESEARCH_VIEW];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -284,7 +287,7 @@ export function createServer({
   repoConfirm = confirmRepoCheck,
   // The same for a whole settings page at once (confirmRepoChecks).
   repoConfirmMany = confirmRepoChecks,
-  // How long one planner-sessions read is reused by the home and Product lifecycle pages.
+  // How long one planner-sessions read is reused by the home and Products pages.
   sessionsCacheMs = SESSIONS_CACHE_MS,
   // Remote access: how long the stored settings are reused (at most 2 s; tests use 0), and the read-only
   // `tailscale status --json` reader (tests give a fake; null when Tailscale is missing).
@@ -499,7 +502,7 @@ export function createServer({
 
   // ctx: what every signed-in page needs. Only fixed toast codes are honoured. `needs` is the menu's
   // "Needs you" count: open questions (read in-process from the question store, never a process) and the
-  // planner sessions waiting for input as of the last session read (the home and Product lifecycle pages).
+  // planner sessions waiting for input as of the last session read (the home and Products pages).
   async function context(url) {
     const code = url ? url.searchParams.get("done") : null;
     return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
@@ -648,7 +651,7 @@ export function createServer({
           // (mayMintRemote: never a prefetch, a subresource or a POST).
           if (managedLoad) await managedLoad; // repository pages are known pages once the list is read
           const to = remotePage(url);
-          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage());
+          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage({ back: req.method === "POST" ? DRAFT_FORMS[url.pathname] : "" }));
           const sid = mintRemote(remote);
           if (!sid) return html(503, remoteSignInPage({ full: true }));
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
@@ -660,7 +663,7 @@ export function createServer({
           // Served at once only when the address asked for is exactly the rebuilt one (no dropped notice or key).
           if (to === null || to !== url.pathname + url.search || !navigationSite(req)) return html(200, remoteSessionPage(to ?? HOME));
         }
-      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
+      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }, req.method === "POST" ? DRAFT_FORMS[url.pathname] : ""));
       signedIn = true;
       const fromConsole = () => sameOrigin(req, ownOrigin, Boolean(remote));
       // A prefetch or prerender (Sec-Purpose, Purpose) is served only for the pages above, without a query:
@@ -671,8 +674,11 @@ export function createServer({
         return text(503, "Not available to speculative loading");
       }
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
-      if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
-      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP || url.pathname === PLANNER_ACCEPT) return plannerAction(req, res, url, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
+      if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text, "lifecycle");
+      if (url.pathname === "/products") return lifecycle(req, url, html, text, "products");
+      // The old /lifecycle/planner/* names are the same routes (one code path, so the same checks).
+      const plannerPath = Object.hasOwn(PLANNER_OLD, url.pathname) ? PLANNER_OLD[url.pathname] : url.pathname;
+      if (plannerPath === PLANNER_START || plannerPath === PLANNER_STOP || plannerPath === PLANNER_ACCEPT) return plannerAction(req, res, { pathname: plannerPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (url.pathname === RESEARCH_VIEW) return researchPageRoute(req, url, html, text, page);
       if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
@@ -725,10 +731,12 @@ export function createServer({
       }
 
       // POST: same-origin, bounded body, CSRF token.
-      if (!fromConsole()) return await page(403, ...FORBIDDEN);
+      // A refused POST from a form that keeps a draft says the text is saved and links back (savedNote).
+      const refused = async () => html(403, statusPage(FORBIDDEN[0], FORBIDDEN[1], await context(), savedNote(DRAFT_FORMS[url.pathname])));
+      if (!fromConsole()) return await refused();
       const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : MAX_BODY);
       if (!form) return;
-      if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...FORBIDDEN);
+      if (!safeEqual(form.get("csrf"), csrf)) return await refused();
       if (url.pathname === NEW_PRODUCT) return createProduct(html, send, form);
       // A re-check started by app.js asks for JSON and updates the page in place; a plain form gets a redirect.
       const json = req.headers.accept === "application/json";
@@ -939,16 +947,22 @@ export function createServer({
       productsFlight = null;
     }));
 
-  // lifecycle: the read-only Product lifecycle page, rendered from the model file on every request, with the
-  // products from `studio product list --json` (read-only; git runs inside it, never a shell). If the list
-  // cannot be read, the page still renders with a short notice.
-  async function lifecycle(req, url, html, text) {
+  // lifecycle: the read-only Product lifecycle page (which = "lifecycle": explanation, diagram, stages) and the
+  // Products page (which = "products": the products from `studio product list --json`, read-only; git runs
+  // inside it, never a shell), both rendered from the model file on every request. If the product list cannot
+  // be read, the Products page still renders with a short notice. Only the Products page reads sessions.
+  async function lifecycle(req, url, html, text, which) {
     if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
     const site = req.headers["sec-fetch-site"];
     if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    // The Product lifecycle page used to hold the products (and the toast of a planner action): an old address
+    // with a one-shot toast goes on to the page that has them now. (A #products or #planner- fragment is moved
+    // by the page itself: the server never sees it.)
+    if (which === "lifecycle" && url.searchParams.has("done")) return text(303, "", { Location: `/products${url.search}` });
     const ctx = await context(url);
+    const title = which === "products" ? "Products" : "Product lifecycle";
     const unavailable = () =>
-      html(502, errorPage("Product lifecycle unavailable", "Could not read lifecycle/model.json, or it does not pass its schema.", ctx, { command: `cd ${shellQuote(cwd)} && npm run lifecycle:check`, retry: "/lifecycle", current: "lifecycle" }));
+      html(502, errorPage(`${title} unavailable`, "Could not read lifecycle/model.json, or it does not pass its schema.", ctx, { command: `cd ${shellQuote(cwd)} && npm run lifecycle:check`, retry: `/${which}`, current: which }));
     let model;
     try {
       model = JSON.parse(await readFile(lifecycleFile, "utf8"));
@@ -956,15 +970,16 @@ export function createServer({
       return unavailable();
     }
     if (validateLifecycle(model).length > 0) return unavailable();
+    if (which === "lifecycle") return html(200, lifecyclePage(model, { ...ctx, needs: needs() }));
     const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
     const products = readProducts(list);
     // Each product's research state, read from the state folder in-process (small files, no command).
     const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
     // The menu's count after this read, not the one from before it.
-    return html(200, lifecyclePage(model, products, { ...ctx, needs: needs(), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, needs: needs(), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
-  // researchPageRoute: GET /lifecycle/research?name=<product>: the stored research, rendered escaped.
+  // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
   async function researchPageRoute(req, url, html, text, page) {
     if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
     const site = req.headers["sec-fetch-site"];
@@ -995,11 +1010,11 @@ export function createServer({
       out = null;
     }
     const done = r.code === 0 && out?.ok === true ? "research-started" : out && Object.hasOwn(RESEARCH_TOASTS, out.code) ? RESEARCH_TOASTS[out.code] : "research-failed";
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/lifecycle?done=${done}#research-${name}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#research-${name}` });
   }
 
   // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
-  // shared by the Product lifecycle and home pages, and reused for sessionsCacheMs. Each readable answer
+  // shared by the Products and home pages, and reused for sessionsCacheMs. Each readable answer
   // updates the menu's count. Start planning and Stop clear it (forgetSessions); a read that was already
   // running when they did is not kept.
   let sessionsFlight = null;
@@ -1041,7 +1056,7 @@ export function createServer({
     return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, page));
   }
 
-  // plannerAction: Start planning, Stop and Accept these changes (Product lifecycle page and Needs you). POST
+  // plannerAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
   // only, same origin, CSRF token, a product name of the strict form. It runs `studio product start <name>
   // --detach --json`, `studio product stop <name>` or `studio product accept-check-files <name> --json --source
   // console` (argument lists, never a shell) and answers 303 back with a fixed toast. Each records where it came
@@ -1085,7 +1100,7 @@ export function createServer({
     }
     forgetSessions(); // the sessions changed: the next view reads them again
     if (url.pathname === PLANNER_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/lifecycle?done=${done}#planner-${name}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#planner-${name}` });
   }
 
   // readForm: parse a small urlencoded body (at most max bytes). Too large: answer 413 at once, drop the

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as P from "../lib/planner.js";
 import { sandbox, hasTmux } from "./planner-fixtures.js";
-import { lifecyclePage, readProducts, readRemoteControl, readSessionList, readSessions } from "../dashboard/lifecycle-page.js";
+import { productsPage, readProducts, readRemoteControl, readSessionList, readSessions } from "../dashboard/lifecycle-page.js";
 import { homePage } from "../dashboard/home-page.js";
 
 const ROOT = resolve(".");
@@ -338,7 +338,7 @@ test("Console: remote control as requested at start on the card and the Needs yo
   assert.deepEqual(list.map((x) => x.remoteControl), ["requested", "off", undefined, undefined], "only requested or off is read");
   assert.deepEqual([...readRemoteControl(r)], [["pantry", "requested"], ["meals", "off"]]);
   assert.deepEqual([...readRemoteControl({ code: 1 })], []);
-  const page = lifecyclePage(MODEL, products, { csrf: "t" }, readSessions(r), null, readRemoteControl(r));
+  const page = productsPage(MODEL, products, { csrf: "t" }, readSessions(r), null, readRemoteControl(r));
   const card = (n) => new RegExp(`id="planner-${n}">[^]*?(?=id="planner-|$)`).exec(page)[0];
   assert.match(card("pantry"), /<strong>Remote control:<\/strong> requested at start\. Look for it in the Claude app; its conversation is stored on Anthropic's servers while it is connected\./);
   assert.match(card("meals"), /<strong>Remote control:<\/strong> off\./);
@@ -346,10 +346,10 @@ test("Console: remote control as requested at start on the card and the Needs yo
   assert.ok(!page.includes("&lt;b&gt;") && !page.includes("connected</"), "an unexpected value is never shown");
   assert.doesNotMatch(page, /Remote control:<\/strong> (?!requested|off)/);
   // A product with no session says nothing about Remote Control.
-  const none = lifecyclePage(MODEL, products, { csrf: "t" }, new Map(), null, new Map([["pantry", "requested"]]));
+  const none = productsPage(MODEL, products, { csrf: "t" }, new Map(), null, new Map([["pantry", "requested"]]));
   assert.doesNotMatch(none, /Remote control/);
   // Without the sixth argument (older callers), the card is as before.
-  assert.doesNotMatch(lifecyclePage(MODEL, products, { csrf: "t" }, readSessions(r)), /Remote control/);
+  assert.doesNotMatch(productsPage(MODEL, products, { csrf: "t" }, readSessions(r)), /Remote control/);
   const home = homePage({ questions: [], sessions: list, view: null, waiting: [] }, { csrf: "t" });
   assert.match(home, /Remote control was requested at start, so you may also answer it in the Claude app \(<code>pantry planner<\/code>\)\./);
   const plain = homePage({ questions: [], sessions: list.map(({ remoteControl, ...x }) => x), view: null, waiting: [] }, { csrf: "t" });

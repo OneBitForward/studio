@@ -99,7 +99,8 @@ test("guards: an upstream change to the stat grid or check markup fails loudly i
 });
 
 test("menu, sprite, icons and the sign-in page", () => {
-  assert.equal((SPRITE_HTML.match(/<symbol id="ob-icon-/g) || []).length, ds.ICONS.length);
+  assert.equal((SPRITE_HTML.match(/<symbol id="ob-icon-/g) || []).length, ds.ICONS.length + 1, "the design system's icons and the Console's own box for Products");
+  assert.match(SPRITE_HTML, /<symbol id="ob-icon-products"/);
   assert.doesNotMatch(SPRITE_HTML, /<script|style=|on[a-z]+=|href=/i, "markup only");
   assert.match(icon("user"), /#ob-icon-user/);
   assert.match(icon("nope", "sm"), /class="ob-icon ob-icon--sm"[^>]*><use href="#ob-icon-info"/);

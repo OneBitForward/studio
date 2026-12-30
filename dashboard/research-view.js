@@ -13,8 +13,8 @@ import { readDocument, readStatus } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { normaliseUrl } from "../lib/web-policy.js";
 
-export const RESEARCH_START = "/lifecycle/research/start";
-export const RESEARCH_VIEW = "/lifecycle/research";
+export const RESEARCH_START = "/products/research/start";
+export const RESEARCH_VIEW = "/products/research";
 
 const cmd = (c, ctx, label) => codeBlock(String(c).replace(/^studio(?=\s|$)/, ctx.cli ?? "studio"), { label });
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{3})?)?Z$/;
@@ -122,9 +122,9 @@ export function researchPage(name, doc, status, ctx = {}) {
     : "";
   const note = callout("warning", "Untrusted research", "A model wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
   const body = doc === null
-    ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Product lifecycle page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
+    ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
     : `${head}${stale}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
-  return layout({ title: `Research: ${name}`, current: "lifecycle", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/lifecycle#research-${esc(name)}">Back to Product lifecycle</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
+  return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
 /** researchView(stateDir, name, ctx) -> { code, html } for GET /lifecycle/research?name=. */
