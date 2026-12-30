@@ -301,11 +301,12 @@ In the studio now:
 
 - Command `studio repo check`
 - File `templates/product-repo/.github/dependabot.yml`
+- File `templates/product/STATUS.md`
+- Command `studio product status`
 - Console page `/health`
 
 Not built yet:
 
-- STATUS.md has no Maintain row: after Launch, studio product status shows the product as launched.
 - Nothing starts maintenance work on a schedule yet: a planner session picks it up when someone asks.
 
 ## The two loops

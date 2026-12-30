@@ -167,7 +167,7 @@ export function readProducts(result) {
   let skipped = 0;
   for (const p of data.products) {
     const ok = p && typeof p.name === "string" && NAME_RE.test(p.name) && LOCATIONS.includes(p.location) && PRODUCT_STATUS.includes(p.status)
-      && (p.current === null || p.current === "launched" || STAGE_TITLES.slice(0, 5).includes(p.current));
+      && (p.current === null || p.current === "launched" || STAGE_TITLES.includes(p.current));
     if (!ok) {
       skipped++;
       continue;
@@ -193,8 +193,9 @@ export function waitingFor(p) {
   if (p.status === "missing") return { you: false, text: "Its STATUS.md is missing, so the studio cannot tell where it stands." };
   if (p.status === "malformed") return { you: false, text: "Its STATUS.md has a problem, so its stage is unknown. The status command says what is wrong." };
   if (p.unverified) return { you: false, unverified: true, text: `Approval not verified: run studio product status ${p.name} (below). It is shown at ${p.current}, its last verified stage.` };
-  if (p.current === "launched") return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const state = p.stages.find((x) => x.stage === p.current)?.state;
+  if (p.current === "Maintain" && state === "in progress") return { you: false, text: "Launched. Maintenance work is in progress." };
+  if ((p.current === "launched" || (p.current === "Maintain" && (state === "not started" || state === undefined)))) return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const t = p.current;
   if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
   if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };

@@ -1088,6 +1088,46 @@ test("readCache: only a small regular file is read; a FIFO, symbolic link, direc
   assert.equal(R.readCache(""), null);
 });
 
+test("main --autofix: the self-fix hook runs over the report before it is cached, only when STUDIO_REPO_AUTOFIX is not off", async () => {
+  const gh = fakeGh(healthyRoutes(PRODUCT, "product"));
+  const dir = mkdtempSync(join(tmpdir(), "studio-autofix-"));
+  const env = { STUDIO_HARNESS_REPO: HARNESS, STUDIO_REPOS: PRODUCT, STUDIO_REPO_CACHE: join(dir, "c.json") };
+  const seen = [];
+  const autofix = async (report, opts) => {
+    seen.push(opts.gh === gh);
+    const c = report.repos[0].checks.find((x) => x.status === "pass");
+    c.status = "warn";
+    c.fixing = { number: 4, url: `https://github.com/${PRODUCT}/pull/4` };
+    Object.assign(report.repos[0], R.summarise(report.repos[0].checks));
+  };
+  let out = "";
+  const io = { gh, autofix, out: (s) => (out += s), err: () => {} };
+  await R.main(["check", "--json", "--autofix"], env, io);
+  assert.deepEqual(seen, [true]);
+  assert.equal(JSON.parse(out).repos[0].counts.fixing, 1);
+  const cached = R.readCache(env.STUDIO_REPO_CACHE).repos[0];
+  assert.equal(cached.counts.warn, JSON.parse(out).repos[0].counts.warn, "the cached summary does not count the fixing check as a warning");
+  assert.equal(cached.status, JSON.parse(out).repos[0].status);
+  await R.main(["check", "--json"], env, io);
+  await R.main(["check", "--json", "--autofix"], { ...env, STUDIO_REPO_AUTOFIX: "off" }, io);
+  assert.equal(seen.length, 1, "no hook without --autofix or with the setting off");
+  let err = "";
+  await R.main(["check", "--json", "--autofix"], env, { ...io, autofix: async () => { throw new Error("boom\nx"); }, err: (s) => (err += s) });
+  assert.match(err, /self-fix did not run: boom x/);
+});
+
+test("summarise: a warning or failure with an open self-fix pull request counts as info and in counts.fixing", () => {
+  const url = `https://github.com/${PRODUCT}/pull/4`;
+  const s = R.summarise([{ status: "pass" }, { status: "warn", fixing: { number: 4, url } }, { status: "fail", fixing: { number: 5, url } }]);
+  assert.equal(s.status, "pass");
+  assert.equal(s.counts.fixing, 2);
+  assert.equal(s.counts.info, 2);
+  assert.equal(s.counts.warn, 0);
+  // a forged or incomplete marker changes nothing
+  for (const fixing of [{ number: 4, url: "http://evil.example" }, { number: "4", url }, {}]) assert.equal(R.summarise([{ status: "warn", fixing }]).status, "warn");
+  assert.equal(R.summarise([{ status: "pass", fixing: { number: 4, url } }]).counts.pass, 1);
+});
+
 test("pin currency judges the shared paths only", async () => {
   const f = (filename, extra = {}) => ({ filename, ...extra });
   const base = { status: "ahead", ahead_by: 13, behind_by: 0, merge_base_commit: { sha: SHA_A, commit: { committer: { date: "2026-12-01T00:00:00Z" } } } };

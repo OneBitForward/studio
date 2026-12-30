@@ -80,6 +80,7 @@
       "Open a pull request, let CI run, and merge it."
     ],
     "settings": "/actions",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below.",
     "page": "Actions → recent runs"
   },
   "workflows-pinned": {
@@ -92,6 +93,7 @@
       "Open a pull request and merge it after CI passes."
     ],
     "settings": "/actions",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below.",
     "page": "Actions → recent runs"
   },
   "workflows-current": {
@@ -103,6 +105,7 @@
       "Review the studio changes between the two commits (the compare link below), then merge after CI passes."
     ],
     "settings": "/pulls",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below.",
     "page": "Pull requests"
   },
   "workflows-other-unpinned": {
@@ -302,7 +305,8 @@
       "Make sure it contains the two lines shown below, each on its own line, with no spaces or quotes.",
       "Remove every other line that is not on the allowed list (see docs/product-repos.md, .npmrc format) and delete .npmrc files in other folders. Then open a pull request; the security / dependency-policy check verifies the same rules."
     ],
-    "settings": ""
+    "settings": "",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
   },
   "admin-read-token": {
     "title": "Read-only GitHub token",

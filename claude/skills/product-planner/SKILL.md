@@ -160,6 +160,10 @@ For the architecture ask about "the architecture", for Launch about "the launch 
 
 2.26. Launch is approved when the Director approved the production deploy: write the launch checklist in `launch.md`, commit, then `studio product approval request <name> launch "<summary>"` (asked as `deploy`, dashboard tier: the Director answers it in the Console or at the terminal, never from Telegram). Record that Q ref in `STATUS.md` (later commits do not affect it). It covers deploying exactly the commit it was asked at: deploy only that commit, and only after `studio product approval status <name> launch --commit <the commit being deployed>` exits 0. Changes: 2.13 (the follow-up asks what should change in the launch plan, with `--action question`; the new approval question is again `--action deploy`).
 
+### Stage 6: Maintain
+
+2.27. After a successful launch, set Launch to approved (with its Q ref) and Maintain to in progress. Maintain never finishes. It is dependency updates, fixes and health warnings, done in small PRs through the loop of Stage 4 (2.17 to 2.20).
+
 ## 3. Talking to the Director
 
 1. Lead with what you need from them. Then the result. Then risks.

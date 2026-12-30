@@ -15,6 +15,7 @@ STUDIO_DIRECTOR_TELEGRAM_ID;digits;;;Numeric Telegram user ID of the Product Dir
 STUDIO_DASHBOARD_PORT;digits;4317;;Port of Studio Console, the local web app (127.0.0.1 only);
 STUDIO_HEALTH_MACHINE_MINUTES;enum;30;15|30|60|120|240;How often Studio Console checks this machine in the background;
 STUDIO_HEALTH_REPOS_MINUTES;enum;180;60|180|360|720|1440;How often Studio Console checks the managed repositories in the background (each check reads GitHub);
+STUDIO_REPO_AUTOFIX;enum;on;off|on;Let the periodic repository check fix the checks that fix themselves: it opens a pull request and merges it when the required checks pass (see studio repo fix);
 STUDIO_STATE_DIR;path;~/.local/state/studio;;Durable studio state (Director questions and answers, channel files);cli-only
 STUDIO_QUIET_HOURS;timerange;;;Quiet hours for Director pings, e.g. 22:00-08:00 (blockers and approvals still go through);
 STUDIO_TIMEZONE;timezone;;;Time zone for quiet hours (empty = system time zone);
