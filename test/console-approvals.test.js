@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { lifecyclePage, readApprovals, readProducts } from "../dashboard/lifecycle-page.js";
+import { productsPage, readApprovals, readProducts } from "../dashboard/lifecycle-page.js";
 import { confirmAnswerPage, coverageBlock, questionsPage } from "../dashboard/pages.js";
 import { readDrifted } from "../dashboard/lifecycle-page.js";
 import { composeQuestion, coverageLine, COVERAGE_MAX } from "../lib/notify.js";
@@ -23,7 +23,7 @@ test("product card: Approved <date>, Changed since approval, Not approved yet, p
   const approvals = { spec: { state: "approved", ref: "Q-4", approvedAt: AT }, architecture: { state: "changed", ref: "Q-7", approvedAt: AT, changed: 2 }, launch: { state: "not-approved" } };
   const p = readProducts(ok([{ ...PRODUCT, approvals }]));
   assert.deepEqual(p.products[0].approvals, { spec: { state: "approved", ref: "Q-4", date: "2026-12-30" }, architecture: { state: "changed", ref: "Q-7", date: "2026-12-30" }, launch: { state: "not-approved" } });
-  const html = lifecyclePage(MODEL, p, { cli: "studio" });
+  const html = productsPage(MODEL, p, { cli: "studio" });
   assert.match(html, /<ul class="lc-approvals small" aria-label="Approvals of pantry">/);
   assert.match(html, /<span class="lc-approvals__gate">Spec and prototype:<\/span> <span class="ob-badge[^"]*"><svg[^]*?<\/svg>Approved 2026-12-30<\/span> <span class="muted small">\(Q-4\)<\/span>/);
   assert.match(html, /Architecture:<\/span> <span class="ob-badge[^"]*"><svg[^]*?<\/svg>Changed since approval — needs a new approval<\/span>/);
@@ -38,10 +38,10 @@ test("product card: anything not in the exact shape is left out; no approvals, n
   assert.equal(readApprovals({ spec: { state: HOSTILE } }), null);
   assert.equal(readApprovals({ [HOSTILE]: { state: "not-approved" } }), null, "an unknown gate");
   assert.deepEqual(readApprovals({ spec: { state: "not-approved", ref: HOSTILE } }), { spec: { state: "not-approved" } }, "extra fields are dropped");
-  const html = lifecyclePage(MODEL, readProducts(ok([{ ...PRODUCT, approvals: { spec: { state: HOSTILE } } }])), { cli: "studio" });
+  const html = productsPage(MODEL, readProducts(ok([{ ...PRODUCT, approvals: { spec: { state: HOSTILE } } }])), { cli: "studio" });
   assert.ok(!html.includes("lc-approvals small"), "nothing to show");
   assert.ok(!html.includes("<script>alert"), "never raw");
-  assert.ok(!lifecyclePage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" }).includes("lc-approvals small"), "an older studio product list without approvals");
+  assert.ok(!productsPage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" }).includes("lc-approvals small"), "an older studio product list without approvals");
 });
 
 const binding = (over = {}) => ({ v: 1, gate: "spec", commit: "abcdef0123456789abcdef0123456789abcdef01", fingerprint: "f".repeat(64), count: 23, covers: ["docs/products/pantry/spec.md", "products/pantry/prototype/"], files: ["docs/products/pantry/spec.md", "products/pantry/prototype/index.html"], ...over });
@@ -73,14 +73,14 @@ test("drift: an open approval question whose files changed carries the warning o
   // A launch question with commits added after it: its own warning, naming the bound commit in full.
   const commits = coverageBlock(question({ ref: "Q-11", action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), "commits");
   assert.match(commits, /Commits were added after this question was asked[^]*Approving covers commit abcdef0123456789abcdef0123456789abcdef01, not the latest/);
-  assert.match(lifecyclePage(MODEL, readProducts(list), { cli: "studio" }), /Q-11 open, commits added since it was asked/);
+  assert.match(productsPage(MODEL, readProducts(list), { cli: "studio" }), /Q-11 open, commits added since it was asked/);
   const q9 = question({ ref: "Q-9" });
   const warn = /<div class="ob-callout ob-callout--warning" role="status">[^]*?The files changed after this question was asked[^]*?What you see in a preview may not be what you approve. Ask the planner to request approval again./;
   assert.match(questionsPage([q9], { csrf: "t", drifted }), warn);
   assert.doesNotMatch(questionsPage([q9], { csrf: "t" }), warn);
   assert.doesNotMatch(questionsPage([question({ ref: "Q-8" })], { csrf: "t", drifted }), warn);
   assert.match(confirmAnswerPage(question({ ref: "Q-9", action: "deploy", tier: "dashboard" }), "approve", { csrf: "t", drifted }), warn);
-  const html = lifecyclePage(MODEL, readProducts(list), { cli: "studio" });
+  const html = productsPage(MODEL, readProducts(list), { cli: "studio" });
   assert.match(html, /Q-9 open, files changed since it was asked/);
   assert.match(html, /<span class="muted">Q-10 waiting for you<\/span>/);
 });

@@ -120,7 +120,7 @@ async function post(path, fields) {
   return request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: origin() }, body });
 }
 
-const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/nope"];
+const PAGES = ["/health", "/health/machine", "/health/machine?status=fail", "/health/repos/example-org/example-repo", "/health/repos/example-org/example-repo?status=warn", "/questions", "/settings", "/architecture", "/lifecycle", "/products", "/design-system", "/nope"];
 async function renderAll() {
   const out = {};
   for (const p of PAGES) out[p] = (await request(p)).body;
@@ -167,8 +167,8 @@ test("every page: one h1, landmarks, labelled controls, named buttons, tables wi
     assert.equal((html.match(/<h1\b/g) || []).length, 1, `${p}: one h1`);
     assert.match(html, /<html lang="en" data-character="crisp" data-accent="graphite">/, p);
     assert.match(html, /<main\b[^>]*id="main"/, `${p}: main landmark`);
-    if (p !== "401") assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p>/, `${p}: navigation landmark`);
-    assert.equal((html.match(/<symbol id="ob-icon-/g) || []).length, 20, `${p}: the icon sprite, once`);
+    if (p !== "401") assert.match(html, /<nav aria-label="Console"><p class="ob-nav__heading">Work<\/p>/, `${p}: navigation landmark`);
+    assert.equal((html.match(/<symbol id="ob-icon-/g) || []).length, 21, `${p}: the icon sprite, once`);
     assert.match(html, /<script src="\/vendor\/design-system\/theme-init.js"><\/script>\n<link rel="preload" href="\/vendor\/design-system\/fonts\/inter-latin.woff2" as="font" type="font\/woff2" crossorigin>\n<link rel="stylesheet" href="\/vendor\/design-system\/fonts-inter.css">\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system.css">/, `${p}: theme before first paint, then the one Inter preload and the crisp fonts`);
     // Crisp: Inter only. The gallery's every-family stylesheet and the heading faces never load on a Console page.
     assert.ok(!/fonts\.css"|fraunces|plus-jakarta|fonts-soft|fonts-editorial/.test(html), `${p}: only fonts-inter.css`);
