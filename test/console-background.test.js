@@ -265,14 +265,14 @@ test("counts: confirmed leaves needs you, expiring soon is also a warning; the b
   C.writeRecord(dir, soon, now);
   const verify = createConfirmationReader({ stateDir: dir, ttlMs: 0 });
   const forgedClaim = confirmedCheck(record("dependabot-alerts", now - DAY, 90, "admin-only-404")); // no record on disk
-  const checks = [confirmedCheck(good), confirmedCheck(soon), forgedClaim, { id: "access", status: "pass", title: "Access" }, { id: "open-prs", status: "manual", reason: "read-failed", title: "PRs" }];
+  const checks = [confirmedCheck(good), confirmedCheck(soon), forgedClaim, { id: "access", status: "pass", title: "Access" }, { id: "main-runs", status: "manual", reason: "read-failed", title: "PRs" }];
   const list = normaliseChecks(checks, "repo", { confirmedOf: (c) => confirmationOf(c, { repoId: REPO_ID, verify, now }), confirmableOf });
   assert.deepEqual(list.map((c) => [c.id, c.status, c.needsYou, Boolean(c.confirmed), c.confirmable]), [
     ["secret-scanning", "pass", false, true, false],
     ["push-protection", "warn", false, true, false],
     ["dependabot-alerts", "manual", true, false, true],
     ["access", "pass", false, false, false],
-    ["open-prs", "manual", true, false, false],
+    ["main-runs", "manual", true, false, false],
   ]);
   const counts = countChecks(list);
   assert.deepEqual(counts, { pass: 1, warn: 1, fail: 0, manual: 2, info: 0, confirmed: 2 });
