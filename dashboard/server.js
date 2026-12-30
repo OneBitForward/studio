@@ -595,7 +595,7 @@ export function createServer({
       }
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
-      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP || url.pathname === PLANNER_ACCEPT) return plannerAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
+      if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP || url.pathname === PLANNER_ACCEPT) return plannerAction(req, res, url, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !fromConsole() : !navigationSite(req)) return await page(403, ...FORBIDDEN);
@@ -884,8 +884,9 @@ export function createServer({
   // plannerAction: Start planning, Stop and Accept these changes (Product lifecycle page and Needs you). POST
   // only, same origin, CSRF token, a product name of the strict form. It runs `studio product start <name>
   // --detach --json`, `studio product stop <name>` or `studio product accept-check-files <name> --json --source
-  // console` (argument lists, never a shell) and answers 303 back with a fixed toast.
-  async function plannerAction(req, res, url, { send, text, page, fromConsole, forbidden }) {
+  // console` (argument lists, never a shell) and answers 303 back with a fixed toast. Each records where it came
+  // from: --source console, or console-remote with the allowlisted device's name over Tailscale.
+  async function plannerAction(req, res, url, { send, text, page, fromConsole, remote, forbidden }) {
     if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
     if (!fromConsole()) return await page(403, ...forbidden);
     const form = await readForm(req, res, send);
@@ -894,9 +895,10 @@ export function createServer({
     const name = form.get("name") ?? "";
     if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
     let done;
+    const source = remote ? ["--source", "console-remote", "--device", remote.device.name] : ["--source", "console"];
     forgetSessions();
     if (url.pathname === PLANNER_START) {
-      const r = await studio(["product", "start", name, "--detach", "--json"], PLANNER_TIMEOUT_MS);
+      const r = await studio(["product", "start", name, "--detach", "--json", ...source], PLANNER_TIMEOUT_MS);
       let out = null;
       try {
         out = JSON.parse(r.stdout);
@@ -909,7 +911,7 @@ export function createServer({
       // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
       const expect = form.get("expect");
       if (typeof expect !== "string" || !DIGEST_RE.test(expect)) return await page(400, "Nothing to accept", "The form did not say which changes to accept. Reload the page.");
-      const r = await studio(["product", "accept-check-files", name, "--json", "--source", "console", "--expect", expect], PLANNER_TIMEOUT_MS);
+      const r = await studio(["product", "accept-check-files", name, "--json", ...source, "--expect", expect], PLANNER_TIMEOUT_MS);
       let out = null;
       try {
         out = JSON.parse(r.stdout);
@@ -918,7 +920,7 @@ export function createServer({
       }
       done = r.code === 0 && out?.ok === true && out.accepted === true ? "planner-accepted" : out?.code === "stale" ? "planner-accept-stale" : "planner-accept-failed";
     } else {
-      const r = await studio(["product", "stop", name], PLANNER_TIMEOUT_MS);
+      const r = await studio(["product", "stop", name, ...source], PLANNER_TIMEOUT_MS);
       done = r.code === 0 ? "planner-stopped" : "planner-failed";
     }
     forgetSessions(); // the sessions changed: the next view reads them again

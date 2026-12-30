@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   NAME_RE, REMOTE_FILE, SEP, TAILSCALE_PATHS, consoleHandlers, createRemoteReader, doctorFindings, doctorLine, findTailscale, isRemoteHost, liveCheck, main, normIp,
-  ourHandler, parseStatus, readRemote, remoteFile, remoteIdentity, removeRemote, serveEmpty, serveProblems, sourceAddress, validRemote, writeRemote,
+  othersOn443, ourHandler, parseStatus, readRemote, remoteFile, remoteIdentity, removeRemote, serveEmpty, serveProblems, sourceAddress, validRemote, writeRemote,
 } from "../lib/console-remote.js";
 import { LOGIN, NAME, PHONE, PORT, SERVER, TABLET, ours, peer, settings, status, stubTailscale } from "./console-remote-fixtures.js";
 
@@ -325,10 +325,15 @@ function world({ st = status(), serve = {}, extra = {} } = {}) {
   const bin = stubTailscale(dir);
   const out = [];
   const err = [];
-  const run = (argv, { env, ...opts } = {}) => main(argv, { env: { ...CLEAN_ENV, STUDIO_STATE_DIR: stateDir, STUDIO_DASHBOARD_PORT: String(PORT), ...env }, out: (s) => out.push(s), err: (s) => err.push(s), tailscale: bin, now: () => Date.parse("2026-12-29T10:00:00Z"), isTTY: false, ...opts });
+  // The first-use check's outside calls: by default a running Console that refuses the forged requests (403).
+  const fetched = [];
+  const run = (argv, { env, ...opts } = {}) => main(argv, {
+    env: { ...CLEAN_ENV, STUDIO_STATE_DIR: stateDir, STUDIO_DASHBOARD_PORT: String(PORT), ...env }, out: (s) => out.push(s), err: (s) => err.push(s), tailscale: bin, now: () => Date.parse("2026-12-29T10:00:00Z"), isTTY: false,
+    fetch: async (url, headers) => (fetched.push({ url, headers }), 403), consoleUp: async () => true, ...opts,
+  });
   const ts = () => JSON.parse(readFileSync(join(dir, "ts.json"), "utf8"));
   const calls = () => (existsSync(join(dir, "ts-calls.log")) ? readFileSync(join(dir, "ts-calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { dir, stateDir, bin, run, ts, calls, out: () => out.join(""), err: () => err.join("") };
+  return { dir, stateDir, bin, run, ts, calls, fetched, out: () => out.join(""), err: () => err.join("") };
 }
 const writes = (calls) => calls.filter((c) => !(c[0] === "status" || (c[0] === "serve" && c[1] === "status")));
 
@@ -347,7 +352,7 @@ test("remote on/off refuse in an agent or CI session before anything is read", a
 test("remote on --device: stores the Director's login, the machine's name and each chosen device; then exactly one serve handler", async () => {
   const w = world();
   assert.equal(await w.run(["on", "--device", "phone", "--device", "build-server", "--device", "phone"]), 0, w.err());
-  assert.deepEqual(readRemote(w.stateDir).settings, settings({ devices: [PHONE, SERVER] }));
+  assert.deepEqual(readRemote(w.stateDir).settings, settings({ devices: [PHONE, SERVER], selfCheck: { ok: true, at: "2026-12-29T10:00:00.000Z" } }));
   assert.deepEqual(writes(w.calls()), [["serve", "--bg", "--https=443", `http://127.0.0.1:${PORT}`]], "--https on 443 only, never funnel, never --http");
   assert.deepEqual(serveProblems(w.ts().serve, { name: NAME, port: PORT }), []);
   assert.match(w.out(), new RegExp(`Remote access is on: https://${reEscape(NAME)}/\\nAllowed devices: phone, build-server`));
@@ -506,6 +511,178 @@ test("remote off: finds the handler under the stored port and name; fails with \
   assert.ok(!existsSync(remoteFile(stuck.stateDir)));
 });
 
+// ---------- the first-use check ----------
+
+const AT = "2026-12-29T10:00:00.000Z";
+const connErr = (code) => Object.assign(new TypeError("fetch failed"), { cause: { code } });
+
+test("first-use check: on sends two forged requests from this machine; both 403 is a pass, recorded", async () => {
+  const w = world();
+  assert.equal(await w.run(["on", "--device", "phone"]), 0, w.err());
+  assert.deepEqual(w.fetched, [
+    { url: `https://${NAME}/health`, headers: { "X-Forwarded-For": PHONE.ips[0] } },
+    { url: `https://${NAME}/health`, headers: { "X-Forwarded-For": PHONE.ips[0], "Tailscale-User-Login": LOGIN } },
+  ], "a forged address alone, then with a forged login; no cookie");
+  assert.match(w.out(), /Checked: a forged device address is refused\.\nRemote access is on:/, "said before success is reported");
+  assert.deepEqual(readRemote(w.stateDir).settings.selfCheck, { ok: true, at: AT });
+  assert.ok(!(w.out() + w.err()).includes(PHONE.ips[0]), "no address in the output");
+  assert.equal(await w.run(["status"]), 0);
+  assert.match(w.out(), /First-use check: passed 2026-12-29: a forged device address is refused/);
+});
+
+test("first-use check: any answer but 403 turns remote access off at once and fails on", async () => {
+  for (const answers of [[200, 403], [401, 403], [403, 200], [403, 401], [302, 403], [421, 421], [500, 403], [403, 404]]) {
+    const w = world();
+    const queue = [...answers];
+    assert.equal(await w.run(["on", "--device", "phone"], { fetch: async () => queue.shift() }), 1, String(answers));
+    assert.match(w.err(), new RegExp(`First-use check FAILED: .* answered ${answers.join(" and ")}, not 403\\. Tailscale passed a client-supplied address through to the Console, so remote access is being turned off now`));
+    assert.match(w.err(), /Remote access is off\. Do not turn it on again/);
+    assert.ok(!existsSync(remoteFile(w.stateDir)), "the settings are gone");
+    assert.deepEqual(writes(w.calls()), [["serve", "--bg", "--https=443", `http://127.0.0.1:${PORT}`], ["serve", "--https=443", "off"]], "the same cleanup as off");
+    assert.deepEqual(w.ts().serve, { TCP: {}, Web: {} });
+    assert.doesNotMatch(w.out(), /Remote access is on/);
+  }
+});
+
+test("first-use check: no connection, TLS, a timeout, no Console or this machine on the list leave it on with a warning", async () => {
+  const cases = [
+    [{ fetch: async () => { throw connErr("ECONNREFUSED"); } }, /could not be reached from this machine \(ECONNREFUSED\)/],
+    [{ fetch: async () => { throw connErr("UNABLE_TO_VERIFY_LEAF_SIGNATURE"); } }, /\(UNABLE_TO_VERIFY_LEAF_SIGNATURE\)/],
+    [{ fetch: async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); } }, /\(TimeoutError\)/],
+    [{ consoleUp: async () => false }, new RegExp(`the Console is not running on port ${PORT} \\(start it with studio console\\)`)],
+  ];
+  for (const [opts, why] of cases) {
+    const w = world();
+    assert.equal(await w.run(["on", "--device", "phone"], opts), 0, w.err());
+    assert.match(w.err(), /Warning: the first-use check could not run: /);
+    assert.match(w.err(), why);
+    assert.match(w.err(), /Remote access stays on; run studio console remote status --check/);
+    assert.deepEqual(readRemote(w.stateDir).settings.selfCheck, { ok: null, at: AT });
+    assert.deepEqual(serveProblems(w.ts().serve, { name: NAME, port: PORT }), [], "the handler stays");
+    assert.match(w.out(), /Remote access is on/);
+    assert.equal(await w.run(["status"]), 0);
+    assert.match(w.out(), /First-use check: could not run \(2026-12-29\); studio console remote status --check repeats it/);
+    assert.match(w.out(), /WARN {2}remote access is on, but its first-use check has not passed \(it could not run\)/);
+  }
+  // A 403 and a failure to connect: not a pass, not a failure.
+  const mixed = world();
+  const q = [403, "x"];
+  assert.equal(await mixed.run(["on", "--device", "phone"], { fetch: async () => { const v = q.shift(); if (v === "x") throw connErr("ECONNRESET"); return v; } }), 0);
+  assert.equal(readRemote(mixed.stateDir).settings.selfCheck.ok, null);
+  // This machine is itself on the list (its own address): skipped as could not run, nothing sent.
+  const st = status();
+  st.Self.TailscaleIPs = [PHONE.ips[0], ...st.Self.TailscaleIPs];
+  const self = world({ st });
+  assert.equal(await self.run(["on", "--device", "phone"]), 0, self.err());
+  assert.match(self.err(), /could not run: this machine is itself on the device list/);
+  assert.deepEqual(self.fetched, []);
+  assert.equal(readRemote(self.stateDir).settings.selfCheck.ok, null);
+  // No Console: nothing is sent either. The default check finds none without a session file.
+  const none = world();
+  assert.equal(await none.run(["on", "--device", "phone"], { consoleUp: undefined }), 0, none.err());
+  assert.match(none.err(), /the Console is not running on port/);
+  assert.deepEqual(none.fetched, []);
+  // Turned off while the check ran: its result is not written, so nothing is revived.
+  const gone = world();
+  assert.equal(await gone.run(["on", "--device", "phone"], { consoleUp: async () => (removeRemote(gone.stateDir), true) }), 0);
+  assert.ok(!existsSync(remoteFile(gone.stateDir)));
+});
+
+test("first-use check: status --check repeats it (the Director's: refused for agents), records it, and a failure turns it off", async () => {
+  const w = world();
+  assert.equal(await w.run(["status", "--check"]), 1);
+  assert.match(w.err(), /remote access is not on, so there is nothing to check/);
+  assert.equal(await w.run(["on", "--device", "phone"], { consoleUp: async () => false }), 0);
+  assert.equal(readRemote(w.stateDir).settings.selfCheck.ok, null);
+  const at = readRemote(w.stateDir).settings.at;
+  for (const marker of ["CLAUDECODE", "STUDIO_AGENT", "CI"]) {
+    const sent = w.fetched.length;
+    assert.equal(await w.run(["status", "--check"], { env: { [marker]: "1" } }), 2);
+    assert.match(w.err(), /The first-use check refused: this looks like an agent or CI session/);
+    assert.equal(w.fetched.length, sent);
+  }
+  assert.equal(readRemote(w.stateDir).settings.selfCheck.ok, null);
+  assert.equal(await w.run(["status", "--check"], { now: () => Date.parse("2026-12-30T08:00:00Z") }), 0, w.err());
+  assert.deepEqual(readRemote(w.stateDir).settings.selfCheck, { ok: true, at: "2026-12-30T08:00:00.000Z" });
+  assert.equal(readRemote(w.stateDir).settings.at, at, "the same remote on: its sessions stay valid");
+  assert.match(w.out(), /First-use check: passed 2026-12-30/);
+  assert.equal(await w.run(["status", "--check", "x"]), 2);
+  assert.equal(await w.run(["status", "--check"], { fetch: async () => 200 }), 1);
+  assert.match(w.err(), /First-use check FAILED/);
+  assert.ok(!existsSync(remoteFile(w.stateDir)));
+  assert.deepEqual(writes(w.calls()).at(-1), ["serve", "--https=443", "off"]);
+  // Settings stored without a check (as before this check existed) say so.
+  const old = world({ serve: ours() });
+  writeRemote(old.stateDir, settings());
+  await old.run(["status"]);
+  assert.match(old.out(), /First-use check: not run yet \(studio console remote status --check\)/);
+  assert.equal(validRemote(settings({ selfCheck: { ok: false, at: AT } })), null, "a failure is never stored");
+  assert.equal(validRemote(settings({ selfCheck: { ok: true } })), null);
+  assert.equal(validRemote(settings({ selfCheck: { ok: true, at: AT, extra: 1 } })).selfCheck.extra, undefined);
+});
+
+test("first-use check: the default Console probe answers only for the Console that holds the session file's key", async () => {
+  const { createServer } = await import("../dashboard/server.js");
+  const { writeBootstrap } = await import("../dashboard/console-session.js");
+  const w = world();
+  const server = createServer({ studioBin: "/nonexistent", harnessStatus: async () => null });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  assert.ok(port !== 4317 && port !== 4318);
+  try {
+    writeRemote(w.stateDir, settings({ port }));
+    mkdirSync(join(w.stateDir, "console"), { recursive: true, mode: 0o700 });
+    writeBootstrap(w.stateDir, { port, key: "0".repeat(server.launchKey.length) });
+    assert.equal(await w.run(["status", "--check"], { consoleUp: undefined }), 1);
+    assert.match(w.err(), /could not run: the Console is not running on port/, "another key: not this Console");
+    assert.deepEqual(w.fetched, []);
+    writeBootstrap(w.stateDir, { port, key: server.launchKey });
+    await w.run(["status", "--check"], { consoleUp: undefined });
+    assert.equal(w.fetched.length, 2, "the Console answered its challenge");
+    assert.equal(readRemote(w.stateDir).settings.selfCheck.ok, true);
+  } finally {
+    server.close();
+  }
+});
+
+test("remote off: works whatever STUDIO_DASHBOARD_PORT says; leaves port 443 alone when it carries other handlers", async () => {
+  for (const bad of ["abc", "", "0", "70000"]) {
+    const w = world();
+    assert.equal(await w.run(["on", "--device", "phone"]), 0, w.err());
+    assert.equal(await w.run(["off"], { env: { STUDIO_DASHBOARD_PORT: bad } }), 0, `${JSON.stringify(bad)}: ${w.err()}`);
+    assert.ok(!existsSync(remoteFile(w.stateDir)));
+    assert.deepEqual(w.ts().serve, { TCP: {}, Web: {} }, "found under the stored port");
+  }
+  // No stored settings and no valid port: nothing to look for, said so.
+  const blind = world({ serve: ours() });
+  assert.equal(await blind.run(["off"], { env: { STUDIO_DASHBOARD_PORT: "abc" } }), 1);
+  assert.match(blind.err(), /The Console's port is not known/);
+  assert.deepEqual(writes(blind.calls()), []);
+  // Other handlers on 443 (added after on): the listener is left, the settings are gone (421), the command named.
+  for (const [extra, what] of [
+    [(s) => { s.serve.Web["other.example-tailnet.ts.net:443"] = { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } }; }, /a web handler for other\.example-tailnet\.ts\.net:443/],
+    [(s) => { s.serve.Web[`${NAME}:443`].Handlers["/files"] = { Path: "/srv" }; }, /a handler at path \/files on /],
+    [(s) => { s.serve.TCP["443"].TCPForward = "127.0.0.1:22"; }, /TCPForward on port 443/],
+  ]) {
+    const w = world();
+    assert.equal(await w.run(["on", "--device", "phone"]), 0, w.err());
+    const s = w.ts();
+    extra(s);
+    writeFileSync(join(w.dir, "ts.json"), JSON.stringify(s));
+    const before = writes(w.calls()).length;
+    assert.equal(await w.run(["off"]), 1);
+    assert.ok(!existsSync(remoteFile(w.stateDir)), "off: the Console refuses remote requests");
+    assert.equal(writes(w.calls()).length, before, "the 443 listener was not removed");
+    assert.deepEqual(w.ts().serve, s.serve);
+    assert.match(w.err(), what);
+    assert.match(w.err(), /so the Console's handler \(https:\/\/.* -> http:\/\/127\.0\.0\.1:49999\) was left in place/);
+    assert.match(w.err(), /The Console already refuses it \(421\)/);
+    assert.match(w.err(), /To remove the handler, run: tailscale serve --https=443 off\n/);
+  }
+  // A handler for 8443 alone is not on 443: off removes its own as before (the earlier test).
+  assert.deepEqual(othersOn443({ ...ours(), TCP: { 443: { HTTPS: true }, 8443: { HTTPS: true } }, Web: { ...ours().Web, [`${NAME}:8443`]: { Handlers: { "/": {} } } } }, [NAME]), []);
+});
+
 test("remote status and doctor: read-only, the state and the findings", async () => {
   const w = world();
   assert.equal(await w.run(["status"]), 0);
@@ -550,6 +727,19 @@ test("bin/studio console remote: refuses in an agent session, has no dry run, an
   assert.match(st.stdout, /FAIL {2}remote access is off, but Tailscale serve forwards to the Console's port 49999/);
   assert.equal(st.status, 1);
   assert.ok(existsSync(join(d, "state")) === false || !existsSync(join(d, "state", "console", REMOTE_FILE)));
+  // An invalid port setting refuses on and status, never off (off looks for the stored port first).
+  const badCfg = join(d, "bad.local.env");
+  writeFileSync(badCfg, `STUDIO_STATE_DIR=${join(d, "state")}\nSTUDIO_DASHBOARD_PORT=43x7\n`);
+  const badEnv = { ...env, STUDIO_CONFIG_FILE: badCfg, PATH: `${tsDir}:${process.env.PATH}` };
+  for (const cmd of [["status"], ["on", "--device", "phone"]]) {
+    const r = spawnSync(STUDIO, ["console", "remote", ...cmd], { env: badEnv, encoding: "utf8" });
+    assert.equal(r.status, 2, cmd.join(" "));
+    assert.match(r.stdout + r.stderr, /STUDIO_DASHBOARD_PORT must be a number/);
+  }
+  const offBad = spawnSync(STUDIO, ["console", "remote", "off"], { env: badEnv, encoding: "utf8" });
+  assert.doesNotMatch(offBad.stdout + offBad.stderr, /must be a number/);
+  assert.match(offBad.stdout, /Remote access was not on/);
+  assert.match(offBad.stderr, /The Console's port is not known/, "nothing stored and no valid port: said so");
   const help = spawnSync(STUDIO, ["help"], { env, encoding: "utf8" });
   assert.match(help.stdout, /The Director only: console remote on \[--device NAME\]\.\.\. \| off \| status/);
 });
@@ -578,6 +768,14 @@ test("studio doctor: the console-remote records, from a stub tailscale on PATH (
   assert.equal(shared[0].fix, "tailscale serve status (remove what you did not mean to share)");
   writeFileSync(join(d, "ts.json"), JSON.stringify({ status: status(), serve: ours() }));
   writeRemote(st, settings());
+  // Until the first-use check has passed, a warning row says so.
+  const unchecked = doctor();
+  assert.deepEqual(unchecked.at(-1).id, "console-remote-selfcheck");
+  assert.deepEqual([unchecked.at(-1).status, unchecked.at(-1).fix], ["warn", "bin/studio console remote status --check"]);
+  assert.match(unchecked.at(-1).title, /first-use check has not passed \(it has not run\)/);
+  writeRemote(st, settings({ selfCheck: { ok: null, at: "2026-12-29T10:00:00.000Z" } }));
+  assert.match(doctor().at(-1).title, /first-use check has not passed \(it could not run\)/);
+  writeRemote(st, settings({ selfCheck: { ok: true, at: "2026-12-29T10:00:00.000Z" } }));
   const on = doctor();
   assert.deepEqual(on.map((c) => [c.id, c.status, c.manual]), [
     ["console-remote", "pass", false],

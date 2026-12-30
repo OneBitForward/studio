@@ -37,6 +37,7 @@ function writeStub() {
 const fs = require("node:fs");
 const here = ${JSON.stringify(dir)};
 const a = process.argv.slice(2);
+fs.appendFileSync(here + "/calls.log", JSON.stringify(a) + "\\n");
 if (a[0] === "questions") { process.stdout.write("[]"); process.exit(0); }
 if (a[0] === "repo" && a[1] === "check") { process.stdout.write(fs.existsSync(here + "/report.json") ? fs.readFileSync(here + "/report.json", "utf8") : "x"); process.exit(0); }
 if (a[0] === "config" && a[1] === "list") {
@@ -439,6 +440,32 @@ test("audit: answers, withdrawals and confirmations over the ts.net Host record 
   assert.equal(c.status, 303, c.body);
   const audit = JSON.parse(readFileSync(C.confirmationPaths(stateDir).audit, "utf8").trim().split("\n").at(-1));
   assert.deepEqual([audit.action, audit.via, audit.device], ["confirm", "console-remote", "phone"]);
+});
+
+test("planner Start, Stop and Accept from a listed device record console-remote and the device name; on this machine console", async () => {
+  const calls = () => readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const lastProduct = () => calls().filter((c) => c[0] === "product").at(-1);
+  const expect = `sha256:${"0".repeat(64)}`;
+  const cases = [
+    ["/lifecycle/planner/start", {}, ["product", "start", "pantry", "--detach", "--json"]],
+    ["/lifecycle/planner/stop", {}, ["product", "stop", "pantry"]],
+    ["/lifecycle/planner/accept", { expect }, ["product", "accept-check-files", "pantry", "--json"]],
+  ];
+  for (const [path, extra, head] of cases) {
+    assert.equal((await remotePost(path, { name: "pantry", ...extra })).status, 303, path);
+    const r = lastProduct();
+    assert.deepEqual(r.slice(0, head.length), head, path);
+    assert.deepEqual(r.slice(head.length, head.length + 4), ["--source", "console-remote", "--device", PHONE.name], `${path}: from the phone`);
+    assert.equal((await localPost(path, { name: "pantry", ...extra })).status, 303, path);
+    const l = lastProduct();
+    assert.deepEqual(l.slice(head.length, head.length + 2), ["--source", "console"], `${path}: on this machine`);
+    assert.ok(!l.includes("--device"), path);
+  }
+  // A refused request runs nothing.
+  const before = calls().length;
+  assert.equal((await remotePost("/lifecycle/planner/stop", { name: "pantry" }, { "X-Forwarded-For": SERVER.ips[0] })).status, 403);
+  assert.equal((await remotePost("/lifecycle/planner/stop", { name: "pantry" }, { Origin: `http://${NAME}` })).status, 403);
+  assert.equal(calls().length, before);
 });
 
 test("Settings: a read-only Remote access row with the address, the devices and the commands; no web control", async () => {

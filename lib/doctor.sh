@@ -891,6 +891,7 @@ doctor_console_remote() {
       main:warn) warn console-remote machine "$title" "$fix" true "$detail" ;;
       unlisted:warn) warn "console-remote-unlisted-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
       stale:warn) warn "console-remote-stale-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
+      selfcheck:warn) warn console-remote-selfcheck machine "$title" "$fix" true "$detail" ;;
       *) ;;
     esac
   done <<REMOTE

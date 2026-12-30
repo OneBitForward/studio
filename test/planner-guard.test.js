@@ -655,8 +655,11 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
       }
     }
     assert.equal(G.readBaseline(dir).ts, b.ts);
-    assert.deepEqual(G.readAudit(dir), []);
-    for (const argv of [["accept-check-files"], ["accept-check-files", "Bad"], ["accept-check-files", "pantry", "--source", "telegram"], ["accept-check-files", "pantry", "extra"], ["accept-check-files", "pantry", "--expect", "abc"], ["start", "pantry", "--detach", "--accept-check-files"]]) assert.equal((await sb.run(argv)).code, 2, argv.join(" "));
+    const accepts = () => G.readAudit(dir).filter((e) => e.event !== "planner-start" && e.event !== "planner-stop");
+    assert.deepEqual(accepts(), []);
+    // Starts and stops are recorded with where they came from (here the terminal).
+    assert.deepEqual(G.readAudit(dir).map((e) => [e.event, e.via, e.device]), [["planner-start", "cli", undefined], ["planner-stop", "cli", undefined], ["planner-start", "cli", undefined]]);
+    for (const argv of [["accept-check-files"], ["accept-check-files", "Bad"], ["accept-check-files", "pantry", "--source", "telegram"], ["accept-check-files", "pantry", "--source", "console-remote", "--expect", live.digest], ["accept-check-files", "pantry", "--device", "phone", "--expect", live.digest], ["accept-check-files", "pantry", "--source", "console", "--device", "phone", "--expect", live.digest], ["accept-check-files", "pantry", "--source", "console-remote", "--device", "Phone_1", "--expect", live.digest], ["stop", "pantry", "--source", "console-remote"], ["stop", "pantry", "--device", "phone"], ["start", "pantry", "--source", "console-remote", "--device", "-x"], ["accept-check-files", "pantry", "extra"], ["accept-check-files", "pantry", "--expect", "abc"], ["start", "pantry", "--detach", "--accept-check-files"]]) assert.equal((await sb.run(argv)).code, 2, argv.join(" "));
     // No blind accept: without --expect it lists the files and prints the exact command; nothing is accepted.
     const show = await sb.run(["accept-check-files", "pantry"]);
     assert.equal(show.code, 0, show.err);
@@ -671,7 +674,7 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.match(stale.err, /changed since they were shown, so nothing was accepted; reload/);
     assert.equal(JSON.parse((await sb.run(["accept-check-files", "pantry", "--expect", live.digest, "--json"])).out).code, "stale");
     assert.equal(G.readBaseline(dir).ts, b.ts);
-    assert.deepEqual(G.readAudit(dir), []);
+    assert.deepEqual(accepts(), []);
     // The Director accepts what is shown now: that snapshot becomes the baseline, one audit line; nothing restarts.
     const cur = JSON.parse((await sb.run(["accept-check-files", "pantry", "--json"])).out);
     const pane = sb.tmux(["list-panes", "-a", "-F", "#{pane_pid}"]);
@@ -681,7 +684,7 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.equal(sb.tmux(["list-panes", "-a", "-F", "#{pane_pid}"]), pane, "the running planner is not restarted");
     assert.notEqual(G.readBaseline(dir).entries["package.json#scripts"], b.entries["package.json#scripts"]);
     assert.equal(existsSync(join(dir, G.GUARD_FILE)), false);
-    const audit = G.readAudit(dir);
+    const audit = accepts();
     assert.equal(audit.length, 1);
     assert.deepEqual({ ...audit[0], ts: 0 }, { event: "accept-check-files", files: ["package.json#scripts"], more: 0, via: "cli", ts: 0 });
     assert.equal(lstatSync(join(dir, G.AUDIT_FILE)).mode & 0o777, 0o600);
@@ -698,13 +701,37 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     assert.deepEqual(c2.files, ["package.json#scripts"]);
     assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json", "--source", "console", "--expect", c2.digest])).out), { ok: true, accepted: true, changed: 1 });
     assert.equal(G.readAudit(dir).at(-1).via, "console");
+    // From an allowlisted device over Tailscale (what the Console runs for a remote request): console-remote and
+    // the device's name. Agents cannot pass it: the agent refusal comes first and nothing is recorded.
+    writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { test: "y" } }));
+    const c3 = JSON.parse((await sb.run(["sessions", "--json", "--pending"], { now: () => Date.now() + 2 * G.PENDING_CACHE_MS + 2000 })).out).sessions[0].pending;
+    const remoteArgs = ["--source", "console-remote", "--device", "phone"];
+    const lines = G.readAudit(dir).length;
+    for (const marker of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1" }, { CI: "true" }]) {
+      for (const argv of [["accept-check-files", "pantry", "--json", ...remoteArgs, "--expect", c3.digest], ["stop", "pantry", ...remoteArgs], ["start", "pantry", "--detach", ...remoteArgs]]) {
+        const r = await sb.run(argv, { env: marker });
+        assert.equal(r.code, 1, argv.join(" "));
+        assert.match(r.err + r.out, /looks like an agent or CI session/);
+      }
+    }
+    assert.equal(G.readAudit(dir).length, lines, "nothing recorded for an agent");
+    assert.deepEqual(JSON.parse((await sb.run(["accept-check-files", "pantry", "--json", ...remoteArgs, "--expect", c3.digest])).out), { ok: true, accepted: true, changed: 1 });
+    assert.deepEqual([G.readAudit(dir).at(-1).event, G.readAudit(dir).at(-1).via, G.readAudit(dir).at(-1).device], ["accept-check-files", "console-remote", "phone"]);
+    assert.equal((await sb.run(["stop", "pantry", ...remoteArgs])).code, 0);
+    assert.deepEqual({ ...G.readAudit(dir).at(-1), ts: 0 }, { event: "planner-stop", via: "console-remote", device: "phone", ts: 0 });
+    const rs = await sb.run(["start", "pantry", "--detach", "--json", ...remoteArgs]);
+    assert.equal(rs.code, 0, rs.err);
+    assert.deepEqual({ ...G.readAudit(dir).at(-1), ts: 0 }, { event: "planner-start", via: "console-remote", device: "phone", ts: 0 });
+    assert.equal((await sb.run(["stop", "pantry", "--source", "console"])).code, 0);
+    assert.deepEqual({ ...G.readAudit(dir).at(-1), ts: 0 }, { event: "planner-stop", via: "console", ts: 0 });
+    assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
     // A baseline that went missing for a product that had a planner: a note and an audit line.
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
     rmSync(join(dir, G.BASELINE_FILE));
     const st = await sb.run(["start", "pantry", "--detach"]);
     assert.equal(st.code, 0, st.err);
     assert.match(st.out, /note {4}the checks guard took a new baseline: the previous one is missing/);
-    assert.equal(G.readAudit(dir).at(-1).event, "baseline-missing");
+    assert.deepEqual(G.readAudit(dir).slice(-2).map((e) => e.event), ["baseline-missing", "planner-start"]);
     assert.equal(JSON.parse((await sb.run(["accept-check-files", "nothere", "--json"])).out).code, "no-worktree");
   } finally {
     sb.kill();
@@ -784,6 +811,19 @@ test("keepBaseline and acceptBaseline: kept per worktree, never replaced silentl
   G.auditEvent(dir, "baseline-missing", 7);
   assert.deepEqual(G.readAudit(dir), [{ event: "baseline-missing", ts: 7 }]);
   assert.throws(() => G.auditEvent(dir, "other"));
+  // The Director's starts and stops: a known source; a device name with console-remote and only with it.
+  G.auditEvent(dir, "planner-start", 8, { via: "console-remote", device: "phone" });
+  G.auditEvent(dir, "planner-stop", 9, { via: "console" });
+  assert.deepEqual(G.readAudit(dir).slice(1), [{ event: "planner-start", via: "console-remote", device: "phone", ts: 8 }, { event: "planner-stop", via: "console", ts: 9 }]);
+  for (const source of [undefined, { via: "telegram" }, { via: "console-remote" }, { via: "console-remote", device: "Phone" }, { via: "console-remote", device: "a b" }, { via: "cli", device: "phone" }]) {
+    assert.throws(() => G.auditEvent(dir, "planner-start", 10, source), G.GuardError, JSON.stringify(source));
+  }
+  assert.throws(() => G.auditEvent(dir, "baseline-missing", 10, { via: "cli" }), /unknown audit event/);
+  assert.equal(G.readAudit(dir).length, 3);
+  // An acceptance from a remote device records it; a device without console-remote is refused.
+  assert.throws(() => G.acceptBaseline(dir, w.wt, { via: "console", device: "phone", expect: G.pendingChanges(dir, w.wt, w.opts).digest, opts: w.opts }), /only with it/);
+  G.acceptBaseline(dir, w.wt, { via: "console-remote", device: "phone", expect: G.pendingChanges(dir, w.wt, w.opts).digest, now: () => 11, opts: w.opts });
+  assert.deepEqual([G.readAudit(dir).at(-1).via, G.readAudit(dir).at(-1).device], ["console-remote", "phone"]);
 });
 
 test("root .git: plain git status asks when the worktree's .git changed, in any spelling (the gate's repro)", () => {
