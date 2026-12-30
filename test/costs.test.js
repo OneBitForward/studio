@@ -615,3 +615,19 @@ test("the category and currency lists only grow; a line with a value this versio
   assert.equal(list[0].effective, "2027-01-01");
   assert.equal(skipped, 3);
 });
+
+test("a spend question and a gate approval (spec, validation, ...) never mix: spend fields on a gate question are refused; a spend Approve writes no gate record", async () => {
+  const st = fresh();
+  const { GATE_DEFS } = await import("../lib/approval-record.js");
+  for (const gate of Object.keys(GATE_DEFS)) {
+    assert.throws(() => ask(st, { project: "tally", action: "spend", summary: "x", approval: { gate }, spend: { amount: "1", cadence: "monthly", category: "tools", what: "x", product: "tally" } }, NOW), /a gate approval question carries no spend fields/, gate);
+  }
+  const q = askSpend(st, {});
+  assert.equal(q.approval, undefined);
+  approve(st, q.ref);
+  const { readdirSync, existsSync } = await import("node:fs");
+  const approvals = join(st, "director", "approvals.jsonl");
+  assert.ok(!existsSync(approvals) || readFileSync(approvals, "utf8").trim() === "", "no gate approval record");
+  assert.equal(C.syncApprovals(st, { now: NOW }).length, 1);
+  assert.ok(readdirSync(st).includes("costs"));
+});

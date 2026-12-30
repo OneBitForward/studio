@@ -13,12 +13,14 @@ Status: **Live** works today. **Partly built** works, with the missing pieces na
 ```mermaid
 flowchart LR
   s_brief["1. Brief"]
-  s_spec["2. Spec and prototype"]
-  s_architecture["3. Architecture"]
-  s_build["4. Build"]
-  s_launch["5. Launch (Partly built)"]
-  s_maintain["6. Maintain (Partly built)"]
-  s_brief --> s_spec
+  s_validation["2. Validation (Partly built)"]
+  s_spec["3. Spec and prototype"]
+  s_architecture["4. Architecture"]
+  s_build["5. Build"]
+  s_launch["6. Launch (Partly built)"]
+  s_maintain["7. Maintain (Partly built)"]
+  s_brief --> s_validation
+  s_validation --> s_spec
   s_spec --> s_architecture
   s_architecture --> s_build
   s_build --> s_launch
@@ -26,12 +28,13 @@ flowchart LR
   s_build -->|"Review loop"| s_build
   s_maintain -->|"Review loop"| s_maintain
   director(["You, the Product Director"])
+  s_validation -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_spec -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_architecture -.->|"asks you to approve: Telegram, Console or terminal"| director
   s_launch -.->|"asks you to approve: Console or terminal"| director
   classDef partly stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class s_launch,s_maintain partly
+  class s_validation,s_launch,s_maintain partly
 ```
 
 ## Who takes part
@@ -40,6 +43,7 @@ flowchart LR
 | --- | --- |
 | Product Director | You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code. |
 | planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PLANNER\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
+| Market Analyst | A locked-down Claude session that does the Validation market research (studio product research). It can only search the web and read pages, writes one research document into the studio state folder, and decides nothing. |
 | implementers | Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time. |
 | security gate | A read-only Claude agent that reviews every change for security problems. It never edits. |
 | architecture gate | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. |
@@ -96,7 +100,62 @@ In the studio now:
 - Command `studio product stop`
 - Console page `/lifecycle`
 
-### 2. Spec and prototype
+### 2. Validation
+
+Before anything is designed, the Market Analyst, a separate research session, checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction. **Partly built.**
+
+Who: planner session, Market Analyst, you.
+
+What you do:
+
+- Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The Product Lead may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.
+- Read the research on the product's card (View research) and the Product Lead's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.
+- Answer the Product Lead's question with go, no-go or change direction. On change direction, say in your own words what should change when the Product Lead asks.
+
+Goes in:
+
+- The finished brief, as committed on the product's branch: `docs/products/<name>/brief.md`
+
+Comes out:
+
+- The research document (untrusted research, kept on this machine only, never in a repository): `~/.local/state/studio/research/products/<name>/validation.md` (on the Studio machine)
+- The stage tracker, with the reference of your go or no-go: `docs/products/<name>/STATUS.md`
+
+What ends it: The stage ends only when you answer go. The Product Lead asks with studio product approval request NAME validation, which offers go, no-go and change direction and records the fingerprint of what you decide on: the brief as committed and the research document in the state folder (its run and short digest, shown on the question and on the research page). Go approves Validation; studio product approval status says whether it still stands: a commit that changes the brief, or a new research run, makes it lapse, and you are asked again. No-go stops the product: nothing after it starts until you answer a newer validation request go or change direction (an open question does not lift it). No spec work starts before go. If you answer change direction, the Product Lead at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again (any committed change to the brief needs a new run), and asks you again with a new question. A free-text answer never counts as an approval.
+
+- Asked with --action question.
+- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
+- In Telegram: reply with the reference and your answer, for example Q-12 go.
+- At the terminal: studio answer set Q-N go --source cli
+- In the Console: the answer buttons in Needs you or on the Questions page.
+
+Commands:
+
+- `studio product research NAME`
+- `studio product research status NAME`
+- `studio product research show NAME`
+- `studio product research login`
+- `studio questions --open`
+- `studio product approval status NAME validation`
+
+In the studio now:
+
+- Command `studio product research`
+- File `lib/research.js`
+- File `lib/research-hook.js`
+- File `lib/web-policy.js`
+- File `lib/research-doc.js`
+- File `config/research-mcp/requirements.txt`
+- File `lib/approval-record.js`
+
+Not built yet:
+
+- A first real run is recorded: the real DuckDuckGo search and fetch servers from the locked install, the research session's own subscription sign-in (studio product research login) and the configured model.
+- That run shows search results yield addresses the hook lets the session read, and the fetch server refuses private addresses and follows redirects safely.
+- The real model writes the ten-heading document with a go, no-go or change direction recommendation within 15 minutes, 20 searches and 30 pages.
+- The start-up event of a subscription session is checked (its apiKeySource value), and the Director's go or no-go on a real studio product approval request is recorded and verified by studio product approval status and studio product status.
+
+### 3. Spec and prototype
 
 The planner writes the spec and builds a clickable prototype from design-system parts, and you review the two together. **Live.**
 
@@ -143,7 +202,7 @@ In the studio now:
 - Command `studio product approval`
 - File `lib/approvals.js`
 
-### 3. Architecture
+### 4. Architecture
 
 The planner designs how the product will be built, and the security and architecture gates review that design before you approve it. **Live.**
 
@@ -186,7 +245,7 @@ In the studio now:
 - Command `studio product approval`
 - File `lib/approvals.js`
 
-### 4. Build
+### 5. Build
 
 Implementers build the product in small pull requests, and every one of them goes through the review loop before it is merged. The planner saves its own work with studio product commit and installs packages with studio product install. **Live.**
 
@@ -226,7 +285,7 @@ In the studio now:
 - Command `studio product install`
 - Command `studio product accept-check-files`
 
-### 5. Launch
+### 6. Launch
 
 The product goes live only after you approve the production deploy in the Console or at the Studio machine's terminal. **Partly built.**
 
@@ -272,7 +331,7 @@ Not built yet:
 - The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.
 - No harness step enforces the deploy approval yet: a deploy command or workflow that refuses any commit but the approved one (studio product approval status NAME launch --commit SHA) is not built; today the planner runs that check before deploying.
 
-### 6. Maintain
+### 7. Maintain
 
 After launch the product is kept healthy with dependency updates, checks and fixes, through the same review loop as the build. **Partly built.**
 

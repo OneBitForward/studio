@@ -1033,6 +1033,7 @@ doctor_collect() {
   doctor_web_guidance
   doctor_claude_deny_rules
   doctor_planner_sandbox
+  doctor_research
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"
   else

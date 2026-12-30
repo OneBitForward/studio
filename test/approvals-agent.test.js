@@ -10,7 +10,7 @@ import { homeAsTilde, main } from "../lib/product.js";
 import { findQuestion, record } from "../lib/director.js";
 import { coverage, nestedGit } from "../lib/approvals.js";
 import * as P from "../lib/planner.js";
-import { STATUS, g, monorepo, productFiles, use, write } from "./product-fixtures.js";
+import { STATUS, approveValidation, g, monorepo, productFiles, use, write } from "./product-fixtures.js";
 
 const NAME = "pantry";
 const re = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -113,6 +113,7 @@ test("one root per command: with the product in the main checkout AND the planne
   const { m, state, wt, run } = await kickoff();
   P.writeTarget(P.sessionDir(state, NAME), { repo: "acme/platform", checkout: realpathSync(m.dir), worktree: wt });
   const agent = { STUDIO_AGENT: "1" };
+  const vgo = approveValidation(state, wt, NAME);
   // The main checkout holds an older version of the product (as after an earlier merge), with another spec.
   write(m.dir, { ...productFiles(NAME), [`docs/products/${NAME}/spec.md`]: "# The spec as merged earlier\n" });
   g(m.dir, "add", "-A");
@@ -131,7 +132,7 @@ test("one root per command: with the product in the main checkout AND the planne
   // while the main checkout's spec differs (verifying against main would report it as changed).
   const ref = (await run(["approval", "request", NAME, "spec", "Spec ready"], { env: agent, cwd: m.dir })).out.trim();
   record(state, { ref, answer: "approve", source: "cli", by: "cli:test" });
-  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", ref], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", vgo], ["Spec and prototype", "approved", "2026-12-21", ref], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
   write(wt, { [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }) });
   for (const cmd of [["status", NAME], ["check", NAME]]) {
     const r = await run(cmd, { env: agent, cwd: m.dir });
@@ -173,7 +174,7 @@ test("one root per command: with the product in the main checkout AND the planne
   }
   const listed = async () => JSON.parse((await run(["list", "--json"], { cwd: m.root })).out).products.find((p) => p.name === NAME);
   let p = await listed();
-  assert.deepEqual([p.location, p.leftover, p.stages[1].verified, p.approvals.spec.state], ["kickoff", true, false, "changed"]);
+  assert.deepEqual([p.location, p.leftover, p.stages[2].verified, p.approvals.spec.state], ["kickoff", true, false, "changed"]);
   assert.equal((await run(["approval", "status", NAME, "spec"], { cwd: m.dir })).code, 1);
   // The kickoff worktree removed: everything reports against the main checkout.
   g(m.dir, "worktree", "remove", "--force", wt);

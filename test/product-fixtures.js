@@ -3,6 +3,11 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { record } from "../lib/director.js";
+import { requestApproval } from "../lib/approvals.js";
+import "../lib/product.js"; // registers the gates' provenance providers
+import { ensureProductDir, productDir, writePrivate, writeStatus } from "../lib/research-state.js";
 import { dirname, join } from "node:path";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GIT_CONFIG_NOSYSTEM: "1" };
@@ -49,7 +54,9 @@ export const MANIFEST = {
 export const DIST = ["design-system.css", "theme-init.js", "theme-switch.js", "fonts-inter.css", "fonts/inter-latin.woff2", "masks/chevron.svg"];
 
 /**
- * monorepo({ packageJson }) -> { root, checkouts, dir, bare, env, commit(files) }
+ * monorepo({ packageJson }) -> { root, checkouts, dir, bare, env, commit(files), validate(at) }. When the files hold
+ * pantry's brief, env.STUDIO_STATE_DIR is set and holds Q-1, pantry's Validation go (approveValidation); validate()
+ * sets it up later for files written afterwards.
  * A checkout of "acme/platform" at <root>/checkouts/platform whose origin URL is the GitHub form, rewritten to
  * a local bare repository so fetch works offline.
  */
@@ -80,14 +87,26 @@ export function monorepo({ packageJson = { name: "fixture", private: true, scrip
   g(dir, "fetch", "--quiet", "origin");
   g(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   g(dir, "branch", "--quiet", "--set-upstream-to=origin/main", "main");
-  const env = { PATH: process.env.PATH, HOME: root, STUDIO_REPOS: "acme/platform", STUDIO_CHECKOUTS_DIR: checkouts, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" };
+  // A question store. When the files hold pantry's brief, Q-1 is its real Validation approval (the default STATUS()
+  // names it): the research document and a done run in the state folder, the fingerprinted request, the go.
+  const state = join(root, "fixture-state");
+  mkdirSync(state, { mode: 0o700 });
+  const withState = files["docs/products/pantry/brief.md"] !== undefined;
+  if (withState) approveValidation(state, dir, "pantry");
+  const env = { PATH: process.env.PATH, HOME: root, STUDIO_REPOS: "acme/platform", STUDIO_CHECKOUTS_DIR: checkouts, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1", ...(withState ? { STUDIO_STATE_DIR: state } : {}) };
   const commit = (more, message = "change") => {
     write(dir, more);
     g(dir, "add", "-A");
     g(dir, "commit", "--quiet", "-m", message);
     g(dir, "push", "--quiet", "origin", "main");
   };
-  return use({ root, checkouts, dir, bare, env, commit });
+  // validate(at): pantry's real Validation go in this store, for the brief at the working copy AT (committed there
+  // first when it is not yet); in a fresh store it is Q-1, the ref the default STATUS() names.
+  const validate = (at = dir, name = "pantry") => {
+    env.STUDIO_STATE_DIR = state;
+    return approveValidation(state, at, name, { commitBrief: true });
+  };
+  return use({ root, checkouts, dir, bare, env, commit, validate });
 }
 
 export const STATUS = (name, { character = "crisp", accent = "violet", stages } = {}) => `# ${name}: status
@@ -101,7 +120,7 @@ export const STATUS = (name, { character = "crisp", accent = "violet", stages } 
 
 | Stage | State | Date | Director approval |
 | --- | --- | --- | --- |
-${(stages ?? [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "in progress", "2026-12-21", ""], ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]]).map((r) => `| ${r.join(" | ")} |`).join("\n")}
+${(stages ?? [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", "Q-1"], ["Spec and prototype", "in progress", "2026-12-21", ""], ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]]).map((r) => `| ${r.join(" | ")} |`).join("\n")}
 `;
 
 export const SPEC = `# Pantry: specification
@@ -181,8 +200,34 @@ export function goodInput(over = {}) {
 }
 
 /** productFiles(name): the files of a good product on disk, relative to the repository root. */
+export const BRIEF_TEXT = (name) => `# ${name}: brief\n\nFamilies waste food because nobody knows what is in the fridge.\n`;
+
+/**
+ * approveValidation(state, root, name) -> ref: a real Validation approval in the question store STATE for the brief
+ * committed at ROOT's HEAD: a research document and a done run in the state folder, studio product approval request
+ * (the harness's binding), then the Director's go. In a fresh store it is Q-1. commitBrief: commit the brief at
+ * ROOT first when it differs from HEAD.
+ */
+export function approveValidation(state, root, name = "pantry", { commitBrief = false } = {}) {
+  if (commitBrief) {
+    const rel = `docs/products/${name}/brief.md`;
+    g(root, "add", "--", rel);
+    if (g(root, "diff", "--cached", "--name-only", "--", rel)) g(root, "commit", "--quiet", "-m", "brief", "--", rel);
+  }
+  const doc = `# ${name}: validation research\n\nA fixture document.\n`;
+  ensureProductDir(state, name);
+  writePrivate(join(productDir(state, name), "validation.md"), doc);
+  const finishedAt = new Date(Date.now() - 60_000).toISOString();
+  // The run analysed the brief committed at HEAD (as the research reads it: the blob's text).
+  const brief = execFileSync("git", ["-C", root, "cat-file", "blob", `HEAD:docs/products/${name}/brief.md`], { encoding: "utf8", env: { ...GIT_ENV, GIT_CONFIG_GLOBAL: globalFor(root) } });
+  writeStatus(state, name, { state: "done", runId: "0123456789abcdef", by: "director", startedAt: finishedAt, finishedAt, recommendation: "go", docSha: createHash("sha256").update(doc).digest("hex"), briefSha: createHash("sha256").update(brief).digest("hex"), searches: 1, fetches: 1 });
+  const r = requestApproval({ stateDir: state, root, name, gate: "validation", summary: `Validation for ${name}` });
+  record(state, { ref: r.question.ref, answer: "go", source: "cli", by: "cli:test" });
+  return r.question.ref;
+}
+
 export function productFiles(name = "pantry", look = {}) {
-  const files = { [`docs/products/${name}/spec.md`]: SPEC, [`docs/products/${name}/STATUS.md`]: STATUS(name, look) };
+  const files = { [`docs/products/${name}/brief.md`]: BRIEF_TEXT(name), [`docs/products/${name}/spec.md`]: SPEC, [`docs/products/${name}/STATUS.md`]: STATUS(name, look) };
   for (const [f, t] of Object.entries(PAGES)) files[`products/${name}/prototype/${f}`] = t;
   files[`products/${name}/prototype/map.json`] = JSON.stringify({ ...MAP, product: name });
   return files;

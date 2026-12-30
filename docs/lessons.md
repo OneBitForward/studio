@@ -4,7 +4,7 @@ A lesson is one short record of something that went wrong and what fixed it, so 
 
 ## What a lesson holds
 
-- `--stage`: the product stages (brief, spec, architecture, build, launch, maintain) or harness (the studio's own tools). `studio lesson help` lists them. They come from the product tracker's stages (`lib/product-check.js`) through an id map in `lib/lessons.js`, so a stored id never changes: a new stage needs one entry there, and the tests fail until it has one.
+- `--stage`: the product stages (brief, validation, spec, architecture, build, launch, maintain) or harness (the studio's own tools). `studio lesson help` lists them. They come from the product tracker's stages (`lib/product-check.js`) through an id map in `lib/lessons.js`, so a stored id never changes: a new stage needs one entry there, and the tests fail until it has one.
 - `--kind`: `correction` (the Director corrected the work), `review` (a reviewer or gate sent it back), `failure` (a check, tool or process failed in a way worth remembering) or `idea`.
 - `--product` (optional): a product the studio knows (`studio product list`, or one with a planner session).
 - A short title (at most 120 characters), `--what` went wrong and what fixed it (`--fix`), at most 1500 characters each. `--what -` or `--fix -` reads that text from stdin.

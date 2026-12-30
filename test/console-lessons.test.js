@@ -291,12 +291,12 @@ test("without a state folder the page and its actions say so instead of failing"
 test("old values: a lesson stored with a stage, kind or source no list has today still renders, as it is and escaped; planner reads as a product-lead session", async () => {
   const { appendFileSync } = await import("node:fs");
   add({ title: "Seed" });
-  appendFileSync(L.lessonPaths(stateDir).file, `${JSON.stringify({ id: "L-500", ts: "2026-11-01T10:00:00.000Z", stage: "validation", kind: "toString", product: "notes", title: "Old planner lesson", what: "old what", fix: "old fix", source: "planner", commit: "abcdef1" })}\n${JSON.stringify({ id: "L-501", ts: "2026-11-01T11:00:00.000Z", stage: "<b>x</b>", kind: "constructor", title: "Odd values", what: "w", fix: "f", source: "__proto__", commit: "abcdef1" })}\n`);
+  appendFileSync(L.lessonPaths(stateDir).file, `${JSON.stringify({ id: "L-500", ts: "2026-11-01T10:00:00.000Z", stage: "discovery", kind: "toString", product: "notes", title: "Old planner lesson", what: "old what", fix: "old fix", source: "planner", commit: "abcdef1" })}\n${JSON.stringify({ id: "L-501", ts: "2026-11-01T11:00:00.000Z", stage: "<b>x</b>", kind: "constructor", title: "Odd values", what: "w", fix: "f", source: "__proto__", commit: "abcdef1" })}\n`);
   const r = await request("/lessons");
   assert.equal(r.status, 200);
   const card = (id) => r.body.slice(r.body.indexOf(`id="lesson-${id}"`), r.body.indexOf("</li>", r.body.indexOf(`id="lesson-${id}"`)));
   assert.match(card("L-500"), /Old planner lesson/);
-  assert.match(card("L-500"), /<span class="ob-badge">validation<\/span>/);
+  assert.match(card("L-500"), /<span class="ob-badge">discovery<\/span>/);
   assert.match(card("L-500"), />toString</);
   assert.match(card("L-500"), /from a product-lead session/);
   assert.match(card("L-501"), /&lt;b&gt;x&lt;\/b&gt;/);
