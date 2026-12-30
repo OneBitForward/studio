@@ -83,8 +83,13 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   const other = P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"] });
   for (const d of ["Read(//work/co/.claude/worktrees/product-meals/**)", "Edit(//work/co/.claude/worktrees/product-meals/**)"]) assert.ok(other.permissions.deny.includes(d), d);
   assert.equal(Object.keys(s).sort().join(), "hooks,permissions");
-  assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "UserPromptSubmit"]);
+  assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "PreToolUse", "UserPromptSubmit"]);
   assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-hook\.js' '\/state\/planner\/pantry' 'pantry' notify \|\| true$/);
+  // The checks guard: every tool (Monitor runs commands too), failing closed, within its timeout.
+  assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ["*"]);
+  assert.match(s.hooks.PreToolUse[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-guard\.js' '\/state\/planner\/pantry' 'pantry' \|\| exit 2$/);
+  assert.equal(s.hooks.PreToolUse[0].hooks[0].timeout, P.GUARD_TIMEOUT_S);
+  for (const d of [`Edit(/${WT}/node_modules/**)`, `Edit(/${WT}/**/node_modules/**)`, `Edit(/${WT}/.husky/**)`, `Edit(/${WT}/.npmrc)`]) assert.ok(s.permissions.deny.includes(d), d);
   const bad = (change, why) => {
     const c = structuredClone(ok);
     change(c);
@@ -107,9 +112,23 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   bad((c) => (c.settings.env = { X: "1" }), "env");
   bad((c) => (c.settings.hooks.Stop = []), "other hook");
   bad((c) => (c.settings.hooks.Notification[0].hooks[0].command = "curl evil"), "hook command");
+  bad((c) => delete c.settings.hooks.PreToolUse, "no guard");
+  bad((c) => (c.settings.hooks.PreToolUse = []), "empty guard");
+  bad((c) => (c.settings.hooks.PreToolUse[0].matcher = "Bash"), "guard misses Monitor");
+  bad((c) => (c.settings.hooks.PreToolUse[0].hooks[0].command = c.settings.hooks.PreToolUse[0].hooks[0].command.replace("|| exit 2", "|| true")), "guard fails open");
+  bad((c) => (c.settings.hooks.PreToolUse[0].hooks[0].command = c.settings.hooks.Notification[0].hooks[0].command), "not the guard");
+  bad((c) => (c.settings.hooks.PreToolUse[0].hooks[0].timeout = 600), "guard timeout");
+  bad((c) => c.settings.hooks.PreToolUse.push({ matcher: "*", hooks: [{ type: "command", command: "x" }] }), "a second PreToolUse hook");
+  bad((c) => c.settings.hooks.PreToolUse[0].hooks.push({ type: "command", command: "x" }), "a second guard hook");
+  assert.throws(() => P.guardCommand("/odd path/node", "/d", "x1"), /plain path/);
   bad((c) => (c.settings = []), "not object");
   assert.throws(() => P.plannerSettings({ wt: "/a b", stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [] }), /plain path/);
   assert.throws(() => P.hookCommand("/odd path/node", "/d", "x1", "notify"), /plain path/);
+});
+
+test("launch: nested repositories, case variants and nested Claude settings are denied to Edit", () => {
+  const deny = composed().permissions.deny;
+  for (const r of [".git", ".git/**", "**/.git", "**/.git/**", ".GIT", ".NPMRC", ".HUSKY/**", "**/.claude/**"]) assert.ok(deny.includes(`Edit(/${WT}/${r})`), r);
 });
 
 test("names, socket and limits: the socket is never the channel's; caps are 1 to 4", () => {
@@ -146,7 +165,8 @@ test("environment lists: clean-exec.sh planner allows exactly the names lib/plan
     encoding: "utf8",
   });
   // (bash supplies SHELL and TERM itself when they are unset; both are allowlisted names.)
-  assert.deepEqual(out.trim().split("\n").filter((l) => !/^(SHELL|TERM)=/.test(l)).sort(), ["HOME=/h", "PATH=/usr/bin:/bin", "STUDIO_AGENT=1", "STUDIO_STATE_DIR=/st"]);
+  const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash";
+  assert.deepEqual(out.trim().split("\n").filter((l) => !/^(SHELL|TERM)=/.test(l)).sort(), [`CLAUDE_CODE_SHELL=${shell}`, "HOME=/h", "PATH=/usr/bin:/bin", "STUDIO_AGENT=1", "STUDIO_STATE_DIR=/st"]);
   const kept = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
   assert.match(kept, /^CLAUDE_CONFIG_DIR=\/h\/alt$/m);
   const none = execFileSync(join(ROOT, "lib/clean-exec.sh"), ["planner", "/usr/bin/env"], { env: { PATH: "/usr/bin:/bin", CLAUDE_CONFIG_DIR: "/h/alt" }, encoding: "utf8" });
@@ -167,6 +187,49 @@ test("socket folder: a link, another user's or a non-private folder is refused",
   assert.throws(() => P.checkSocketDir(uid, tmp), /not a plain folder/);
   mkdirSync(join(tmp, `tmux-${uid + 1}`), { mode: 0o700 });
   assert.throws(() => P.checkSocketDir(uid + 1, tmp), /another user/);
+});
+
+test("hooks check: start refuses when user or managed settings switch hooks off", () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-hooks-"));
+  const sys = join(home, "managed");
+  mkdirSync(join(home, ".claude"));
+  mkdirSync(sys);
+  const env = { HOME: home, STUDIO_TEST: "1", STUDIO_TEST_MANAGED_SETTINGS_DIR: sys };
+  P.hooksCheck(env);
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ disableAllHooks: false }));
+  P.hooksCheck(env);
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ disableAllHooks: true }));
+  assert.throws(() => P.hooksCheck(env), (e) => e.code === "hooks-off" && /settings\.json sets disableAllHooks.*checks guard is a Claude Code hook/.test(e.message));
+  const alt = join(home, "alt");
+  mkdirSync(alt);
+  P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: alt }, { platform: "darwin" });
+  writeFileSync(join(alt, "settings.json"), JSON.stringify({ disableAllHooks: 1 }));
+  assert.throws(() => P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: alt }), /alt\/settings\.json sets disableAllHooks/);
+  // The same user settings file, read the same way, as userSettingsCheck (CLAUDE_CONFIG_DIR first; not JSON refuses).
+  writeFileSync(join(home, ".claude/settings.json"), "{");
+  assert.throws(() => P.hooksCheck(env), (e) => e.code === "user-settings");
+  assert.throws(() => P.userSettingsCheck(env), (e) => e.code === "user-settings");
+  P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: join(home, "none") });
+  P.hooksCheck({ ...env, CLAUDE_CONFIG_DIR: "relative" });
+  writeFileSync(join(home, ".claude/settings.json"), "{}");
+  writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ allowManagedHooksOnly: true }));
+  assert.throws(() => P.hooksCheck(env), (e) => e.code === "hooks-off" && /managed-settings\.json sets allowManagedHooksOnly/.test(e.message));
+  writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ permissions: {} }));
+  P.hooksCheck(env);
+  mkdirSync(join(sys, "managed-settings.d"));
+  writeFileSync(join(sys, "managed-settings.d/10-x.json"), JSON.stringify({ disableAllHooks: true }));
+  assert.throws(() => P.hooksCheck(env), /10-x\.json sets disableAllHooks/);
+  writeFileSync(join(sys, "managed-settings.d/10-x.json"), "{");
+  assert.throws(() => P.hooksCheck(env), /10-x\.json is not valid JSON/);
+  rmSync(join(sys, "managed-settings.d/10-x.json"));
+  writeFileSync(join(sys, "managed-settings.d/notes.txt"), "disableAllHooks");
+  P.hooksCheck(env);
+  chmodSync(join(sys, "managed-settings.json"), 0o000);
+  if (process.getuid() !== 0) assert.throws(() => P.hooksCheck(env), /cannot be read/);
+  chmodSync(join(sys, "managed-settings.json"), 0o600);
+  // Outside test mode the override is ignored (here a platform with no managed settings folder).
+  P.hooksCheck({ HOME: home, STUDIO_TEST_MANAGED_SETTINGS_DIR: sys }, { platform: "win32" });
+  rmSync(home, { recursive: true });
 });
 
 // ---------- start, sessions, stop, attach (real tmux, private socket, stub claude) ----------
@@ -191,7 +254,9 @@ test("start: the pane gets only the allowlisted environment, whatever the caller
     assert.equal(r.code, 0, r.err);
     const env = await sb.waitFor(join(sb.dump, "env.txt"));
     assert.doesNotMatch(env, /secret/, "no planted value reaches the pane");
-    for (const k of ["GH_TOKEN", "ANTHROPIC_", "AWS_", "GOOGLE_", "OP_", "TELEGRAM", "NPM_TOKEN", "npm_config", "NODE_OPTIONS", "DYLD_", "LD_PRELOAD", "GIT_", "TMUX", "BROWSER", "SSH_AUTH_SOCK", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_CONFIG_DIR", "PLANTED"]) assert.ok(!env.split("\n").some((l) => l.startsWith(k)), k);
+    for (const k of ["GH_TOKEN", "ANTHROPIC_", "AWS_", "GOOGLE_", "OP_", "TELEGRAM", "NPM_TOKEN", "npm_config", "NODE_OPTIONS", "DYLD_", "LD_PRELOAD", "GIT_", "TMUX", "BROWSER", "SSH_AUTH_SOCK", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "PLANTED"]) assert.ok(!env.split("\n").some((l) => l.startsWith(k)), k);
+    // The only CLAUDE_CODE_ name is the harness's shell pin.
+    assert.deepEqual(env.split("\n").filter((l) => l.startsWith("CLAUDE_CODE_")), [`CLAUDE_CODE_SHELL=${existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash"}`]);
     assert.match(env, /^STUDIO_AGENT=1$/m);
     assert.match(env, new RegExp(`^STUDIO_STATE_DIR=${sb.state}$`, "m"));
     assert.match(env, new RegExp(`^HOME=${sb.m.root}$`, "m"));

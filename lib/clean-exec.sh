@@ -15,8 +15,9 @@
 #   planner  a planner session's pane (`studio product start`, lib/planner.js): the base set, the
 #            studio settings the planner's studio commands need, the keyring variables and
 #            CLAUDE_CONFIG_DIR (dropped when it is inside STUDIO_STATE_DIR: the concierge's login), plus
-#            STUDIO_AGENT=1. No API keys or provider switches, no tokens, no SSH agent, no GIT_*, npm or
-#            NODE_OPTIONS, no TMUX: a pane inherits the tmux server's environment, so it is scrubbed here.
+#            STUDIO_AGENT=1 and CLAUDE_CODE_SHELL (/bin/zsh, or /bin/bash without it). No API keys or
+#            provider switches, no tokens, no SSH agent, no GIT_*, npm or NODE_OPTIONS, no TMUX: a pane
+#            inherits the tmux server's environment, so it is scrubbed here.
 # Bash 3.2 compatible.
 set -u
 mode="${1:-}"
@@ -70,5 +71,10 @@ add_word() {
 for n in $NAMES; do add "$n"; done
 for n in $LOCALE TERM; do add_word "$n"; done
 [ "$mode" = login ] && add_word COLORTERM
-[ "$mode" = planner ] && pairs+=("STUDIO_AGENT=1")
+if [ "$mode" = planner ]; then
+  pairs+=("STUDIO_AGENT=1")
+  # Pin the shell Claude Code's Bash tool runs commands in (CLAUDE_CODE_SHELL, a bash or zsh path in Claude
+  # Code 2.1.352): the planner's checks guard reads commands the way bash and zsh read them.
+  if [ -x /bin/zsh ]; then pairs+=("CLAUDE_CODE_SHELL=/bin/zsh"); else pairs+=("CLAUDE_CODE_SHELL=/bin/bash"); fi
+fi
 exec /usr/bin/env -i ${pairs[@]+"${pairs[@]}"} "$@"

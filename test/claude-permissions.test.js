@@ -16,6 +16,7 @@ const MANAGED = loadManaged();
 const MWG = MANAGED.filter((r) => familyOf(r) === "modern-web-guidance");
 const CONFIRM = MANAGED.filter((r) => familyOf(r) === "studio-confirm");
 const WITHDRAW = MANAGED.filter((r) => familyOf(r) === "studio-questions-withdraw");
+const ACCEPT = MANAGED.filter((r) => familyOf(r) === "studio-accept-check-files");
 const REMOTE = MANAGED.filter((r) => familyOf(r) === "studio-console-remote");
 const TAILSCALE = MANAGED.filter((r) => familyOf(r) === "tailscale-serve");
 const home = () => {
@@ -46,8 +47,10 @@ const json2 = (o) => `${JSON.stringify(o, null, 2)}\n`;
 test("config: the managed deny rules are Bash rules for every runner of the upstream package and for studio confirm, and nothing else", () => {
   const cfg = JSON.parse(readFileSync(join(ROOT, "config", "claude-permissions.json"), "utf8"));
   assert.deepEqual(Object.keys(cfg).sort(), ["approved", "deny", "description"], "deny rules only: no allow, hooks or other settings");
-  assert.equal(MANAGED.length, 42);
-  assert.equal(MWG.length + CONFIRM.length + WITHDRAW.length + REMOTE.length + TAILSCALE.length, MANAGED.length, "every rule belongs to one of the five families");
+  assert.equal(MANAGED.length, 48);
+  assert.equal(MWG.length + CONFIRM.length + WITHDRAW.length + ACCEPT.length + REMOTE.length + TAILSCALE.length, MANAGED.length, "every rule belongs to one of the six families");
+  assert.deepEqual(ACCEPT, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio product accept-check-files*)`), "accepting a planner's check files, nothing broader");
+  for (const bad of ["Bash(studio product start *--accept*)", "Bash(studio product start*)", "Bash(studio product *)", "Bash(studio product accept*)", "Bash(sudo studio product accept-check-files*)"]) assert.equal(familyOf(bad), null, bad);
   assert.deepEqual(CONFIRM, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio confirm*)`), "one rule per spelling of studio confirm, nothing broader");
   assert.deepEqual(WITHDRAW, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio questions withdraw*)`), "the same spellings for studio questions withdraw, nothing broader");
   assert.deepEqual(REMOTE, ["console", "dashboard"].flatMap((c) => CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio ${c} remote*)`)), "the same spellings for studio console remote and its alias, nothing broader");
@@ -86,7 +89,7 @@ test("config: anything unexpected is refused before a settings file is read", ()
 });
 
 test("rule families: only exact family grammar is accepted; broad, runner-only or wildcard-only rules refuse the whole config", () => {
-  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance", "studio-confirm", "studio-questions-withdraw", "studio-console-remote", "tailscale-serve"], "adding a family is a reviewed code change");
+  assert.deepEqual(Object.keys(FAMILIES), ["modern-web-guidance", "studio-confirm", "studio-questions-withdraw", "studio-accept-check-files", "studio-console-remote", "tailscale-serve"], "adding a family is a reviewed code change");
   for (const r of MWG) assert.equal(familyOf(r), "modern-web-guidance", r);
   for (const r of REMOTE) assert.equal(familyOf(r), "studio-console-remote", r);
   for (const r of TAILSCALE) assert.equal(familyOf(r), "tailscale-serve", r);
@@ -156,7 +159,13 @@ test("no managed rule matches a harness command; each upstream runner form and e
     // remote access: agents may read Tailscale's state and run the Console, not change remote access
     "tailscale status --json", "tailscale version", "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json", "studio console --no-open",
     'git commit -m "studio console remote on"', 'grep -r "tailscale serve" docs', "node --test test/console-remote.test.js", "cat docs/console-remote.md",
+    // accepting a planner's check files is denied as a command; the product commands agents use are not
+    "studio product status pantry", "studio product check pantry", "studio product list --json", "studio product sessions --json", "studio product preview pantry --screenshots docs/products/pantry/screenshots",
+    'git commit -m "studio product accept-check-files"', 'grep -r "studio product accept-check-files" docs', "studio product start pantry --detach",
   ];
+  for (const cmd of ["studio product accept-check-files pantry", "bin/studio product accept-check-files pantry --json --source console --expect sha256:0", "/opt/x/bin/studio product accept-check-files pantry", "./bin/studio product accept-check-files pantry"]) {
+    assert.ok(ACCEPT.some((r) => matches(r, cmd)), cmd);
+  }
   for (const cmd of harness) for (const r of MANAGED) assert.ok(!matches(r, cmd), `${r} would refuse: ${cmd}`);
   const upstream = [
     "npx modern-web-guidance@latest search dialog", "npx -y modern-web-guidance", "npx modern-web-guidance install", "pnpx modern-web-guidance@1.0.5",

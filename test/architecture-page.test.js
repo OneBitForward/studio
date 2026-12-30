@@ -16,7 +16,7 @@ test("page: headings, landmarks, map, panel, flows, trust and every part", () =>
   const html = architecturePage(MODEL);
   assert.match(html, /<title>Architecture - Studio Console<\/title>/);
   assert.match(html, /<a class="ob-nav__link" href="\/architecture" aria-current="page">[^]*?Architecture<\/a>/);
-  assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<script src="\/vendor\/design-system\/copy.js" defer><\/script>\n<script src="\/vendor\/design-system\/theme-switch.js" defer><\/script>\n<script src="\/app.js" defer><\/script>\n<\/head>/, "stylesheet in the head");
+  assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="expect" href="#main" blocking="render">\n<script src="\/vendor\/design-system\/copy.js" defer><\/script>\n<script src="\/vendor\/design-system\/theme-switch.js" defer><\/script>\n<script src="\/app.js" defer><\/script>\n<\/head>/, "stylesheet in the head");
   assert.match(html, /<h1>How the studio is built<\/h1>/);
   assert.match(html, /<a class="ob-button ob-button--primary ob-button--lg" id="tour-start" href="\/architecture\?tour=1#tour">/);
   assert.match(html, /<details class="tour" id="tour"><summary>Start here: the studio in 7 steps<\/summary>/);

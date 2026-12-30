@@ -281,7 +281,7 @@ test("the ts.net Host refuses the launch key, tickets, /console/identify and the
 
 test("a local Host with any forwarding or Tailscale header came through a proxy: 421 on every path, cookie or not", async () => {
   const ticket = makeTicket(server.launchKey, Date.now());
-  const targets = ["/", "/settings", "/console.css", "/vendor/design-system/icons.svg", `/?k=${server.launchKey}`, `/?t=${ticket}`, "/console/identify?nonce=" + "a".repeat(32), "/no-such-page"];
+  const targets = ["/", "/settings", "/console.css", "/vendor/design-system/icons.svg", "/speculation-rules.json", "/design-system", `/?k=${server.launchKey}`, `/?t=${ticket}`, "/console/identify?nonce=" + "a".repeat(32), "/no-such-page"];
   const proxied = [
     { "X-Forwarded-For": PHONE.ips[0] },
     { "x-forwarded-for": "127.0.0.1" },
@@ -300,10 +300,17 @@ test("a local Host with any forwarding or Tailscale header came through a proxy:
           assert.equal(r.status, 421, `${host} ${path} ${JSON.stringify(headers)} cookie=${Boolean(cookie)}`);
           assert.match(r.body, /^Misdirected request/);
           assert.ok(!r.headers["set-cookie"], "no session");
+          assert.ok(!r.headers["speculation-rules"], "no speculation rules");
           assert.ok(!r.body.includes(server.launchKey), "nothing local on the page");
         }
       }
     }
+  }
+  // A prefetch through a proxy is refused the same way, before the speculative guard or the rules file.
+  for (const path of ["/speculation-rules.json", "/design-system", "/settings"]) {
+    const r = await local(path, { headers: { "Sec-Purpose": "prefetch", "X-Forwarded-For": PHONE.ips[0] } });
+    assert.equal(r.status, 421, path);
+    assert.ok(!r.headers["speculation-rules"] && !r.headers["set-cookie"], path);
   }
   // A POST through a proxy changes nothing, even with the local cookie, Origin and token.
   const q = askOne({ summary: "Through a proxy", options: ["yes", "no"] });
@@ -320,6 +327,75 @@ test("a local Host with any forwarding or Tailscale header came through a proxy:
   // A remote Origin is not the local one.
   const r2 = askOne({ summary: "Local two", options: ["yes", "no"] });
   assert.equal((await localPost("/questions/answer", { ref: r2, answer: "yes" }, { Origin: ORIGIN })).status, 403);
+});
+
+test("instant navigation over the ts.net Host: identity first, rules header only when signed in, a prefetch never mints, renews or rotates a session", async () => {
+  const SPEC = { "Sec-Purpose": "prefetch" };
+  const RULES = "\"/speculation-rules.json\"";
+  // Signed in remotely: every page names the rules; the rules file is served like the other static files.
+  for (const path of ["/", "/settings", "/design-system", "/no-such-page"]) {
+    const r = await remote(path);
+    assert.equal(r.headers["speculation-rules"], RULES, path);
+    assert.ok(!r.headers["set-cookie"], `${path}: the session is not renewed`);
+  }
+  const rules = await remote("/speculation-rules.json", { headers: { Cookie: undefined } });
+  assert.equal(rules.status, 200);
+  assert.match(rules.headers["content-type"], /^application\/speculationrules\+json/);
+  assert.ok(!rules.headers["set-cookie"]);
+  // The GET / that mints a session is a signed-in page too.
+  const minted = await remote("/", { headers: { Cookie: undefined, "Sec-Fetch-Site": "none" } });
+  assert.ok(cookieOf(minted));
+  assert.equal(minted.headers["speculation-rules"], RULES);
+  // Not signed in: the sign-in page names no rules.
+  const out = await remote("/settings", { headers: { Cookie: undefined } });
+  assert.equal(out.status, 401);
+  assert.ok(!out.headers["speculation-rules"]);
+
+  // A refused identity is refused before the rules file and the speculative guard: the same 403, nothing served.
+  const refused = [{ "Tailscale-User-Login": "someone@example.org" }, { "X-Forwarded-For": SERVER.ips[0] }, { "Tailscale-User-Login": undefined }];
+  for (const headers of refused) {
+    for (const path of ["/speculation-rules.json", "/design-system", "/health", "/settings", "/"]) {
+      for (const spec of [{}, SPEC]) {
+        const r = await remote(path, { headers: { ...headers, ...spec } });
+        assert.equal(r.status, 403, `${path} ${JSON.stringify({ ...headers, ...spec })}`);
+        assert.ok(!r.headers["set-cookie"] && !r.headers["speculation-rules"], path);
+        assert.doesNotMatch(r.body, /prefetch|console-menu/, `${path}: not the rules`);
+      }
+    }
+  }
+
+  // With a session: a listed page is served to a prefetch, anything else gets 503; never a cookie either way.
+  for (const spec of [SPEC, { "Sec-Purpose": "prefetch;prerender" }, { Purpose: "prefetch" }]) {
+    const ok = await remote("/design-system", { headers: spec });
+    assert.equal(ok.status, 200, JSON.stringify(spec));
+    assert.ok(!ok.headers["set-cookie"]);
+    for (const path of ["/", "/settings", "/questions", "/design-system?x=1", "/lifecycle"]) {
+      const r = await remote(path, { headers: spec });
+      assert.equal(r.status, 503, `${path} ${JSON.stringify(spec)}`);
+      assert.ok(!r.headers["set-cookie"], path);
+    }
+  }
+  // Without a session a prefetch starts none, on GET / or a listed page.
+  for (const path of ["/", "/design-system", "/health"]) {
+    for (const site of ["none", "same-origin"]) {
+      const r = await remote(path, { headers: { Cookie: undefined, "Sec-Fetch-Site": site, ...SPEC } });
+      assert.equal(r.status, 401, `${path} ${site}`);
+      assert.ok(!r.headers["set-cookie"] && !r.headers["speculation-rules"], `${path} ${site}`);
+    }
+  }
+  // A session from before the last `remote on` is not revived by a prefetch.
+  store([PHONE, TABLET], { at: new Date(T0 + 300_000).toISOString() });
+  const stale = await remote("/design-system", { headers: SPEC });
+  assert.equal(stale.status, 401);
+  assert.ok(!stale.headers["set-cookie"]);
+  store();
+  // The session the prefetches carried is unchanged and still works (not rotated).
+  assert.equal((await remote("/settings")).status, 200);
+  // Remote off: the rules file and a prefetch get the same 421 as any unknown Host.
+  removeRemote(stateDir);
+  for (const path of ["/speculation-rules.json", "/design-system"]) assert.equal((await remote(path, { headers: SPEC })).status, 421, path);
+  store();
+  assert.equal((await remote("/settings")).status, 200);
 });
 
 test("local Origin is bound to the request's own Host: a page on localhost cannot post to 127.0.0.1 and the other way round", async () => {
