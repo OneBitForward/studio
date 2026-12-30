@@ -14,6 +14,7 @@ import { createStudioCommand } from "../dashboard/studio-command.js";
 import { ask, directorConfirmed, findQuestion, paths, readLines } from "../lib/director.js";
 import { removeRemote, writeRemote } from "../lib/console-remote.js";
 import { makeTicket } from "../dashboard/console-session.js";
+import { remoteSessionPage } from "../dashboard/pages.js";
 import { checkAll } from "../lib/repos.js";
 import { confirmRepoCheck } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
@@ -171,7 +172,29 @@ test("the remote session starts on any top-level page load: typed or from this C
   assert.ok(!(await remote("/settings", { headers: NAV })).headers["set-cookie"]);
 });
 
-test("many page loads without the cookie on one device never sign another device out (at most 10 sessions a device)", async () => {
+test("sessions of 16 listed devices at their cap all stay valid while one device keeps starting new ones; dead sessions are dropped first", async () => {
+  const devices = Array.from({ length: 16 }, (_, i) => ({ id: `nDEV${String(i).padStart(2, "0")}CNTRL`, name: `dev-${i}`, ips: [`100.64.1.${i + 1}`, `fd7a:115c:a1e0::1:${(i + 1).toString(16)}`] }));
+  const later = new Date(T0 + 900_000).toISOString();
+  store(devices, { at: later }); // a new `remote on`: every earlier session is dead and goes first
+  const as = (d) => ({ "X-Forwarded-For": d.ips[0] });
+  const kept = [];
+  for (const d of devices) {
+    for (let i = 0; i < 3; i++) kept.push([d, cookieOf(await remote("/", { headers: { ...fresh, ...NAV, ...as(d) } })).split(";")[0]]);
+  }
+  // 48 valid sessions; the first device keeps loading pages from links (cross-site, so never with its cookie).
+  for (let i = 0; i < 30; i++) await remote("/settings", { headers: { ...fresh, ...NAV, ...as(devices[0]), "Sec-Fetch-Site": "cross-site" } });
+  for (const [d, c] of kept.slice(3)) assert.equal((await remote("/settings", { headers: { ...as(d), Cookie: c } })).status, 200, `${d.name} stays signed in`);
+  for (const [d, c] of kept.slice(0, 3)) assert.equal((await remote("/settings", { headers: { ...as(d), Cookie: c } })).status, 401, "the minting device's own oldest went");
+  // A device removed from the list: its sessions are dropped at the next mint and never count again.
+  store(devices.slice(1), { at: later });
+  await remote("/", { headers: { ...fresh, ...NAV, ...as(devices[1]) } });
+  store(devices, { at: later });
+  assert.equal((await remote("/settings", { headers: { ...as(devices[0]), Cookie: kept[2][1] } })).status, 401);
+  store();
+  await renewPhone();
+});
+
+test("many page loads without the cookie on one device never sign another device out (at most 3 sessions a device)", async () => {
   const tablet = { "X-Forwarded-For": TABLET.ips[0] };
   const tabletCookie = cookieOf(await remote("/", { headers: { ...fresh, ...NAV, ...tablet } })).split(";")[0];
   const first = cookieOf(await remote("/", { headers: { ...fresh, ...NAV } })).split(";")[0];
@@ -214,6 +237,22 @@ test("a cross-site or same-site page load (a link in another app or site, a reop
       assert.ok(!next.headers["set-cookie"], "no second session");
     }
   }
+  // Typed, from this Console or from a browser without fetch metadata: served at once only when the address is
+  // exactly the rebuilt one; a dropped notice or key sends the hop instead.
+  const HTML_ACCEPT = { "Sec-Fetch-Site": undefined, Accept: "text/html,*/*;q=0.8" };
+  for (const [path, headers, to] of [
+    ["/questions?done=checked", HTML_ACCEPT, "/questions"],
+    ["/?done=answered", NAV, "/"],
+    ["/?done=answered", { ...NAV, "Sec-Fetch-Site": "same-origin" }, "/"],
+    ["/settings?x=1", NAV, "/settings"],
+    ["/health/machine?status=fail&notice=throttled", HTML_ACCEPT, "/health/machine?status=fail"],
+  ]) {
+    const r = await remote(path, { headers: { ...fresh, ...headers } });
+    assert.equal(r.status, 200, path);
+    assert.match(cookieOf(r), COOKIE_RE, path);
+    assert.match(r.body, HOP(to), `${path} -> ${to}`);
+    assert.equal(r.body, remoteSessionPage(to), `${path}: the hop page only, no page and no notice`);
+  }
   // A typed address that is not a known page goes to the home page the same way.
   const typed = await remote("/no-such-page?x=1", { headers: { ...fresh, ...NAV } });
   assert.match(typed.body, HOP("/"));
@@ -222,7 +261,6 @@ test("a cross-site or same-site page load (a link in another app or site, a reop
 });
 
 test("the hop page only ever names a validated path on this origin", async () => {
-  const { remoteSessionPage } = await import("../dashboard/pages.js");
   for (const bad of ["//evil.example", "https://evil.example/", "/\\evil.example", "/x?y=<b>", "javascript:alert(1)", "/a b", "/x#y", "", null, "/%2F%2Fevil", "/x?a=1;url=//evil"]) {
     assert.match(remoteSessionPage(bad), HOP("/"), String(bad));
   }
@@ -323,7 +361,11 @@ test("every later request is checked again: a shorter list, another port, a brok
   assert.equal((await remote("/settings", { headers: { Cookie: freshCookie } })).status, 200, "a session minted after on");
   store([PHONE, TABLET], { at: new Date(T0 + 120_000).toISOString() });
   assert.equal((await remote("/settings", { headers: { Cookie: freshCookie } })).status, 401, "and that one ends with the next on");
-  store(); // the settings the other tests use (the stored time their session was minted under)
+  // The settings the other tests use. Sessions from an earlier `remote on` were dropped for good when the later
+  // one minted (the stored time only moves forward in real use), so the phone starts a new one.
+  store();
+  assert.equal((await remote("/settings")).status, 401, "a dropped session is not revived");
+  await renewPhone();
   assert.equal((await remote("/settings")).status, 200);
   assert.equal((await remote("/settings", { headers: { Host: "evil.example-tailnet.ts.net" } })).status, 421, "a sibling node's name");
 });

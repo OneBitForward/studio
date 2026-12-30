@@ -281,9 +281,13 @@ ${callout("danger", "This device may not use Studio Console", "Studio Console ov
 
 // remoteSignInPage: an allowlisted device without a session, on a request that may not start one (a POST, a
 // prefetch, a subresource). Any page load starts one; the link is such a page load.
-export function remoteSignInPage() {
+// With full: the session store is full (cannot happen with the per-device cap; a plain message if it does).
+export function remoteSignInPage({ full = false } = {}) {
+  const [head, text] = full
+    ? ["Too many sessions", "The Console cannot start another session right now. At the Studio machine, run studio console remote on again (it ends every remote session), then open this page again."]
+    : ["This page needs a session", "Open the Console's home page on this device to start one."];
   const body = `${titlebar("Open Studio Console")}
-${callout("info", "This page needs a session", "Open the Console's home page on this device to start one.", { role: "alert" })}
+${callout("info", head, text, { role: "alert" })}
 <p><a class="ob-link" href="${HOME}">Open Needs you</a></p>`;
   return layout({ title: "Sign in needed", current: "", body, nav: false });
 }

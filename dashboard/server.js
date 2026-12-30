@@ -70,7 +70,7 @@ import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError } from "../lib/confirmations.js";
 import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
-import { createRemoteReader, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
+import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -110,7 +110,9 @@ const HEALTH_CATALOGUE = join(REPO, "config", "health-checks.json");
 const MAX_SESSIONS = 50;
 // Remote sessions per device: any page load without the cookie starts one (a SameSite=Strict cookie is not
 // sent on a cross-site navigation), so one device's oldest sessions go first and never another device's.
-const MAX_DEVICE_SESSIONS = 10;
+// Every listed device at its cap still fits under MAX_SESSIONS (16 x 3 = 48), so the total cap never removes
+// another device's valid session. A device's evicted tab simply starts a new session on its next page load.
+const MAX_DEVICE_SESSIONS = Math.floor(MAX_SESSIONS / MAX_DEVICES);
 
 const HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -299,12 +301,21 @@ export function createServer({
       console.error(`could not save the Console sessions (a restart will sign you out): ${e.message}`);
     }
   };
+  // mintRemote REMOTE: a remote session for REMOTE's login and device. First drops every remote session that can
+  // no longer sign anything in (expired, from an earlier `remote on`, another login, a device no longer listed),
+  // then this device's oldest beyond its cap. Only valid sessions of listed devices remain, at most
+  // MAX_DEVICE_SESSIONS each, so the store cannot be full; if it somehow is, nothing is minted (null).
+  const mintRemote = (remote) => {
+    const live = remoteSessions.filter((s) => current(s) && s.at === remote.at && s.login === remote.login && remote.ids.includes(s.id));
+    const mine = live.filter((s) => s.id === remote.device.id);
+    const drop = new Set(mine.slice(0, Math.max(0, mine.length - MAX_DEVICE_SESSIONS + 1)));
+    const kept = live.filter((s) => !drop.has(s));
+    if (kept.length >= MAX_SESSIONS) return null;
+    remoteSessions.splice(0, remoteSessions.length, ...kept);
+    return mint(remoteSessions, { login: remote.login, id: remote.device.id, at: remote.at });
+  };
   const mint = (list, extra = {}) => {
     const sid = randomBytes(32).toString("hex");
-    if (extra.id !== undefined) {
-      const mine = list.filter((s) => s.id === extra.id && s.login === extra.login);
-      if (mine.length >= MAX_DEVICE_SESSIONS) list.splice(list.indexOf(mine[0]), 1);
-    }
     list.push({ h: sessionHash(sid), exp: Date.now() + SESSION_MS, ...extra });
     if (list.length > MAX_SESSIONS) list.shift();
     persistSessions();
@@ -563,7 +574,7 @@ export function createServer({
         if (!settings || settings.port !== port || !isRemoteHost(host, settings.name)) return text(421, "Misdirected request");
         const who = remoteIdentity(req.headers, settings, { allowed: liveAllowed(settings) });
         if (!who) return html(403, remoteRefusedPage());
-        remote = { name: settings.name, login: who.login, device: who.device, at: settings.at };
+        remote = { name: settings.name, login: who.login, device: who.device, at: settings.at, ids: settings.devices.map((d) => d.id) };
       }
       // The Origin a POST from this Console's own pages carries: the request's own address, nothing else.
       const ownOrigin = remote ? `https://${remote.name}` : `http://${host}`;
@@ -624,14 +635,16 @@ export function createServer({
           if (managedLoad) await managedLoad; // repository pages are known pages once the list is read
           const to = remotePage(url);
           if (!mayMintRemote(req, to)) return html(401, remoteSignInPage());
-          const sid = mint(remoteSessions, { login: remote.login, id: remote.device.id, at: remote.at });
+          const sid = mintRemote(remote);
+          if (!sid) return html(503, remoteSignInPage({ full: true }));
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
-          // Typed, bookmarked or from this Console (Sec-Fetch-Site none, same-origin or missing) on a known page:
-          // served at once, as before. Otherwise (cross-site or same-site, or not a known page) a hop page with
+          // Typed, bookmarked or from this Console (Sec-Fetch-Site none, same-origin or missing) on a known page
+          // with only checked query keys: served at once, as before. Otherwise (cross-site or same-site, or not a known page) a hop page with
           // no Console content moves on to the page rebuilt from validated parts: a SameSite=Strict cookie is
           // not sent along a redirect chain a cross-site navigation started (a 303 would mint again and loop),
           // but it is on the next navigation, which this origin's own page starts.
-          if (to === null || !navigationSite(req)) return html(200, remoteSessionPage(to ?? HOME));
+          // Served at once only when the address asked for is exactly the rebuilt one (no dropped notice or key).
+          if (to === null || to !== url.pathname + url.search || !navigationSite(req)) return html(200, remoteSessionPage(to ?? HOME));
         }
       } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
       signedIn = true;
