@@ -117,7 +117,7 @@ export const REPO_GROUPS = [
 const REPO_SECURITY = ["dependency-graph", "secret-scanning", "push-protection", "dependabot-alerts", "dependabot-updates"];
 export function repoGroup(id) {
   const s = String(id ?? "");
-  if (s === "gh" || s === "access") return "access";
+  if (s === "gh" || s === "access" || s === "admin-read-token") return "access";
   if (s.startsWith("rules-") || s.startsWith("ruleset-")) return "rules";
   if (s.startsWith("workflows-") || s === "main-runs" || s === "coverage") return "workflows";
   if (REPO_SECURITY.includes(s) || s.startsWith("deps-")) return "security";

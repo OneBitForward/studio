@@ -1032,6 +1032,7 @@ doctor_collect() {
   doctor_secrets
   doctor_github
   doctor_repos
+  doctor_admin_token
   doctor_products
   if [ -n "${NVM_DIR:-}" ] || [ -d "$HOME/.nvm" ]; then
     info nvm machine "nvm present (allowed for per-project Node versions)"

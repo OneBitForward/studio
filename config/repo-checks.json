@@ -292,5 +292,16 @@
       "Remove every other line that is not on the allowed list (see docs/product-repos.md, .npmrc format) and delete .npmrc files in other folders. Then open a pull request; the security / dependency-policy check verifies the same rules."
     ],
     "settings": ""
+  },
+  "admin-read-token": {
+    "title": "Read-only GitHub token",
+    "what": "Whether the read-only GitHub token (secret github-admin-read) could read every setting GitHub shows to admins only: the ruleset bypass list, the workflow token settings, secret scanning, push protection and Dependabot. Shown only when the token is stored and a read did not give an answer.",
+    "why": "With a working token the harness verifies these settings itself, so you do not confirm them by hand every 90 days. A setting the token could not read is never reported as passing: it stays \"needs you\" until the token is fixed or you confirm it by hand.",
+    "steps": [
+      "Read the reason in the row: a rejected token has expired or was revoked; HTTP 403 or 404 means the token lacks Administration: Read-only, does not include this repository, or the organisation has not approved it.",
+      "On GitHub open Settings, Developer settings, Fine-grained tokens with the link below, and fix the token or create a new one as docs/repo-health.md (The read-only GitHub token) describes.",
+      "Store a new token as github-admin-read in the secrets backend, then run studio repo check (or Check again in the Console). Until then, confirm the listed settings by hand."
+    ],
+    "settings": ""
   }
 }
