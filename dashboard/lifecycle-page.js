@@ -4,7 +4,7 @@
 // every stage's details are on the page as sections the diagram links to. dashboard/app.js (with
 // lifecycle-client.js) only shows the selected stage's section and hides the others until found.
 import { layout, cliCommand, titlebar } from "./pages.js";
-import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
+import { esc, icon, codeBlock, callout, emptyState, badge, plural } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
 import { STAGE_TITLES, gateFacts, stageTitle, factoryStepStatus } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
@@ -265,7 +265,8 @@ export function readSessionList(result) {
     const guard = readGuard(x.guard);
     const pending = readPending(x.pending);
     const remote = REMOTE_STATES.includes(x.remoteControl) ? { remoteControl: x.remoteControl } : {};
-    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote });
+    const web = readWeb(x.web);
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote, ...(web ? { web } : {}) });
   }
   return out;
 }
@@ -286,6 +287,25 @@ function readPending(v) {
   if (!Number.isInteger(v.more) || v.more < 0 || v.more > 1e6 || typeof v.digest !== "string" || !DIGEST_RE.test(v.digest)) return null;
   if (!v.files.length && !v.more) return null;
   return { files: [...v.files], more: v.more, digest: v.digest };
+}
+
+// readWeb: the sessions entry's web part ({searches, reads, refused} of the current session), or null.
+function readWeb(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const n = (k) => Number.isSafeInteger(v[k]) && v[k] >= 0 && v[k] <= 1e6;
+  return n("searches") && n("reads") && n("refused") ? { searches: v.searches, reads: v.reads, refused: v.refused } : null;
+}
+
+// readWebUse: name -> {searches, reads, refused}, the web use of each listed session that has a record.
+export function readWebUse(result) {
+  const list = readSessionList(result) ?? [];
+  return new Map(list.filter((x) => x.web).map((x) => [x.name, x.web]));
+}
+
+// webLine: the card's web line: the current session's counts and the command that shows every query and address.
+export function webLine(name, web, ctx) {
+  if (!web) return "";
+  return `<p class="small"><strong>Web:</strong> ${esc(plural(web.searches, "search", "searches"))}, ${esc(plural(web.reads, "page read", "pages read"))}${web.refused ? `, ${esc(String(web.refused))} refused` : ""} in this session.</p>${cmd(`studio product web-log ${name}`, ctx, "See what it searched and read")}`;
 }
 
 // readGuards: name -> { guard, pending } for the Lifecycle page's cards (empty when the sessions cannot be read).
@@ -363,7 +383,7 @@ function productLeadBlock(p, sessions, ctx, guards, remote) {
   // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
   // card, with the button.
   if (pending) detail += acceptBlock(p.name, pending, ctx);
-  if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail;
+  if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail + webLine(p.name, ctx.webUse?.get(p.name), ctx);
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-product-lead" id="product-lead-${esc(p.name)}"><p><strong>Product Lead session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }

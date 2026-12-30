@@ -1,0 +1,22 @@
+{
+  "description": "The Product Lead session's web policy (lib/product-lead-web.js, enforced by the hook lib/product-lead-web-hook.js). The session's web search and page reader are the harness's own hash-locked servers (lib/research-mcp.js), never the Director's. A page may be read only when its exact address came back in this session's own search results, or when it is on one of the documentation hosts below: https, the exact host (no subdomain, no wildcard), no query string, a plain path. Caps bound what a session and a day can do. A host is added or removed only in a pull request the Product Director approved (a harness rule): each entry says why it is trusted, and studio product start copies the list into the session's state folder, which the Product Lead can neither read nor write.",
+  "approved": "Draft, pending the Product Director's approval (feat/product-lead-web-guard).",
+  "hosts": [
+    { "host": "developer.mozilla.org", "reason": "MDN: the reference for HTML, CSS, JavaScript and web APIs; edited by MDN's maintainers, no user pages." },
+    { "host": "nodejs.org", "reason": "The Node.js API documentation and release notes, from the Node.js project." },
+    { "host": "docs.npmjs.com", "reason": "npm's own CLI and package.json documentation." },
+    { "host": "www.typescriptlang.org", "reason": "The TypeScript handbook and compiler options, from the TypeScript team." },
+    { "host": "react.dev", "reason": "The React documentation, from the React team." },
+    { "host": "nextjs.org", "reason": "The Next.js documentation, from its maintainers." },
+    { "host": "turborepo.com", "reason": "The Turborepo documentation (the platform monorepo's build tool), from its maintainers." }
+  ],
+  "caps": {
+    "searchesPerSession": 20,
+    "searchesPerDay": 40,
+    "fetchesPerSession": 30,
+    "fetchesPerDay": 60,
+    "pageChars": 20000,
+    "sessionChars": 600000,
+    "searchLinks": 300
+  }
+}

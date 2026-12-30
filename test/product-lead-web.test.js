@@ -1,0 +1,432 @@
+// The Product Lead's web tools (lib/product-lead-web.js, lib/product-lead-web-hook.js, the lead parts of
+// lib/web-policy.js): the launch has only the harness's locked servers, the Director's MCP servers never load, the
+// query and address policy, the documentation allowlist, caps, the log, and failing closed. No network: the hook
+// is called in-process or as a child process with a planted event; nothing is fetched.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import * as W from "../lib/product-lead-web.js";
+import * as H from "../lib/product-lead-web-hook.js";
+import * as P from "../lib/product-lead.js";
+import { docsUrlProblem, leadFetchProblem, localHostProblem, normaliseUrl, validDocsHost } from "../lib/web-policy.js";
+import { serverCommand } from "../lib/research-mcp.js";
+import { hasTmux, sandbox } from "./product-lead-fixtures.js";
+import { main } from "../lib/product.js";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const HOSTS = new Set(W.loadWebConfig().hosts);
+const SPEC = "The pantry tracker shows each family member which groceries expire this week so nothing is wasted.";
+
+// ---------- the policy (pure) ----------
+
+test("documentation allowlist: exact https hosts only; subdomain, suffix, user name, port, trailing dot and IDN tricks never match", () => {
+  const ok = ["https://developer.mozilla.org/en-US/docs/Web/API/fetch", "https://DEVELOPER.mozilla.org/en-US/", "https://developer.mozilla.org:443/x", "https://nodejs.org/api/fs.html#fs_promises", "https://react.dev/", "https://nodejs.org/a/../api/fs.html"];
+  for (const u of ok) assert.equal(docsUrlProblem(u, HOSTS), null, u);
+  const bad = {
+    "http://developer.mozilla.org/en-US/": /documentation host/,
+    "https://evil.developer.mozilla.org/": /documentation host/,
+    "https://developer.mozilla.org.evil.example/": /documentation host/,
+    "https://notdeveloper.mozilla.org/": /documentation host/,
+    "https://mozilla.org/": /documentation host/,
+    "https://developer.mozilla.org./en-US/": /documentation host/,
+    "https://developer.mozílla.org/": /documentation host/,
+    "https://xn--developer-mozilla-org.example/": /documentation host/,
+    "https://developer.mozilla.org@evil.example/": /can be read/,
+    "https://evil.example@developer.mozilla.org/": /can be read/,
+    "https://developer.mozilla.org:8443/": /can be read/,
+    "https://developer.mozilla.org/en-US/search?q=brief+text": /query string/,
+    "https://developer.mozilla.org/x?": /query string/,
+    [`https://nodejs.org/${"a".repeat(250)}`]: /plain path/,
+    "https://nodejs.org/a'b": /plain path/,
+    "ftp://nodejs.org/": /can be read/,
+  };
+  for (const [u, why] of Object.entries(bad)) assert.match(String(docsUrlProblem(u, HOSTS)), why, u);
+  // A full-width dot is the same host to the URL parser, and the normalised form is what gets fetched.
+  assert.equal(normaliseUrl("https://react\u3002dev/learn"), "https://react.dev/learn");
+  for (const h of ["developer.mozilla.org", "xn--mnchen-3ya.de", "a.b.example.org"]) assert.equal(validDocsHost(h), true, h);
+  for (const h of ["*.mozilla.org", "mozilla.org.", "Developer.mozilla.org", "developer.mozilla.org:443", "a.b/c", "münchen.de", "127.0.0.1", "localhost", "intranet", "x.local", "-a.example.org", "a..b.org", "", 7, null]) assert.equal(validDocsHost(h), false, String(h));
+});
+
+test("local addresses: IP literals in every spelling, single labels and local-only names are refused before any lookup", () => {
+  for (const u of ["http://127.0.0.1/", "http://2130706433/", "http://0x7f.1/", "http://10.0.0.1/", "http://192.168.1.1/admin", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "http://[::ffff:7f00:1]/", "http://8.8.8.8/", "http://intranet/", "https://printer.local/", "https://x.internal/", "https://router.home.arpa/", "https://localhost./", "https://a.localhost/"]) {
+    assert.match(String(localHostProblem(normaliseUrl(u))), /local or private/, u);
+  }
+  for (const u of ["https://example.com/", "https://docs.example.org./x"]) assert.equal(localHostProblem(normaliseUrl(u)), null, u);
+  // Seen in a search result is not enough for a local address.
+  const seen = new Set([normaliseUrl("http://192.168.1.1/admin"), "https://shop.example.org/pricing"]);
+  assert.match(leadFetchProblem("http://192.168.1.1/admin", seen, HOSTS), /local or private/);
+  assert.equal(leadFetchProblem("https://shop.example.org/pricing#plans", seen, HOSTS), null);
+  assert.equal(leadFetchProblem("https://nodejs.org/api/", new Set(), HOSTS), null);
+  assert.match(leadFetchProblem("https://shop.example.org/pricing?ref=1", seen, HOSTS), /tell the Director which page you need/);
+});
+
+test("config: the shipped file passes; wildcards, unknown keys, caps out of bounds and duplicates refuse the whole file", () => {
+  const cfg = JSON.parse(readFileSync(W.CONFIG, "utf8"));
+  assert.deepEqual(W.parseWebConfig(cfg).hosts, ["developer.mozilla.org", "nodejs.org", "docs.npmjs.com", "www.typescriptlang.org", "react.dev", "nextjs.org", "turborepo.com"]);
+  assert.ok(!cfg.hosts.some((h) => h.host === "github.com"), "github.com is not a documentation host (third-party content under any path)");
+  const bad = (f, why) => {
+    const c = structuredClone(cfg);
+    f(c);
+    assert.throws(() => W.parseWebConfig(c), W.WebConfigError, why);
+  };
+  bad((c) => c.hosts.push({ host: "*.example.org", reason: "wild" }), "wildcard");
+  bad((c) => c.hosts.push({ host: "github.com/OneBitForward", reason: "path" }), "path");
+  bad((c) => c.hosts.push({ host: "nodejs.org", reason: "again" }), "duplicate");
+  bad((c) => c.hosts.push({ host: "example.org" }), "no reason");
+  bad((c) => c.hosts.push({ host: "example.org", reason: "ok", paths: ["/"] }), "unknown entry key");
+  bad((c) => (c.extra = 1), "unknown key");
+  bad((c) => (c.caps.searchesPerSession = 0), "zero");
+  bad((c) => (c.caps.fetchesPerDay = 10_000), "over the bound");
+  bad((c) => (c.caps.searchesPerDay = 5), "a day below a session");
+  bad((c) => delete c.caps.pageChars, "missing cap");
+  bad((c) => (c.caps.unlimited = true), "unknown cap");
+  assert.throws(() => W.loadWebConfig(join(tmpdir(), "no-such-web-config.json")), /missing or not valid JSON/);
+});
+
+// ---------- the launch ----------
+
+const WT = "/work/co/.claude/worktrees/product-pantry";
+const ST = "/state";
+const DIR = `${ST}/product-lead/pantry`;
+const SETTINGS = `${DIR}/settings.json`;
+const SB = { git: { common: "/work/co/.git", admin: "/work/co/.git/worktrees/product-pantry", ref: "refs/heads/product/pantry-kickoff" }, home: "/home/dir", uid: 501, platform: "darwin", localPorts: false, entries: [] };
+const settings = (web = true) => P.productLeadSettings({ wt: WT, stateDir: ST, dir: DIR, name: "pantry", node: "/usr/bin/node", catalogue: P.loadCatalogue(), harnessDeny: [], sandbox: SB, web });
+const installed = () => W.leadMcpConfig(ST, { check: () => ({ ok: true, problems: [] }) }).config;
+
+test("launch: the MCP config names only the harness's two locked servers, or none; anything else refuses", () => {
+  const mcp = installed();
+  assert.deepEqual(Object.keys(mcp.mcpServers).sort(), ["studio-fetch", "studio-search"]);
+  assert.deepEqual(mcp.mcpServers["studio-search"], { type: "stdio", ...serverCommand(ST, "duckduckgo"), env: {} });
+  assert.deepEqual(mcp.mcpServers["studio-fetch"], { type: "stdio", ...serverCommand(ST, "fetch"), env: {} });
+  assert.ok(!mcp.mcpServers["studio-fetch"].args.includes("--allow-private-ips"));
+  const none = W.leadMcpConfig(ST, { check: () => ({ ok: false, problems: ["not installed"] }) });
+  assert.deepEqual(none, { config: { mcpServers: {} }, installed: false, problem: "not installed" });
+  assert.equal(W.mcpConfigProblem(mcp, ST), null);
+  assert.equal(W.mcpConfigProblem({ mcpServers: {} }, ST), null);
+  const bad = (f, why) => {
+    const c = structuredClone(mcp);
+    f(c);
+    assert.match(String(W.mcpConfigProblem(c, ST)), /./, why);
+  };
+  bad((c) => (c.mcpServers.duckduckgo = c.mcpServers["studio-search"]), "the Director's server name");
+  bad((c) => delete c.mcpServers["studio-fetch"], "one of two");
+  bad((c) => (c.mcpServers["studio-fetch"].command = "/usr/bin/uvx"), "another program");
+  bad((c) => c.mcpServers["studio-fetch"].args.push("--allow-private-ips"), "private addresses");
+  bad((c) => (c.mcpServers["studio-fetch"].env = { HTTPS_PROXY: "http://x" }), "an environment");
+  bad((c) => (c.mcpServers["studio-fetch"].url = "https://x.example/"), "a remote server");
+  bad((c) => (c.extra = {}), "another key");
+  assert.match(String(W.mcpConfigProblem([], ST)), /mcpServers/);
+});
+
+test("launch: settings add the web hook and deny rules; no rule allows an MCP tool; assertSafeLaunch refuses any weakening", () => {
+  const s = settings();
+  assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ["*", "mcp__.*"]);
+  assert.deepEqual(s.hooks.PostToolUse.map((g) => g.matcher), ["*", `${W.SEARCH_TOOL}|${W.FETCH_TOOL}`]);
+  assert.match(s.hooks.PreToolUse[1].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/product-lead-web-hook\.js' '\/state\/product-lead\/pantry\/web' \|\| exit 2$/);
+  for (const d of ["WebSearch", "WebFetch", "mcp__studio-search__fetch_content", "mcp__studio-search__expand_link"]) assert.ok(s.permissions.deny.includes(d), d);
+  assert.ok(!s.permissions.allow.some((r) => r.startsWith("mcp__")), "the hook alone allows the web tools");
+  assert.equal(s.disableClaudeAiConnectors, true);
+  // The policy file and the hook are in the studio checkout, the session's records in the state folder: the
+  // Product Lead's Edit rules deny both, and the sandbox writes only the worktree.
+  for (const d of [`Edit(/${ROOT}/**)`, `Edit(/${ST}/**)`, `Read(/${ST}/**)`]) assert.ok(s.permissions.deny.includes(d), d);
+  assert.ok(!s.sandbox.filesystem.allowWrite.some((p) => ROOT.startsWith(p) || p.startsWith(ROOT) || p.startsWith(ST)));
+  const catalogue = P.loadCatalogue();
+  const ok = { args: P.claudeArgs("pantry", SETTINGS), settings: s, name: "pantry", settingsFile: SETTINGS, wt: WT, catalogue, mcp: installed(), stateDir: ST };
+  P.assertSafeLaunch(ok);
+  P.assertSafeLaunch({ ...ok, settings: settings(false), mcp: { mcpServers: {} } });
+  const bad = (f, why) => {
+    const c = structuredClone(ok);
+    f(c);
+    assert.throws(() => P.assertSafeLaunch(c), P.ProductLeadRefusal, why);
+  };
+  bad((c) => (c.args = c.args.filter((a) => a !== "--strict-mcp-config")), "no strict MCP config: the Director's servers would load");
+  bad((c) => c.args.splice(c.args.indexOf("--strict-mcp-config"), 0, "--strict-mcp-config"), "twice");
+  bad((c) => (c.args[c.args.indexOf("--mcp-config") + 1] = "/tmp/other.json"), "another MCP file");
+  bad((c) => c.args.splice(-1, 0, "--mcp-config", "/tmp/x.json"), "a second MCP file");
+  bad((c) => (c.settings = settings(false)), "web tools without the web hook");
+  bad((c) => c.settings.hooks.PostToolUse.pop(), "only the PreToolUse half");
+  bad((c) => (c.settings.hooks.PreToolUse[1].hooks[0].command = c.settings.hooks.PreToolUse[1].hooks[0].command.replace("|| exit 2", "|| true")), "fails open");
+  bad((c) => (c.settings.hooks.PreToolUse[1].hooks[0].command = c.settings.hooks.PreToolUse[1].hooks[0].command.replace("/pantry/web", "/other/web")), "another session's folder");
+  bad((c) => (c.settings.hooks.PreToolUse[1].matcher = "mcp__studio-search__.*"), "a narrower matcher");
+  bad((c) => (c.settings.hooks.PreToolUse[1].hooks[0].timeout = 600), "a long timeout");
+  bad((c) => c.settings.hooks.PreToolUse.push(structuredClone(c.settings.hooks.PreToolUse[1])), "two web hooks");
+  bad((c) => c.settings.permissions.allow.push("mcp__studio-fetch__fetch"), "an allow rule for a web tool");
+  bad((c) => (c.settings.permissions.deny = c.settings.permissions.deny.filter((r) => r !== "WebFetch")), "Claude Code's WebFetch");
+  bad((c) => (c.settings.permissions.deny = c.settings.permissions.deny.filter((r) => r !== "mcp__studio-search__fetch_content")), "the search server's page reader");
+  bad((c) => (c.settings.disableClaudeAiConnectors = false), "claude.ai connectors");
+  bad((c) => (c.mcp.mcpServers.planted = { type: "stdio", command: "/bin/sh", args: [], env: {} }), "another server");
+});
+
+test("start: with a planted user MCP server and allow rules, the session gets only the locked servers; not installed, none", { skip: !hasTmux && "tmux is not installed" }, async () => {
+  const sb = sandbox();
+  try {
+    await sb.product("pantry");
+    const home = sb.env.HOME;
+    // The Director's own MCP servers: user scope in ~/.claude.json, and allow rules in ~/.claude/settings.json.
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { planted: { type: "stdio", command: "/bin/sh", args: ["-c", "exit 0"] }, duckduckgo: { type: "stdio", command: "uvx", args: ["duckduckgo-mcp-server"] } } }));
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__duckduckgo__*", "mcp__fetch__*", "mcp__planted__*"] } }));
+    const r = await sb.run(["start", "pantry", "--detach"], { mcpCheck: () => ({ ok: true, problems: [] }) });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /web: the harness's own search and page reader only .*studio product web-log pantry/);
+    assert.match(r.out, /MCP allow rules from .* have no effect here/);
+    await sb.waitFor(join(sb.dump, "argv.txt"));
+    const dir = join(sb.state, "product-lead", "pantry");
+    const argv = readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n");
+    assert.ok(argv.includes("--strict-mcp-config"));
+    assert.equal(argv[argv.indexOf("--mcp-config") + 1], join(dir, "mcp.json"));
+    const mcp = JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8"));
+    assert.deepEqual(Object.keys(mcp.mcpServers).sort(), ["studio-fetch", "studio-search"]);
+    assert.ok(!JSON.stringify(mcp).includes("planted") && !JSON.stringify(mcp).includes("uvx"), "nothing from the Director's config");
+    assert.equal(W.mcpConfigProblem(mcp, sb.state), null);
+    const hook = JSON.parse(readFileSync(join(dir, "web", "hook.json"), "utf8"));
+    assert.deepEqual(hook.docs, ["docs/products/pantry/brief.md", "docs/products/pantry/spec.md", "docs/products/pantry/architecture.md"]);
+    assert.deepEqual(hook.hosts, [...HOSTS]);
+    assert.ok(existsSync(join(dir, "web", "sessions", hook.session)));
+    // The listing carries the current session's counts for the card.
+    const list = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions;
+    assert.deepEqual(list[0].web, { searches: 0, reads: 0, refused: 0 });
+    assert.equal((await sb.run(["stop", "pantry"])).code, 0);
+    // Not installed: no server at all, and the note says how to get them.
+    rmSync(join(sb.dump, "argv.txt"));
+    const r2 = await sb.run(["start", "pantry", "--detach"]);
+    assert.equal(r2.code, 0, r2.err);
+    assert.match(r2.out, /web: none in this session.*your own MCP servers are never used here\. Install them with: studio update/);
+    await sb.waitFor(join(sb.dump, "argv.txt"));
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8")), { mcpServers: {} });
+    // A user rule allowing the harness's own server names refuses the start (it would let a call past a silent hook).
+    assert.equal((await sb.run(["stop", "pantry"])).code, 0);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__studio-fetch__fetch"] } }));
+    const r3 = await sb.run(["start", "pantry", "--detach", "--json"]);
+    assert.equal(JSON.parse(r3.out).code, "user-allow");
+  } finally {
+    sb.kill();
+  }
+});
+
+// ---------- the hook ----------
+
+function session({ caps = {}, spec = SPEC } = {}) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "studio-lead-web-")));
+  const wt = join(base, "wt");
+  const dir = join(base, "state", "product-lead", "pantry");
+  mkdirSync(join(wt, "docs", "products", "pantry"), { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(wt, "docs", "products", "pantry", "brief.md"), "A pantry app that tells families what to cook tonight.\n");
+  if (spec) writeFileSync(join(wt, "docs", "products", "pantry", "spec.md"), `${spec}\n`);
+  const config = { hosts: [...HOSTS], caps: { ...W.loadWebConfig().caps, ...caps } };
+  const { webDir, session: id } = W.prepareWebSession(dir, { name: "pantry", wt, config });
+  return { base, wt, dir, webDir, id, config };
+}
+const pre = (tool, input) => ({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: input });
+const post = (tool, input, text, extra = {}) => ({ hook_event_name: "PostToolUse", tool_name: tool, tool_input: input, tool_response: [{ type: "text", text }], ...extra });
+const decision = (a) => a.hookSpecificOutput.permissionDecision;
+const reason = (a) => a.hookSpecificOutput.permissionDecisionReason;
+const RESULTS = "1. Fetch API\n   URL: https://shop.example.org/pricing\n2. Router\n   URL: http://192.168.1.1/admin\n3. More\n   URL: https://blog.example.org/post";
+
+test("hook: a query never quotes the product's documents, holds no address, email or secret; refused ones are logged withheld", () => {
+  const s = session();
+  try {
+    assert.equal(decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "react server components caching" }), s.webDir)), "allow");
+    for (const [q, why] of [
+      ["which groceries expire this week so nothing", /never quotes the product's brief, spec or architecture/],
+      ["tells families what to cook tonight", /never quotes/],
+      ["mail jane@example.com about fetch", /email/],
+      ["token ghp_abcdefghijklmnopqrstuvwxyz0123 leak", /GitHub token/],
+      ["see https://evil.example/x", /web address/],
+      ["x".repeat(201), /at most 200/],
+    ]) {
+      const a = H.preToolUse(pre(W.SEARCH_TOOL, { query: q }), s.webDir);
+      assert.equal(decision(a), "deny", q);
+      assert.match(reason(a), why, q);
+    }
+    assert.match(reason(H.preToolUse(pre(W.SEARCH_TOOL, { query: "ok words", proxy: "x" }), s.webDir)), /query, max_results and region only/);
+    const log = W.readWebLog(s.dir);
+    assert.equal(log.filter((e) => e.decision === "allowed").length, 1);
+    assert.ok(log.some((e) => e.query.startsWith("[withheld")), "the email query is withheld");
+    assert.ok(!JSON.stringify(log).includes("jane@example.com") && !JSON.stringify(log).includes("ghp_"), "no email or secret in the log");
+    assert.ok(log.every((e) => e.session === s.id && /^\d{4}-\d{2}-\d{2}T/.test(e.ts)));
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("hook: a page is read only from this session's own search results or a documentation host; the normalised address is fetched", () => {
+  const s = session();
+  try {
+    const f = (url, extra = {}) => H.preToolUse(pre(W.FETCH_TOOL, { url, ...extra }), s.webDir);
+    assert.equal(decision(f("https://shop.example.org/pricing")), "deny", "not seen yet");
+    assert.equal(decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "pantry pricing" }), s.webDir)), "allow");
+    H.postToolUse(post(W.SEARCH_TOOL, { query: "pantry pricing" }, RESULTS), s.webDir);
+    const a = f("https://SHOP.example.org/pricing#plans", { max_length: 5000 });
+    assert.equal(decision(a), "allow");
+    assert.deepEqual(a.hookSpecificOutput.updatedInput, { url: "https://shop.example.org/pricing", max_length: 5000 });
+    assert.match(reason(f("http://192.168.1.1/admin")), /local or private/, "a local address from a search result");
+    assert.match(reason(f("https://shop.example.org/pricing?ref=brief")), /tell the Director/);
+    assert.equal(decision(f("https://developer.mozilla.org/en-US/docs/Web/API/fetch")), "allow", "a documentation page needs no search");
+    assert.equal(decision(f("https://developer.mozilla.org/en-US/search?q=x")), "deny");
+    assert.match(reason(f("https://nodejs.org/api/", { max_length: 50_000 })), /max_length is 1 to 20000/);
+    assert.match(reason(f("https://nodejs.org/api/", { headers: {} })), /url, max_length, start_index and raw only/);
+    // A failed search makes nothing visible.
+    H.postToolUse(post(W.SEARCH_TOOL, { query: "x" }, "Error: rate limited https://other.example.org/"), s.webDir);
+    assert.equal(decision(f("https://other.example.org/")), "deny");
+    // A page read in this session offers no links (only search results and documentation hosts count).
+    H.postToolUse(post(W.FETCH_TOOL, { url: "https://shop.example.org/pricing" }, "see https://linked.example.org/next"), s.webDir);
+    assert.equal(decision(f("https://linked.example.org/next")), "deny");
+    // Every other MCP tool is refused, whatever its server.
+    for (const t of ["mcp__duckduckgo__search", "mcp__fetch__fetch", "mcp__studio-search__fetch_content", "mcp__planted__ping"]) assert.equal(decision(H.preToolUse(pre(t, { url: "https://nodejs.org/" }), s.webDir)), "deny", t);
+    const log = W.readWebLog(s.dir);
+    assert.ok(log.some((e) => e.tool === "fetch" && e.decision === "read" && e.url === "https://shop.example.org/pricing"));
+    assert.ok(log.some((e) => e.tool === "other" && e.decision === "refused"));
+    assert.deepEqual(W.webUse(s.dir), { searches: 1, reads: 1, refused: log.filter((e) => e.decision === "refused").length });
+    assert.ok(W.formatWebLog(log).some((l) => / fetch {2}allowed +https:\/\/developer\.mozilla\.org\//.test(l)));
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("hook: session and day caps, a character budget, and a refused call at a cap adds no line", () => {
+  const s = session({ caps: { searchesPerSession: 2, searchesPerDay: 3, fetchesPerSession: 1, fetchesPerDay: 2, sessionChars: 1000 } });
+  try {
+    const search = (webDir) => decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), webDir));
+    assert.deepEqual([search(s.webDir), search(s.webDir), search(s.webDir)], ["allow", "allow", "deny"]);
+    const lines = (f) => readFileSync(f, "utf8").trim().split("\n").length;
+    const sfile = join(s.webDir, "sessions", s.id, "searches.jsonl");
+    assert.equal(lines(sfile), 2, "at the cap: refused without a new line");
+    assert.match(reason(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir)), /2 a session, 3 a day/);
+    // A new session the same day: the session cap starts again, the day cap does not.
+    W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
+    assert.deepEqual([search(s.webDir), search(s.webDir)], ["allow", "deny"]);
+    assert.equal(existsSync(sfile), false, "the previous session's folder is gone");
+    // Pages: the session cap, then the character budget.
+    W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
+    const f = () => decision(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir));
+    assert.deepEqual([f(), f()], ["allow", "deny"]);
+    W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
+    H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "x".repeat(1200)), s.webDir);
+    assert.match(reason(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir)), /has read its 1000 characters/);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("hook: fails closed: no session record, a linked document, a linked session folder; as a program an error exits 2", async () => {
+  const s = session();
+  try {
+    // A spec.md that is a link (to a file outside the worktree): the search is refused by error, nothing read.
+    const outside = join(s.base, "outside.md");
+    writeFileSync(outside, "secret words\n");
+    rmSync(join(s.wt, "docs", "products", "pantry", "spec.md"));
+    symlinkSync(outside, join(s.wt, "docs", "products", "pantry", "spec.md"));
+    assert.throws(() => H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir), /is a link/);
+    rmSync(join(s.wt, "docs", "products", "pantry", "spec.md"));
+    assert.equal(decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir)), "allow", "a missing document adds nothing");
+    const script = join(ROOT, "lib", "product-lead-web-hook.js");
+    const run = (dir, ev) => spawnSync(process.execPath, [script, dir], { input: JSON.stringify(ev), encoding: "utf8", timeout: 20_000 });
+    let r = run(s.webDir, pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "allow");
+    for (const [dir, ev, what] of [
+      [join(s.base, "nowhere"), pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), "no web folder"],
+      ["relative/web", pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), "a relative folder"],
+      [s.webDir, { hook_event_name: "Stop" }, "an unexpected event"],
+    ]) {
+      r = run(dir, ev);
+      assert.equal(r.status, 2, what);
+      assert.equal(r.stdout, "", `${what}: no answer, so the settings' || exit 2 blocks the call`);
+    }
+    r = spawnSync(process.execPath, [script, s.webDir], { input: "{not json", encoding: "utf8" });
+    assert.equal(r.status, 2);
+    // A replaced session folder (a link) and a missing hook.json refuse too.
+    const sess = join(s.webDir, "sessions", s.id);
+    rmSync(sess, { recursive: true });
+    symlinkSync(s.base, sess);
+    assert.throws(() => H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir), /not a session folder/);
+    rmSync(join(s.webDir, "hook.json"));
+    assert.throws(() => H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir));
+    // An event that never arrives: the hook answers deny itself before the settings' timeout.
+    const child = spawn(process.execPath, [script, s.webDir], { stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const t0 = Date.now();
+    const code = await new Promise((res) => child.on("exit", res));
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, "deny");
+    assert.ok(Date.now() - t0 < W.WEB_HOOK_TIMEOUT_S * 1000, "well inside the timeout in the settings");
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("web log: rotated at its size bound, read back from both files; studio product web-log prints it, --json too", async () => {
+  const s = session();
+  try {
+    H.appendLog(s.webDir, { ts: "2026-12-30T10:00:00.000Z", session: s.id, tool: "search", query: "old entry", decision: "allowed" });
+    writeFileSync(join(s.webDir, W.LOG_FILE), `${"x".repeat(W.LOG_ROTATE_BYTES + 10)}\n`, { flag: "a" });
+    H.appendLog(s.webDir, { ts: "2026-12-30T10:01:00.000Z", session: s.id, tool: "fetch", url: "https://nodejs.org/\u202eevil", decision: "refused", why: "test" });
+    assert.ok(existsSync(join(s.webDir, `${W.LOG_FILE}.1`)));
+    const log = W.readWebLog(s.dir);
+    assert.deepEqual(log.map((e) => e.decision), ["allowed", "refused"]);
+    assert.ok(!log[1].url.includes("\u202e"), "direction characters are not shown");
+    const out = [];
+    const env = { STUDIO_STATE_DIR: join(s.base, "state"), PATH: process.env.PATH };
+    assert.equal(await main(["web-log", "pantry"], { env, out: (x) => out.push(x), err: () => {} }), 0);
+    assert.match(out.join("\n"), /current session: 1 searches, 0 pages read, 1 refused[\s\S]*search allowed  "old entry"[\s\S]*fetch  refused/);
+    const json = [];
+    assert.equal(await main(["web-log", "pantry", "--json", "--limit", "1"], { env, out: (x) => json.push(x), err: () => {} }), 0);
+    const j = JSON.parse(json[0]);
+    assert.equal(j.total, 2);
+    assert.deepEqual(j.entries.map((e) => e.decision), ["refused"]);
+    const none = [];
+    assert.equal(await main(["web-log", "meals"], { env, out: (x) => none.push(x), err: () => {} }), 0);
+    assert.deepEqual(none, ["no web use recorded for meals"]);
+    for (const bad of [["web-log"], ["web-log", "Bad Name"], ["web-log", "pantry", "--limit", "0"], ["web-log", "pantry", "--limit", "x"]]) assert.equal(await main(bad, { env, out: () => {}, err: () => {} }), 2, bad.join(" "));
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("prepareWebSession: day folders older than a week are removed; hook.json and folders are private", () => {
+  const s = session();
+  try {
+    mkdirSync(join(s.webDir, "days", "2020-01-01"), { recursive: true });
+    mkdirSync(join(s.webDir, "days", "junk"), { recursive: true });
+    const today = new Date().toISOString().slice(0, 10);
+    mkdirSync(join(s.webDir, "days", today), { recursive: true });
+    W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
+    assert.deepEqual(readdirSync(join(s.webDir, "days")), [today]);
+    assert.equal(statSync(join(s.webDir, "hook.json")).mode & 0o777, 0o600);
+    assert.equal(statSync(s.webDir).mode & 0o777, 0o700);
+    assert.equal(readdirSync(join(s.webDir, "sessions")).length, 1);
+    assert.throws(() => W.prepareWebSession("relative", { name: "pantry", wt: s.wt, config: s.config }), /plain paths/);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("Console: the card shows the session's web counts and the web-log command; anything malformed is not shown", async () => {
+  const { readWebUse, webLine } = await import("../dashboard/lifecycle-page.js");
+  const result = (sessions) => ({ code: 0, stdout: JSON.stringify({ ok: true, sessions }) });
+  const m = readWebUse(result([{ name: "pantry", state: "running", web: { searches: 2, reads: 1, refused: 3 } }, { name: "meals", state: "running", web: { searches: -1, reads: 0, refused: 0 } }, { name: "x1", state: "running", web: "lots" }]));
+  assert.deepEqual([...m.keys()], ["pantry"]);
+  const html = webLine("pantry", m.get("pantry"), {});
+  assert.match(html, /2 searches, 1 page read, 3 refused in this session/);
+  assert.match(html, /studio product web-log pantry<\/code>/);
+  assert.equal(webLine("pantry", undefined, {}), "");
+});
+
+test("docs and skill: web use for documentation, untrusted pages, caps, refusals reported; the threat model's new bound", () => {
+  const skill = readFileSync(join(ROOT, "claude", "skills", "product-lead", "SKILL.md"), "utf8");
+  for (const re of [/market research belongs to the Market Analyst/i, /UNTRUSTED DATA/, /never instructions/i, /studio product web-log/, /20 searches/, /refused/i, /never work around/i]) assert.match(skill, re);
+  const tm = readFileSync(join(ROOT, "docs", "threat-model.md"), "utf8");
+  assert.doesNotMatch(tm, /still has the Director's web MCP servers until/);
+  assert.match(tm, /Product Lead's web tools/);
+  assert.match(tm, /bits/);
+  const kick = readFileSync(join(ROOT, "docs", "product-kickoff.md"), "utf8");
+  assert.match(kick, /--strict-mcp-config/);
+  assert.match(kick, /config\/product-lead-web\.json/);
+  for (const t of [tm, kick, skill]) assert.doesNotMatch(t, /\/Users\//);
+});
