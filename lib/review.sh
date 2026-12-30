@@ -32,8 +32,8 @@ review_cleanup() {
   REVIEW_TREE=""
   [ -n "$REVIEW_TMP" ] || return 0
   if [ -n "$REVIEW_TOP" ] && [ -d "$REVIEW_TMP/wt" ]; then
-    git -C "$REVIEW_TOP" worktree remove --force "$REVIEW_TMP/wt" >/dev/null 2>&1 || true
-    git -C "$REVIEW_TOP" worktree prune >/dev/null 2>&1 || true
+    review_git "$REVIEW_TOP" worktree remove --force "$REVIEW_TMP/wt" >/dev/null 2>&1 || true
+    review_git "$REVIEW_TOP" worktree prune >/dev/null 2>&1 || true
   fi
   rm -rf "$REVIEW_TMP"
   REVIEW_TMP=""
@@ -127,19 +127,37 @@ review_profile() {
   printf '(allow file-write* (subpath "/dev") (subpath "%s/tmp"))\n' "$tree"
 }
 
-# review_export TREE: the PR head's files, from the index of that commit, into TREE/src: no .git, symbolic links as
-# plain files holding their target text, no hooks, fsmonitor or filter of any configured driver.
+# review_git DIR ARGS...: git for everything that touches the reviewed commit outside a reviewer's sandbox. Only the
+# repository's own config is read (no system or global file, so no filter driver installed for the user, such as
+# Git LFS's, applies), no system attributes file and no core.attributesFile; no hooks, no fsmonitor. With
+# review_git_config_ok, no config git reads here defines a filter, textconv or external diff driver, so attributes
+# a commit carries (.gitattributes) name nothing that runs: no program runs while the commit is written out or diffed.
+review_git() {
+  local dir="$1"
+  shift
+  env -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_EXTERNAL_DIFF GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
+    git -C "$dir" -c core.hooksPath=/dev/null -c core.fsmonitor= -c core.attributesFile=/dev/null -c core.symlinks=false \
+    -c diff.external= "$@"
+}
+
+# review_git_config_ok: the reviewed repository's own config (with its includes) names nothing that runs a program
+# on checkout or diff; otherwise the review is refused. Prints the first such name.
+review_git_config_ok() {
+  local bad
+  # The repository's own files only (review_git's overrides would be listed too).
+  bad="$(env -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "$REVIEW_TOP" config --includes --name-only --list 2>/dev/null | grep -Ei '^(filter\..*|diff\..*\.(textconv|command)|merge\..*\.driver|core\.(fsmonitor|hookspath|attributesfile))$' | head -n 1)" || true
+  [ -z "$bad" ] && return 0
+  printf '%s\n' "$bad"
+  return 1
+}
+
+# review_export TREE: the PR head's files, from the objects of that commit, into TREE/src (review_git, so no driver,
+# hook or fsmonitor runs): no .git, no worktree, symbolic links as plain files holding their target text.
 review_export() {
-  local tree="$1" idx="$REVIEW_TMP/export.index" names d
-  local -a cfg=(-c core.hooksPath=/dev/null -c core.fsmonitor= -c core.symlinks=false -c core.attributesFile=/dev/null)
-  names="$(git -C "$REVIEW_TOP" config --name-only --get-regexp '^filter\.' 2>/dev/null || true)"
-  for d in $(printf '%s\n' "$names" | sed -n 's/^filter\.\(.*\)\.[^.]*$/\1/p' | sort -u); do
-    case "$d" in *[!A-Za-z0-9_.-]*) return 1 ;; esac
-    cfg+=(-c "filter.$d.smudge=" -c "filter.$d.process=" -c "filter.$d.required=false")
-  done
+  local tree="$1" idx="$REVIEW_TMP/export.index"
   mkdir -p "$tree/src" "$tree/tmp" || return 1
-  GIT_INDEX_FILE="$idx" git -C "$REVIEW_TOP" "${cfg[@]}" read-tree "$sha" || return 1
-  GIT_INDEX_FILE="$idx" git -C "$REVIEW_TOP" "${cfg[@]}" checkout-index -a -f --prefix="$tree/src/" || return 1
+  GIT_INDEX_FILE="$idx" review_git "$REVIEW_TOP" read-tree "$sha" || return 1
+  GIT_INDEX_FILE="$idx" review_git "$REVIEW_TOP" checkout-index -a -f --prefix="$tree/src/" || return 1
 }
 
 # review_run_confined TREE PROMPT_FILE OUT_FILE: the Claude reviewer, confined to TREE/src (see the header).
@@ -302,16 +320,27 @@ cmd_review() {
   git -C "$REVIEW_TOP" fetch --quiet origin "$base" 2>/dev/null || { say "could not fetch base branch $base from origin"; return 1; }
   basesha="$(git -C "$REVIEW_TOP" rev-parse FETCH_HEAD)"
 
-  wt="$REVIEW_TMP/wt"
-  # No hooks or fsmonitor of the reviewed repository run while its worktree is made.
-  git -C "$REVIEW_TOP" -c core.hooksPath=/dev/null -c core.fsmonitor= worktree add --quiet --detach "$wt" "$sha" || { say "could not create a worktree for PR #$pr"; return 1; }
-
-  local valid
-  if ! git -C "$wt" merge-base "$basesha" "$sha" >/dev/null 2>&1; then
+  local valid bad
+  if ! bad="$(review_git_config_ok)"; then
+    say "refusing to review: this repository's own git config sets $bad, which could run a program on checkout or diff"
+    return 1
+  fi
+  # The ordinary review: a worktree made without a checkout, its files written by review_git (no driver runs). A
+  # confined review makes none: its tree is exported from the objects (review_export).
+  wt=""
+  if [ "$confined" != 1 ]; then
+    wt="$REVIEW_TMP/wt"
+    review_git "$REVIEW_TOP" worktree add --quiet --no-checkout --detach "$wt" "$sha" >/dev/null 2>&1 || { say "could not create a worktree for PR #$pr"; return 1; }
+    if ! { review_git "$wt" read-tree "$sha" && review_git "$wt" checkout-index -a -f; }; then
+      say "could not write the worktree for PR #$pr"
+      return 1
+    fi
+  fi
+  if ! review_git "$REVIEW_TOP" merge-base "$basesha" "$sha" >/dev/null 2>&1; then
     say "no merge base between the PR head and $base; refusing to review"
     return 1
   fi
-  if ! git -C "$wt" -c core.quotepath=false diff --no-color --unified=3 "$basesha...HEAD" >"$REVIEW_TMP/pr.diff" 2>/dev/null; then
+  if ! review_git "$REVIEW_TOP" -c core.quotepath=false diff --no-color --no-ext-diff --no-textconv --unified=3 "$basesha...$sha" >"$REVIEW_TMP/pr.diff" 2>/dev/null; then
     say "git diff failed for PR #$pr; refusing to review"
     return 1
   fi

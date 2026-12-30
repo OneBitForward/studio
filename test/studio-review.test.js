@@ -443,3 +443,43 @@ test("the confined profile reads a Claude binary in a broad folder alone, and a 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+// A commit whose .gitattributes names a filter and a diff driver, and a config that defines them with programs that
+// leave a marker file: whichever config defines them, no program runs while studio review writes out or diffs it.
+function withDrivers(f, where) {
+  const marker = join(f.root, "driver-ran");
+  const prog = `sh -c 'echo ran >> "${marker}"; cat'`;
+  git(f.work, "checkout", "-q", f.head);
+  writeFileSync(join(f.work, ".gitattributes"), "* filter=mark diff=mark\n");
+  writeFileSync(join(f.work, "c.txt"), "driven\n");
+  git(f.work, "add", ".");
+  git(f.work, "commit", "-qm", "attributes");
+  const head = git(f.work, "rev-parse", "HEAD");
+  git(f.work, "push", "-q", "-f", "origin", "HEAD:refs/pull/7/head");
+  git(f.work, "checkout", "-q", "main");
+  const cfg = where === "local" ? ["-C", f.work, "config"] : ["config", "--file", join(f.root, "global.gitconfig")];
+  for (const [k, v] of [["filter.mark.smudge", prog], ["filter.mark.clean", prog], ["diff.mark.textconv", `sh -c 'echo ran >> "${marker}"; cat "$1"' x`]]) execFileSync("git", [...cfg, k, v]);
+  if (where !== "local") f.env.GIT_CONFIG_GLOBAL = join(f.root, "global.gitconfig");
+  f.env.STUB_HEAD_SHA = head;
+  return { marker, head };
+}
+
+for (const confined of [false, true]) {
+  const skip = (!hasJq && "jq not installed") || (confined && process.platform !== "darwin" && "sandbox-exec is macOS only");
+  test(`${confined ? "--confined" : "the ordinary review"}: no filter or diff driver runs, whichever config defines it`, { skip }, () => {
+    const f = confined ? confinedFixture() : fixture("STUDIO_REVIEWER=codex\n", { codexOut: "[]" });
+    const extra = confined ? ["--confined"] : [];
+    // Installed for the user (global config, like Git LFS): ignored, and the review goes on.
+    const g = withDrivers(f, "global");
+    const r = f.review("7", "--sha", g.head, ...extra);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(existsSync(g.marker), false, "no driver ran");
+    // Defined in the repository's own config: the review is refused before anything is written out.
+    const l = withDrivers(f, "local");
+    const r2 = f.review("7", "--sha", l.head, ...extra);
+    assert.equal(r2.status, 1, r2.stdout + r2.stderr);
+    assert.match(r2.stdout + r2.stderr, /own git config sets filter\.mark/);
+    assert.equal(existsSync(l.marker), false, "no driver ran");
+    if (confined) rmSync(f.other, { recursive: true, force: true });
+  });
+}

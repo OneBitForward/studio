@@ -1372,3 +1372,37 @@ test("ship: a raced push whose pull request was closed without a merge keeps the
   refusedWith(r, /closed without a merge, and reopening it needs the branch/);
   assert.equal(g(k.m.bare, "rev-parse", `refs/heads/product/${NAME}/01-kickoff-docs`), h2);
 });
+
+test("next is retryable: a crash after the reset, or after the rebaseline, completes on the next run", async () => {
+  const guard = await import("../lib/product-lead-guard.js");
+  for (const when of ["after-reset", "after-rebaseline"]) {
+    const k = await kickoff();
+    commitIn(k.wt, DOCS);
+    await ship(k);
+    const fake = fakeGitHub(k.m);
+    assert.equal(await work(k, fake), "merged");
+    const { ctx } = ctxFor(k.m);
+    let calls = 0;
+    const crashing = {
+      ...guard,
+      rebaselineMerged: (...a) => {
+        calls += 1;
+        if (calls === 1 && when === "after-reset") throw new Error("crashed after the reset");
+        const r = guard.rebaselineMerged(...a);
+        if (calls === 1) throw new Error("crashed after the rebaseline");
+        return r;
+      },
+    };
+    await assert.rejects(PR.next({ name: NAME }, ctx, { ...depsFor(), guard: crashing }), /crashed/);
+    const main = g(k.m.bare, "rev-parse", "refs/heads/main");
+    assert.equal(g(k.wt, "rev-parse", "HEAD"), main, `${when}: the reset happened`);
+    assert.deepEqual(current(k).nextTarget, { from: current(k).mergedSha, to: main });
+    assert.equal(current(k).nextDone, false);
+    const n = await PR.next({ name: NAME }, ctx, { ...depsFor(), guard: crashing });
+    assert.equal(calls, 2, `${when}: the rebaseline ran again`);
+    assert.equal(n.at(-1).nextDone, true);
+    assert.equal(n.at(-1).nextSha, main);
+    assert.equal(n.at(-1).nextTarget, null);
+    await assert.rejects(PR.next({ name: NAME }, ctx, depsFor()), /already moved on/);
+  }
+});
