@@ -20,4 +20,4 @@ STUDIO_QUIET_HOURS;timerange;;;Quiet hours for Director pings, e.g. 22:00-08:00 
 STUDIO_TIMEZONE;timezone;;;Time zone for quiet hours (empty = system time zone);
 STUDIO_REPOS;repos;;;Managed GitHub repositories, comma-separated owner/name, at most 20 (see: studio repo list);cli-only
 STUDIO_PLANNER_MAX_SESSIONS;enum;1;1|2|3|4;How many planner sessions (studio product start) may run at once;
-STUDIO_PLANNER_LOCAL_PORTS;enum;off;off|on;Let a planner's sandboxed commands bind and connect to local ports (on also reaches every local service);cli-only
+STUDIO_PLANNER_LOCAL_PORTS;enum;off;off|on;Let a planner's sandboxed commands bind and connect to local ports (on also reaches every local service, such as Ollama, which can send data out);cli-only

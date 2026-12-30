@@ -1000,8 +1000,18 @@ test("runCli stops a tool that floods output while it runs, and leaves no run fo
   const m = manifestFor(readFileSync(sb.tgzFile));
   const vdir = wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet });
   const t = performance.now();
-  await assert.rejects(() => wg.runCli(vdir, m, ["search", "--", "flood"], { maxBytes: 1024 * 1024, timeoutMs: 20000 }), /wrote more than 1048576 bytes; stopped/);
+  const runTmp = join(sb.dir, "tmp");
+  mkdirSync(runTmp);
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = runTmp;
+  try {
+    await assert.rejects(() => wg.runCli(vdir, m, ["search", "--", "flood"], { maxBytes: 1024 * 1024, timeoutMs: 20000 }), /wrote more than 1048576 bytes; stopped/);
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+  }
   assert.ok(performance.now() - t < 10000, "killed while running, not at the timeout");
+  assert.deepEqual(readdirSync(runTmp), []);
   assert.deepEqual(readdirSync(dirname(vdir)).filter((n) => n.startsWith(".run-")), []);
 });
 
@@ -1025,6 +1035,37 @@ test("stale run folders are pruned at the start of a run; links and fresh folder
   assert.ok(existsSync(join(target, "keep")));
 });
 
+test("a read-only cache (a planner's sandbox): a warm one runs, long output goes to the temporary folder; a cold one says to ask the Director", async () => {
+  const sb = sandbox();
+  const m = manifestFor(readFileSync(sb.tgzFile));
+  const vdir = wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet });
+  const tool = dirname(vdir);
+  const state = dirname(dirname(tool));
+  for (const d of [state, dirname(tool), tool]) chmodSync(d, 0o500);
+  try {
+    assert.equal(wg.ensureInstalled(m, { env: sb.env, npm: sb.npm, ...quiet }), vdir);
+    const r = await wg.runCli(vdir, m, ["list"]);
+    assert.equal(r.status, 0);
+    const out = wg.capOutput("line of text\n".repeat(100), tool, "search", 200);
+    const file = /full output is in (\S+) - read/.exec(out)[1];
+    assert.ok(!file.startsWith(tool) && file.includes("studio-web-guidance-out-"), file);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    rmSync(dirname(file), { recursive: true, force: true });
+  } finally {
+    for (const d of [state, dirname(tool), tool]) chmodSync(d, 0o700);
+  }
+  const cold = sandbox();
+  mkdirSync(join(cold.state, "cache", "modern-web-guidance"), { recursive: true, mode: 0o700 });
+  chmodSync(join(cold.state, "cache", "modern-web-guidance"), 0o500);
+  try {
+    assert.throws(() => wg.ensureInstalled(m, { env: cold.env, npm: cold.npm, ...quiet }), (e) => e instanceof wg.WebGuidanceError && e.message.includes(wg.NO_FETCH));
+  } finally {
+    chmodSync(join(cold.state, "cache", "modern-web-guidance"), 0o700);
+  }
+  writeFileSync(join(cold.dir, "npm-fail"), "");
+  assert.throws(() => wg.ensureInstalled(m, { env: cold.env, npm: cold.npm, ...quiet }), /offline, or the registry refused.*ask the Director to run studio web-guidance fetch/);
+});
+
 test("the run folder is removed on SIGTERM, SIGINT, SIGHUP and an uncaught error", async () => {
   const sb = sandbox();
   const m = manifestFor(readFileSync(sb.tgzFile));
@@ -1037,9 +1078,12 @@ if (mode === "throw") setTimeout(() => { throw new Error("boom"); }, 400);
 process.stdout.write("started\\n");
 await wg.runCli(vdir, m, ["search", "--", "slow"], { timeoutMs: 20000 });
 `);
-  const runs = () => readdirSync(dirname(vdir)).filter((n) => n.startsWith(".run-"));
+  // The run folder is in the system temporary folder (TMPDIR), not in the cache.
+  const runTmp = join(sb.dir, "tmp");
+  mkdirSync(runTmp);
+  const runs = () => readdirSync(runTmp).filter((n) => n.startsWith("studio-web-guidance-run-"));
   for (const [mode, sig, code] of [["sig", "SIGTERM", 143], ["sig", "SIGINT", 130], ["sig", "SIGHUP", 129], ["throw", null, 1]]) {
-    const child = spawn(process.execPath, [driver, vdir, JSON.stringify(m), mode], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [driver, vdir, JSON.stringify(m), mode], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: runTmp } });
     await new Promise((res) => child.stdout.once("data", res));
     await new Promise((res) => setTimeout(res, 250));
     assert.equal(runs().length, 1, `${mode} ${sig}: a run folder exists while running`);

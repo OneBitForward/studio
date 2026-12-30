@@ -15,8 +15,8 @@ const WT = "/work/co/.claude/worktrees/product-pantry";
 const ST = "/state";
 const GIT = { common: "/work/co/.git", admin: "/work/co/.git/worktrees/product-pantry", ref: "refs/heads/product/pantry-kickoff" };
 const catalogue = P.loadCatalogue();
-const block = (o = {}) => P.plannerSandbox({ wt: WT, stateDir: ST, others: [], name: "pantry", git: GIT, home: "/home/dir", uid: 501, platform: "darwin", catalogue, ...o });
-const settings = (o) => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, sandbox: { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", ...o } });
+const block = (o = {}) => P.plannerSandbox({ wt: WT, stateDir: ST, others: [], name: "pantry", git: GIT, home: "/home/dir", uid: 501, platform: "darwin", catalogue, entries: [], ...o });
+const settings = (o) => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, sandbox: { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", entries: [], ...o } });
 const SETTINGS = `${ST}/planner/pantry/settings.json`;
 const launch = (s) => ({ args: P.claudeArgs("pantry", SETTINGS), settings: s, name: "pantry", settingsFile: SETTINGS, wt: WT, catalogue });
 
@@ -33,50 +33,78 @@ test("sandbox: on, failing closed, no unsandboxed fallback, no auto-allow, crede
   assert.equal(settings({ localPorts: true }).sandbox.network.allowLocalBinding, true);
 });
 
-test("sandbox: only the harness's studio commands and npm ci --ignore-scripts run outside it, as the catalogue spells them", () => {
+test("sandbox: only the harness's studio commands run outside it, as the catalogue spells them, commit and install for this product only", () => {
   assert.deepEqual(block().excludedCommands, [
     "studio ask *", "studio answer get *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
-    "studio product status *", "studio product check *", "studio product preview *", "studio product list", "studio product list *", "studio notify *", "npm ci --ignore-scripts",
+    "studio product status *", "studio product check *", "studio product preview *", "studio product list", "studio product list *", "studio notify *",
+    "studio product commit pantry -m *", "studio product install pantry",
   ]);
-  // Each is an allow rule of the catalogue, so an exclusion never runs anything that would otherwise ask.
-  for (const c of block().excludedCommands) assert.ok(catalogue.allow.includes(`Bash(${c})`), c);
-  for (const c of ["npm test", "npm run lint", "git commit -m *", "git status"]) assert.ok(!block().excludedCommands.includes(c), c);
+  // Each is an allow rule of the session, so an exclusion never runs anything that would otherwise ask.
+  const rules = P.sessionRules(catalogue, "pantry");
+  for (const c of block().excludedCommands) assert.ok(rules.includes(`Bash(${c})`), c);
+  for (const c of ["npm test", "npm run lint", "npm ci --ignore-scripts", "git commit -m *", "git status", "studio product commit <name> -m *"]) assert.ok(!block().excludedCommands.includes(c), c);
+  assert.ok(!rules.some((r) => r.includes("<name>")));
+  assert.ok(!catalogue.allow.some((r) => /^Bash\((?:git add|git commit|npm ci)/.test(r)), "no direct commit or install rule");
+  assert.throws(() => P.sessionRules(catalogue, "Bad Name"), P.PlannerRefusal);
+  assert.equal(P.allowFamilyOf("Bash(studio product commit <name> -m *)"), "studio-product-write");
+  for (const r of ["Bash(studio product commit *)", "Bash(studio product commit pantry -m *)", "Bash(studio product install *)", "Bash(studio product install <name> *)", "Bash(studio product commit <name> *)", "Bash(npm ci --ignore-scripts)", "Bash(git commit -m *)"]) assert.equal(P.allowFamilyOf(r), null, r);
 });
 
-test("sandbox: writable are exactly the kickoff branch's git files and vitest's token folder", () => {
+test("sandbox: nothing under the checkout's .git is writable; only vitest's token folder is, besides the worktree", () => {
   const f = block().filesystem;
-  assert.deepEqual(f.allowWrite, [
-    "/work/co/.git/objects",
-    "/work/co/.git/refs/heads/product/pantry-kickoff",
-    "/work/co/.git/refs/heads/product/pantry-kickoff.lock",
-    "/work/co/.git/logs/refs/heads/product/pantry-kickoff",
-    ...["index", "index.lock", "HEAD", "HEAD.lock", "ORIG_HEAD", "COMMIT_EDITMSG", "logs/HEAD"].map((x) => `/work/co/.git/worktrees/product-pantry/${x}`),
-    "/home/dir/Library/Application Support/vitest",
-  ]);
-  assert.ok(f.denyWrite.includes("/work/co/.git/objects/info"), "no alternates");
-  assert.ok(!f.allowWrite.some((p) => p.endsWith("/config") || p.includes("/hooks")), "never git's config or hooks");
-  assert.equal(block({ platform: "linux" }).filesystem.allowWrite.at(-1), "/home/dir/.local/share/vitest");
+  assert.deepEqual(f.allowWrite, ["/home/dir/Library/Application Support/vitest"]);
+  assert.equal(f.denyWrite[0], "/work/co/.git", "the whole .git, objects, refs, logs and the worktree's own folder");
+  assert.ok(!f.allowWrite.some((p) => p.includes("/.git")));
+  assert.deepEqual(block({ platform: "linux" }).filesystem.allowWrite, ["/home/dir/.local/share/vitest"]);
 });
 
-test("sandbox: the keychain files and the other sessions' temporary folders are neither readable nor writable", () => {
+test("sandbox: the keychain files, browser profiles and the other sessions' temporary folders are neither readable nor writable", () => {
   const f = block({ others: ["/work/co/.claude/worktrees/product-meals"] }).filesystem;
   const tmp = "/private/tmp/claude-501";
   const expected = [`${tmp}/s`, `${tmp}/-home-dir`, `${tmp}/-state*`, `${tmp}/${P.tmpSlug(ROOT)}*`, `${tmp}/-work-co--claude-worktrees-product-meals*`];
-  assert.deepEqual(f.denyRead, ["/home/dir/Library/Keychains", ...expected]);
-  assert.deepEqual(f.denyWrite, ["/work/co/.git/objects/info", ...expected]);
-  // Linux: /tmp, and no macOS keychain folder.
+  assert.deepEqual(f.denyRead, [...P.HOME_READ_DENY.map((p) => `/home/dir/${p}`), ...expected]);
+  for (const p of ["Library/Keychains", "Library/Cookies", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox", "Library/Group Containers/2BUA8C4S2C.com.1password"]) assert.ok(f.denyRead.includes(`/home/dir/${p}`), p);
+  assert.deepEqual(f.denyWrite, ["/work/co/.git", ...expected]);
+  assert.deepEqual(f.allowRead, ["/state/cache/modern-web-guidance"], "only the web guidance cache of the state folder");
+  // Linux: /tmp.
   const l = block({ platform: "linux", uid: 1000 }).filesystem;
-  assert.equal(l.denyRead[0], "/tmp/claude-1000/s");
-  assert.ok(!l.denyRead.some((p) => p.includes("Keychains")));
-  // The session's own folder stays usable: a deny whose prefix is the worktree's own name is left out.
+  assert.ok(l.denyRead.includes("/tmp/claude-1000/s"));
+  // The session's own folder stays usable; a wildcard that would match it becomes the exact name.
   const own = block({ others: ["/work/co/.claude/worktrees/product-pan"], home: "/work" }).filesystem.denyRead;
   assert.ok(!own.some((p) => p.includes("product-pan*")), "product-pan* would match product-pantry");
+  assert.ok(own.includes(`${tmp}/-work-co--claude-worktrees-product-pan`), "pan is denied by its exact name");
   assert.ok(own.includes(`${tmp}/-work`), "the home folder's folder is denied by its exact name, never as a prefix of every folder below it");
   assert.ok(!own.includes(`${tmp}/-work*`));
   assert.ok(!block({ home: WT }).filesystem.denyRead.includes(`${tmp}/${P.tmpSlug(WT)}`), "never the session's own folder");
   assert.equal(P.tmpSlug("/home/x/.local/state/studio"), "-home-x--local-state-studio");
   assert.equal(P.claudeTmpRoot("darwin", 501), "/private/tmp/claude-501");
   assert.throws(() => block({ home: "/home/a b" }), /plain path/);
+});
+
+test("temporary folders: where a wildcard would match the session's own folder, exact names (pan and pantry, the studio checkout's prefix)", () => {
+  const tmp = "/t";
+  const slug = P.tmpSlug;
+  // pantry's session; pan is another worktree, so pan's wildcard would match pantry: exact names, also of the
+  // folders already there below pan (a session in pan/docs), never pantry's own.
+  const own = slug("/co/.claude/worktrees/product-pantry");
+  const pan = slug("/co/.claude/worktrees/product-pan");
+  const d = P.tmpDenies({ tmp, own, home: "/h", stateDir: "/s", others: ["/co/.claude/worktrees/product-pan"], entries: [own, pan, `${pan}-docs`, `${own}-sub`, "-x"] });
+  assert.ok(d.includes(`/t/${pan}`) && d.includes(`/t/${pan}-docs`));
+  assert.ok(!d.includes(`/t/${own}`) && !d.some((p) => p.endsWith("*") && own.startsWith(p.slice(3, -1))), "nothing matches the own folder");
+  assert.ok(d.includes(`/t/${own}-sub`), "a folder that only starts with the own name is another session's");
+  // The other way round: pan's session, pantry another worktree: pantry's wildcard cannot match pan.
+  const d2 = P.tmpDenies({ tmp, own: pan, home: "/h", stateDir: "/s", others: ["/co/.claude/worktrees/product-pantry"], entries: [] });
+  assert.ok(d2.includes(`/t/${own}*`));
+  // A product checkout whose path starts with the studio checkout's (studio and studio-products): the
+  // studio checkout's folders are denied by exact name instead of being dropped.
+  const studio = slug(ROOT);
+  const product = `${studio}-products--claude-worktrees-product-pantry`;
+  const d3 = P.tmpDenies({ tmp, own: product, home: "/h", stateDir: "/s", others: [], entries: [studio, `${studio}--claude-worktrees-agent-1`, product] });
+  assert.ok(d3.includes(`/t/${studio}`) && d3.includes(`/t/${studio}--claude-worktrees-agent-1`));
+  assert.ok(!d3.includes(`/t/${product}`) && !d3.includes(`/t/${studio}*`));
+  // The state folder likewise.
+  const d4 = P.tmpDenies({ tmp, own: "-s-x", home: "/h", stateDir: "/s", entries: ["-s", "-s-x", "-s-y"] });
+  assert.deepEqual(d4.filter((p) => p.startsWith("/t/-s")), ["/t/-s", "/t/-s-y"]);
 });
 
 test("launch: the pinned sandbox passes; anything that weakens it refuses", () => {
@@ -106,10 +134,17 @@ test("launch: the pinned sandbox passes; anything that weakens it refuses", () =
   bad((s) => (s.sandbox.network.allowMachLookup = ["*"]), "mach lookup");
   bad((s) => delete s.sandbox.network, "no network block");
   bad((s) => (s.sandbox.filesystem.allowRead = ["/"]), "read back");
+  bad((s) => s.sandbox.filesystem.allowRead.push("/state"), "the whole state folder");
+  bad((s) => s.sandbox.filesystem.allowRead.push("/state/x/../cache/modern-web-guidance"), "dot-dot");
+  bad((s) => delete s.sandbox.filesystem.allowRead, "no list");
   bad((s) => (s.sandbox.filesystem.disabled = true), "filesystem off");
   bad((s) => s.sandbox.filesystem.allowWrite.push("/"), "write anywhere");
   bad((s) => s.sandbox.filesystem.allowWrite.push("/work/co/.git/config"), "git config");
   bad((s) => s.sandbox.filesystem.allowWrite.push("/work/co/.git/hooks/pre-commit"), "git hooks");
+  for (const p of ["/work/co/.git/objects", "/work/co/.git/refs/heads/product/pantry-kickoff", "/work/co/.git/logs/refs/heads/product/pantry-kickoff", "/work/co/.git/worktrees/product-pantry/index", "/work/co/.git/worktrees/product-pantry/logs/HEAD", "/work/co/.GIT/objects", "/x/.git/Library/Application Support/vitest", "/x/../Library/Application Support/vitest", "/x/Library/Application Support/vitest/../../.ssh", "/x/Library/Application Support/vitest*"]) bad((s) => s.sandbox.filesystem.allowWrite.push(p), p);
+  bad((s) => s.sandbox.filesystem.denyWrite.shift(), "the .git write deny");
+  bad((s) => s.sandbox.excludedCommands.push("studio product commit meals -m *"), "another product's commit");
+  bad((s) => s.sandbox.excludedCommands.push("npm ci --ignore-scripts"), "npm ci outside");
   bad((s) => s.sandbox.filesystem.denyRead.push("relative"), "not absolute");
   bad((s) => (s.sandbox.enableWeakerNestedSandbox = true), "weaker");
   bad((s) => (s.sandbox.enableWeakerNetworkIsolation = true), "weaker network");
@@ -279,11 +314,14 @@ test("start: refuses where the sandbox cannot start, and launches with the sandb
     const ok = await sb.run(["start", "pantry", "--detach"], { env: { STUDIO_PLANNER_LOCAL_PORTS: "on" } });
     assert.equal(ok.code, 0, ok.err);
     assert.match(ok.out, /local ports are open to the planner's commands \(STUDIO_PLANNER_LOCAL_PORTS on\)/);
+    assert.match(ok.out, /Ollama, which can fetch from the internet and so send data out/);
     await sb.waitFor(join(sb.dump, "env.txt"));
     const s = JSON.parse(readFileSync(join(sb.state, "planner", "pantry", "settings.json"), "utf8"));
     const common = realpathSync(join(sb.m.dir, ".git"));
-    assert.ok(s.sandbox.filesystem.allowWrite.includes(`${common}/worktrees/product-pantry/index`));
-    assert.ok(s.sandbox.filesystem.allowWrite.includes(`${common}/refs/heads/product/pantry-kickoff`));
+    assert.equal(s.sandbox.filesystem.denyWrite[0], common);
+    assert.ok(!s.sandbox.filesystem.allowWrite.some((p) => p.startsWith(common)));
+    assert.ok(s.permissions.allow.includes("Bash(studio product commit pantry -m *)") && s.permissions.allow.includes("Bash(studio product install pantry)"));
+    assert.ok(s.sandbox.excludedCommands.includes("studio product commit pantry -m *"));
     assert.equal(s.sandbox.network.allowLocalBinding, true);
     assert.ok(s.permissions.allow.includes(`Edit(/${wt}/**)`), "the worktree is writable through its Edit rule");
   } finally {

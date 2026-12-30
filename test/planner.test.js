@@ -17,7 +17,7 @@ const readJson = (f) => JSON.parse(readFileSync(f, "utf8"));
 
 test("catalogue: the shipped allowlist passes; broad or unknown rules refuse the whole file", () => {
   const c = P.loadCatalogue();
-  assert.ok(c.allow.includes("Bash(studio ask *)") && c.allow.includes("Bash(git commit -m *)"));
+  assert.ok(c.allow.includes("Bash(studio ask *)") && c.allow.includes("Bash(studio product commit <name> -m *)") && c.allow.includes("Bash(studio product install <name>)"));
   for (const sp of ["", "bin/", "./bin/", "/*/bin/", "~/*/bin/", "../*/bin/"]) {
     for (const cmd of ["studio confirm*", "studio answer set*", "studio questions withdraw*", "studio product start*", "studio product stop*", "studio channel*", "studio link*", "studio config set*"]) assert.ok(c.deny.includes(`Bash(${sp}${cmd})`), `${sp}${cmd}`);
   }
@@ -54,11 +54,12 @@ const ruleMatches = (rule, cmd) => {
 test("catalogue: no allow rule reaches git difftool, show-branch, a diff of two files, or a message from a file", () => {
   const c = P.loadCatalogue();
   for (const r of c.allow) assert.ok(!/[^ (]\*/.test(r), `${r}: a wildcard right after a word`);
-  const allowed = (cmd) => c.allow.some((r) => ruleMatches(r, cmd)) && !c.deny.some((r) => ruleMatches(r, cmd));
-  for (const cmd of ["git difftool -x 'sh -c id'", "git difftool", "git show-branch", "git diff /dev/null /etc/hosts", "git diff --no-index a b", "git diff HEAD~1", "git diff -- x", "git statusx", "git logx", "git commit -F /etc/hosts", "git commit --file=/etc/hosts", "git commit -m x -F /etc/hosts", "git commit -m x --template /etc/hosts", "git commit -m x -t /etc/hosts", "git commit --amend", "git add --pathspec-from-file=/etc/hosts", "git commit -m x --pathspec-from-file=/etc/hosts", "git add --pathspec-from=/etc/hosts", "git add --pathspec-fr=/etc/hosts", "git add --pathspec-from /etc/hosts", "git commit -m x --pathspec-from=/etc/hosts", "git commit -m x --pathspec-fr=/etc/hosts", "git commit -m x --fil=/etc/hosts", "git commit -m x --te=/etc/hosts", "git commit -m x --temp /etc/hosts", "git commit -m x -S", "git commit -m x -SKEYID", "git commit -m x --gpg-sign", "git commit -m x --gpg=KEY", "git add docs", "git add -u", "git add -A --pathspec-from=/etc/hosts", "git add . --pathspec-fr=/etc/hosts", "npm ci --ignore-scripts --ignore-scripts false", "npm ci --ignore-scripts --foreground-scripts", "git show --no-index a b", "git log --output=/tmp/x", "git -C /etc status", "git -c core.pager=sh log", "git --no-pager push", "git commit -m x && git push", "npm ci --ignore-scripts --ignore-scripts=false", "npm ci --ignore-scripts --no-ignore-scripts", "npm testx", "studio product listx", "studio questions --openx", "studio config set STUDIO_PLANNER_MAX_SESSIONS 4", "bin/studio config set X 1", "gh api /user", "ls -la /"]) {
+  const rules = P.sessionRules(c, "pantry");
+  const allowed = (cmd) => rules.some((r) => ruleMatches(r, cmd)) && !c.deny.some((r) => ruleMatches(r, cmd));
+  for (const cmd of ["git difftool -x 'sh -c id'", "git difftool", "git show-branch", "git diff /dev/null /etc/hosts", "git diff --no-index a b", "git diff HEAD~1", "git diff -- x", "git statusx", "git logx", "git commit -F /etc/hosts", "git commit --file=/etc/hosts", "git commit -m x -F /etc/hosts", "git commit -m x --template /etc/hosts", "git commit -m x -t /etc/hosts", "git commit --amend", "git add --pathspec-from-file=/etc/hosts", "git commit -m x --pathspec-from-file=/etc/hosts", "git add --pathspec-from=/etc/hosts", "git add --pathspec-fr=/etc/hosts", "git add --pathspec-from /etc/hosts", "git commit -m x --pathspec-from=/etc/hosts", "git commit -m x --pathspec-fr=/etc/hosts", "git commit -m x --fil=/etc/hosts", "git commit -m x --te=/etc/hosts", "git commit -m x --temp /etc/hosts", "git commit -m x -S", "git commit -m x -SKEYID", "git commit -m x --gpg-sign", "git commit -m x --gpg=KEY", "git add docs", "git add -u", "git add -A --pathspec-from=/etc/hosts", "git add . --pathspec-fr=/etc/hosts", "npm ci --ignore-scripts --ignore-scripts false", "npm ci --ignore-scripts --foreground-scripts", "git show --no-index a b", "git log --output=/tmp/x", "git -C /etc status", "git -c core.pager=sh log", "git --no-pager push", "git commit -m x && git push", "npm ci --ignore-scripts --ignore-scripts=false", "npm ci --ignore-scripts --no-ignore-scripts", "npm testx", "studio product listx", "studio questions --openx", "git add -A", "git add .", "git add -- a", "git commit -m x", "npm ci --ignore-scripts", "studio product commit meals -m x", "studio product commit pantry x", "studio product commit pantry", "studio product install meals", "studio product install pantry --force", "studio product install", "studio product commit <name> -m x", "studio config set STUDIO_PLANNER_MAX_SESSIONS 4", "bin/studio config set X 1", "gh api /user", "ls -la /"]) {
     assert.equal(allowed(cmd), false, cmd);
   }
-  for (const cmd of ["git diff", "git diff --cached", "git diff --stat", "git status", "git status --short", "git log", "git log --oneline -5", "git show HEAD:docs/x.md", "git add -- docs/products/pantry", "git add -- a b", "git add -A", "git add .", "git commit -m 'spec: pantry'", "npm test", "npm run lint", "npm ci --ignore-scripts", "studio product list", "studio product list --json", "studio questions --open", "studio ask --project pantry x", "ls"]) {
+  for (const cmd of ["git diff", "git diff --cached", "git diff --stat", "git status", "git status --short", "git log", "git log --oneline -5", "git show HEAD:docs/x.md", "studio product commit pantry -m 'spec: pantry'", "studio product install pantry", "npm test", "npm run lint", "studio product list", "studio product list --json", "studio questions --open", "studio ask --project pantry x", "ls"]) {
     assert.equal(allowed(cmd), true, cmd);
   }
 });
@@ -69,7 +70,7 @@ const WT = "/work/co/.claude/worktrees/product-pantry";
 const ST = "/state";
 const SETTINGS = `${ST}/planner/pantry/settings.json`;
 const GIT = { common: "/work/co/.git", admin: "/work/co/.git/worktrees/product-pantry", ref: "refs/heads/product/pantry-kickoff" };
-const SB = { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", localPorts: false };
+const SB = { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", localPorts: false, entries: [] };
 const composed = (sandbox = SB) => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue: P.loadCatalogue(), harnessDeny: ["Bash(studio confirm*)"], sandbox });
 
 test("launch: pinned flags and settings pass; any bypass, auto-accept, extra flag or broad rule refuses", () => {

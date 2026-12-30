@@ -316,7 +316,7 @@ test("new: git never runs the checkout's hooks or fsmonitor; odd default branch 
   g(m.dir, "config", "core.fsmonitor", script);
   assert.equal((await run(m, ["new", "pantry", "--accent", "violet"])).code, 0);
   assert.equal(existsSync(probe), false, "no hook and no fsmonitor ran");
-  assert.deepEqual(GIT_SAFE, ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null"]);
+  assert.deepEqual(GIT_SAFE, ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "-c", "diff.external="]);
   const caller = { PATH: "/bin", HOME: "/h", TMPDIR: "/t", LANG: "C", LC_ALL: "C", XDG_CONFIG_HOME: "/x", SSH_AUTH_SOCK: "/s", GIT_DIR: "/evil", GIT_SSH_COMMAND: "sh", GIT_CONFIG_GLOBAL: "/evil", GIT_CONFIG_COUNT: "1", GIT_EXEC_PATH: "/evil", http_proxy: "p", HTTPS_PROXY: "p", All_Proxy: "p", NO_PROXY: "*", SSL_CERT_FILE: "/c", SSL_CERT_DIR: "/c", GH_TOKEN: "t", NODE_OPTIONS: "--x" };
   assert.deepEqual(gitEnv(caller), { PATH: "/bin", HOME: "/h", TMPDIR: "/t", LANG: "C", LC_ALL: "C", XDG_CONFIG_HOME: "/x", SSH_AUTH_SOCK: "/s", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1" });
   assert.equal(gitEnv({}).PATH, "/usr/bin:/bin");

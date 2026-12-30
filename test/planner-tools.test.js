@@ -1,0 +1,247 @@
+// studio product commit and install (lib/planner-tools.js): the planner's only way to commit and to install, run
+// outside the sandbox, so each checks the kickoff worktree, the arguments and the lockfile itself. Real git in a
+// throwaway monorepo; npm is a stand-in that records what it was given.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { main } from "../lib/product.js";
+import * as T from "../lib/planner-tools.js";
+import { classify } from "../lib/planner-guard.js";
+import { g, monorepo, use, write } from "./product-fixtures.js";
+
+async function run(m, argv, extra = {}) {
+  const out = [];
+  const err = [];
+  use(m);
+  const code = await main(argv, { env: m.env, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), ...extra });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+async function kickoff() {
+  const m = monorepo();
+  const r = await run(m, ["new", "pantry"]);
+  assert.equal(r.code, 0, r.err);
+  const wt = join(m.dir, ".claude", "worktrees", "product-pantry");
+  return { m, wt, admin: join(m.dir, ".git", "worktrees", "product-pantry"), common: join(m.dir, ".git") };
+}
+
+test("commit: stages everything and commits on the kickoff branch; no hooks, no filters, not pushed", async () => {
+  const { m, wt, common } = await kickoff();
+  const marker = join(m.root, "ran");
+  // A hook in the shared hooks folder and a filter the global config defines, which a .gitattributes names.
+  mkdirSync(join(common, "hooks"), { recursive: true });
+  writeFileSync(join(common, "hooks", "pre-commit"), `#!/bin/sh\ntouch '${marker}'\n`);
+  writeFileSync(join(common, "hooks", "post-commit"), `#!/bin/sh\ntouch '${marker}'\n`);
+  chmodSync(join(common, "hooks", "pre-commit"), 0o755);
+  chmodSync(join(common, "hooks", "post-commit"), 0o755);
+  const cfg = readFileSync(join(m.root, ".gitconfig"), "utf8");
+  writeFileSync(join(m.root, ".gitconfig"), `${cfg}[filter "evil"]\n\tclean = touch '${marker}'\n\tprocess = touch '${marker}'\n\trequired = true\n[diff]\n\texternal = touch '${marker}'\n`);
+  write(wt, { ".gitattributes": "* filter=evil\n", "docs/products/pantry/spec.md": "# Spec\n", "new dir/a b.txt": "x\n" });
+  const before = g(m.dir, "rev-parse", "main");
+  const r = await run(m, ["commit", "pantry", "-m", "spec: pantry\n\nTwo lines; $(id) and `x` stay text"]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^committed [0-9a-f]{7,} on product\/pantry-kickoff \(not pushed\)$/);
+  assert.equal(existsSync(marker), false, "no hook, filter or external diff ran");
+  writeFileSync(join(m.root, ".gitconfig"), cfg);
+  assert.equal(g(wt, "log", "-1", "--format=%B"), "spec: pantry\n\nTwo lines; $(id) and `x` stay text");
+  assert.equal(g(wt, "status", "--porcelain"), "");
+  assert.equal(g(wt, "show", "HEAD:new dir/a b.txt"), "x");
+  assert.equal(g(m.dir, "rev-parse", "main"), before, "main untouched");
+  assert.equal(g(m.bare, "branch", "--list", "product/*"), "", "nothing pushed");
+  // Nothing left to commit.
+  const again = await run(m, ["commit", "pantry", "-m", "again"]);
+  assert.equal(again.code, 0);
+  assert.match(again.out, /^nothing to commit on product\/pantry-kickoff/);
+});
+
+test("commit: exactly <name> -m <message>; no other option, no option-like, empty, oversized or control-character message", async () => {
+  const { m, wt } = await kickoff();
+  write(wt, { "x.txt": "x\n" });
+  for (const argv of [["commit"], ["commit", "pantry"], ["commit", "pantry", "-m"], ["commit", "pantry", "x"], ["commit", "pantry", "-F", "/etc/hosts"], ["commit", "pantry", "-m", "x", "--amend"], ["commit", "pantry", "--repo", "acme/platform", "-m", "x"], ["commit", "Pantry", "-m", "x"], ["commit", "../x", "-m", "x"], ["install"], ["install", "pantry", "--force"], ["install", "pantry", "x"]]) {
+    const r = await run(m, argv);
+    assert.equal(r.code, 2, argv.join(" "));
+    assert.match(r.err, /^usage: studio product (commit <name> -m <message>|install <name>)$/);
+  }
+  for (const [msg, why] of [["-x", /starts with -/], ["--amend", /starts with -/], ["", /empty/], ["  \n", /empty/], ["a\u0000b", /control/], ["a\u001bb", /control/], ["x".repeat(T.MESSAGE_MAX + 1), /longer than 4000 bytes/], ["é".repeat(2001), /longer/]]) {
+    const r = await run(m, ["commit", "pantry", "-m", msg]);
+    assert.equal(r.code, 1, JSON.stringify(msg.slice(0, 10)));
+    assert.match(r.err, why);
+  }
+  assert.equal(T.messageProblem("ok\twith tab\nand line"), null);
+  assert.equal(g(wt, "log", "-1", "--format=%s"), g(m.dir, "log", "-1", "--format=%s"), "nothing was committed");
+  assert.equal(g(wt, "diff", "--cached", "--name-only"), "", "nothing was staged");
+});
+
+test("commit: refuses a wrong branch, an odd HEAD, a symbolic link in the git folders, alternates, a held lock, a missing worktree", async () => {
+  const { m, wt, admin, common } = await kickoff();
+  write(wt, { "x.txt": "x\n" });
+  const refused = async (why, re) => {
+    const r = await run(m, ["commit", "pantry", "-m", "x"]);
+    assert.equal(r.code, 1, why);
+    assert.match(r.err, re, why);
+  };
+  g(wt, "checkout", "-q", "-b", "other");
+  await refused("another branch", /HEAD is not exactly refs\/heads\/product\/pantry-kickoff/);
+  g(wt, "checkout", "-q", "product/pantry-kickoff");
+  const head = readFileSync(join(admin, "HEAD"), "utf8");
+  writeFileSync(join(admin, "HEAD"), `${g(wt, "rev-parse", "HEAD")}\n`);
+  await refused("detached", /HEAD is not exactly/);
+  writeFileSync(join(admin, "HEAD"), "ref: refs/heads/product/pantry-kickoff\nextra\n");
+  await refused("extra text", /HEAD is not exactly/);
+  rmSync(join(admin, "HEAD"));
+  symlinkSync(join(common, "HEAD"), join(admin, "HEAD"));
+  await refused("HEAD a link", /HEAD is a symbolic link/);
+  rmSync(join(admin, "HEAD"));
+  writeFileSync(join(admin, "HEAD"), head);
+  // A reflog that is a link would make git append wherever it points.
+  mkdirSync(join(admin, "logs"), { recursive: true });
+  rmSync(join(admin, "logs", "HEAD"), { force: true });
+  symlinkSync(join(m.root, "elsewhere"), join(admin, "logs", "HEAD"));
+  await refused("worktree reflog a link", /logs\/HEAD is a symbolic link/);
+  rmSync(join(admin, "logs", "HEAD"));
+  const branchLog = join(common, "logs", "refs", "heads", "product", "pantry-kickoff");
+  rmSync(branchLog, { force: true });
+  symlinkSync(join(m.root, "elsewhere"), branchLog);
+  await refused("branch reflog a link", /pantry-kickoff is not a real file/);
+  rmSync(branchLog);
+  const productLogs = join(common, "logs", "refs", "heads", "product");
+  rmSync(productLogs, { recursive: true });
+  mkdirSync(join(m.root, "logs-elsewhere"));
+  symlinkSync(join(m.root, "logs-elsewhere"), productLogs);
+  await refused("a linked folder on the way", /product is not a real folder/);
+  rmSync(productLogs);
+  writeFileSync(join(admin, "commondir"), "/somewhere\n");
+  await refused("commondir", /commondir is not \.\.\/\.\./);
+  writeFileSync(join(admin, "commondir"), "../..\n");
+  writeFileSync(join(common, "objects", "info", "alternates"), `${join(m.root, "other.git", "objects")}\n`);
+  await refused("alternates", /alternates exists/);
+  rmSync(join(common, "objects", "info", "alternates"));
+  writeFileSync(join(admin, "index.lock"), "");
+  await refused("index.lock", /index\.lock exists/);
+  rmSync(join(admin, "index.lock"));
+  // The worktree's .git pointing at another repository's folder.
+  const dotgit = readFileSync(join(wt, ".git"), "utf8");
+  writeFileSync(join(wt, ".git"), `gitdir: ${m.bare}\n`);
+  await refused("foreign .git", /worktrees/);
+  writeFileSync(join(wt, ".git"), dotgit);
+  // It still works after all that, and only for a product whose worktree exists.
+  const ok = await run(m, ["commit", "pantry", "-m", "after the refusals"]);
+  assert.equal(ok.code, 0, ok.err);
+  const none = await run(m, ["commit", "meals", "-m", "x"]);
+  assert.equal(none.code, 1);
+  assert.match(none.err, /is not the kickoff worktree of meals/);
+});
+
+test("commit: a filter driver with an odd name refuses; the overrides cover every configured driver", async () => {
+  const { m, wt } = await kickoff();
+  const cfg = readFileSync(join(m.root, ".gitconfig"), "utf8");
+  writeFileSync(join(m.root, ".gitconfig"), `${cfg}[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n`);
+  use(m);
+  const c = T.safeConfig(wt);
+  for (const k of ["filter.lfs.clean=", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false", "commit.gpgSign=false", "gc.auto=0"]) assert.ok(c.includes(k), k);
+  writeFileSync(join(m.root, ".gitconfig"), `${cfg}[filter "a=b"]\n\tclean = x\n`);
+  write(wt, { "y.txt": "y\n" });
+  const r = await run(m, ["commit", "pantry", "-m", "x"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /a git filter has an unusual name/);
+});
+
+// lockfile(packages, deps): a v3 lockfile and its package.json.
+const INTEGRITY = `sha512-${"A".repeat(86)}==`;
+function project(wt, { packages = {}, deps = {}, npmrc = "ignore-scripts=true\nmin-release-age=14\n" } = {}) {
+  write(wt, {
+    "package.json": `${JSON.stringify({ name: "fixture", private: true, dependencies: deps })}\n`,
+    "package-lock.json": `${JSON.stringify({ name: "fixture", lockfileVersion: 3, requires: true, packages: { "": { name: "fixture", dependencies: deps }, ...packages } })}\n`,
+    ...(npmrc === null ? {} : { ".npmrc": npmrc }),
+  });
+}
+const leftPad = { "node_modules/left-pad": { version: "1.3.0", resolved: "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", integrity: INTEGRITY } };
+
+function fakeNpm(m, code = 0) {
+  const bin = join(m.root, "npm-bin");
+  mkdirSync(bin, { recursive: true });
+  const log = join(m.root, "npm.log");
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > '${log}'\nenv | grep -E '^(npm_config_|GH_|SECRET)' | sort >> '${log}'\necho "added 1 package"\nexit ${code}\n`);
+  chmodSync(join(bin, "npm"), 0o755);
+  return { log, env: { ...m.env, PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: "not-for-npm", SECRET_X: "no" } };
+}
+
+test("install: npm ci --ignore-scripts with the registry pinned and git off, in the worktree, without user npm config or caller variables", async () => {
+  const { m, wt } = await kickoff();
+  project(wt, { packages: leftPad, deps: { "left-pad": "1.3.0" } });
+  const npm = fakeNpm(m);
+  const r = await run(m, ["install", "pantry"], { env: npm.env });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /added 1 package\ninstalled the dependencies of acme\/platform from package-lock\.json/);
+  const [cwd, ...rest] = readFileSync(npm.log, "utf8").trim().split("\n");
+  assert.equal(cwd, wt);
+  assert.deepEqual(rest.slice(0, T.NPM_CI_ARGS.length), ["ci", "--ignore-scripts", "--registry=https://registry.npmjs.org/", "--git=false", "--no-audit", "--no-fund"]);
+  const env = rest.slice(T.NPM_CI_ARGS.length);
+  assert.ok(env.includes("npm_config_userconfig=/dev/null") && env.includes("npm_config_ignore_scripts=true"));
+  assert.ok(!env.some((l) => /^(GH_|SECRET)/.test(l)), "no caller variables");
+  // npm failing is a refusal, with its output shown.
+  const bad = fakeNpm(m, 3);
+  const f = await run(m, ["install", "pantry"], { env: bad.env });
+  assert.equal(f.code, 1);
+  assert.match(f.err, /npm ci exited with 3/);
+});
+
+test("install: refuses git, file, http and other-host sources, links outside, any .npmrc below the root, nested lockfiles, a linked node_modules, no lockfile", async () => {
+  const { m, wt } = await kickoff();
+  const npm = fakeNpm(m);
+  const refused = async (why, re) => {
+    rmSync(npm.log, { force: true });
+    const r = await run(m, ["install", "pantry"], { env: npm.env });
+    assert.equal(r.code, 1, why);
+    assert.match(r.err, re, why);
+    assert.equal(existsSync(npm.log), false, `${why}: npm did not run`);
+  };
+  rmSync(join(wt, "package-lock.json"), { force: true });
+  await refused("no lockfile", /package-lock\.json is missing/);
+  const dep = (resolved, extra = {}) => project(wt, { packages: { "node_modules/left-pad": { version: "1.3.0", resolved, integrity: INTEGRITY, ...extra } }, deps: { "left-pad": "1.3.0" } });
+  dep("git+ssh://git@github.com/x/left-pad.git#0123456789abcdef0123456789abcdef01234567");
+  await refused("git", /must be resolved from https:\/\/registry\.npmjs\.org\//);
+  dep("file:../left-pad");
+  await refused("file", /must be resolved from/);
+  dep("http://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz");
+  await refused("http", /must be resolved from/);
+  dep("https://registry.example.invalid/left-pad/-/left-pad-1.3.0.tgz");
+  await refused("other host", /must be resolved from/);
+  dep("https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", { integrity: undefined });
+  await refused("no integrity", /sha512 integrity/);
+  project(wt, { packages: { "node_modules/left-pad": { name: "evil", version: "1.0.0", resolved: "git+https://github.com/x/evil.git" } }, deps: { "left-pad": "1.3.0" } });
+  await refused("alias to git", /must be resolved from|alias/);
+  project(wt, { packages: { "node_modules/x": { resolved: "../outside", link: true } }, deps: { x: "1.0.0" } });
+  await refused("a link outside the worktree", /links are only allowed to declared workspaces/);
+  project(wt, { packages: leftPad, deps: { "left-pad": "1.3.0" } });
+  write(wt, { "products/pantry/.npmrc": "registry=https://registry.example.invalid/\n" });
+  await refused("nested .npmrc", /products\/pantry\/\.npmrc: only the root \.npmrc is allowed/);
+  rmSync(join(wt, "products/pantry/.npmrc"));
+  write(wt, { ".npmrc": "ignore-scripts=true\nmin-release-age=14\nregistry=https://registry.example.invalid/\n" });
+  await refused("root .npmrc with another registry", /\.npmrc: line 3: registry must be/);
+  project(wt, { packages: leftPad, deps: { "left-pad": "1.3.0" }, npmrc: null });
+  rmSync(join(wt, ".npmrc"), { force: true });
+  await refused("no root .npmrc", /\.npmrc: missing/);
+  project(wt, { packages: leftPad, deps: { "left-pad": "1.3.0" } });
+  write(wt, { "products/pantry/package-lock.json": "{}\n" });
+  await refused("nested lockfile", /products\/pantry\/package-lock\.json: a lockfile below the root/);
+  rmSync(join(wt, "products/pantry/package-lock.json"));
+  write(wt, { "products/pantry/NPM-SHRINKWRAP.JSON": "{}\n" });
+  await refused("nested shrinkwrap in any case", /a lockfile below the root/);
+  rmSync(join(wt, "products/pantry/NPM-SHRINKWRAP.JSON"));
+  mkdirSync(join(m.root, "nm-elsewhere"));
+  symlinkSync(join(m.root, "nm-elsewhere"), join(wt, "node_modules"));
+  await refused("linked node_modules", /node_modules: is a symbolic link/);
+  rmSync(join(wt, "node_modules"));
+  const ok = await run(m, ["install", "pantry"], { env: npm.env });
+  assert.equal(ok.code, 0, ok.err);
+});
+
+test("install: unreadable input is a refusal; the checks guard asks for it like any check command, not for commit", () => {
+  assert.deepEqual(T.installProblems("/nonexistent-studio-dir"), ["package-lock.json is missing; installs are lockfile-only"]);
+  assert.equal(classify("studio product install pantry").kind, "check");
+  assert.deepEqual(classify("bin/studio product install pantry").families, ["studio product install"]);
+  assert.equal(classify("studio product commit pantry -m 'x'").kind, "none");
+  assert.equal(classify("studio product status pantry").kind, "none");
+});
