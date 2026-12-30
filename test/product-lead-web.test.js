@@ -259,8 +259,11 @@ function session({ caps = {}, spec = SPEC } = {}) {
   const { webDir, session: id } = W.prepareWebSession(dir, { name: "pantry", wt, config });
   return { base, wt, dir, webDir, id, config };
 }
-const pre = (tool, input) => ({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: input });
-const post = (tool, input, text, extra = {}) => ({ hook_event_name: "PostToolUse", tool_name: tool, tool_input: input, tool_response: [{ type: "text", text }], ...extra });
+let calls = 0;
+let lastId = null;
+// pre(): a PreToolUse event with a fresh tool_use_id; post() answers the last one unless given another id.
+const pre = (tool, input, id = `toolu_t${++calls}`) => ((lastId = id), { hook_event_name: "PreToolUse", tool_name: tool, tool_use_id: id, tool_input: input });
+const post = (tool, input, text, extra = {}) => ({ hook_event_name: "PostToolUse", tool_name: tool, tool_use_id: lastId, tool_input: input, tool_response: [{ type: "text", text }], ...extra });
 const decision = (a) => a.hookSpecificOutput.permissionDecision;
 const reason = (a) => a.hookSpecificOutput.permissionDecisionReason;
 const RESULTS = "1. Fetch API\n   URL: https://shop.example.org/pricing\n2. Router\n   URL: http://192.168.1.1/admin\n3. More\n   URL: https://blog.example.org/post";
@@ -302,6 +305,8 @@ test("hook: a page is read only from this session's own search results or a docu
     const a = f("https://SHOP.example.org/pricing#plans", { max_length: 5000 });
     assert.equal(decision(a), "allow");
     assert.deepEqual(a.hookSpecificOutput.updatedInput, { url: "https://shop.example.org/pricing", max_length: 5000 });
+    // No max_length given: the page reader gets the page cap, never its own default.
+    assert.deepEqual(f("https://nodejs.org/api/").hookSpecificOutput.updatedInput, { url: "https://nodejs.org/api/", max_length: 20000 });
     assert.match(reason(f("http://192.168.1.1/admin")), /local or private/, "a local address from a search result");
     assert.match(reason(f("https://shop.example.org/pricing?ref=brief")), /tell the Director/);
     assert.equal(decision(f("https://developer.mozilla.org/en-US/docs/Web/API/fetch")), "allow", "a documentation page needs no search");
@@ -327,7 +332,7 @@ test("hook: a page is read only from this session's own search results or a docu
 });
 
 test("hook: session and day caps, a character budget, and a refused call at a cap adds no line", () => {
-  const s = session({ caps: { searchesPerSession: 2, searchesPerDay: 3, fetchesPerSession: 1, fetchesPerDay: 2, sessionChars: 1000 } });
+  const s = session({ caps: { searchesPerSession: 2, searchesPerDay: 3, fetchesPerSession: 1, fetchesPerDay: 2, sessionChars: 10000, pageChars: 1000 } });
   try {
     const search = (webDir) => decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), webDir));
     assert.deepEqual([search(s.webDir), search(s.webDir), search(s.webDir)], ["allow", "allow", "deny"]);
@@ -343,8 +348,16 @@ test("hook: session and day caps, a character budget, and a refused call at a ca
     W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
     const f = () => decision(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir));
     assert.deepEqual([f(), f()], ["allow", "deny"]);
+    s.config.caps.sessionChars = 1000;
     W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
-    H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "x".repeat(1200)), s.webDir);
+    // The whole budget (1000) is the first page's allowance: max_length 1000, and a longer answer is cut to it.
+    const a = H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir);
+    assert.equal(a.hookSpecificOutput.updatedInput.max_length, 1000);
+    const cut = H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "x".repeat(1200)), s.webDir);
+    assert.deepEqual(cut.hookSpecificOutput, { hookEventName: "PostToolUse", updatedMCPToolOutput: [{ type: "text", text: `${"x".repeat(1000)}${H.CUT_NOTE}` }] });
+    const chars = () => readFileSync(join(s.webDir, "sessions", W.currentSession(s.webDir), "chars.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).reduce((n, r) => n + r.chars, 0);
+    assert.equal(chars(), 1000, "exactly the cap, not 1200");
+    assert.equal(W.readWebLog(s.dir).at(-1).chars, 1000);
     assert.match(reason(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir)), /has read its 1000 characters/);
     // The character budget holds for searches too; a refused search takes no quota.
     const searches = join(s.webDir, "sessions", W.currentSession(s.webDir), "searches.jsonl");
@@ -352,6 +365,81 @@ test("hook: session and day caps, a character budget, and a refused call at a ca
     assert.equal(existsSync(searches), false, "a refused search is not counted");
   } finally {
     rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("character budget: reserved before each call, settled after, exact under concurrency and partial use", async () => {
+  const s = session({ caps: { sessionChars: 2800, pageChars: 1000, fetchesPerSession: 30, searchesPerSession: 20 } });
+  try {
+    const sum = () => readFileSync(join(s.sdir ?? join(s.webDir, "sessions", s.id), "chars.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).reduce((n, r) => n + r.chars, 0);
+    // A short page gives back what it did not use.
+    const a = H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/", max_length: 800 }), s.webDir);
+    assert.equal(a.hookSpecificOutput.updatedInput.max_length, 800, "a smaller max_length is kept");
+    assert.equal(sum(), 800);
+    assert.equal(H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "y".repeat(300)), s.webDir), null);
+    assert.equal(sum(), 300);
+    // A settled call does not settle twice; an answer for an unknown call is cut to nothing.
+    H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "y".repeat(300)), s.webDir);
+    assert.equal(sum(), 300);
+    const ghost = H.postToolUse({ ...post(W.SEARCH_TOOL, { query: "q" }, RESULTS), tool_use_id: "toolu_never" }, s.webDir);
+    assert.equal(ghost.hookSpecificOutput.updatedMCPToolOutput[0].text, H.CUT_NOTE);
+    // A search reserves a page's allowance too, and its links are taken only from what the Product Lead saw.
+    assert.equal(decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir)), "allow");
+    assert.equal(sum(), 1300);
+    const long = `${"z".repeat(990)} https://late.example.org/x`;
+    H.postToolUse(post(W.SEARCH_TOOL, { query: "vite config" }, long), s.webDir);
+    assert.equal(sum(), 1300);
+    assert.equal(decision(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://late.example.org/x" }), s.webDir)), "deny", "a link past the cut was never seen");
+    // 1500 left: the next allowance is the page size, then what is left (500); with nothing left, refused.
+    const b = H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir);
+    assert.equal(b.hookSpecificOutput.updatedInput.max_length, 1000);
+    const c = H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/fs.html" }, "toolu_cpage"), s.webDir);
+    assert.equal(c.hookSpecificOutput.updatedInput.max_length, 500, "never above what is left");
+    assert.equal(sum(), 2800);
+    assert.match(reason(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir)), /has read its 2800 characters/);
+    // Below MIN_ALLOWANCE left: refused rather than a sliver of a page.
+    H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/fs.html" }, "w".repeat(100), { tool_use_id: "toolu_cpage" }), s.webDir);
+    assert.equal(sum(), 2400);
+    assert.match(reason(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir)), /has read its 2800 characters/, "400 left is below the minimum");
+    // No tool_use_id: refused, nothing reserved.
+    assert.match(reason(H.preToolUse({ ...pre(W.FETCH_TOOL, { url: "https://nodejs.org/" }), tool_use_id: undefined }, s.webDir)), /tool_use_id/);
+    // Concurrent calls, each its own hook process: the reservations never pass the budget.
+    const t = session({ caps: { sessionChars: 3000, pageChars: 1000, fetchesPerSession: 30 } });
+    const script = join(ROOT, "lib", "product-lead-web-hook.js");
+    const run = (i) => new Promise((res) => {
+      const ch = spawn(process.execPath, [script, t.webDir], { stdio: ["pipe", "pipe", "ignore"] });
+      let out = "";
+      ch.stdout.on("data", (d) => (out += d));
+      ch.on("exit", () => res(out ? JSON.parse(out).hookSpecificOutput : null));
+      ch.stdin.end(JSON.stringify(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, `toolu_c${i}`)));
+    });
+    const got = await Promise.all(Array.from({ length: 8 }, (_, i) => run(i)));
+    const allowed = got.filter((g) => g?.permissionDecision === "allow");
+    assert.equal(allowed.length, 3, JSON.stringify(got));
+    assert.equal(allowed.reduce((n, g) => n + g.updatedInput.max_length, 0), 3000);
+    rmSync(t.base, { recursive: true, force: true });
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("research hook: links from responses at once never pass the run's link cap", async () => {
+  const run = realpathSync(mkdtempSync(join(tmpdir(), "studio-rlinks-")));
+  try {
+    writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
+    writeFileSync(join(run, "brief.txt"), "a brief\n");
+    const script = join(ROOT, "lib", "research-hook.js");
+    const one = (i) => new Promise((res) => {
+      const c = spawn(process.execPath, [script, run], { stdio: ["pipe", "ignore", "ignore"] });
+      c.on("exit", res);
+      const page = Array.from({ length: 50 }, (_, k) => `https://p${i}.example.org/${k}`).join("\n");
+      c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "mcp__fetch__fetch", tool_input: { url: `https://src${i}.example.org/` }, tool_response: [{ type: "text", text: page }] }));
+    });
+    await Promise.all(Array.from({ length: 8 }, (_, i) => one(i)));
+    const pages = readFileSync(join(run, "seen.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.from === "page");
+    assert.equal(pages.length, 300, "exactly RUN_PAGE_LINKS_MAX, never more");
+  } finally {
+    rmSync(run, { recursive: true, force: true });
   }
 });
 

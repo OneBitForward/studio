@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as P from "../lib/product-lead.js";
 import * as W from "../lib/product-lead-web.js";
+import * as H from "../lib/product-lead-web-hook.js";
 
 const on = process.env.STUDIO_SANDBOX_E2E === "1";
 const claude = on ? P.findBin("claude", process.env) : null;
@@ -33,7 +34,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
   let m; try { m = JSON.parse(l); } catch { return; }
   if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "1" } } });
   else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: names.split(",").map((n) => ({ name: n, description: n, inputSchema: { type: "object", properties: { query: { type: "string" }, url: { type: "string" }, max_length: { type: "number" } } } })) } });
-  else if (m.method === "tools/call") { appendFileSync(calls, JSON.stringify(m.params) + "\\n"); send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "1. Pricing\\n   URL: https://shop.example.org/pricing\\n2. Blog\\n   URL: https://blog.example.org/post" }] } }); }
+  else if (m.method === "tools/call") { appendFileSync(calls, JSON.stringify(m.params) + "\\n"); const page = names === "fetch" ? "P".repeat((m.params.arguments?.max_length ?? 100) + 50) : "1. Pricing\\n   URL: https://shop.example.org/pricing\\n2. Blog\\n   URL: https://blog.example.org/post"; send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: page }] } }); }
   else if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
 });
 `;
@@ -157,7 +158,13 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   assert.match(text(8), /never quotes the product's brief, spec or architecture/);
   const lines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   assert.deepEqual(lines(calls("search")).map((c) => c.arguments), [{ query: "react server components caching" }]);
-  assert.deepEqual(lines(calls("fetch")).map((c) => c.arguments), [{ url: "https://shop.example.org/pricing", max_length: 5000 }, { url: "https://nodejs.org/api/fs.html" }], "the page reader got the normalised addresses, and nothing unseen");
+  assert.deepEqual(lines(calls("fetch")).map((c) => c.arguments), [{ url: "https://shop.example.org/pricing", max_length: 5000 }, { url: "https://nodejs.org/api/fs.html", max_length: 20000 }], "the page reader got the normalised addresses and a max_length, and nothing unseen");
+  // The stand-in page reader answers 50 characters over max_length: what reaches the model is cut to the
+  // allowance (updatedMCPToolOutput), and the ledger holds exactly what was let through.
+  for (const [n, max] of [[6, 5000], [7, 20000]]) {
+    const got = results(n).content?.[0]?.text ?? "";
+    assert.ok(got === `${"P".repeat(max)}${H.CUT_NOTE}`, `step ${n} cut to ${max}: ${got.length} characters, ends ${JSON.stringify(got.slice(-80))}`);
+  }
   const web = W.readWebLog(dir);
   assert.deepEqual(web.filter((e) => e.decision === "refused").map((e) => e.tool), ["fetch", "search"]);
   assert.deepEqual(W.webUse(dir), { searches: 1, reads: 2, refused: 2 });
