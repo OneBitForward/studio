@@ -767,6 +767,18 @@ doctor_product_lead_sandbox() {
   esac
 }
 
+# doctor_product_lead_state: the Product Lead sessions' folder is <state>/product-lead, or <state>/planner while only
+# that one exists (lib/product-lead-hook.js leadRoot). With both, the new one wins, so a <state>/product-lead that
+# appeared on its own would silently start every session's checks guard baseline and audit afresh.
+doctor_product_lead_state() {
+  local st
+  st="$(state_dir)"
+  { [ -e "$st/planner" ] || [ -L "$st/planner" ]; } || return 0
+  { [ -e "$st/product-lead" ] || [ -L "$st/product-lead" ]; } || return 0
+  warn product-lead-state agents "Two Product Lead folders in the state folder: $st/planner (from before the rename) and $st/product-lead; only product-lead is used" \
+    "stop the Product Lead sessions, check that you made $st/product-lead, then keep one folder (move each session folder you keep from planner into product-lead)"
+}
+
 # doctor_fonttools: fonttools (pyftsubset) prepares the design system's fonts. Needed only on a machine that
 # prepares them, so missing is a warning.
 doctor_fonttools() {
@@ -1020,6 +1032,7 @@ doctor_collect() {
   doctor_web_guidance
   doctor_claude_deny_rules
   doctor_product_lead_sandbox
+  doctor_product_lead_state
   doctor_research
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"

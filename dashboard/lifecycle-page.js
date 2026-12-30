@@ -6,7 +6,7 @@
 import { layout, cliCommand, titlebar } from "./pages.js";
 import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
-import { STAGE_TITLES, gateFacts, stageTitle } from "../lib/lifecycle.js";
+import { STAGE_TITLES, gateFacts, stageTitle, factoryStepStatus } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
@@ -65,7 +65,7 @@ function factoryBlock(s) {
   return `<section class="lc-factory" aria-labelledby="stage-${esc(s.id)}-factory-h">
 <h4 id="stage-${esc(s.id)}-factory-h">How the ${esc(f.name)} works</h4>
 <p>${esc(f.summary)}</p>
-<ol class="flow-steps">${f.steps.map((st) => `<li>${esc(st.text)}<span class="step-parts">${list(st.who).map((r) => esc(roleText(r))).join(", ")}</span></li>`).join("")}</ol>
+<ol class="flow-steps">${f.steps.map((st) => `<li>${esc(st.text)}${factoryStepStatus(st) === "planned" ? ` ${lcBadge("planned")}` : ""}<span class="step-parts">${list(st.who).map((r) => esc(roleText(r))).join(", ")}</span></li>`).join("")}</ol>
 </section>`;
 }
 

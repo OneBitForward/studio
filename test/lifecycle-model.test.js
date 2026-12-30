@@ -201,7 +201,7 @@ test("evidence must exist; artefact paths must come from the kickoff docs or the
 
 test("status is honest: live has evidence only, partly has both, planned has no evidence", () => {
   const m = model();
-  assert.deepEqual(m.stages.map((s) => s.status), ["live", "partly", "live", "live", "live", "partly", "partly"]);
+  assert.deepEqual(m.stages.map((s) => s.status), ["live", "partly", "live", "live", "partly", "partly", "partly"]);
   const cases = [
     [(x) => { stage(x, "spec").wouldBe = ["something missing"]; }, /stage spec: a live item has no wouldBe/],
     [(x) => { stage(x, "spec").evidence = []; }, /stage spec: a live item needs evidence/],
@@ -213,7 +213,8 @@ test("status is honest: live has evidence only, partly has both, planned has no 
     [(x) => { stage(x, "launch").evidence = [{ type: "url", value: "x" }]; }, /evidence entries need a type/],
     [(x) => { stage(x, "launch").evidence = [{ type: "command", value: "rm -rf" }]; }, /evidence command "rm -rf" must be studio/],
     [(x) => { stage(x, "launch").wouldBe = "soon"; }, /stage launch: wouldBe must be a list/],
-    [(x) => { x.loops[0].evidence = []; }, /loop review: a live item needs evidence/],
+    [(x) => { x.loops[1].evidence = []; }, /loop question: a live item needs evidence/],
+    [(x) => { delete x.loops[0].wouldBe; }, /loop review: a partly built item needs evidence/],
   ];
   for (const [mutate, expected] of cases) {
     const c = clone(m);
@@ -280,7 +281,7 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief"\]/);
   assert.match(docs, /s_build -->\|"Review loop"\| s_build/);
   assert.match(docs, /s_launch -\.->\|"asks you to approve: Console or terminal"\| director/);
-  assert.match(docs, /class s_validation,s_launch,s_maintain partly/);
+  assert.match(docs, /class s_validation,s_build,s_launch,s_maintain partly/);
   assert.match(docs, /High-stakes question \(dashboard tier\): only an answer you give in the Console \(with its extra Confirm\) or at the terminal counts\. A Telegram answer never counts\./);
   assert.match(docs, /### Why Telegram is not a chat with the Product Lead/);
   const withPlanned = clone(model());
@@ -343,14 +344,31 @@ test("Build is run by the Software Factory: its title, its own steps in order, a
   assert.equal(build.title, "Build", "the STATUS.md stage name is unchanged");
   assert.equal(stageTitle(build), "Build (Software Factory)");
   assert.equal(stageTitle(m.stages[0]), "Brief");
-  assert.deepEqual(build.factory.steps.map((s) => s.text.split(":")[0]), ["Plan a slice", "Implement", "Checks", "Code Reviewer", "Security and Architecture Reviewers", "Merge"]);
-  assert.deepEqual(build.factory.steps[1].who, ["Senior Engineer", "Engineer"]);
+  // The steps say who really does each today; a step with no working mechanism yet is planned.
+  const steps = build.factory.steps.map((s) => [s.text.split(":")[0], s.who.join("+"), s.status ?? "live"]);
+  assert.deepEqual(steps, [
+    ["Plan a slice", "Product Lead", "live"],
+    ["Implement", "Senior Engineer+Engineer+Product Lead", "live"],
+    ["Security and Architecture Reviewers", "Security Reviewer+Architecture Reviewer", "live"],
+    ["Open the pull request", "Product Director", "planned"],
+    ["Checks", "CI", "live"],
+    ["Code Reviewer", "Code Reviewer+Product Director", "planned"],
+    ["Merge", "Product Director", "planned"],
+  ]);
+  assert.equal(build.status, "partly", "a stage with a planned step is not live");
+  assert.match(build.factory.steps[1].text, /studio product commit/);
+  assert.match(build.factory.steps[3].text, /git push is denied/);
+  assert.match(build.factory.steps[6].text, /gh pr merge is denied/);
   assert.equal(m.stages.filter((s) => s.factory).length, 1, "only Build has factory steps");
   for (const r of ["Senior Engineer", "Engineer", "Code Reviewer", "Security Reviewer", "Architecture Reviewer"]) assert.match(m.roles[r], /Software Factory/, r);
   const docs = renderDocs(m);
   assert.match(docs, /^### 5\. Build \(Software Factory\)$/m);
   assert.match(docs, /^1\. Plan a slice: [^\n]*_\(Product Lead\)_$/m);
-  assert.match(docs, /^6\. Merge: [^\n]*_\(Product Lead\)_$/m);
+  assert.match(docs, /^7\. Merge: [^\n]* \*\*Planned\.\*\* _\(you\)_$/m);
+  assert.match(docs, /^5\. Checks: [^\n]*[^*] _\(CI\)_$/m, "a live step has no tag");
+  // The factory is the architecture's group of the same name.
+  const arch = JSON.parse(readFileSync(new URL("../architecture/model.json", import.meta.url), "utf8"));
+  assert.deepEqual(arch.groups.map((g) => g.name), [build.factory.name]);
   const bad = (f, re) => {
     const c = clone(m);
     f(c.stages.find((s) => s.id === "build"));
@@ -362,4 +380,18 @@ test("Build is run by the Software Factory: its title, its own steps in order, a
   bad((s) => { s.factory.steps[0].who = ["planner"]; }, /stage build factory step 1: who must list roles/);
   bad((s) => { s.factory.steps[2].text = ""; }, /factory step 3: needs a text/);
   bad((s) => { s.factory.extra = 1; }, /factory has an unknown field extra/);
+  bad((s) => { s.factory.summary = "two\nlines"; }, /stage build: factory summary must be one line/);
+  bad((s) => { s.factory.steps[0].text = "a `code` step"; }, /stage build factory step 1: text must be one line/);
+  bad((s) => { s.factory.steps[0].text = "a <b> step"; }, /stage build factory step 1: text must be one line/);
+  bad((s) => { s.factory.steps[0].extra = 1; }, /stage build factory step 1: unknown field extra/);
+  bad((s) => { s.factory.steps[0].status = "soon"; }, /stage build factory step 1: status must be one of live, planned/);
+  bad((s) => { s.factory.steps[0] = null; }, /stage build factory step 1: needs a text/);
+  bad((s) => { Object.assign(s, { status: "live", wouldBe: undefined }); }, /stage build: a stage with a planned factory step is not live \(make it partly\)/);
+  // Every step live: the stage may be live.
+  const ok = clone(m);
+  const b2 = ok.stages.find((s) => s.id === "build");
+  for (const st of b2.factory.steps) delete st.status;
+  b2.status = "live";
+  delete b2.wouldBe;
+  assert.deepEqual(validateModel(ok), []);
 });

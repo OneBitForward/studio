@@ -194,3 +194,26 @@ test("route: the page's own assets are served without a session", async () => {
     assert.match(r.headers["content-type"], type);
   }
 });
+
+test("page: the Software Factory is listed as a group across layers, in the legend and in the flow chooser", () => {
+  const html = architecturePage(MODEL);
+  assert.match(html, /<label for="flow-pick">Show a flow or a group<\/label>/);
+  assert.match(html, /<optgroup label="Flows">[^]*?<\/optgroup><optgroup label="Groups"><option value="group:software-factory">Software Factory<\/option><\/optgroup>/);
+  assert.match(html, /<div class="pane" data-pane="group:software-factory" hidden>\n<h2 class="pane-title">Software Factory<\/h2>/);
+  assert.match(html, /<li class="lg group-lg"><span class="swatch grp" aria-hidden="true"><\/span><span><strong>Outlined, labelled Software Factory<\/strong> <a href="#g-software-factory">its parts<\/a>/);
+  const block = /<section class="layer group-block" id="g-software-factory"[^]*?<\/section>/.exec(html)?.[0];
+  assert.ok(block);
+  for (const name of ["Senior Engineer and Engineer", "Code Reviewer", "Security Reviewer", "Architecture Reviewer", "Branch rules and auto-merge", "Automatic checks (CI)"]) assert.ok(block.includes(`>${name}</a>`), name);
+  assert.match(block, /data-show-group="software-factory"/);
+  assert.ok(html.indexOf('id="g-software-factory"') < html.indexOf('<div class="zone-block k-outside'), "before the zones in Every part");
+  // No groups: no optgroup, legend entry or block.
+  const m = structuredClone(MODEL);
+  delete m.groups;
+  for (const c of m.components) delete c.group;
+  const plain = architecturePage(m);
+  assert.ok(!plain.includes("Groups") && !plain.includes("group-block") && !plain.includes("group-lg"));
+  // Hostile group text is escaped.
+  const h = structuredClone(MODEL);
+  h.groups[0].summary = "<img src=x onerror=alert(1)>";
+  assert.ok(!architecturePage(h).includes("<img src=x"));
+});

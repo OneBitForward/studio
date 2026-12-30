@@ -23,7 +23,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
   assert.match(html, /<h1>How a product goes from idea to live<\/h1>/);
-  assert.match(html, /4 live &middot; 3 partly built &middot; 0 planned/);
+  assert.match(html, /3 live &middot; 4 partly built &middot; 0 planned/);
   assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief validation spec architecture build launch maintain">/);
   assert.ok(!/data-arch[ >]/.test(html), "the Architecture script does not start here");
   assert.match(html, /<svg class="map-svg lc-svg" [^>]*role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">/);
@@ -438,8 +438,11 @@ test("page: the Build stage is titled Build (Software Factory) and lists the fac
   assert.ok(block, "the factory block is there");
   assert.match(block, /<h4 id="stage-build-factory-h">How the Software Factory works<\/h4>/);
   const steps = [...block.matchAll(/<li>([^<:]+):/g)].map((m) => m[1]);
-  assert.deepEqual(steps, ["Plan a slice", "Implement", "Checks", "Code Reviewer", "Security and Architecture Reviewers", "Merge"]);
-  assert.match(block, /<span class="step-parts">Senior Engineer, Engineer<\/span>/);
+  assert.deepEqual(steps, ["Plan a slice", "Implement", "Security and Architecture Reviewers", "Open the pull request", "Checks", "Code Reviewer", "Merge"]);
+  assert.match(block, /<span class="step-parts">Senior Engineer, Engineer, Product Lead<\/span>/);
+  // The steps with no working mechanism yet carry a Planned badge; the others none.
+  const items = [...block.matchAll(/<li>([^]*?)<\/li>/g)].map((x) => x[1]);
+  assert.deepEqual(items.map((x) => /data-status="planned"/.test(x)), [false, false, false, true, false, true, true]);
   assert.equal((html.match(/class="lc-factory"/g) ?? []).length, 1, "only Build has one");
   assert.match(html, /Next: Build \(Software Factory\)/, "the pager uses the same title");
   // A hostile factory name is escaped.

@@ -16,7 +16,7 @@ flowchart LR
   s_validation["2. Validation (Partly built)"]
   s_spec["3. Spec and prototype"]
   s_architecture["4. Architecture"]
-  s_build["5. Build"]
+  s_build["5. Build (Partly built)"]
   s_launch["6. Launch (Partly built)"]
   s_maintain["7. Maintain (Partly built)"]
   s_brief --> s_validation
@@ -34,7 +34,7 @@ flowchart LR
   s_launch -.->|"asks you to approve: Console or terminal"| director
   classDef partly stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class s_validation,s_launch,s_maintain partly
+  class s_validation,s_build,s_launch,s_maintain partly
 ```
 
 ## Who takes part
@@ -42,11 +42,11 @@ flowchart LR
 | Role | What they do |
 | --- | --- |
 | Product Director | You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code. |
-| Product Lead | A fresh Claude session that runs one product with the product-lead skill. It plans, asks you questions, hands work to the Software Factory and reviews its results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PRODUCT\_LEAD\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
+| Product Lead | The lead agent for one product: a fresh top-tier Claude session that runs it with the product-lead skill. It plans, decides and reviews, asks you questions, hands work to the Software Factory and reviews its results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PRODUCT\_LEAD\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
 | Market Analyst | A locked-down Claude session that does the Validation market research (studio product research). It can only search the web and read pages, writes one research document into the studio state folder, and decides nothing. |
-| Senior Engineer | A Claude agent (Opus) that writes the code for hard or security-sensitive work, one small pull request at a time. Part of the Software Factory. |
-| Engineer | A Claude agent (Sonnet) that writes the code for routine, well-scoped work and fixes review comments, one small pull request at a time. Part of the Software Factory. |
-| Code Reviewer | An independent reviewer of every pull request (Codex by default), run with studio review. Part of the Software Factory. |
+| Senior Engineer | A Claude agent (Opus) that writes the code for hard or security-sensitive work, one small slice at a time. Inside a product it runs as a subagent of the Product Lead, in the same sandbox. Part of the Software Factory. |
+| Engineer | A Claude agent (Sonnet) that writes the code for routine, well-scoped work and fixes review comments, one small slice at a time. Inside a product it runs as a subagent of the Product Lead, in the same sandbox. Part of the Software Factory. |
+| Code Reviewer | An independent reviewer of every pull request (Codex by default), run with studio review outside the Product Lead's session. Part of the Software Factory. |
 | Security Reviewer | A read-only Claude agent that reviews every change for security problems. It never edits. Part of the Software Factory. |
 | Architecture Reviewer | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. Part of the Software Factory. |
 | CI | The automatic checks on GitHub (tests, coverage and security checks) that run on every pull request. |
@@ -248,22 +248,23 @@ In the studio now:
 
 ### 5. Build (Software Factory)
 
-The Software Factory builds the product in small pull requests: the Product Lead plans each slice, a Senior Engineer or an Engineer implements it, and every pull request goes through the checks and the Code, Security and Architecture Reviewers before it is merged. The Product Lead saves its own work with studio product commit and installs packages with studio product install. **Live.**
+The Software Factory builds the product in small slices: the Product Lead plans each one, a Senior Engineer or an Engineer implements it inside the Product Lead's session, and the Security and Architecture Reviewers check it there. Pushing the branch, the Code Reviewer and the merge happen outside the session, and no studio command does them for a product yet. **Partly built.**
 
-Who: Product Lead, Senior Engineer, Engineer, CI, Code Reviewer, Security Reviewer, Architecture Reviewer.
+Who: Product Lead, Senior Engineer, Engineer, Security Reviewer, Architecture Reviewer, CI, Code Reviewer, you.
 
-The Software Factory: The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged automatically once all of them pass.
+The Software Factory: The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged once all of them pass. Today the engineers and the Security and Architecture Reviewers work inside the Product Lead's session; pushing, the Code Reviewer and the merge are done by you, outside it.
 
-1. Plan a slice: the Product Lead picks the next small pull request from the architecture's plan and briefs an engineer. _(Product Lead)_
-2. Implement: a Senior Engineer (hard or security-sensitive work) or an Engineer (routine work) writes the code and its tests on a branch of its own. _(Senior Engineer, Engineer)_
-3. Checks: CI runs the tests, the coverage check and the security checks. _(CI)_
-4. Code Reviewer: an independent review of the pull request (Codex by default). _(Code Reviewer)_
-5. Security and Architecture Reviewers: the Security Reviewer reviews every pull request, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer. _(Security Reviewer, Architecture Reviewer)_
-6. Merge: when the checks and reviews pass, the pull request is merged. Agents may do this themselves. _(Product Lead)_
+1. Plan a slice: the Product Lead picks the next small change from the architecture's plan and briefs a Senior Engineer or an Engineer. _(Product Lead)_
+2. Implement: the Senior Engineer (hard or security-sensitive work) or the Engineer (routine work) runs as a subagent in the Product Lead's session, under the same sandbox, and writes the code and its tests in the product's kickoff working copy. The Product Lead saves it with studio product commit. Every slice lands on the one kickoff branch; there is no branch per slice yet. _(Senior Engineer, Engineer, Product Lead)_
+3. Security and Architecture Reviewers: subagents in the same session review the committed change, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer. _(Security Reviewer, Architecture Reviewer)_
+4. Open the pull request: nothing is pushed from a Product Lead session (git push is denied and the sandbox has no network), and no studio command pushes a product branch yet. For now you push the kickoff branch and open the pull request yourself. **Planned.** _(you)_
+5. Checks: CI runs the tests, the coverage check and the security checks on the pull request. _(CI)_
+6. Code Reviewer: studio review on the pull request. It is not on the Product Lead's allowlist and needs the network, so for now you run it at a terminal. **Planned.** _(Code Reviewer, you)_
+7. Merge: gh pr merge is denied in the Product Lead's session and no studio command merges a product pull request yet. For now you merge it on GitHub once the checks and reviews pass. **Planned.** _(you)_
 
 What you do:
 
-- Nothing by default: agents may merge a pull request once its checks and reviews pass.
+- For now: push the product's kickoff branch, open the pull request, run studio review on it and merge it once the checks and reviews pass. No studio command does this for a product yet.
 - Answer a question when something needs you, for example a database change or anything that costs money.
 - If the Product Lead changed files that decide what its check commands run (package scripts, the lockfile, hooks, test settings), its check commands ask first. Read the list and press Accept these changes on the Product Lead's card or its Needs you row, or run studio product accept-check-files NAME in a terminal.
 
@@ -296,6 +297,12 @@ In the studio now:
 - Command `studio product commit`
 - Command `studio product install`
 - Command `studio product accept-check-files`
+
+Not built yet:
+
+- A studio command that pushes a product's branch and opens its pull request, run outside the sandbox.
+- Running studio review and merging a product pull request without you (gh pr merge stays denied in the Product Lead's session).
+- A branch per slice: today every slice lands on the product's kickoff branch.
 
 ### 6. Launch
 
@@ -385,14 +392,14 @@ Not built yet:
 
 ### Review loop
 
-Inside Build and Maintain, for every pull request. No change is merged before the automatic checks, the Code Reviewer and the Security and Architecture Reviewers have looked at it. **Live.**
+Inside Build and Maintain, for every pull request. No change is merged before the automatic checks, the Code Reviewer and the Security and Architecture Reviewers have looked at it. **Partly built.**
 
-1. A Senior Engineer or an Engineer opens one small pull request. _(Senior Engineer, Engineer)_
+1. A Senior Engineer or an Engineer makes one small change, and it reaches GitHub as a pull request. For a product you push it and open the pull request yourself for now (see Build). _(Senior Engineer, Engineer)_
 2. CI runs the tests, the coverage check and the security checks. _(CI)_
 3. The Security Reviewer reviews it, and the Architecture Reviewer too where the structure changes. _(Security Reviewer, Architecture Reviewer)_
 4. The Code Reviewer reviews it. _(Code Reviewer)_
 5. The engineer fixes what they found. A fix for a blocking finding goes back to the same reviewer. _(Senior Engineer, Engineer, Product Lead)_
-6. When the checks and reviews pass, the pull request is merged. Agents may do this themselves. _(Product Lead)_
+6. When the checks and reviews pass, the pull request is merged. For a product you merge it yourself for now (see Build). _(you)_
 
 ### Question loop
 

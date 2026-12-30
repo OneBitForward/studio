@@ -148,6 +148,14 @@ test("schema validation catches broken models", () => {
     [(m) => { m.ignored.secrets = []; }, /ignored.secrets: unknown kind/],
     [(m) => { m.ignored.commands.push({ value: "x" }); }, /ignored.commands: every entry needs a value and a why/],
     [(m) => { m.title = ""; }, /model needs a title/],
+    [(m) => { m.groups = "x"; }, /groups must be a list/],
+    [(m) => { m.groups.push({ id: "g" }); }, /group g: needs an id, a name and a summary/],
+    [(m) => { m.groups.push({ ...m.groups[0] }); }, /duplicate group id: software-factory/],
+    [(m) => { m.groups[0].extra = 1; }, /group software-factory: unknown field extra/],
+    [(m) => { m.groups[0].name = "Soft<b>"; }, /group software-factory: name must be one line/],
+    [(m) => { m.groups[0].summary = "two\nlines"; }, /group software-factory: summary must be one line/],
+    [(m) => { m.components[0].group = "attic"; }, /component director-phone: unknown group attic/],
+    [(m) => { m.groups.push({ id: "solo", name: "Solo", summary: "One part." }); m.components[0].group = "solo"; }, /group solo: needs at least two components/],
   ];
   for (const [mutate, expected] of cases) {
     const m = clone(model());

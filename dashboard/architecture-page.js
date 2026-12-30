@@ -3,7 +3,7 @@
 // only adds the details panel, flow highlighting, playback and the guided tour.
 import { layout, cliCommand } from "./pages.js";
 import { esc, icon, codeBlock, tableScroll } from "./ui.js";
-import { enforcementText } from "../lib/architecture.js";
+import { enforcementText, groupMembers } from "../lib/architecture.js";
 import { layoutMap, renderMapSvg, renderStackMap, mapDescription, statusBadge, statusIcon, STATUS_TEXT } from "./architecture-map.js";
 
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -87,10 +87,27 @@ function flowArticle(f, names) {
 </article>`;
 }
 
+// groupMemberLinks: a group's parts as links that select them on the map.
+function groupMemberLinks(model, gr) {
+  const layerName = Object.fromEntries(list(model.layers).map((l) => [l.id, l.name]));
+  return groupMembers(model, gr.id)
+    .map((c) => `<li><a href="#c-${esc(c.id)}" data-select="${esc(c.id)}">${esc(c.name)}</a> <span class="muted">${esc(layerName[c.layer] ?? c.layer)}</span></li>`)
+    .join("");
+}
+
 // Panes shown in the side panel when JavaScript runs (hidden otherwise).
 function panel(model) {
   const flows = list(model.flows);
-  const options = flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
+  const groups = list(model.groups);
+  const options = `<optgroup label="Flows">${flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("")}</optgroup>${
+    groups.length ? `<optgroup label="Groups">${groups.map((gr) => `<option value="group:${esc(gr.id)}">${esc(gr.name)}</option>`).join("")}</optgroup>` : ""
+  }`;
+  const groupPanes = groups
+    .map((gr) => `<div class="pane" data-pane="group:${esc(gr.id)}" hidden>
+<h2 class="pane-title">${esc(gr.name)}</h2><p class="muted">${esc(gr.summary)}</p>
+<ul class="group-members">${groupMemberLinks(model, gr)}</ul>
+</div>`)
+    .join("\n");
   const flowPanes = flows
     .map((f) => `<div class="pane" data-pane="flow:${esc(f.id)}" hidden>
 <h2 class="pane-title">${esc(f.name)}</h2>${flowHead(f)}<p class="muted">${esc(f.purpose)}</p>
@@ -110,8 +127,8 @@ ${i === tour.length - 1 ? '<button type="button" class="ob-button ob-button--pri
     .join("\n");
   return `<aside class="arch-panel" id="arch-panel" aria-label="Details" hidden>
 <div class="flow-controls">
-<label for="flow-pick">Show a flow</label>
-<span class="ob-select"><select id="flow-pick"><option value="">Choose a flow</option>${options}</select></span>
+<label for="flow-pick">Show a flow or a group</label>
+<span class="ob-select"><select id="flow-pick"><option value="">Choose a flow or a group</option>${options}</select></span>
 <div class="player" hidden>
 <button type="button" class="ob-button ob-button--secondary ob-button--icon arch-prev" data-player="prev" aria-label="Previous step">${icon("chevron")}</button>
 <button type="button" class="ob-button ob-button--primary" data-player="play"><span class="play-label">Play</span></button>
@@ -125,6 +142,7 @@ ${i === tour.length - 1 ? '<button type="button" class="ob-button ob-button--pri
 </div>
 <div class="pane" data-pane="component" hidden><div class="pane-body"></div><p><button type="button" class="ob-button ob-button--ghost" data-clear>Close</button></p></div>
 ${flowPanes}
+${groupPanes}
 ${tourPanes}
 </aside>`;
 }
@@ -136,6 +154,7 @@ export function clientData(model) {
     flows: list(model.flows).map((f) => ({ id: f.id, steps: f.steps.map((s) => ({ nodes: s.nodes })) })),
     tour: list(model.tour).map((t) => ({ nodes: t.nodes })),
     links: list(model.links).map((l) => ({ from: l.from, to: l.to })),
+    groups: list(model.groups).map((gr) => ({ id: gr.id, nodes: groupMembers(model, gr.id).map((c) => c.id) })),
   };
   return JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
@@ -184,6 +203,14 @@ ${stays.length || leaves.length ? `<div class="two">
   const decisions = list(model.decisions)
     .map((d) => `<tr><th scope="row">${esc(d.name)}<span class="studio-desc">${esc(d.description)}</span></th><td>${esc(d.who)}</td><td>${esc(d.where)}</td><td>${enforced(d.enforcedBy)}</td><td>${statusBadge(d.status, d.pr)}</td></tr>`)
     .join("");
+  const groupLegend = list(model.groups)
+    .map((gr) => `<li class="lg group-lg"><span class="swatch grp" aria-hidden="true"></span><span><strong>Outlined, labelled ${esc(gr.name)}</strong> <a href="#g-${esc(gr.id)}">its parts</a>, on the machine and on GitHub</span></li>`)
+    .join("");
+  const groupBlocks = list(model.groups)
+    .map((gr) => `<section class="layer group-block" id="g-${esc(gr.id)}" aria-labelledby="g-${esc(gr.id)}-h"><h3 class="layer-h" id="g-${esc(gr.id)}-h">${esc(gr.name)} <span class="muted">${esc(gr.summary)}</span></h3>
+<ul class="group-members">${groupMemberLinks(model, gr)}</ul>
+<p class="js-only"><button type="button" class="ob-button ob-button--secondary ob-button--sm" data-show-group="${esc(gr.id)}">Show on the map</button></p></section>`)
+    .join("\n");
   const tourSteps = list(model.tour).map((t) => `<li><strong>${esc(t.title)}.</strong> ${esc(t.text)}</li>`).join("");
 
   const body = `<div class="arch" data-arch${tour ? ' data-tour-start="1"' : ""} data-arch-data="${esc(clientData(model))}">
@@ -193,7 +220,7 @@ ${stays.length || leaves.length ? `<div class="two">
 <p class="muted small">${n.live} live &middot; ${n["in-review"]} in review &middot; ${n.planned} planned</p></div>
 </header>
 <details class="tour" id="tour"${tour ? " open" : ""}><summary>Start here: the studio in ${list(model.tour).length} steps</summary><ol>${tourSteps}</ol></details>
-<ul class="legend" aria-label="What the styles mean">${legend}<li class="lg boundary-lg"><span class="swatch machine" aria-hidden="true"></span><span><strong>Dashed box</strong> the Studio machine</span></li></ul>
+<ul class="legend" aria-label="What the styles mean">${legend}<li class="lg boundary-lg"><span class="swatch machine" aria-hidden="true"></span><span><strong>Dashed box</strong> the Studio machine</span></li>${groupLegend}</ul>
 <div class="arch-main">
 <section class="map" aria-labelledby="map-h">
 <h2 id="map-h" class="ob-visually-hidden">System map</h2>
@@ -211,6 +238,7 @@ ${tableScroll("Decisions and where they are made", `<table class="ob-table decis
 <thead><tr><th scope="col">Decision</th><th scope="col">Who</th><th scope="col">Where</th><th scope="col">How it is enforced</th><th scope="col">Status</th></tr></thead><tbody>${decisions}</tbody></table>`)}
 </section>
 <section class="parts" id="parts" aria-labelledby="parts-h"><h2 id="parts-h">Every part, layer by layer</h2>
+${groupBlocks ? `<div class="zone-block k-group"><h2 class="zone-h">Across layers</h2>${groupBlocks}</div>` : ""}
 ${parts}
 </section>
 <footer class="arch-foot"><p>${statusIcon("live")}<span>This page is generated from <code>architecture/model.json</code>. When a change adds or removes a command, module, workflow, setting, page or agent, the tests fail until the model is updated in the same pull request. The same picture for GitHub readers: <a class="ob-link" href="${REPO_URL}/blob/main/docs/architecture.md" rel="noreferrer">docs/architecture.md</a>.</span></p></footer>

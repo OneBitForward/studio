@@ -361,8 +361,12 @@ remove_stale_links() {
   local rel
   for rel in $STALE_LINKS; do
     stale_link "$rel" || continue
-    say "remove  $CLAUDE_HOME/$rel (the old name of a renamed agent or skill; its new name is linked)"
-    run rm -f "$CLAUDE_HOME/$rel"
+    if [ "$DRY_RUN" = 1 ]; then
+      say "[dry-run] rm -f $CLAUDE_HOME/$rel (the old name of a renamed agent or skill)"
+    else
+      say "remove  $CLAUDE_HOME/$rel (the old name of a renamed agent or skill; its new name is linked)"
+      rm -f "$CLAUDE_HOME/$rel"
+    fi
   done
 }
 
@@ -571,20 +575,48 @@ cmd_bootstrap() {
   return "$rc"
 }
 
-cmd_update() {
-  say "Before: $(version_string)"
-  run git -C "$REPO" pull --ff-only || exit 1
+# update_lead_sessions: the running Product Lead sessions, names separated by spaces (nothing when there are
+# none or they cannot be listed). The names come from lib/product-lead.js, which lists only valid product names.
+update_lead_sessions() {
+  have node && have jq || return 0
+  "$SELF" product sessions --json 2>/dev/null | jq -r '[.sessions[]? | select(.state != "ended") | .name | select(test("^[a-z0-9-]{1,32}$"))] | join(" ")' 2>/dev/null || true
+}
+
+# update_console: restart the Console service when it is installed, so it serves the updated code. Restart
+# only: install, uninstall and stop stay the Director's own.
+update_console() {
+  console_paths
+  console_installed || return 0
+  say "Restarting the Console service so it runs the update."
   if [ "$DRY_RUN" = 1 ]; then
-    apply_all
-    local rc=$?
-    say "[dry-run] studio doctor"
-    return "$rc"
+    say "[dry-run] studio console restart"
+    return 0
   fi
-  # Re-run with the updated script so new steps apply.
+  "$SELF" console restart
+}
+
+cmd_update() {
+  local leads
+  say "Before: $(version_string)"
+  # A running Product Lead keeps the rules, hooks and skill it started with: stop before, start after.
+  leads="$(update_lead_sessions)"
+  if [ -n "$leads" ]; then
+    say "Product Lead sessions are running: $leads"
+    say "  Stop each one before updating ($(studio_cmd) product stop NAME) and start it again after ($(studio_cmd) product start NAME): a running session keeps the rules, hooks and skill it started with."
+  fi
+  run git -C "$REPO" pull --ff-only || exit 1
   local rc=0
-  "$SELF" _apply || rc=1
-  say "After: $(version_string)"
-  cmd_doctor || rc=1
+  if [ "$DRY_RUN" = 1 ]; then
+    apply_all || rc=1
+    say "[dry-run] studio doctor"
+  else
+    # Re-run with the updated script so new steps apply.
+    "$SELF" _apply || rc=1
+    say "After: $(version_string)"
+    cmd_doctor || rc=1
+  fi
+  update_console || rc=1
+  [ -z "$leads" ] || say "Start the Product Lead sessions again so they load the update ($leads): $(studio_cmd) product start NAME"
   return "$rc"
 }
 

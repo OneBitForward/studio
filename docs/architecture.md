@@ -45,24 +45,20 @@ flowchart TB
       harness_checkout["Installed harness"]
     end
     subgraph layer_team["Agent team"]
-      brain["Lead agent"]
-      web_guidance["Web guidance"]
-    end
-  end
-  subgraph zone_factory["Software Factory"]
-    subgraph layer_factory["Software Factory"]
       security_reviewer["Security Reviewer"]
       architecture_reviewer["Architecture Reviewer"]
       code_reviewer["Code Reviewer"]
+      brain["Lead agent"]
       engineers["Engineers"]
-      branch_rules["Branch rules, merge"]
-      ci_gates["Automatic checks"]
+      web_guidance["Web guidance"]
     end
   end
   subgraph zone_github["GitHub"]
     subgraph layer_repos["Code and shared checks"]
-      shared_workflows["Shared gates"]
+      shared_workflows["Shared checks"]
       product_repos["Product repos"]
+      branch_rules["Branch rules, merge"]
+      ci_gates["Automatic checks"]
       harness_repo["Studio repository"]
       repo_health["Repository health"]
     end
@@ -105,6 +101,8 @@ flowchart TB
   lessons -->|"lessons feed the planned Loop"| learning_loop
   classDef inreview stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
+  classDef group0 stroke-width:3px
+  class security_reviewer,architecture_reviewer,code_reviewer,engineers,branch_rules,ci_gates group0
   class setup_wizard,costs,learning_loop planned
 ```
 
@@ -157,25 +155,16 @@ What the agents stand on: settings, secrets, health checks, local models.
 
 ### Agent team
 
-The lead agent that plans and decides, and what it builds on.
-
-| Part | What it does | Status |
-| --- | --- | --- |
-| Lead agent (the brain) | The top-tier model that plans, decides and reviews. | Live |
-| Web guidance (pinned) | Current HTML, CSS and browser JavaScript practice that agents look up before they change web UI. | Live |
-
-### Software Factory
-
-The build machinery that turns a planned slice into merged code: the Senior Engineer and the Engineer write it, the Code Reviewer, the Security Reviewer and the Architecture Reviewer review it, and the automatic checks and branch rules decide when it may be merged. Its agents run on the Studio machine; its checks and branch rules run on GitHub.
+The lead agent that plans, decides and reviews, the engineers and reviewers of the Software Factory, and what they build on.
 
 | Part | What it does | Status |
 | --- | --- | --- |
 | Security Reviewer | A read-only reviewer that looks for security problems before every merge. | Live |
 | Architecture Reviewer | A read-only reviewer that checks structure before merge. | Live |
 | Code Reviewer | A different AI model that reviews every pull request. | Live |
+| Lead agent | The top-tier session that plans, decides and reviews. | Live |
 | Senior Engineer and Engineer | Agents that write the code, chosen by how hard the task is. | Live |
-| Branch rules and auto-merge | GitHub settings that make the checks mandatory before anything reaches main, so agents may merge on their own once everything passes. | Live |
-| Automatic checks (CI) | Tests, coverage and security scans that run on every pull request. | Live |
+| Web guidance (pinned) | Current HTML, CSS and browser JavaScript practice that agents look up before they change web UI. | Live |
 
 ### Code and shared checks
 
@@ -183,8 +172,10 @@ Where the code lives, and the shared checks every product repository calls.
 
 | Part | What it does | Status |
 | --- | --- | --- |
-| Shared gates and templates | The studio's checks, packaged so every product repo uses the same standard. | Live |
+| Shared checks and templates | The studio's checks, packaged so every product repo uses the same standard. | Live |
 | Product repositories | Where the products themselves are built, starting with the platform monorepo. | Live |
+| Branch rules and auto-merge | GitHub settings that make the checks mandatory before anything reaches main, so agents may merge on their own once everything passes. | Live |
+| Automatic checks (CI) | Tests, coverage and security scans that run on every pull request. | Live |
 | Studio repository | The public GitHub repository that defines the harness itself. | Live |
 | Repository health | A report, in the terminal and on a Console page per repository, of whether each managed repository follows the harness rules. | Live |
 
@@ -197,6 +188,21 @@ Agreed pieces that are not built yet.
 | Setup wizard | A guided first-time setup in Studio Console, starting with this tour. | Planned |
 | Costs | A view of subscription usage, so spend stays visible. | Planned |
 | The Loop | The studio learns from each correction so the same mistake does not repeat. | Planned |
+
+## Groups across layers
+
+A group gathers parts that work together but live in different places. On the map its parts have a thick outline.
+
+### Software Factory
+
+The build machinery that turns a planned slice into merged code. Its agents (the Senior Engineer, the Engineer and the three reviewers) run on the Studio machine; its automatic checks and branch rules run on GitHub.
+
+- Security Reviewer (Agent team)
+- Architecture Reviewer (Agent team)
+- Code Reviewer (Agent team)
+- Senior Engineer and Engineer (Agent team)
+- Branch rules and auto-merge (Code and shared checks)
+- Automatic checks (CI) (Code and shared checks)
 
 ## What leaves the machine
 
@@ -251,31 +257,31 @@ Stays on the machine:
 
 From your direction to merged, checked code.
 
-1. You give direction. The lead agent turns it into a task and hands it to the Software Factory, picking the Senior Engineer or the Engineer by difficulty. _(You, at the Studio machine, Lead agent (the brain))_
-2. The engineer works in its own copy of the code and may use the local models for routine drafts. _(Lead agent (the brain), Senior Engineer and Engineer, Local models (Ollama))_
+1. You give direction. The lead agent turns it into a task and hands it to the Software Factory, picking the Senior Engineer or the Engineer by difficulty. _(You, at the Studio machine, Lead agent)_
+2. The engineer works in its own copy of the code and may use the local models for routine drafts. _(Lead agent, Senior Engineer and Engineer, Local models (Ollama))_
 3. The engineer opens a pull request on GitHub. _(Senior Engineer and Engineer, Studio repository, Product repositories)_
 4. The automatic checks run: tests, coverage and security scans. The branch rules make them mandatory. **Enforced by GitHub.** _(Automatic checks (CI), Branch rules and auto-merge, Studio repository)_
 5. The Code Reviewer posts findings; the Architecture and Security Reviewers review the change too. **By working agreement.** _(Code Reviewer, Architecture Reviewer, Security Reviewer, Studio repository)_
-6. The lead agent addresses the findings and merges when the required checks are green. Deploys and other high-stakes steps still wait for you. **Enforced by GitHub and by working agreement.** _(Lead agent (the brain), Studio repository)_
+6. The lead agent addresses the findings and merges when the required checks are green. Deploys and other high-stakes steps still wait for you. **Enforced by GitHub and by working agreement.** _(Lead agent, Studio repository)_
 7. Each machine picks up the merged harness with studio update. _(Studio repository, Installed harness)_
 
 ### How a question reaches you and how your answer comes back
 
 Agents ask only through the studio.
 
-1. An agent runs studio ask with a short summary, and says what the question is about. **By working agreement.** _(Lead agent (the brain), The studio command, Questions for you)_
+1. An agent runs studio ask with a short summary, and says what the question is about. **By working agreement.** _(Lead agent, The studio command, Questions for you)_
 2. The question is recorded with a reference such as Q-12 and a tier: chat or dashboard. **Enforced in code.** _(Questions for you)_
 3. The studio fetches the bot token for that one send and pings you in Telegram. **Enforced in code.** _(Secrets on demand, 1Password vault, Telegram, You, on your phone)_
 4. Routine question: you reply in Telegram. The front desk writes your answer as a reply file. **Enforced in code.** _(You, on your phone, Telegram, Telegram front desk, Questions for you)_
 5. High-stakes question: the harness does not accept a Telegram answer. You answer on the Console's Questions page (anything Telegram cannot answer asks twice: your answer, then Confirm) or at the machine's terminal. **Enforced in code.** _(You, at the Studio machine, Studio Console, The studio command, Questions for you)_
 6. The harness checks the answer, records it and sends you a receipt. **Enforced in code.** _(Questions for you, Telegram, You, on your phone)_
-7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent (the brain))_
+7. The waiting agent reads the answer with studio answer get and carries on. _(The studio command, Lead agent)_
 
 ### How a secret is used
 
 A secret is used once and never stored or shown.
 
-1. A program needs a secret, for example the Telegram bot token. It is started through studio secrets run. _(Lead agent (the brain), The studio command, Secrets on demand)_
+1. A program needs a secret, for example the Telegram bot token. It is started through studio secrets run. _(Lead agent, The studio command, Secrets on demand)_
 2. The studio reads the vault key from the machine's OS secret store. **Enforced in code.** _(Secrets on demand)_
 3. With that key, only the named secret is read from the 1Password vault. **Enforced in code.** _(Secrets on demand, 1Password vault)_
 4. The program gets the secret as an environment variable, for that run only. Nothing is written to disk, the command line or chat. **Enforced in code.** _(Secrets on demand)_
@@ -286,7 +292,7 @@ A secret is used once and never stored or shown.
 One command installs the same harness on any supported machine.
 
 1. Clone the studio repository onto the machine. _(Studio repository, Installed harness)_
-2. Run bin/studio bootstrap. It installs the Homebrew packages and links the Claude configuration, so every agent follows the same rules. _(Installed harness, Lead agent (the brain), Senior Engineer and Engineer)_
+2. Run bin/studio bootstrap. It installs the Homebrew packages and links the Claude configuration, so every agent follows the same rules. _(Installed harness, Lead agent, Senior Engineer and Engineer)_
 3. It starts Ollama with cloud features off and pulls the local models. _(Local models (Ollama))_
 4. It creates the machine settings file from the example. _(Machine settings)_
 5. It runs the health check. Steps only you can do, such as signing in, are marked Needs you. _(Health check (doctor), Claude and Codex subscriptions, 1Password vault)_
@@ -296,8 +302,8 @@ One command installs the same harness on any supported machine.
 
 Every product repo gets the same gates, and cannot weaken them.
 
-1. Copy the product repo templates. They call the studio's shared gates, pinned to an exact version, and offer no input that lowers a gate. **Enforced in code.** _(Shared gates and templates, Product repositories)_
-2. Every pull request in the product repo runs the shared tests, coverage and security checks. **Enforced in code.** _(Product repositories, Shared gates and templates)_
+1. Copy the product repo templates. They call the studio's shared gates, pinned to an exact version, and offer no input that lowers a gate. **Enforced in code.** _(Shared checks and templates, Product repositories)_
+2. Every pull request in the product repo runs the shared tests, coverage and security checks. **Enforced in code.** _(Product repositories, Shared checks and templates)_
 3. You set the branch rules in GitHub so those checks are required and workflow files need your review. **Enforced by GitHub.** _(You, at the Studio machine, Branch rules and auto-merge, Product repositories)_
-4. When the studio improves a gate, Dependabot proposes the upgrade in each product repo as a pull request. _(Studio repository, Shared gates and templates, Product repositories)_
+4. When the studio improves a gate, Dependabot proposes the upgrade in each product repo as a pull request. _(Studio repository, Shared checks and templates, Product repositories)_
 5. Repository health reads each managed repository from GitHub and lists what is off, with the steps for you to fix it. _(Repository health, Product repositories, Branch rules and auto-merge)_

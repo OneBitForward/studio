@@ -3,11 +3,11 @@
   "intro": "Every product goes through the same six stages, in this order. Agents do the work; you describe what you want, answer questions and give the approvals that matter. This page shows who does what in each stage, what you personally do, which files come out of it, and what has to happen before the next stage starts.",
   "roles": {
     "Product Director": "You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code.",
-    "Product Lead": "A fresh Claude session that runs one product with the product-lead skill. It plans, asks you questions, hands work to the Software Factory and reviews its results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO_PRODUCT_LEAD_LOCAL_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself.",
+    "Product Lead": "The lead agent for one product: a fresh top-tier Claude session that runs it with the product-lead skill. It plans, decides and reviews, asks you questions, hands work to the Software Factory and reviews its results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO_PRODUCT_LEAD_LOCAL_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself.",
     "Market Analyst": "A locked-down Claude session that does the Validation market research (studio product research). It can only search the web and read pages, writes one research document into the studio state folder, and decides nothing.",
-    "Senior Engineer": "A Claude agent (Opus) that writes the code for hard or security-sensitive work, one small pull request at a time. Part of the Software Factory.",
-    "Engineer": "A Claude agent (Sonnet) that writes the code for routine, well-scoped work and fixes review comments, one small pull request at a time. Part of the Software Factory.",
-    "Code Reviewer": "An independent reviewer of every pull request (Codex by default), run with studio review. Part of the Software Factory.",
+    "Senior Engineer": "A Claude agent (Opus) that writes the code for hard or security-sensitive work, one small slice at a time. Inside a product it runs as a subagent of the Product Lead, in the same sandbox. Part of the Software Factory.",
+    "Engineer": "A Claude agent (Sonnet) that writes the code for routine, well-scoped work and fixes review comments, one small slice at a time. Inside a product it runs as a subagent of the Product Lead, in the same sandbox. Part of the Software Factory.",
+    "Code Reviewer": "An independent reviewer of every pull request (Codex by default), run with studio review outside the Product Lead's session. Part of the Software Factory.",
     "Security Reviewer": "A read-only Claude agent that reviews every change for security problems. It never edits. Part of the Software Factory.",
     "Architecture Reviewer": "A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. Part of the Software Factory.",
     "CI": "The automatic checks on GitHub (tests, coverage and security checks) that run on every pull request."
@@ -382,48 +382,59 @@
       "id": "build",
       "title": "Build",
       "short": "Build",
-      "summary": "The Software Factory builds the product in small pull requests: the Product Lead plans each slice, a Senior Engineer or an Engineer implements it, and every pull request goes through the checks and the Code, Security and Architecture Reviewers before it is merged. The Product Lead saves its own work with studio product commit and installs packages with studio product install.",
+      "summary": "The Software Factory builds the product in small slices: the Product Lead plans each one, a Senior Engineer or an Engineer implements it inside the Product Lead's session, and the Security and Architecture Reviewers check it there. Pushing the branch, the Code Reviewer and the merge happen outside the session, and no studio command does them for a product yet.",
       "factory": {
         "name": "Software Factory",
-        "summary": "The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged automatically once all of them pass.",
+        "summary": "The build machinery: the Senior Engineer and the Engineer write the code, the automatic checks and three reviewers look at every pull request, and it is merged once all of them pass. Today the engineers and the Security and Architecture Reviewers work inside the Product Lead's session; pushing, the Code Reviewer and the merge are done by you, outside it.",
         "steps": [
           {
-            "text": "Plan a slice: the Product Lead picks the next small pull request from the architecture's plan and briefs an engineer.",
+            "text": "Plan a slice: the Product Lead picks the next small change from the architecture's plan and briefs a Senior Engineer or an Engineer.",
             "who": [
               "Product Lead"
             ]
           },
           {
-            "text": "Implement: a Senior Engineer (hard or security-sensitive work) or an Engineer (routine work) writes the code and its tests on a branch of its own.",
+            "text": "Implement: the Senior Engineer (hard or security-sensitive work) or the Engineer (routine work) runs as a subagent in the Product Lead's session, under the same sandbox, and writes the code and its tests in the product's kickoff working copy. The Product Lead saves it with studio product commit. Every slice lands on the one kickoff branch; there is no branch per slice yet.",
             "who": [
               "Senior Engineer",
-              "Engineer"
+              "Engineer",
+              "Product Lead"
             ]
           },
           {
-            "text": "Checks: CI runs the tests, the coverage check and the security checks.",
-            "who": [
-              "CI"
-            ]
-          },
-          {
-            "text": "Code Reviewer: an independent review of the pull request (Codex by default).",
-            "who": [
-              "Code Reviewer"
-            ]
-          },
-          {
-            "text": "Security and Architecture Reviewers: the Security Reviewer reviews every pull request, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer.",
+            "text": "Security and Architecture Reviewers: subagents in the same session review the committed change, the Architecture Reviewer where the structure changes. A fix for a blocking finding goes back to the same reviewer.",
             "who": [
               "Security Reviewer",
               "Architecture Reviewer"
             ]
           },
           {
-            "text": "Merge: when the checks and reviews pass, the pull request is merged. Agents may do this themselves.",
+            "text": "Open the pull request: nothing is pushed from a Product Lead session (git push is denied and the sandbox has no network), and no studio command pushes a product branch yet. For now you push the kickoff branch and open the pull request yourself.",
             "who": [
-              "Product Lead"
+              "Product Director"
+            ],
+            "status": "planned"
+          },
+          {
+            "text": "Checks: CI runs the tests, the coverage check and the security checks on the pull request.",
+            "who": [
+              "CI"
             ]
+          },
+          {
+            "text": "Code Reviewer: studio review on the pull request. It is not on the Product Lead's allowlist and needs the network, so for now you run it at a terminal.",
+            "who": [
+              "Code Reviewer",
+              "Product Director"
+            ],
+            "status": "planned"
+          },
+          {
+            "text": "Merge: gh pr merge is denied in the Product Lead's session and no studio command merges a product pull request yet. For now you merge it on GitHub once the checks and reviews pass.",
+            "who": [
+              "Product Director"
+            ],
+            "status": "planned"
           }
         ]
       },
@@ -431,13 +442,14 @@
         "Product Lead",
         "Senior Engineer",
         "Engineer",
+        "Security Reviewer",
+        "Architecture Reviewer",
         "CI",
         "Code Reviewer",
-        "Security Reviewer",
-        "Architecture Reviewer"
+        "Product Director"
       ],
       "whatYouDo": [
-        "Nothing by default: agents may merge a pull request once its checks and reviews pass.",
+        "For now: push the product's kickoff branch, open the pull request, run studio review on it and merge it once the checks and reviews pass. No studio command does this for a product yet.",
         "Answer a question when something needs you, for example a database change or anything that costs money.",
         "If the Product Lead changed files that decide what its check commands run (package scripts, the lockfile, hooks, test settings), its check commands ask first. Read the list and press Accept these changes on the Product Lead's card or its Needs you row, or run studio product accept-check-files NAME in a terminal."
       ],
@@ -464,7 +476,7 @@
         "studio product accept-check-files NAME",
         "studio repo check"
       ],
-      "status": "live",
+      "status": "partly",
       "evidence": [
         {
           "type": "file",
@@ -510,6 +522,11 @@
           "type": "command",
           "value": "studio product accept-check-files"
         }
+      ],
+      "wouldBe": [
+        "A studio command that pushes a product's branch and opens its pull request, run outside the sandbox.",
+        "Running studio review and merging a product pull request without you (gh pr merge stays denied in the Product Lead's session).",
+        "A branch per slice: today every slice lands on the product's kickoff branch."
       ]
     },
     {
@@ -667,7 +684,7 @@
       "purpose": "No change is merged before the automatic checks, the Code Reviewer and the Security and Architecture Reviewers have looked at it.",
       "steps": [
         {
-          "text": "A Senior Engineer or an Engineer opens one small pull request.",
+          "text": "A Senior Engineer or an Engineer makes one small change, and it reaches GitHub as a pull request. For a product you push it and open the pull request yourself for now (see Build).",
           "who": [
             "Senior Engineer",
             "Engineer"
@@ -701,13 +718,13 @@
           ]
         },
         {
-          "text": "When the checks and reviews pass, the pull request is merged. Agents may do this themselves.",
+          "text": "When the checks and reviews pass, the pull request is merged. For a product you merge it yourself for now (see Build).",
           "who": [
-            "Product Lead"
+            "Product Director"
           ]
         }
       ],
-      "status": "live",
+      "status": "partly",
       "evidence": [
         {
           "type": "command",
@@ -721,6 +738,9 @@
           "type": "file",
           "value": "claude/agents/security-reviewer.md"
         }
+      ],
+      "wouldBe": [
+        "Pushing, reviewing with studio review and merging a product pull request without you (see Build)."
       ]
     },
     {

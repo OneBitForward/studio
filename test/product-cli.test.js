@@ -901,6 +901,26 @@ test("bin/studio link links every skill folder, and doctor checks each one", { s
   assert.equal(checks.find((c) => c.id === "products")?.status, "info");
 });
 
+test("doctor warns when the state folder has both Product Lead folders (planner from before the rename, and product-lead)", { skip: spawnSync("sh", ["-c", "command -v jq"]).status !== 0 }, () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-home-"));
+  const state = join(home, "state");
+  mkdirSync(state, { mode: 0o700 });
+  const row = () => JSON.parse(spawnSync(studio, ["doctor", "--json"], { env: studioEnv(home, { STUDIO_SKIP_NETWORK_CHECK: "1", STUDIO_REPOS: "", STUDIO_STATE_DIR: state }), encoding: "utf8" }).stdout).checks.find((c) => c.id === "product-lead-state");
+  assert.equal(row(), undefined, "neither folder: no row");
+  mkdirSync(join(state, "planner"), { mode: 0o700 });
+  assert.equal(row(), undefined, "only the old folder: it is used, no row");
+  mkdirSync(join(state, "product-lead"), { mode: 0o700 });
+  const r = row();
+  assert.equal(r?.status, "warn");
+  assert.match(r.title, /Two Product Lead folders in the state folder: .*planner \(from before the rename\) and .*product-lead; only product-lead is used/);
+  assert.match(r.fix, /stop the Product Lead sessions, check that you made/);
+  rmSync(join(state, "planner"), { recursive: true });
+  assert.equal(row(), undefined, "only the new folder: no row");
+  // A planted link counts as a folder too.
+  symlinkSync(join(home, "elsewhere"), join(state, "planner"));
+  assert.equal(row()?.status, "warn");
+});
+
 // ---------- the Product Lead skill's question rules ----------
 
 import { LIMITS, CHAT_ACTIONS, DASHBOARD_ACTIONS } from "../lib/director.js";

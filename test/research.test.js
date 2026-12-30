@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/research.js";
 import { LOCK, LOCK_IN, lockAgeProblems, lockCutoff, MARKER, check, doctorLine, findPython, install, mcpConfig, parseLock, prerequisites, serverCommand, SERVERS } from "../lib/research-mcp.js";
+import * as R_state from "../lib/research-state.js";
 import { readDocument, readStatus, runsToday, writeStatus } from "../lib/research-state.js";
 import { TOOLS } from "../lib/research-hook.js";
 import { HEADINGS } from "../lib/research-doc.js";
@@ -189,6 +190,8 @@ test("caller: the Director, or the Product Lead of this very product; every othe
     assert.throws(() => R.caller(env, "pantry"), (e) => e.code === "agent", JSON.stringify(env));
   }
   assert.throws(() => R.login({ env: { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", STUDIO_STATE_DIR: "/x" } }), /Director's, at a terminal/, "login is the Director's alone");
+  // The name from before the rename is not read: such a pane is an agent of no product, so it fails closed.
+  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, "pantry"), (e) => e.code === "agent");
 });
 
 test("sessionEnv: an allowlist; no tokens, keys, proxies or config overrides reach the session", () => {
@@ -287,11 +290,72 @@ test("start: a worker that cannot be launched is marked failed and uses up none 
   }
 });
 
-test("caller: a Product Lead pane from before the rename (STUDIO_PLANNER_PRODUCT) still counts as its own product's", () => {
-  assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, "pantry"), "product-lead");
-  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "other" }, "pantry"), (e) => e.code === "agent");
-  // The new name wins when both are set.
-  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "other", STUDIO_PLANNER_PRODUCT: "pantry" }, "pantry"), (e) => e.code === "agent");
+test("start: the run is reserved before the worker is spawned; a failed launch takes the reservation back", () => {
+  const co = checkout();
+  const order = [];
+  const { st, ctx } = startCtx({
+    spawnWorker: () => {
+      // At spawn time the run is already reserved: the status says running and the run is counted.
+      order.push(["spawn", readStatus(st, "pantry").state, runsToday(st, "pantry")]);
+      return undefined;
+    },
+  });
+  // Earlier runs of other attempts stay counted; only this attempt's own record is taken back.
+  R_state.recordStart(st, "pantry", "director", Date.now(), "earlier");
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "launch-failed");
+  assert.deepEqual(order, [["spawn", "running", 2]]);
+  assert.equal(runsToday(st, "pantry"), 1, "the failed launch is not counted; the earlier run still is");
+  assert.equal(readStatus(st, "pantry").reason, "launch-failed");
+});
+
+test("start: when the run cannot be recorded nothing is spawned, the status says failed, and nothing is counted", () => {
+  const co = checkout();
+  let spawned = 0;
+  const { st, ctx, notes } = startCtx({ spawnWorker: () => { spawned++; return process.pid; }, recordStart: () => { throw new Error("EROFS"); } });
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed" && /nothing was started and this attempt does not count/.test(e.message));
+  assert.equal(spawned, 0, "nothing was spawned");
+  const s = readStatus(st, "pantry");
+  assert.equal(s.state, "failed");
+  assert.equal(s.reason, "record-failed");
+  assert.equal(runsToday(st, "pantry"), 0);
+  assert.equal(notes.length, 0);
+  assert.equal(existsSync(join(st, "research", "products", "pantry", "start.lock")), false, "the lock is released");
+  // A real runs.jsonl that is not a plain file refuses the same way.
+  delete ctx.recordStart;
+  const runs = join(st, "research", "products", "pantry", "runs.jsonl");
+  mkdirSync(runs);
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed");
+  assert.equal(spawned, 0);
+  rmSync(runs, { recursive: true });
+  assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).status.state, "running");
+  assert.equal(spawned, 1);
+  assert.equal(runsToday(st, "pantry"), 1);
+});
+
+test("state: unrecordStart takes back exactly one run by its id", () => {
+  const st = mkdtempSync(join(tmpdir(), "studio-research-runs-"));
+  try {
+    R_state.recordStart(st, "pantry", "director", Date.now(), "a");
+    R_state.recordStart(st, "pantry", "director", Date.now(), "b");
+    R_state.recordStart(st, "pantry", "director", Date.now());
+    R_state.unrecordStart(st, "pantry", "a");
+    assert.equal(runsToday(st, "pantry"), 2);
+    R_state.unrecordStart(st, "pantry", "nope");
+    R_state.unrecordStart(st, "pantry", undefined);
+    R_state.unrecordStart(st, "pantry", "");
+    assert.equal(runsToday(st, "pantry"), 2);
+    R_state.unrecordStart(st, "pantry", "b");
+    assert.equal(runsToday(st, "pantry"), 1, "a record without an id is never taken back");
+    const f = join(st, "research", "products", "pantry", "runs.jsonl");
+    writeFileSync(f, `not json\n${JSON.stringify({ ts: new Date().toISOString(), by: "director", runId: "c" })}\n`);
+    R_state.unrecordStart(st, "pantry", "c");
+    assert.equal(readFileSync(f, "utf8"), "not json\n");
+    writeFileSync(f, `${JSON.stringify({ ts: new Date().toISOString(), by: "director", runId: "d" })}\n`);
+    R_state.unrecordStart(st, "pantry", "d");
+    assert.equal(readFileSync(f, "utf8"), "");
+  } finally {
+    rmSync(st, { recursive: true, force: true });
+  }
 });
 
 test("start: refusals before anything runs", () => {

@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as P from "../lib/product-lead.js";
-import { main as hookMain, recordEvent, readWait, isWaiting, validDir, waitingText, sendNotice, NOTIFY_EVERY_MS } from "../lib/product-lead-hook.js";
+import { main as hookMain, recordEvent, readWait, isWaiting, validDir, waitingText, sendNotice, NOTIFY_EVERY_MS, skillLinkProblem, SKILL_SOURCE } from "../lib/product-lead-hook.js";
 import { sandbox, hasTmux, SUBSCRIPTION } from "./product-lead-fixtures.js";
 import { withoutAgentMarkers } from "./agent-env.js";
 
@@ -662,3 +662,49 @@ test("state folder: <state>/product-lead, or the older <state>/planner while onl
   assert.equal(validDir(other, "pantry"), false, "no other parent name");
 });
 
+
+test("skill link: the product-lead skill Claude Code loads must be this checkout's", () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-skill-"));
+  try {
+    const skills = join(home, ".claude", "skills");
+    mkdirSync(skills, { recursive: true });
+    assert.match(skillLinkProblem({ HOME: home }), /skills\/product-lead does not exist$/);
+    // A link into another checkout (or a copy) is not this checkout's skill.
+    const other = join(home, "other", "claude", "skills", "product-lead");
+    mkdirSync(other, { recursive: true });
+    symlinkSync(other, join(skills, "product-lead"));
+    assert.match(skillLinkProblem({ HOME: home }), /leads to .*other\/claude\/skills\/product-lead, not to this checkout's /);
+    rmSync(join(skills, "product-lead"));
+    symlinkSync(SKILL_SOURCE, join(skills, "product-lead"));
+    assert.equal(skillLinkProblem({ HOME: home }), null);
+    // CLAUDE_CONFIG_DIR wins over HOME, as it does for Claude Code.
+    assert.match(skillLinkProblem({ HOME: home, CLAUDE_CONFIG_DIR: join(home, "alt") }), /alt\/skills\/product-lead does not exist/);
+    assert.match(skillLinkProblem({ HOME: "relative" }), /no Claude config folder/);
+    assert.match(skillLinkProblem({}), /no Claude config folder/);
+    assert.match(skillLinkProblem({ HOME: home }, join(home, "missing")), /this checkout has no /);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("start: refuses, naming studio link, while the product-lead skill is not this checkout's; new warns", { skip }, async () => {
+  const sb = sandbox();
+  try {
+    await sb.product("pantry");
+    const link = join(sb.m.root, ".claude", "skills", "product-lead");
+    rmSync(link);
+    const r = await sb.run(["start", "pantry", "--detach", "--json"]);
+    assert.equal(r.code, 1);
+    const j = JSON.parse(r.out);
+    assert.equal(j.code, "skill-link");
+    assert.match(j.message, /the product-lead skill is not linked from this checkout: .*does not exist\. Run .*studio link \(it links the skill and removes links from before the rename\), then start again/);
+    assert.equal(existsSync(join(sb.dump, "argv.txt")), false, "nothing was launched");
+    // studio product new (here: run again on the existing product) says so before start would refuse.
+    const n = await sb.run(["new", "pantry"]);
+    assert.match(n.out, /^warning the product-lead skill is not linked from this checkout \(.*\)\. Run .*studio link before .*studio product start\.$/m);
+    symlinkSync(SKILL_SOURCE, link);
+    assert.doesNotMatch((await sb.run(["new", "pantry"])).out, /^warning the product-lead skill/m);
+  } finally {
+    sb.kill();
+  }
+});

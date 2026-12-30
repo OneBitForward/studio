@@ -248,9 +248,8 @@ test("start: the setting, --remote and --no-remote decide the launch, the pane's
     assert.match(st.out, /^remote {2}requested: this Product Lead session was started with Remote Control \(STUDIO_PRODUCT_LEAD_REMOTE=1\)$/m);
     assert.doesNotMatch((await sb.run(["status", "pantry"])).out, /^remote/m, "without the variable: no line");
     assert.doesNotMatch((await sb.run(["status", "pantry"], { env: { STUDIO_PRODUCT_LEAD_REMOTE: "0" } })).out, /^remote/m);
-    // A pane started before the rename carries the old name; the new one wins when both are there.
-    assert.match((await sb.run(["status", "pantry"], { env: { STUDIO_PLANNER_REMOTE: "1" } })).out, /^remote {2}requested: /m);
-    assert.doesNotMatch((await sb.run(["status", "pantry"], { env: { STUDIO_PRODUCT_LEAD_REMOTE: "0", STUDIO_PLANNER_REMOTE: "1" } })).out, /^remote/m);
+    // The name from before the rename is not read: such a session is stopped and started again after the update.
+    assert.doesNotMatch((await sb.run(["status", "pantry"], { env: { STUDIO_PLANNER_REMOTE: "1" } })).out, /^remote/m);
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
     // --no-remote overrides the setting for one start.
     fresh(sb);

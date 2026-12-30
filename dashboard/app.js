@@ -513,7 +513,7 @@ function startArchitecture(m, data) {
         else li.removeAttribute("aria-current");
       }
     }
-    pick.value = v.flow;
+    pick.value = v.pick;
     player.hidden = !v.flow;
     player.querySelector(".step-count").textContent = v.stepLabel;
     const play = player.querySelector('[data-player="play"]');
@@ -557,9 +557,10 @@ function startArchitecture(m, data) {
     else if (btn.dataset.player) dispatch({ type: "step", delta: btn.dataset.player === "next" ? 1 : -1 });
     else if (btn.dataset.goto) dispatch({ type: "goto", index: Number(btn.dataset.goto) });
     else if (btn.dataset.showFlow) dispatch({ type: "flow", id: btn.dataset.showFlow }, true);
+    else if (btn.dataset.showGroup) dispatch({ type: "group", id: btn.dataset.showGroup }, true);
     else if (btn.hasAttribute("data-clear")) dispatch({ type: "close" });
   });
-  pick.addEventListener("change", () => dispatch({ type: "flow", id: pick.value }));
+  pick.addEventListener("change", () => dispatch({ type: "pick", value: pick.value }));
   document.addEventListener("keydown", (ev) => {
     if (ev.target instanceof Element && ev.target.closest("select, input, textarea")) return;
     const action = m.keyAction(state, ev.key);

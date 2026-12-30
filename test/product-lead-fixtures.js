@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, rmSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { main } from "../lib/product.js";
 import { monorepo, use } from "./product-fixtures.js";
@@ -56,6 +56,9 @@ export function sandbox({ max } = {}) {
   }
   symlinkSync(process.execPath, join(bin, "node"));
   writeFileSync(join(dump, "auth.json"), JSON.stringify(SUBSCRIPTION));
+  // studio link has linked this checkout's product-lead skill into the fixture's Claude config folder.
+  mkdirSync(join(m.root, ".claude", "skills"), { recursive: true });
+  if (!existsSync(join(m.root, ".claude", "skills", "product-lead"))) symlinkSync(resolve(import.meta.dirname, "..", "claude", "skills", "product-lead"), join(m.root, ".claude", "skills", "product-lead"));
   const socket = `studio-products-test-${randomBytes(6).toString("hex")}`;
   const env = {
     ...m.env,

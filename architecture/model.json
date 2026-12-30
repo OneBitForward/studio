@@ -19,11 +19,6 @@
       "kind": "machine"
     },
     {
-      "id": "factory",
-      "name": "Software Factory",
-      "kind": "outside"
-    },
-    {
       "id": "github",
       "name": "GitHub",
       "kind": "outside"
@@ -63,13 +58,7 @@
       "id": "team",
       "zone": "machine",
       "name": "Agent team",
-      "purpose": "The lead agent that plans and decides, and what it builds on."
-    },
-    {
-      "id": "factory",
-      "zone": "factory",
-      "name": "Software Factory",
-      "purpose": "The build machinery that turns a planned slice into merged code: the Senior Engineer and the Engineer write it, the Code Reviewer, the Security Reviewer and the Architecture Reviewer review it, and the automatic checks and branch rules decide when it may be merged. Its agents run on the Studio machine; its checks and branch rules run on GitHub."
+      "purpose": "The lead agent that plans, decides and reviews, the engineers and reviewers of the Software Factory, and what they build on."
     },
     {
       "id": "repos",
@@ -82,6 +71,13 @@
       "zone": "next",
       "name": "Planned",
       "purpose": "Agreed pieces that are not built yet."
+    }
+  ],
+  "groups": [
+    {
+      "id": "software-factory",
+      "name": "Software Factory",
+      "summary": "The build machinery that turns a planned slice into merged code. Its agents (the Senior Engineer, the Engineer and the three reviewers) run on the Studio machine; its automatic checks and branch rules run on GitHub."
     }
   ],
   "components": [
@@ -868,7 +864,7 @@
     },
     {
       "id": "security-reviewer",
-      "layer": "factory",
+      "layer": "team",
       "name": "Security Reviewer",
       "short": "Security Reviewer",
       "purpose": "A read-only reviewer that looks for security problems before every merge.",
@@ -880,11 +876,12 @@
           "value": "claude/agents/security-reviewer.md"
         }
       ],
-      "col": 1
+      "col": 0,
+      "group": "software-factory"
     },
     {
       "id": "architecture-reviewer",
-      "layer": "factory",
+      "layer": "team",
       "name": "Architecture Reviewer",
       "short": "Architecture Reviewer",
       "purpose": "A read-only reviewer that checks structure before merge.",
@@ -896,11 +893,12 @@
           "value": "claude/agents/architecture-reviewer.md"
         }
       ],
-      "col": 2
+      "col": 1,
+      "group": "software-factory"
     },
     {
       "id": "code-reviewer",
-      "layer": "factory",
+      "layer": "team",
       "name": "Code Reviewer",
       "short": "Code Reviewer",
       "purpose": "A different AI model that reviews every pull request.",
@@ -935,15 +933,16 @@
       "try": [
         "bin/studio review PR-NUMBER --no-post"
       ],
-      "col": 0
+      "col": 2,
+      "group": "software-factory"
     },
     {
       "id": "brain",
       "layer": "team",
-      "name": "Lead agent (the brain)",
+      "name": "Lead agent",
       "short": "Lead agent",
-      "purpose": "The top-tier model that plans, decides and reviews.",
-      "description": "The lead agent turns your direction into tasks, picks who builds each one, reviews the results and merges when every check passes. It does not do bulk building itself. It follows the working agreements, which are versioned in this repository and linked into every Claude session on the machine.",
+      "purpose": "The top-tier session that plans, decides and reviews.",
+      "description": "Inside a product it is the Product Lead; for work on the harness itself it is the studio's own top-tier session. Either way it turns your direction into tasks, briefs the Software Factory's engineers, reviews the results and merges when every check passes. It does not do bulk building itself. It follows the working agreements, which are versioned in this repository and linked into every Claude session on the machine.",
       "status": "live",
       "evidence": [
         {
@@ -963,7 +962,7 @@
     },
     {
       "id": "engineers",
-      "layer": "factory",
+      "layer": "team",
       "name": "Senior Engineer and Engineer",
       "short": "Engineers",
       "purpose": "Agents that write the code, chosen by how hard the task is.",
@@ -979,7 +978,8 @@
           "value": "claude/agents/senior-engineer.md"
         }
       ],
-      "col": 3
+      "col": 4,
+      "group": "software-factory"
     },
     {
       "id": "web-guidance",
@@ -1028,10 +1028,10 @@
     {
       "id": "shared-workflows",
       "layer": "repos",
-      "name": "Shared gates and templates",
-      "short": "Shared gates",
+      "name": "Shared checks and templates",
+      "short": "Shared checks",
       "purpose": "The studio's checks, packaged so every product repo uses the same standard.",
-      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A few repository checks fix themselves: the harness opens a pull request for the outdated pin, a missing caller or missing .npmrc lines, and merges it, like Dependabot's pin upgrades, once every required check passes and no review thread is open. A self-test proves the shared workflows against a tiny sample project. The Security Reviewer also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
+      "description": "Product repos call these shared workflows from two small files that offer no input to switch a gate off or lower it. The files are pinned to an exact studio version, and Dependabot proposes each upgrade as a pull request. A few repository checks fix themselves: the harness opens a pull request for the outdated pin, a missing caller or missing .npmrc lines, and merges it, like Dependabot's pin upgrades, once every required check passes and no review thread is open. A self-test proves the shared workflows against a tiny sample project. The shared security check also runs a dependency policy on every run, without installing or running any product code: every locked npm package must come from the public registry at its exact tarball with a sha512 hash, packages with install scripts must be on the repo's short approved list, package.json files use exact versions, and .npmrc switches install scripts off and holds back new releases for 14 days. On pull requests it also looks up when each newly added package version was published and fails if it is younger than 14 days, unless you approved an exception.",
       "status": "live",
       "evidence": [
         {
@@ -1103,7 +1103,7 @@
     },
     {
       "id": "branch-rules",
-      "layer": "factory",
+      "layer": "repos",
       "name": "Branch rules and auto-merge",
       "short": "Branch rules, merge",
       "purpose": "GitHub settings that make the checks mandatory before anything reaches main, so agents may merge on their own once everything passes.",
@@ -1118,11 +1118,12 @@
       "try": [
         "bin/studio doctor"
       ],
-      "col": 4
+      "col": 3,
+      "group": "software-factory"
     },
     {
       "id": "ci-gates",
-      "layer": "factory",
+      "layer": "repos",
       "name": "Automatic checks (CI)",
       "short": "Automatic checks",
       "purpose": "Tests, coverage and security scans that run on every pull request.",
@@ -1158,7 +1159,8 @@
           "value": "lib/workflow-pins-loader.js"
         }
       ],
-      "col": 5
+      "col": 4,
+      "group": "software-factory"
     },
     {
       "id": "harness-repo",

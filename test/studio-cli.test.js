@@ -77,9 +77,13 @@ test("link removes the links of the old role names that point into this checkout
 
   const dry = execFileSync(studio, ["link", "--dry-run"], { env: { ...process.env, ...SANDBOX.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "none.env") }, encoding: "utf8" });
   for (const rel of stale) {
-    assert.match(dry, new RegExp(`remove  ${join(home, rel).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(the old name`), rel);
+    const shown = join(home, rel).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // One line per link in a dry run: what would run, and nothing that reads as done.
+    assert.match(dry, new RegExp(`^\\[dry-run\\] rm -f ${shown} \\(the old name of a renamed agent or skill\\)$`, "m"), rel);
+    assert.equal(dry.split("\n").filter((l) => l.includes(join(home, rel))).length, 1, `one line for ${rel}`);
     assert.ok(lstatSync(join(home, rel)).isSymbolicLink(), `--dry-run removes nothing: ${rel}`);
   }
+  assert.doesNotMatch(dry, /^remove /m, "a dry run never says remove");
   const out = run(home, "link");
   for (const rel of stale) assert.equal(lstatSync(join(home, rel), { throwIfNoEntry: false }), undefined, `removed: ${rel}`);
   assert.match(out, /remove  .*skills\/product-planner \(the old name of a renamed agent or skill; its new name is linked\)/);
@@ -381,4 +385,37 @@ test("doctor studio-on-path: this checkout passes; missing, broken, another chec
   chmodSync(dest, 0o755);
   assert.match(check().title, /is not OneBit Studio/);
   assert.ok(!existsSync(join(sb.home, ".local", "bin")), "doctor never creates the link folder");
+});
+
+test("update warns about running Product Lead sessions (stop before, start after) and restarts an installed Console", () => {
+  const dir = tmp();
+  const fake = join(dir, "fakebin");
+  mkdirSync(fake);
+  // A fake tmux that lists two Product Lead sessions, one of them ended, and an unrelated session.
+  writeFileSync(join(fake, "tmux"), `#!/bin/sh\ncase "$*" in *list-sessions*) printf 'studio-product-pantry\\t1767000000\\t0\\nstudio-product-atlas\\t1767000000\\t1\\nother\\t1\\t0\\n' ;; esac\nexit 0\n`);
+  chmodSync(join(fake, "tmux"), 0o755);
+  const home = join(dir, "home");
+  mkdirSync(home);
+  const state = join(dir, "state");
+  mkdirSync(state, { mode: 0o700 });
+  const env = { ...process.env, ...SANDBOX.env, HOME: home, STUDIO_TEST_HOME: home, PATH: `${fake}:${SANDBOX.env.PATH}`, STUDIO_STATE_DIR: state, STUDIO_BIN_DIRS: "", STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_CONFIG_FILE: join(dir, "no-such-machine.local.env") };
+  const update = () => spawnSync(studio, ["--dry-run", "update"], { env, encoding: "utf8" });
+  let r = update();
+  assert.match(r.stdout, /Product Lead sessions are running: pantry\n/);
+  assert.match(r.stdout, /Stop each one before updating \([^)]*product stop NAME\) and start it again after \([^)]*product start NAME\)/);
+  assert.match(r.stdout, /Start the Product Lead sessions again so they load the update \(pantry\)/);
+  assert.ok(r.stdout.indexOf("Product Lead sessions are running") < r.stdout.indexOf("[dry-run] git"), "the warning comes before the pull");
+  assert.ok(!r.stdout.includes("atlas"), "an ended session is not listed");
+  assert.ok(!/Console service/.test(r.stdout), "no Console service installed: nothing to restart");
+  // Installed: restart, and only restart.
+  const svc = process.platform === "darwin" ? join(home, "Library", "LaunchAgents", "com.onebitstudio.console.plist") : join(home, ".config", "systemd", "user", "studio-console.service");
+  mkdirSync(dirname(svc), { recursive: true });
+  writeFileSync(svc, "x");
+  r = update();
+  assert.match(r.stdout, /Restarting the Console service so it runs the update\.\n\[dry-run\] studio console restart/);
+  assert.ok(!/console (install|uninstall|stop)/.test(r.stdout));
+  // No sessions: no warning.
+  writeFileSync(join(fake, "tmux"), "#!/bin/sh\nexit 0\n");
+  r = update();
+  assert.ok(!r.stdout.includes("Product Lead sessions"));
 });

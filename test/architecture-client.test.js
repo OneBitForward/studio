@@ -106,3 +106,31 @@ test("view of an idle or broken state is the intro", () => {
   assert.equal(view(DATA, { ...IDLE, mode: "flow", flow: "gone" }).pane, "intro");
   assert.equal(view({}, { ...IDLE, mode: "component", component: "x" }).pane, "component");
 });
+
+test("a group (the Software Factory) is chosen from the flow chooser or the address and highlights its parts", () => {
+  const g = DATA.groups.find((x) => x.id === "software-factory");
+  assert.deepEqual([...g.nodes].sort(), ["architecture-reviewer", "branch-rules", "ci-gates", "code-reviewer", "engineers", "security-reviewer"]);
+  const st = run(IDLE, { type: "pick", value: "group:software-factory" });
+  assert.deepEqual(st, { ...IDLE, mode: "group", group: "software-factory" });
+  const v = view(DATA, st);
+  assert.equal(v.pane, "group:software-factory");
+  assert.equal(v.pick, "group:software-factory", "the chooser shows the group");
+  assert.equal(v.flow, "", "no flow player for a group");
+  assert.equal(v.dim, true);
+  assert.deepEqual(Object.keys(v.nodes).sort(), [...g.nodes].sort());
+  assert.ok(Object.values(v.nodes).every((c) => c === "current"));
+  assert.equal(v.edges[edgeKey("engineers", "code-reviewer")] ?? v.edges[edgeKey("code-reviewer", "engineers")] ?? "none", DATA.links.some((l) => [l.from, l.to].sort().join() === "code-reviewer,engineers") ? "current" : "none");
+  for (const k of Object.keys(v.edges)) {
+    const [a, b] = k.split(">");
+    assert.ok(g.nodes.includes(a) && g.nodes.includes(b), `${k} joins two members`);
+  }
+  // A flow from the same chooser, an unknown group, and the address.
+  assert.equal(view(DATA, run(IDLE, { type: "pick", value: "secret" })).pick, "secret");
+  assert.deepEqual(run(IDLE, { type: "pick", value: "group:ghost" }), IDLE);
+  assert.deepEqual(run(IDLE, { type: "pick", value: "" }), IDLE);
+  assert.deepEqual(initialState(DATA, { hash: "#g-software-factory" }), { ...IDLE, mode: "group", group: "software-factory" });
+  assert.deepEqual(initialState(DATA, { hash: "#g-ghost" }), IDLE);
+  assert.deepEqual(run(st, { type: "close" }), IDLE);
+  assert.deepEqual(keyAction(st, "Escape"), { type: "close" });
+  assert.equal(keyAction(st, "ArrowRight"), null);
+});
