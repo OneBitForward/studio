@@ -285,7 +285,7 @@ test("one plural helper: 1 warning everywhere, never 1 warnings", () => {
   assert.doesNotMatch(layout({ title: "x", current: "", body: "" }), /1 warnings/);
 });
 
-test("the navigation is the design system's sidebar (nav, nav item with sub-items, status), a scrolling row on narrow screens, fixed while the page scrolls on wide ones", () => {
+test("the navigation is the design system's sidebar (nav, nav item with sub-items, status), a top bar with a menu sheet on narrow screens (the design system's row is overridden), fixed while the page scrolls on wide ones", () => {
   const html = layout({ title: "x", current: "architecture", body: "" });
   assert.match(html, /<aside class="ob-sidebar">/);
   // Needs you (the home page) first, then Health with its areas.
@@ -300,7 +300,10 @@ test("the navigation is the design system's sidebar (nav, nav item with sub-item
   const sticky = /@container \(width >= 760px\) \{\n {4}\.studio-shell \.ob-sidebar \{([^}]*)\}\n {2}\}/.exec(own);
   assert.ok(sticky, "a sticky sidebar rule inside the wide container query");
   for (const decl of ["position: sticky;", "inset-block-start: 0;", "align-self: start;", "block-size: 100dvh;", "overflow-y: auto;"]) assert.ok(sticky[1].includes(decl), decl);
-  assert.doesNotMatch(own.replace(sticky[0], ""), /position: (sticky|fixed)/, "nothing else is pinned (the narrow top row scrolls with the page)");
+  // Narrow: the top bar is the only other pinned thing (sticky), and the open menu sheet (fixed, console-mobile.test.js).
+  const rest = own.replace(sticky[0], "");
+  assert.equal((rest.match(/position: sticky/g) || []).length, 1, "only the narrow top bar is sticky");
+  assert.equal((rest.match(/position: fixed/g) || []).length, 1, "only the open menu sheet is fixed");
   // A check's detail line starts on the title's line: title-start exists only because the design
   // system's check row names a "title" area in both its wide and its narrow grid.
   assert.match(own, /\.studio-check__detail \{ grid-column: title-start \/ -1;/);

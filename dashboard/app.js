@@ -163,7 +163,8 @@ async function recheckInPlace(form) {
     const open = new Set([...document.querySelectorAll("[data-health-list] li[data-key] > details[open]")].map((d) => d.parentElement.dataset.key));
     swap("[data-health-summary]", data.summary);
     swap("[data-health-list]", data.list);
-    swap('.ob-sidebar > nav[aria-label="Console"]', data.nav);
+    swap('.ob-sidebar nav[aria-label="Console"]', data.nav);
+    syncBarCount();
     for (const li of document.querySelectorAll("[data-health-list] li[data-key]")) if (open.has(li.dataset.key)) li.querySelector("details").open = true;
     if (notice) notice.replaceChildren(...(data.notice ? [calloutEl("warning", "Not checked again yet", data.notice)] : []));
     showToast(data.message);
@@ -185,6 +186,56 @@ document.addEventListener("submit", (ev) => {
   ev.preventDefault();
   recheckInPlace(form);
 });
+
+// ---------- Narrow screens: the menu sheet (a popover opened by the Menu button, no script needed to open) ----------
+// The popover gives Escape, focus return to the button and the top layer. Script adds what it lacks: the page
+// behind is inert while the sheet is open, the sheet is announced as a dialog, a link closes it at once, and a
+// page restored from the back/forward cache or a window grown to the wide layout never shows it open.
+const sheet = document.getElementById("studio-menu");
+const menuButton = document.querySelector("[popovertarget=studio-menu].studio-bar__menu");
+const behind = () => [document.getElementById("main"), document.querySelector(".studio-skip"), document.querySelector(".studio-bar")].filter(Boolean);
+function syncBarCount() {
+  const bar = document.querySelector("[data-bar-count]");
+  if (!bar) return;
+  const n = document.querySelector("[data-needs-count]")?.firstChild?.textContent ?? "0";
+  bar.firstChild.textContent = n;
+  bar.hidden = !(Number(n) > 0);
+}
+if (sheet && typeof sheet.showPopover === "function") {
+  // setOpen: the one place that sets or clears everything the open sheet changes (also used to reset it).
+  const setOpen = (open) => {
+    for (const el of behind()) el.toggleAttribute("inert", open);
+    document.documentElement.classList.toggle("studio-menu-open", open);
+    if (open) {
+      sheet.setAttribute("role", "dialog");
+      sheet.setAttribute("aria-modal", "true");
+      sheet.setAttribute("aria-label", "Menu");
+    } else {
+      for (const a of ["role", "aria-modal", "aria-label"]) sheet.removeAttribute(a);
+    }
+    menuButton?.setAttribute("aria-expanded", String(open));
+  };
+  setOpen(false);
+  sheet.addEventListener("beforetoggle", (ev) => setOpen(ev.newState === "open"));
+  sheet.addEventListener("toggle", (ev) => {
+    if (ev.newState === "open") sheet.querySelector("[autofocus]")?.focus();
+  });
+  sheet.addEventListener("click", (ev) => {
+    const link = ev.target instanceof Element && ev.target.closest("a[href]");
+    if (link && !ev.defaultPrevented && ev.button === 0 && !(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey)) sheet.hidePopover();
+  });
+  const closeIfOpen = () => {
+    if (sheet.matches(":popover-open")) sheet.hidePopover();
+  };
+  // A page restored from the back/forward cache: close the sheet if it was open, and in any case clear what
+  // an open sheet sets (inert, dialog role, scroll lock) when it is not open.
+  addEventListener("pageshow", (ev) => {
+    if (!ev.persisted) return;
+    closeIfOpen();
+    if (!sheet.matches(":popover-open")) setOpen(false);
+  });
+  matchMedia("(width >= 760px)").addEventListener("change", (ev) => ev.matches && closeIfOpen());
+}
 
 // ---------- "How to update": a disclosure for the update command below the title row ----------
 // Without script the control is a link to the section, which CSS shows while it is the :target.
@@ -257,7 +308,7 @@ async function loadInPlace(part) {
   } catch {
     return unexpected();
   }
-  const nav = doc.querySelector('.ob-sidebar > nav[aria-label="Console"]');
+  const nav = doc.querySelector('.ob-sidebar nav[aria-label="Console"]');
   let root;
   if (part.main) {
     const main = document.getElementById("main");
@@ -274,7 +325,8 @@ async function loadInPlace(part) {
     root = document.importNode(fresh, true);
     old.replaceWith(root);
   }
-  if (nav) document.querySelector('.ob-sidebar > nav[aria-label="Console"]')?.replaceWith(nav);
+  if (nav) document.querySelector('.ob-sidebar nav[aria-label="Console"]')?.replaceWith(nav);
+  syncBarCount();
   initDisclosures(root);
   announce("The check finished. The results are shown.");
   // Still waiting (for example the overview, where another area is still running): keep going.
