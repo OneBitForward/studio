@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
-import { loadProduct } from "../lib/product-check.js";
+import { loadProduct, shown } from "../lib/product-check.js";
 import { join } from "node:path";
 import { approvalProblems, main } from "../lib/product.js";
+import { coverageBlock, questionsPage } from "../dashboard/pages.js";
 import { main as directorMain } from "../lib/director-cli.js";
 import { ask, findQuestion, record, withdraw } from "../lib/director.js";
 import { approvalSummary, bindingOf, commitWarnings, coverage, diskEntries, fingerprintOf, gatePaths, gateStatus, loadApprovals, previewMatch, readRecords, shortFingerprint, withGitCache } from "../lib/approvals.js";
@@ -893,4 +894,61 @@ test("preview: when the open question's bound commit is gone from the working co
   const r = await run(["preview", NAME, "--screenshots", join(m.root, "shots")], { STUDIO_CHROME: process.execPath }, { chromeRunner: shoot });
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.err, new RegExp(`^WARNING: This preview does NOT match what ${ref} covers \\(fingerprint [0-9a-f]{7}\\): its files cannot be compared`, "m"));
+});
+
+// ---------- malformed stored shapes never throw ----------
+
+test("malformed bindings and approval records: every shape is invalid, none throws, and the Questions page, status and the list still work", async () => {
+  const good = () => ({ v: 1, gate: "spec", commit: "a".repeat(40), fingerprint: "b".repeat(64), count: 2, covers: [SPEC_FILE, `${PROTO}/`], files: [SPEC_FILE] });
+  assert.equal(bindingProblem(good()), null, "the base shape is valid");
+  const bindings = [
+    null, 1, "x", [], [good()], {},
+    { ...good(), extra: 1 }, (({ files, ...b }) => b)(good()),
+    { ...good(), v: "1" }, { ...good(), gate: ["spec"] }, { ...good(), gate: { toString: 1 } }, { ...good(), gate: "__proto__" },
+    { ...good(), commit: 1 }, { ...good(), commit: null }, { ...good(), fingerprint: ["b".repeat(64)] },
+    { ...good(), count: "2" }, { ...good(), count: -1 }, { ...good(), count: 1e300 },
+    { ...good(), covers: [null] }, { ...good(), covers: [1] }, { ...good(), covers: [{}] }, { ...good(), covers: [[SPEC_FILE]] }, { ...good(), covers: [{ endsWith: 1 }] },
+    { ...good(), covers: "docs/" }, { ...good(), covers: [] }, { ...good(), covers: Array.from({ length: 100000 }, () => SPEC_FILE) },
+    { ...good(), files: [null] }, { ...good(), files: [7] }, { ...good(), files: [{}] }, { ...good(), files: [[]] }, { ...good(), files: {} },
+    { ...good(), files: Array.from({ length: 100000 }, () => SPEC_FILE) }, { ...good(), files: ["/etc/passwd"] }, { ...good(), files: ["a/../b"] },
+  ];
+  for (const b of bindings) {
+    let why;
+    assert.doesNotThrow(() => (why = bindingProblem(b)), JSON.stringify(b)?.slice(0, 80));
+    assert.equal(typeof why, "string", `invalid: ${JSON.stringify(b)?.slice(0, 80)}`);
+    const q = { ref: "Q-9", project: NAME, kind: "question", action: "question", tier: "chat", summary: "s", options: ["approve", "changes"], status: "open", ageSeconds: 1, approval: b };
+    assert.doesNotThrow(() => questionsPage([q], { csrf: "t", drifted: new Map() }));
+    assert.equal(coverageBlock(q), "");
+  }
+  const rec = { v: 1, product: NAME, gate: "spec", ref: "Q-1", commit: "a".repeat(40), fingerprint: "b".repeat(64), approvedAt: "2026-12-30T10:00:00.000Z", via: "cli" };
+  const goodRec = { ...rec, digest: sha256(recordPayload(rec)) };
+  assert.equal(recordProblem(goodRec), null);
+  const records = [
+    null, 0, "x", [], [goodRec], {}, { ...goodRec, extra: 1 }, (({ digest, ...r }) => r)(goodRec),
+    ...["product", "gate", "ref", "commit", "fingerprint", "approvedAt", "via", "digest"].flatMap((k) => [null, 1, [], {}, { toString: 1 }, "x"].map((v) => ({ ...goodRec, [k]: v }))),
+    { ...goodRec, v: [1] },
+  ];
+  for (const r of records) {
+    let why;
+    assert.doesNotThrow(() => (why = recordProblem(r)), JSON.stringify(r)?.slice(0, 80));
+    assert.equal(typeof why, "string", `invalid: ${JSON.stringify(r)?.slice(0, 80)}`);
+  }
+  // Stored in a real question store: question lines with these bindings and record lines with these shapes.
+  const { m, state, request, approve, status, run } = setup();
+  approve(await request("spec"));
+  const qfile = join(state, "director", "questions.jsonl");
+  const base = JSON.parse(readFileSync(qfile, "utf8").split("\n")[0]);
+  writeFileSync(qfile, readFileSync(qfile, "utf8") + bindings.map((b, i) => JSON.stringify({ ...base, ref: `Q-${100 + i}`, approval: b })).join("\n") + "\n" + ["null", "[]", "1", "{\"ref\": 5}"].join("\n") + "\n");
+  const afile = join(state, "director", "approvals.jsonl");
+  writeFileSync(afile, readFileSync(afile, "utf8") + records.map((r) => JSON.stringify(r)).join("\n") + "\nnot json\n");
+  const s = await status("spec");
+  assert.equal(s.gates[0].state, "approved", "the intact approval still stands");
+  assert.equal((await run(["list", "--json"])).code, 0);
+  const loaded = loadApprovals(state);
+  assert.equal(loaded.problems.length, records.length + 1, "each damaged record line is reported");
+  assert.doesNotThrow(() => questionsPage(loaded.questions, { csrf: "t", drifted: new Map() }));
+  assert.equal(typeof approvalSummary(m.dir, NAME, state, loaded).spec, "object");
+  assert.deepEqual(commitWarnings({ root: m.dir, name: NAME, stateDir: state }), []);
+  // A stored value that even String() cannot convert is shown as "?" (an answer text, a note).
+  assert.deepEqual([shown({ toString: 1 }), shown(5), shown(null)], ["?", "5", "null"]);
 });
