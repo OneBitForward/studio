@@ -55,7 +55,20 @@ test("documentation allowlist: exact https hosts only; subdomain, suffix, user n
     "https://nodejs.org/a%2eb": /plain path/,
     "https://nodejs.org/a\\b": /plain path/,
     "https://nodejs.org\\api": /plain path/,
+    "https://nodejs.org/a/%2e%2e/api/": /plain path/,
+    "https://nodejs.org/a/%2E%2E/api/": /plain path/,
+    "https://nodejs.org/a/%252Fb": /plain path/,
+    "https://nodejs.org/a/%255cb": /plain path/,
+    "https://nodejs.org/a/%252e%252e/api": /plain path/,
+    "https://nodejs.org/a/%25252fb": /plain path/,
   };
+  // As leadFetchProblem sees them: the address as written reaches the path checks, not its normalised form.
+  for (const u of ["https://nodejs.org/a/%2e%2e/api/", "https://nodejs.org/a/../api/", "https://nodejs.org/a\\..\\api/", "https://nodejs.org/api\\fs.html", "https://nodejs.org//api/", "https://nodejs.org/a/%252e%252e/api", "https://nodejs.org/a/%252Fb", "https://NODEJS.org/a/%2E%2E/api/"]) {
+    assert.match(leadFetchProblem(u, new Set(), HOSTS) ?? "allowed", /documentation host of the harness allowlist/, u);
+  }
+  assert.equal(leadFetchProblem("https://nodejs.org/api/fs.html", new Set(), HOSTS), null);
+  assert.equal(leadFetchProblem("https://NodeJS.org/api/fs.html", new Set(), HOSTS), null, "host matching uses the normalised form");
+  assert.equal(leadFetchProblem("https://nodejs.org/api/%25", new Set(), HOSTS), null, "a plain %25 is no encoded separator");
   for (const [u, why] of Object.entries(bad)) assert.match(String(docsUrlProblem(u, HOSTS)), why, u);
   // A full-width dot is the same host to the URL parser, and the normalised form is what gets fetched.
   assert.equal(normaliseUrl("https://react\u3002dev/learn"), "https://react.dev/learn");
