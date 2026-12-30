@@ -34,7 +34,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   const ctx = { cli: "studio", csrf: 'c"s' };
   assert.equal(researchBlock(P, undefined, ctx), "", "no state folder: no block");
   const none = researchBlock(P, null, ctx);
-  assert.match(none, /Validation research:<\/strong> not run yet/);
+  assert.match(none, /Market Analyst research:<\/strong> not run yet/);
   assert.match(none, /action="\/products\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
   assert.match(PRIVACY, /DuckDuckGo/);
@@ -54,7 +54,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   // On the Products page, through ctx.research; waiting text for the Validation states.
   const page = productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [P] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", null]]) });
   assert.match(page, /id="research-pantry"/);
-  assert.match(page, /The market research runs, or the planner is summarising it/);
+  assert.match(page, /The Market Analyst is researching the market, or the Product Lead is summarising it/);
 });
 
 test("view: the stored document under an untrusted-research note; a bad name or no state folder refused", () => {
@@ -66,7 +66,7 @@ test("view: the stored document under an untrusted-research note; a bad name or 
   assert.equal(empty.code, 200);
   assert.match(empty.html, /No research yet/);
   writeStatus(st, "pantry", { state: "done", finishedAt: "2026-12-30T10:00:00Z" });
-  writePrivate(join(st, "research", "pantry", "validation.md"), `# pantry: validation research\n\n> UNTRUSTED RESEARCH. x\n\n## Recommendation\ngo ${HOSTILE}\n`);
+  writePrivate(join(st, "research", "products", "pantry", "validation.md"), `# pantry: validation research\n\n> UNTRUSTED RESEARCH. x\n\n## Recommendation\ngo ${HOSTILE}\n`);
   const r = researchView(st, "pantry", { cli: "studio" });
   assert.match(r.html, /Untrusted research/);
   assert.match(r.html, /go &lt;script&gt;/);
@@ -161,7 +161,7 @@ test("route: Run research needs POST, the same origin and the CSRF token, and ru
 test("route: the research view needs a session, renders escaped, refuses a bad name", async () => {
   assert.equal((await request("/products/research?name=pantry", { headers: { Cookie: undefined } })).status, 401);
   writeStatus(st, "pantry", { state: "done", finishedAt: "2026-12-30T10:00:00Z", recommendation: "go" });
-  writePrivate(join(st, "research", "pantry", "validation.md"), `# pantry: validation research\n\n## Sources\nPricing — https://shop.example.com/pricing ${HOSTILE}\n`);
+  writePrivate(join(st, "research", "products", "pantry", "validation.md"), `# pantry: validation research\n\n## Sources\nPricing — https://shop.example.com/pricing ${HOSTILE}\n`);
   const r = await request("/products/research?name=pantry");
   assert.equal(r.status, 200);
   assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -180,7 +180,7 @@ test("stale: after a failed or running rerun, the stored document is marked as t
   writeStatus(st2, "pantry", { state: "failed", reason: "timeout", message: "took too long" });
   assert.equal(readResearch(st2, ["pantry"]).get("pantry").hasDocument, false);
   assert.doesNotMatch(researchBlock(P, readResearch(st2, ["pantry"]).get("pantry"), { csrf: "t" }), /View/);
-  writePrivate(join(st2, "research", "pantry", "validation.md"), "# pantry: validation research\n\n## Recommendation\ngo\n");
+  writePrivate(join(st2, "research", "products", "pantry", "validation.md"), "# pantry: validation research\n\n## Recommendation\ngo\n");
   const s = readResearch(st2, ["pantry"]).get("pantry");
   assert.equal(s.hasDocument, true);
   assert.match(researchBlock(P, s, { csrf: "t" }), />View the previous research<\/a> \(not from the latest run\)/);

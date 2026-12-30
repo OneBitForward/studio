@@ -54,7 +54,7 @@ export function researchBlock(p, status, ctx = {}) {
   const button = status?.state !== "running" && p.location === "kickoff"
     ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
     : "";
-  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Validation research:</strong> ${line} ${pill}${view}</p>${button}</div>`;
+  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${button}</div>`;
 }
 
 // inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
@@ -120,7 +120,7 @@ export function researchPage(name, doc, status, ctx = {}) {
   const stale = doc !== null && status?.state !== "done"
     ? callout("warning", "Not from the latest run", status?.state === "running" ? "A new research run is under way. This is the previous research: check its date and brief in the header." : `The latest run failed (${String(status?.message ?? status?.reason ?? "unknown").slice(0, 240)}). This is the previous research: check its date and brief in the header, and run it again for the current brief.`, { role: "status" })
     : "";
-  const note = callout("warning", "Untrusted research", "A model wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
+  const note = callout("warning", "Untrusted research", "The Market Analyst, an AI model, wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
   const body = doc === null
     ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
     : `${head}${stale}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;

@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/research.js";
-import { LOCK, MARKER, check, install, mcpConfig, parseLock, serverCommand, SERVERS } from "../lib/research-mcp.js";
+import { LOCK, LOCK_IN, lockAgeProblems, lockCutoff, MARKER, check, doctorLine, findPython, install, mcpConfig, parseLock, prerequisites, serverCommand, SERVERS } from "../lib/research-mcp.js";
 import { readDocument, readStatus, writeStatus } from "../lib/research-state.js";
 import { TOOLS } from "../lib/research-hook.js";
 import { HEADINGS } from "../lib/research-doc.js";
@@ -57,7 +57,8 @@ test("mcp: install creates the venv in a new folder with hashes required and whe
   const st = tmp();
   const calls = [];
   // A run that fails leaves nothing behind and says why.
-  assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", run: () => { throw Object.assign(new Error("x"), { stderr: "no matching distribution" }); } }), /could not be installed: no matching distribution/);
+  assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", python: "/usr/bin/python3.12", run: () => { throw Object.assign(new Error("x"), { stderr: "no matching distribution" }); } }), /could not be installed: no matching distribution/);
+  assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", python: null, env: { PATH: "/nonexistent" }, run: () => assert.fail("never runs") }), /no Python 3\.12 or newer is installed[^]*brew install python@3\.15/);
   assert.equal(existsSync(join(st, "research", "venv")), false);
   assert.throws(() => install(st, { uv: null }), /uv is not installed/);
   const run2 = (cmd, args, opts) => {
@@ -71,7 +72,7 @@ test("mcp: install creates the venv in a new folder with hashes required and whe
       for (const s of Object.values(SERVERS)) writeFileSync(join(target, "bin", s.script), "");
     }
   };
-  assert.deepEqual(install(st, { uv: "/opt/homebrew/bin/uv", run: run2, env: { PATH: "/usr/bin", HOME: "/h", UV_INDEX_URL: "https://evil.example/", PIP_INDEX_URL: "x", HTTPS_PROXY: "http://p" } }), { changed: true });
+  assert.deepEqual(install(st, { uv: "/opt/homebrew/bin/uv", python: "/usr/bin/python3.12", run: run2, env: { PATH: "/usr/bin", HOME: "/h", UV_INDEX_URL: "https://evil.example/", PIP_INDEX_URL: "x", HTTPS_PROXY: "http://p" } }), { changed: true });
   const [venvCall, pipCall] = calls.slice(-2);
   assert.deepEqual(venvCall[1].slice(0, 6), ["venv", "--no-config", "--python-preference", "only-system", "--python", ">=3.12"]);
   assert.ok(pipCall[1].includes("--require-hashes") && pipCall[1].includes("--no-deps") && pipCall[1].includes("--no-build"));
@@ -99,8 +100,8 @@ test("mcp: the servers by absolute path, Python isolated, no private addresses, 
 
 const launch = (over = {}) => {
   const stateDir = "/state";
-  const dir = "/state/research/pantry/run";
-  const o = { stateDir, node: "/opt/homebrew/bin/node", dir, settingsFile: "/state/research/pantry/settings.json", mcpFile: "/state/research/pantry/mcp.json", model: "opus", prompt: "P" };
+  const dir = "/state/research/products/pantry/run";
+  const o = { stateDir, node: "/opt/homebrew/bin/node", dir, settingsFile: "/state/research/products/pantry/settings.json", mcpFile: "/state/research/products/pantry/mcp.json", model: "opus", prompt: "P" };
   const settings = R.researchSettings({ node: o.node, dir });
   const mcp = mcpConfig(stateDir);
   const args = R.researchArgs(o);
@@ -112,7 +113,7 @@ test("launch: the pinned arguments, settings that allow nothing, and a hook that
   assert.doesNotThrow(() => R.assertSafeResearchLaunch(l));
   assert.deepEqual(l.args.slice(0, 7), ["-p", "--restricted", "--tools", "", "--setting-sources", "", "--disable-slash-commands"]);
   assert.deepEqual(l.settings.permissions, { defaultMode: "dontAsk", allow: [], deny: [...R.DENY] });
-  assert.equal(l.settings.hooks.PreToolUse[0].hooks[0].command, `'/opt/homebrew/bin/node' '${new URL("../lib/research-hook.js", import.meta.url).pathname}' '/state/research/pantry/run' || exit 2`);
+  assert.equal(l.settings.hooks.PreToolUse[0].hooks[0].command, `'/opt/homebrew/bin/node' '${new URL("../lib/research-hook.js", import.meta.url).pathname}' '/state/research/products/pantry/run' || exit 2`);
   const bad = [
     [(x) => x.args.push("--dangerously-skip-permissions"), /pinned research launch/],
     [(x) => { x.args[3] = "Bash"; }, /pinned research launch/],
@@ -171,8 +172,8 @@ test("init check: exactly the two tools, no skills, slash commands, plugins or e
 
 test("caller: the Director, or the planner of this very product; every other agent or CI session refused", () => {
   assert.equal(R.caller({ PATH: "/bin" }, "pantry"), "director");
-  assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", CLAUDECODE: "1" }, "pantry"), "planner");
-  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "other" }, "pantry"), (e) => e.code === "agent" && /planner of other; a planner researches its own product only/.test(e.message));
+  assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", CLAUDECODE: "1" }, "pantry"), "product-lead");
+  assert.throws(() => R.caller({ STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "other" }, "pantry"), (e) => e.code === "agent" && /Product Lead of other; a Product Lead researches its own product only/.test(e.message));
   for (const env of [{ CLAUDECODE: "1" }, { CI: "true" }, { CLAUDECODE: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, { CODEX_SANDBOX: "1", STUDIO_PLANNER_PRODUCT: "pantry" }, { GITHUB_ACTIONS: "true" }]) {
     assert.throws(() => R.caller(env, "pantry"), (e) => e.code === "agent", JSON.stringify(env));
   }
@@ -243,9 +244,9 @@ test("start: the committed brief only, one run at a time, at most three a day, t
   assert.equal(r.by, "director");
   assert.equal(r.status.state, "running");
   assert.match(notes[0], /^Research for pantry started \(by you; opus; at most 15 minutes, 20 searches, 30 pages\)/);
-  const job = JSON.parse(readFileSync(join(st, "research", "pantry", "job.json"), "utf8"));
-  assert.equal(job.briefSha, createHash("sha256").update(readFileSync(join(st, "research", "pantry", "brief.txt"))).digest("hex"));
-  assert.match(readFileSync(join(st, "research", "pantry", "brief.txt"), "utf8"), /A pantry app for families/);
+  const job = JSON.parse(readFileSync(join(st, "research", "products", "pantry", "job.json"), "utf8"));
+  assert.equal(job.briefSha, createHash("sha256").update(readFileSync(join(st, "research", "products", "pantry", "brief.txt"))).digest("hex"));
+  assert.match(readFileSync(join(st, "research", "products", "pantry", "brief.txt"), "utf8"), /A pantry app for families/);
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "running");
   writeStatus(st, "pantry", { state: "failed", reason: "x" });
   R.start({ name: "pantry" }, ctx, deps(co));
@@ -274,8 +275,8 @@ test("start: refusals before anything runs", () => {
   // The planner: its own product, once Brief is done in the committed STATUS.md.
   refuse({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" } }, deps(checkout({ briefDone: false })), "brief-open");
   const { ctx, notes } = startCtx({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", CLAUDECODE: "1" } });
-  assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).by, "planner");
-  assert.match(notes[0], /by its planner/);
+  assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).by, "product-lead");
+  assert.match(notes[0], /by its Product Lead/);
   const { ctx: c2 } = startCtx();
   assert.throws(() => R.start({ name: "Pantry" }, c2, deps(co)), (e) => e.code === "usage");
   assert.throws(() => R.start({ name: "a--b" }, c2, deps(co)), (e) => e.code === "usage");
@@ -319,26 +320,25 @@ test("runSession: the answer on success; stopped on a bad init, a tool outside t
 
 // ---------- the worker ----------
 
-async function startedRun({ script, visibility = "PUBLIC", commitDoc, env = {} } = {}) {
+async function startedRun({ script, env = {} } = {}) {
   const co = checkout();
   const { st, ctx, notes } = startCtx({ claude: fakeClaude(script ?? `require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`), env });
   fakeVenv(st);
   R.start({ name: "pantry" }, ctx, deps(co));
-  const commits = [];
-  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, timeoutMs: 5000, visibility: () => visibility, commitDoc: commitDoc ?? (async (a) => (commits.push(a), "abc1234")) });
-  return { st, notes, commits, co };
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, timeoutMs: 5000 });
+  return { st, notes, co };
 }
 
-test("worker: a good run stores the document in the state folder and never commits it to a public repository", async () => {
-  const { st, notes, commits } = await startedRun();
+test("worker: a good run stores the document in the state folder only, never in a working copy or a repository", async () => {
+  const { st, notes, co } = await startedRun();
   const s = readStatus(st, "pantry");
   assert.equal(s.state, "done");
   assert.equal(s.recommendation, "change direction");
   assert.equal(s.searches, 1);
   assert.equal(s.fetches, 0);
-  assert.equal(s.committed, null);
-  assert.match(s.commitNote, /acme\/platform is public, and research never goes into a public repository/);
-  assert.deepEqual(commits, []);
+  assert.equal(s.committed, undefined, "never committed anywhere");
+  assert.equal(execFileSync("git", ["-C", co, "log", "--all", "--format=%s"], { encoding: "utf8" }).includes("Validation research"), false);
+  assert.equal(existsSync(join(co, "docs/products/pantry/validation.md")), false);
   const doc = readDocument(st, "pantry");
   assert.match(doc, /^# pantry: validation research\n\n> UNTRUSTED RESEARCH\./);
   assert.match(doc, /^- "meal app pricing"$/m);
@@ -346,27 +346,17 @@ test("worker: a good run stores the document in the state folder and never commi
   assert.equal(s.docSha, createHash("sha256").update(doc).digest("hex"));
   assert.match(notes.at(-1), /Research for pantry is done: recommendation change direction/);
   // The settings written for the session allow nothing.
-  assert.deepEqual(JSON.parse(readFileSync(join(st, "research", "pantry", "settings.json"), "utf8")).permissions.allow, []);
+  assert.deepEqual(JSON.parse(readFileSync(join(st, "research", "products", "pantry", "settings.json"), "utf8")).permissions.allow, []);
   assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: st } }), doc);
+  writeFileSync(join(st, "research", "products", "pantry", "validation.md"), `${doc}\u202e\u0007tail`);
+  assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: st } }), `${doc}tail`, "show strips control and direction characters");
+  writeFileSync(join(st, "research", "products", "pantry", "validation.md"), doc);
   assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: st, STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" } }), doc);
   assert.throws(() => R.show("pantry", { env: { STUDIO_STATE_DIR: st, CLAUDECODE: "1" } }), (e) => e.code === "agent");
   const later = R.status("pantry", { env: { STUDIO_STATE_DIR: st } }, { briefSha: "0".repeat(64) });
   assert.equal(later.status.briefChanged, true);
   assert.match(later.line, /the brief changed since/);
   assert.equal(R.status("pantry", { env: { STUDIO_STATE_DIR: st } }, { briefSha: s.briefSha }).status.briefChanged, undefined);
-});
-
-test("worker: committed only to a private repository; unknown visibility is not private", async () => {
-  const priv = await startedRun({ visibility: "PRIVATE" });
-  assert.equal(priv.commits.length, 1);
-  assert.equal(priv.commits[0].name, "pantry");
-  assert.match(readStatus(priv.st, "pantry").commitNote, /committed to product\/pantry-kickoff \(abc1234\) because acme\/platform is private/);
-  const unknown = await startedRun({ visibility: null });
-  assert.deepEqual(unknown.commits, []);
-  assert.match(readStatus(unknown.st, "pantry").commitNote, /did not say whether acme\/platform is private/);
-  const failing = await startedRun({ visibility: "PRIVATE", commitDoc: async () => { throw new Error("worktree busy"); } });
-  assert.equal(readStatus(failing.st, "pantry").state, "done");
-  assert.match(readStatus(failing.st, "pantry").commitNote, /not committed: worktree busy/);
 });
 
 test("worker: failures are recorded in the Director's words and reported", async () => {
@@ -376,7 +366,17 @@ test("worker: failures are recorded in the Director's words and reported", async
   assert.equal(s.reason, "output-shape");
   assert.match(s.message, /did not follow the template/);
   assert.equal(readDocument(bad.st, "pantry"), null, "no document from a bad answer");
-  assert.match(bad.notes.at(-1), /^Research for pantry failed: /);
+  assert.equal(bad.notes.at(-1), "Research for pantry failed: the Market Analyst's answer did not follow the template. Details: studio product research status pantry", "fixed text per reason, nothing model-derived");
+  // stderr or model text in a failure is stored as one clean line, and never reaches the notice.
+  const noisy = await startedRun({ script: `process.stderr.write("boom \\u202eevil\\u0007\\u009b\\nsecond line\\u2066"); process.exit(1);` });
+  const ns = readStatus(noisy.st, "pantry");
+  assert.equal(ns.state, "failed");
+  assert.doesNotMatch(ns.message, /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u202e\u2066]/);
+  assert.doesNotMatch(noisy.notes.at(-1), /boom|evil|second/);
+  assert.match(noisy.notes.at(-1), /^Research for pantry failed: [^\n]+\. Details: studio product research status pantry$/);
+  const { statusLine } = await import("../lib/research-state.js");
+  assert.equal(statusLine({ state: "failed", message: "a\u202eb\u0007c\nd\u200be" }), "failed: abc de");
+  assert.equal(statusLine({ state: "done", finishedAt: "2026-12-30\u202e", searches: "9\u202e", fetches: -1 }), "done 2026-12-30 (0 searches, 0 pages)");
   const tool = await startedRun({ script: `out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write" }] } }); setTimeout(() => {}, 3000);` });
   assert.equal(readStatus(tool.st, "pantry").reason, "tool-outside");
   await assert.rejects(R.worker("pantry", { env: { STUDIO_STATE_DIR: tmp() } }), /no job for this run/);
@@ -386,23 +386,16 @@ test("worker: failures are recorded in the Director's words and reported", async
 test("doctor: MCP servers, claude and the research login, read-only", () => {
   assert.equal(R.doctor({}).status, "warn");
   const st = tmp();
-  assert.match(R.doctor({ STUDIO_STATE_DIR: st }).title, /research MCP servers: not installed/);
+  assert.match(R.doctor({ STUDIO_STATE_DIR: st }, { mcp: { uv: "/u", python: "/p" } }).title, /research MCP servers: not installed/);
+  const missing = R.doctor({ STUDIO_STATE_DIR: st }, { mcp: { uv: null, python: null } });
+  assert.equal(missing.title, "research MCP servers: uv and Python 3.12 or newer missing, so they cannot be installed");
+  assert.equal(missing.fix, "brew install uv && brew install python@3.15 && bin/studio update");
   fakeVenv(st);
   assert.match(R.doctor({ STUDIO_STATE_DIR: st }, { claude: "/bin/claude", run: () => "{}" }).fix, /^studio product research login$/);
   mkdirSync(join(st, "research", "claude"), { recursive: true });
   const ok = R.doctor({ STUDIO_STATE_DIR: st, STUDIO_RESEARCH_MODEL: "sonnet" }, { claude: "/bin/claude", run: () => JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }) });
   assert.equal(ok.status, "pass");
   assert.equal(ok.detail, "model sonnet");
-});
-
-test("repoVisibility: GitHub's answer, anything else unknown (never treated as private)", () => {
-  let seen;
-  assert.equal(R.repoVisibility("acme/platform", { PATH: "/bin", GH_TOKEN: "t" }, (c, a, o) => { seen = [c, a, o.env]; return "PRIVATE\n"; }), "PRIVATE");
-  assert.deepEqual(seen[1], ["repo", "view", "acme/platform", "--json", "visibility", "--jq", ".visibility"]);
-  assert.equal(seen[2].GH_PROMPT_DISABLED, "1");
-  assert.equal(R.repoVisibility("acme/platform", {}, () => "PUBLIC"), "PUBLIC");
-  assert.equal(R.repoVisibility("acme/platform", {}, () => "private"), null);
-  assert.equal(R.repoVisibility("acme/platform", {}, () => { throw new Error("offline"); }), null);
 });
 
 test("mcp CLI: usage, check and doctor lines (offline)", () => {
@@ -414,11 +407,77 @@ test("mcp CLI: usage, check and doctor lines (offline)", () => {
   let r = run(["check"]);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /not installed/);
-  assert.match(run(["doctor"]).stdout, /^status warn\ntitle research MCP servers: not installed\n[^]*fix bin\/studio update\n$/);
+  assert.match(run(["doctor"]).stdout, /^status warn\ntitle research MCP servers: [^]*fix [^\n]*bin\/studio update\n$/);
   fakeVenv(st);
   assert.equal(run(["check"]).status, 0);
   assert.match(run(["doctor"]).stdout, /^status pass\n/);
   r = run(["install"]);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /match config\/research-mcp\/requirements\.txt/);
+});
+
+test("worker entry: a broken run ends failed with a fixed message; research.js imports no planner module", async () => {
+  const src = readFileSync(new URL("../lib/research.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /planner(?:-tools)?\.js/);
+  const W = await import("../lib/research-worker.js");
+  const st = tmp();
+  writeStatus(st, "pantry", { state: "running", pid: process.pid });
+  assert.equal(await W.run("pantry", { STUDIO_STATE_DIR: st }, { worker: async () => {} }), 0);
+  assert.equal(await W.run("pantry", { STUDIO_STATE_DIR: st }, { worker: async () => { throw new Error("boom \u202e"); } }), 1);
+  const s = readStatus(st, "pantry");
+  assert.equal(s.reason, "worker-error");
+  assert.doesNotMatch(s.message, /boom/, "nothing error-derived in the stored message");
+  // As a process: no job in the state folder, so it exits 1 and leaves no running status behind.
+  const st2 = tmp();
+  const p = spawnSync(process.execPath, [new URL("../lib/research-worker.js", import.meta.url).pathname, "pantry"], { env: { PATH: process.env.PATH, STUDIO_STATE_DIR: st2 }, encoding: "utf8" });
+  assert.equal(p.status, 1);
+  assert.match(p.stderr, /research worker: worker: no job for this run/);
+  assert.equal(readStatus(st2, "pantry"), null);
+});
+test("mcp prerequisites: Python 3.12+ found by name on PATH or in Homebrew's folders; each missing piece named with its command", () => {
+  const have = new Set(["/opt/homebrew/bin/python3.15", "/usr/bin/python3.11", "/usr/bin/python3.12"]);
+  assert.equal(findPython({ PATH: "/usr/bin" }, (p) => have.has(p)), "/usr/bin/python3.12");
+  assert.equal(findPython({ PATH: "relative:/nowhere" }, (p) => have.has(p)), "/opt/homebrew/bin/python3.15");
+  assert.equal(findPython({ PATH: "/usr/bin" }, (p) => p === "/usr/bin/python3.11"), null, "3.11 is too old");
+  assert.deepEqual(prerequisites({}, { uv: "/u", python: "/p" }), []);
+  assert.deepEqual(prerequisites({}, { uv: "/u", python: null }), [{ missing: "Python 3.12 or newer", fix: "brew install python@3.15" }]);
+  const st = tmp();
+  assert.match(doctorLine(st, {}, { uv: null, python: "/p" }).title, /^research MCP servers: uv missing/);
+  fakeVenv(st);
+  assert.equal(doctorLine(st, {}, { uv: null, python: null }).status, "pass", "installed is enough");
+  assert.match(readFileSync(new URL("../Brewfile", import.meta.url), "utf8"), /^brew "python@3\.15"$/m);
+});
+
+// The day the lockfile (or its input) last changed: today when either differs from HEAD, else HEAD's commit day for
+// the newer of the two. In a shallow CI checkout, git log can only see HEAD, so the date can be later than the real
+// change (never earlier): the check is then stricter, not looser.
+function lockChangedOn() {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const git = (...a) => execFileSync("git", ["-C", join(LOCK, ".."), ...a], { encoding: "utf8" }).trim();
+    if (git("status", "--porcelain", "--", "requirements.txt", "requirements.in")) return today;
+    return git("log", "-1", "--format=%cs", "--", "requirements.txt", "requirements.in") || today;
+  } catch {
+    return today;
+  }
+}
+
+test("lockfile age: compiled with the recorded cutoff, at least 14 days before it changed, no later calendar release", () => {
+  const inText = readFileSync(LOCK_IN, "utf8");
+  const lockText = readFileSync(LOCK, "utf8");
+  assert.match(lockCutoff(inText), /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(lockAgeProblems({ inText, lockText, changedOn: lockChangedOn() }), []);
+  // What it refuses.
+  const cut = lockCutoff(inText);
+  assert.match(lockAgeProblems({ inText: inText.replace(/^# exclude-newer: .*$/m, ""), lockText, changedOn: "2027-01-01" })[0], /does not record its cutoff/);
+  assert.equal(lockCutoff("# exclude-newer: 2026-02-30"), null, "not a real date");
+  assert.match(lockAgeProblems({ inText, lockText: lockText.replace(` --exclude-newer ${cut}`, ""), changedOn: "2027-01-01" }).join(), /header does not show it was compiled with --exclude-newer/);
+  const day = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  assert.deepEqual(lockAgeProblems({ inText, lockText, changedOn: day(cut, 14) }), [], "exactly 14 days");
+  assert.match(lockAgeProblems({ inText, lockText, changedOn: day(cut, 13) }).join(), /less than 14 days before the lockfile changed/);
+  assert.match(lockAgeProblems({ inText, lockText, changedOn: "" }).join(), /unknown/);
+  const late = lockText.replace(/^regex==\S+/m, "regex==2026.12.32");
+  assert.match(lockAgeProblems({ inText, lockText: late, changedOn: "2027-06-01" }).join(), /regex==2026\.12\.32 names a release date \(2026-12-31\) on or after the cutoff/);
+  assert.match(lockAgeProblems({ inText, lockText: lockText.replace(/^mcp-server-fetch==\S+/m, "mcp-server-fetch==2026.1.1"), changedOn: "2027-06-01" }).join(), /mcp-server-fetch==2026\.12\.11 from requirements\.in is not in the lockfile/);
+  assert.match(lockAgeProblems({ inText, lockText: `${lockText}\nbroken line\n`, changedOn: "2027-06-01" }).join(), /not an exact pin with hashes/);
 });

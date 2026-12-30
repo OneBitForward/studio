@@ -23,7 +23,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
   assert.match(html, /<h1>How a product goes from idea to live<\/h1>/);
-  assert.match(html, /5 live &middot; 2 partly built &middot; 0 planned/);
+  assert.match(html, /4 live &middot; 3 partly built &middot; 0 planned/);
   assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief validation spec architecture build launch maintain">/);
   assert.ok(!/data-arch[ >]/.test(html), "the Architecture script does not start here");
   assert.match(html, /<svg class="map-svg lc-svg" [^>]*role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">/);
@@ -229,7 +229,7 @@ test("diagram: layout, description, narrow stack and labels", () => {
   assert.deepEqual(l.gates.map((g) => [g.stage, g.telegram]), [["validation", true], ["spec", true], ["architecture", true], ["launch", false]]);
   assert.equal(l.arrows.length, 6);
   const d = lifecycleDescription(MODEL);
-  assert.match(d, /^The stages run from left to right: 1, Brief \(Live\); 2, Validation \(Live\); 3, Spec and prototype \(Live\)/);
+  assert.match(d, /^The stages run from left to right: 1, Brief \(Live\); 2, Validation \(Partly built\); 3, Spec and prototype \(Live\)/);
   assert.match(d, /Launch ends with your approval \(console or terminal\)/);
   assert.match(d, /A review loop runs inside Build and Maintain/);
   const stack = renderLifecycleStack(MODEL);

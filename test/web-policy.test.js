@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { briefRuns, extractUrls, fetchProblem, normaliseUrl, queryProblem, readSeen, recordSeen, responseText, verbatimRun, QUERY_MAX, SEEN_MAX } from "../lib/web-policy.js";
+import { briefRuns, extractUrls, fetchProblem, normaliseUrl, queryProblem, responseText, verbatimRun, QUERY_MAX } from "../lib/web-policy.js";
+import { readSeen, recordSeen, SEEN_MAX } from "../lib/seen-urls.js";
 
 test("normaliseUrl: http and https on the default port only, no credentials, fragment dropped, host lowercased", () => {
   assert.equal(normaliseUrl("https://Example.COM/Pricing?a=1#plans"), "https://example.com/Pricing?a=1");
@@ -77,4 +78,15 @@ test("seen record: exact addresses only, appended once, a link or a non-file ref
   assert.equal(readSeen(big).size, SEEN_MAX);
   recordSeen(big, ["https://f.example.com/"], "search");
   assert.equal(readSeen(big).has("https://f.example.com/"), false, "full: nothing more is recorded");
+});
+
+test("web-policy is a pure leaf: its only import is the secret shapes, which import nothing; director re-exports them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = (f) => readFileSync(new URL(`../lib/${f}`, import.meta.url), "utf8");
+  assert.deepEqual([...src("web-policy.js").matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]), ["./secret-shapes.js"]);
+  assert.deepEqual([...src("secret-shapes.js").matchAll(/^import /gm)], []);
+  const d = await import("../lib/director.js");
+  const s = await import("../lib/secret-shapes.js");
+  assert.equal(d.secretKind, s.secretKind);
+  assert.equal(s.secretKind("ghp_abcdefghijklmnopqrstuvwxyz0123"), "GitHub token");
 });

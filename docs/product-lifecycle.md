@@ -13,7 +13,7 @@ Status: **Live** works today. **Partly built** works, with the missing pieces na
 ```mermaid
 flowchart LR
   s_brief["1. Brief"]
-  s_validation["2. Validation"]
+  s_validation["2. Validation (Partly built)"]
   s_spec["3. Spec and prototype"]
   s_architecture["4. Architecture"]
   s_build["5. Build"]
@@ -34,7 +34,7 @@ flowchart LR
   s_launch -.->|"asks you to approve: Console or terminal"| director
   classDef partly stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class s_launch,s_maintain partly
+  class s_validation,s_launch,s_maintain partly
 ```
 
 ## Who takes part
@@ -101,15 +101,15 @@ In the studio now:
 
 ### 2. Validation
 
-Before anything is designed, a research session checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction. **Live.**
+Before anything is designed, the Market Analyst, a separate research session, checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction. **Partly built.**
 
 Who: planner session, you.
 
 What you do:
 
-- Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The planner may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.
-- Read the research on the product's card (View research) and the planner's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.
-- Answer the planner's question with go, no-go or change direction. On change direction, say in your own words what should change when the planner asks.
+- Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The Product Lead may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.
+- Read the research on the product's card (View research) and the Product Lead's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.
+- Answer the Product Lead's question with go, no-go or change direction. On change direction, say in your own words what should change when the Product Lead asks.
 
 Goes in:
 
@@ -117,10 +117,10 @@ Goes in:
 
 Comes out:
 
-- The research document (untrusted research, kept on this machine; committed to the product's branch only when the repository is private): `~/.local/state/studio/research/<name>/validation.md` (on the Studio machine)
+- The research document (untrusted research, kept on this machine only, never in a repository): `~/.local/state/studio/research/products/<name>/validation.md` (on the Studio machine)
 - The stage tracker, with the reference of your go or no-go: `docs/products/<name>/STATUS.md`
 
-What ends it: The stage ends only when you answer go. The planner asks one question with the options go, no-go and change direction. studio product status checks that the answer is a real, answered question for this product: go approves Validation, and no-go stops the product (nothing after it starts until you decide again). If you answer change direction, the planner at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again when the change is more than wording, and asks you again with a new question. A free-text answer never counts as an approval. No spec work starts before go.
+What ends it: The stage ends only when you answer go. The Product Lead asks one question with the options go, no-go and change direction. studio product status checks that the answer is a real, answered question for this product: go approves Validation, and no-go stops the product (nothing after it starts until you decide again). If you answer change direction, the Product Lead at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again when the change is more than wording, and asks you again with a new question. A free-text answer never counts as an approval. No spec work starts before go.
 
 - Asked with --action question or --action proposal-low-risk.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
@@ -145,6 +145,13 @@ In the studio now:
 - File `lib/research-doc.js`
 - File `config/research-mcp/requirements.txt`
 - File `lib/validation-gate.js`
+
+Not built yet:
+
+- A first real run is recorded: the real DuckDuckGo search and fetch servers from the locked install, the research session's own subscription sign-in (studio product research login) and the configured model.
+- That run shows search results yield addresses the hook lets the session read, and the fetch server refuses private addresses and follows redirects safely.
+- The real model writes the ten-heading document with a go, no-go or change direction recommendation within 15 minutes, 20 searches and 30 pages.
+- The start-up event of a subscription session is checked (its apiKeySource value) and the Director's go or no-go is recorded and verified by studio product status.
 
 ### 3. Spec and prototype
 

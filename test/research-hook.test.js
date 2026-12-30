@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FETCH_TOOL, SEARCH_TOOL, countAfterAppend, loadRun, postToolUse, preToolUse } from "../lib/research-hook.js";
-import { DAILY_RUNS, DAY_MS, ResearchError, ensureProductDir, readDocument, readSmall, readStatus, recordStart, runsToday, statusLine, writePrivate, writeStatus } from "../lib/research-state.js";
+import { configDir, productDir, venvDir, DAILY_RUNS, DAY_MS, ResearchError, ensureProductDir, readDocument, readSmall, readStatus, recordStart, runsToday, statusLine, writePrivate, writeStatus } from "../lib/research-state.js";
 
 const HOOK = new URL("../lib/research-hook.js", import.meta.url).pathname;
 const BRIEF = "A pantry app that tells families what to cook tonight from what is already in the fridge.";
@@ -147,34 +147,34 @@ test("state: private folders and files, the daily cap, a dead worker reads as fa
   assert.equal(readStatus(st, "pantry"), null);
   ensureProductDir(st, "pantry");
   assert.equal(statSync(st).mode & 0o777, 0o700);
-  assert.equal(statSync(join(st, "research", "pantry")).mode & 0o777, 0o700);
+  assert.equal(statSync(join(st, "research", "products", "pantry")).mode & 0o777, 0o700);
   assert.throws(() => ensureProductDir(st, "../x"), ResearchError);
   assert.throws(() => readStatus(st, "Bad"), /not a product name/);
   writeStatus(st, "pantry", { state: "running", pid: process.pid, startedAt: "2026-12-30T10:00:00.000Z" });
-  assert.equal(statSync(join(st, "research", "pantry", "status.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(st, "research", "products", "pantry", "status.json")).mode & 0o777, 0o600);
   assert.equal(readStatus(st, "pantry").state, "running");
   assert.equal(readStatus(st, "pantry", { isAlive: () => false }).reason, "worker-gone");
   writeStatus(st, "pantry", { state: "running", pid: 0 });
   assert.equal(readStatus(st, "pantry").state, "failed");
-  writeFileSync(join(st, "research", "pantry", "status.json"), "{torn");
+  writeFileSync(join(st, "research", "products", "pantry", "status.json"), "{torn");
   assert.equal(readStatus(st, "pantry").reason, "status-unreadable");
-  writeFileSync(join(st, "research", "pantry", "status.json"), JSON.stringify({ state: "pwned" }));
+  writeFileSync(join(st, "research", "products", "pantry", "status.json"), JSON.stringify({ state: "pwned" }));
   assert.equal(readStatus(st, "pantry").reason, "status-unreadable");
   const now = Date.parse("2026-12-30T12:00:00Z");
   recordStart(st, "pantry", "director", now - DAY_MS - 1000);
   for (let i = 0; i < DAILY_RUNS; i++) recordStart(st, "pantry", "planner", now - i * 1000);
   assert.equal(runsToday(st, "pantry", now), DAILY_RUNS);
-  writeFileSync(join(st, "research", "pantry", "runs.jsonl"), "junk\n" + JSON.stringify({ ts: new Date(now + DAY_MS).toISOString() }) + "\n", { flag: "a" });
+  writeFileSync(join(st, "research", "products", "pantry", "runs.jsonl"), "junk\n" + JSON.stringify({ ts: new Date(now + DAY_MS).toISOString() }) + "\n", { flag: "a" });
   assert.equal(runsToday(st, "pantry", now), DAILY_RUNS, "junk and future records do not count");
   for (let i = 0; i < 60; i++) recordStart(st, "pantry", "director", now);
-  assert.equal(readFileSync(join(st, "research", "pantry", "runs.jsonl"), "utf8").trim().split("\n").length, 50);
+  assert.equal(readFileSync(join(st, "research", "products", "pantry", "runs.jsonl"), "utf8").trim().split("\n").length, 50);
   assert.equal(readDocument(st, "pantry"), null);
-  writePrivate(join(st, "research", "pantry", "validation.md"), "doc");
+  writePrivate(join(st, "research", "products", "pantry", "validation.md"), "doc");
   assert.equal(readDocument(st, "pantry"), "doc");
-  const link = join(st, "research", "pantry", "l.md");
-  symlinkSync(join(st, "research", "pantry", "validation.md"), link);
+  const link = join(st, "research", "products", "pantry", "l.md");
+  symlinkSync(join(st, "research", "products", "pantry", "validation.md"), link);
   assert.equal(readSmall(link, 100), null, "never through a link");
-  assert.equal(readSmall(join(st, "research", "pantry", "validation.md"), 1), null, "too large reads as nothing");
+  assert.equal(readSmall(join(st, "research", "products", "pantry", "validation.md"), 1), null, "too large reads as nothing");
   const other = mkdtempSync(join(tmpdir(), "studio-rs-"));
   symlinkSync(other, join(other, "research"));
   assert.throws(() => ensureProductDir(other, "pantry"), /not a plain folder/);
@@ -187,4 +187,64 @@ test("statusLine: one line for status and the Console", () => {
   assert.match(statusLine({ state: "done", finishedAt: "2026-12-30T10:20:00Z", briefChanged: true }), /the brief changed since/);
   assert.equal(statusLine({ state: "failed", message: "not signed in" }), "failed: not signed in");
   assert.equal(statusLine({ state: "failed" }), "failed: unknown");
+});
+
+test("state: products named claude or venv never touch the session's login or the MCP servers' folder", () => {
+  const st = mkdtempSync(join(tmpdir(), "studio-rs-"));
+  for (const name of ["claude", "venv"]) {
+    writeStatus(st, name, { state: "failed", reason: "x" });
+    recordStart(st, name, "director");
+    writePrivate(join(st, "research", "products", name, "validation.md"), `doc ${name}`);
+    assert.equal(readDocument(st, name), `doc ${name}`);
+  }
+  assert.deepEqual(readdirSync(join(st, "research")).sort(), ["products"], "nothing at research/claude or research/venv");
+  assert.equal(configDir(st), join(st, "research", "claude"));
+  assert.equal(venvDir(st), join(st, "research", "venv"));
+  assert.notEqual(productDir(st, "claude"), configDir(st));
+  assert.notEqual(productDir(st, "venv"), venvDir(st));
+});
+
+test("state: who started a run is stored as product-lead; the old word planner reads the same", () => {
+  const st = mkdtempSync(join(tmpdir(), "studio-rs-"));
+  writeStatus(st, "pantry", { state: "done", by: "planner" });
+  assert.equal(readStatus(st, "pantry").by, "product-lead");
+  writeStatus(st, "pantry", { state: "done", by: "director" });
+  assert.equal(readStatus(st, "pantry").by, "director");
+});
+
+test("hook: at most 50 links kept per page, 30 per search result and 300 from pages in a whole run", async () => {
+  const { readSeen, readEntries } = await import("../lib/seen-urls.js");
+  const { PAGE_LINKS_MAX, RUN_PAGE_LINKS_MAX, SEARCH_LINKS_MAX } = await import("../lib/web-policy.js");
+  assert.deepEqual([PAGE_LINKS_MAX, SEARCH_LINKS_MAX, RUN_PAGE_LINKS_MAX], [50, 30, 300]);
+  const dir = runDir({ searches: 20, fetches: 30 });
+  const seen = () => readSeen(join(dir, "seen.jsonl"));
+  const links = (tag, n) => Array.from({ length: n }, (_, i) => `https://${tag}.example.com/p/${i}`);
+  postToolUse({ tool_name: SEARCH_TOOL, tool_response: results(...links("s", 45)) }, dir);
+  assert.equal(seen().size, 30, "a search result: its first 30 addresses");
+  assert.ok(seen().has("https://s.example.com/p/29") && !seen().has("https://s.example.com/p/30"));
+  const page = (tag, n) => postToolUse({ tool_name: FETCH_TOOL, tool_input: { url: "https://s.example.com/p/0" }, tool_response: [{ type: "text", text: links(tag, n).join(" ") }] }, dir);
+  page("a", 80);
+  assert.equal(seen().size, 80, "a page: its first 50 links");
+  assert.ok(seen().has("https://a.example.com/p/49") && !seen().has("https://a.example.com/p/50"));
+  for (const t of ["b", "c", "d", "e", "f", "g", "h"]) page(t, 50);
+  const entries = readEntries(join(dir, "seen.jsonl"));
+  assert.equal(entries.filter((e) => e.from === "page").length, 300, "pages together: 300 links, then no more");
+  assert.equal(entries.filter((e) => e.from === "search").length, 30);
+  assert.equal(seen().has("https://g.example.com/p/0"), false, "past the run's cap nothing is kept");
+  assert.equal(pre(dir, FETCH_TOOL, { url: "https://g.example.com/p/0" }).permissionDecision, "deny");
+  // Search results still count on their own after the page links are used up.
+  postToolUse({ tool_name: SEARCH_TOOL, tool_response: results("https://late.example.com/") }, dir);
+  assert.equal(seen().has("https://late.example.com/"), true);
+});
+
+test("hook: an allowed page read carries the normalised address as updatedInput; a denial carries none", () => {
+  const dir = runDir({ searches: 2, fetches: 3 });
+  postToolUse({ tool_name: SEARCH_TOOL, tool_response: results("https://shop.example.com/pricing") }, dir);
+  const ok = pre(dir, FETCH_TOOL, { url: "https://SHOP.example.com/pricing#top", max_length: 5000 });
+  assert.equal(ok.permissionDecision, "allow");
+  assert.deepEqual(ok.updatedInput, { url: "https://shop.example.com/pricing", max_length: 5000 });
+  const no = pre(dir, FETCH_TOOL, { url: "https://other.example.com/" });
+  assert.equal(no.permissionDecision, "deny");
+  assert.equal(no.updatedInput, undefined);
+  assert.equal(pre(dir, SEARCH_TOOL, { query: "meal planning apps" }).updatedInput, undefined, "a search is passed on as asked");
 });

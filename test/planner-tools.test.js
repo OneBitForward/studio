@@ -340,24 +340,3 @@ test("commit and install: they act on the checkout the planner session was start
   assert.throws(() => P.readTarget(x.state, "Bad"), /not a product name/);
   rmSync(x.state, { recursive: true, force: true });
 });
-
-test("commitKickoffFile: writes one product document and commits only that path on the kickoff branch", async () => {
-  const { m, wt } = await kickoff();
-  // Other work in the worktree, staged and unstaged, stays out of this commit.
-  write(wt, { "docs/products/pantry/spec.md": "# Spec draft\n", "other.txt": "x\n" });
-  g(wt, "add", "other.txt");
-  const r = T.commitKickoffFile({ co: m.dir, name: "pantry", rel: "docs/products/pantry/validation.md", text: "# pantry: validation research\n", message: "Validation research for pantry", planner: P });
-  assert.equal(r.nothing, false);
-  assert.equal(g(wt, "show", "--name-only", "--format=", "HEAD"), "docs/products/pantry/validation.md");
-  assert.equal(g(wt, "show", "HEAD:docs/products/pantry/validation.md"), "# pantry: validation research");
-  assert.match(g(wt, "status", "--porcelain"), /^A {2}other\.txt$/m, "the staged file is still only staged");
-  assert.equal(T.commitKickoffFile({ co: m.dir, name: "pantry", rel: "docs/products/pantry/validation.md", text: "# pantry: validation research\n", message: "again", planner: P }).nothing, true);
-  for (const rel of ["docs/products/larder/validation.md", "docs/products/pantry/../x.md", "README.md", "docs/products/pantry/sub/x.md", "docs/products/pantry/x.html"]) {
-    assert.throws(() => T.commitKickoffFile({ co: m.dir, name: "pantry", rel, text: "x", message: "m", planner: P }), /not a product document path/, rel);
-  }
-  assert.throws(() => T.commitKickoffFile({ co: m.dir, name: "pantry", rel: "docs/products/pantry/validation.md", text: "x".repeat(300 * 1024), message: "m", planner: P }), /too large/);
-  assert.throws(() => T.commitKickoffFile({ co: m.dir, name: "pantry", rel: "docs/products/pantry/validation.md", text: "x", message: "", planner: P }));
-  rmSync(join(wt, "docs/products/pantry/validation.md"));
-  symlinkSync("/etc/hosts", join(wt, "docs/products/pantry/validation.md"));
-  assert.throws(() => T.commitKickoffFile({ co: m.dir, name: "pantry", rel: "docs/products/pantry/validation.md", text: "y", message: "m", planner: P }), /not a plain file/);
-});

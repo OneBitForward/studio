@@ -434,7 +434,7 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   assert.match(r.out, /problem stage Brief: state must be one of/);
   assert.match((await run(m, ["list"])).out, /^pantry\tSTATUS.md malformed/m);
   // A launched product is in Maintain, whether its tracker has five rows (written before Maintain existed) or six.
-  const launchedRows = [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
+  const launchedRows = [["Brief", "done", "2026-12-01", ""], ["Validation", "approved", "2026-12-01", "Q-1"], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
   const file = join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md");
   writeFileSync(file, STATUS("pantry", { stages: launchedRows }));
   r = await run(m, ["status", "pantry"]);
@@ -651,6 +651,8 @@ test("approval refs in STATUS.md must be real answered questions of this product
   const q = (project, options, action = "question") => ask(state, { project, action, summary: "Stage ready for review", options }).question.ref;
   const approved = q("pantry", ["approve", "changes"]);
   record(state, { ref: approved, answer: "approve", source: "cli", by: "cli:test" });
+  const go = q("pantry", ["go", "no-go", "change direction"]);
+  record(state, { ref: go, answer: "go", source: "cli", by: "cli:test" });
   const changes = q("pantry", ["approve", "changes"]);
   record(state, { ref: changes, answer: "changes", source: "cli", by: "cli:test" });
   const open = q("pantry", ["approve", "changes"]);
@@ -697,7 +699,7 @@ test("approval refs in STATUS.md must be real answered questions of this product
   assert.match(approvalProblems(stage(approved), "pantry", undefined)[0].message, /cannot be verified/);
   // through the CLI: status and check both report it
   const m = monorepo();
-  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", "Q-999"], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", go], ["Spec and prototype", "approved", "2026-12-21", "Q-999"], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
   write(m.dir, { ...productFiles("pantry"), "docs/products/pantry/STATUS.md": STATUS("pantry", { stages }) });
   const env = { ...m.env, STUDIO_STATE_DIR: state };
   let r = await run(m, ["status", "pantry"], { env });
@@ -710,7 +712,7 @@ test("approval refs in STATUS.md must be real answered questions of this product
   const listed = async (e = env) => JSON.parse((await run(m, ["list", "--json"], { env: e })).out).products.find((p) => p.name === "pantry");
   let p = await listed();
   assert.deepEqual([p.current, p.unverified, p.stages[2].verified, p.branch], ["Spec and prototype", 1, false, null]);
-  assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 1, "no question store: nothing verifies");
+  assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 2, "no question store: nothing verifies (Validation and Spec)");
   g(m.dir, "checkout", "--quiet", "-b", "try-out");
   assert.equal((await listed()).branch, "try-out", "the main checkout's branch, when it is not the default branch");
   g(m.dir, "checkout", "--quiet", "-");
@@ -1010,7 +1012,7 @@ test("studio product research: routing, usage, JSON refusals; agents other than 
   assert.equal(JSON.parse(r.out).code, "agent");
   r = await run({ ...m, env: { ...env, STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "larder" } }, ["research", "pantry"]);
   assert.equal(r.code, 1);
-  assert.match(r.err, /a planner researches its own product only/);
+  assert.match(r.err, /a Product Lead researches its own product only/);
   r = await run({ ...m, env: { ...env, STUDIO_AGENT: "1" } }, ["research", "login"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /Director's, at a terminal/);

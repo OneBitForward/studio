@@ -156,7 +156,7 @@ export function waitingFor(p) {
   const t = p.current;
   if (t === "Validation" && state === "stopped") return { you: false, text: "Stopped: you answered no-go at Validation. Nothing more happens for it unless you decide again." };
   if (t === "Validation" && state === "waiting for Director") return { you: true, text: "you. Read the research and answer go, no-go or change direction on the Questions page." };
-  if (t === "Validation" && state === "in progress") return { you: false, text: "The market research runs, or the planner is summarising it for you." };
+  if (t === "Validation" && state === "in progress") return { you: false, text: "The Market Analyst is researching the market, or the Product Lead is summarising it for you." };
   if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
   if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
   if (state === "waiting for Director") return { you: true, text: `you. Answer the open question about ${t} on the Questions page.` };

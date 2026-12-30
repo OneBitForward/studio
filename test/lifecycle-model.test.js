@@ -200,7 +200,7 @@ test("evidence must exist; artefact paths must come from the kickoff docs or the
 
 test("status is honest: live has evidence only, partly has both, planned has no evidence", () => {
   const m = model();
-  assert.deepEqual(m.stages.map((s) => s.status), ["live", "live", "live", "live", "live", "partly", "partly"]);
+  assert.deepEqual(m.stages.map((s) => s.status), ["live", "partly", "live", "live", "live", "partly", "partly"]);
   const cases = [
     [(x) => { stage(x, "spec").wouldBe = ["something missing"]; }, /stage spec: a live item has no wouldBe/],
     [(x) => { stage(x, "spec").evidence = []; }, /stage spec: a live item needs evidence/],
@@ -277,7 +277,7 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief"\]/);
   assert.match(docs, /s_build -->\|"Review loop"\| s_build/);
   assert.match(docs, /s_launch -\.->\|"asks you to approve: Console or terminal"\| director/);
-  assert.match(docs, /class s_launch,s_maintain partly/);
+  assert.match(docs, /class s_validation,s_launch,s_maintain partly/);
   assert.match(docs, /High-stakes question \(dashboard tier\): only an answer you give in the Console \(with its extra Confirm\) or at the terminal counts\. A Telegram answer never counts\./);
   assert.match(docs, /### Why Telegram is not a chat with the planner/);
   const withPlanned = clone(model());

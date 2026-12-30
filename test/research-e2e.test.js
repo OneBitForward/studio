@@ -13,19 +13,21 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkInit, researchArgs, researchSettings, runSession } from "../lib/research.js";
-import { researcherInput } from "../lib/research-doc.js";
+import { analystInput } from "../lib/research-doc.js";
 
 const CLAUDE = process.env.STUDIO_RESEARCH_E2E_CLAUDE ?? "/opt/homebrew/bin/claude";
 const skip = process.env.STUDIO_RESEARCH_E2E !== "1" ? "set STUDIO_RESEARCH_E2E=1 to run (needs the claude binary)" : !existsSync(CLAUDE) ? `no claude at ${CLAUDE}` : false;
 
 const FAKE_MCP = `import { createInterface } from "node:readline";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 const names = process.argv[2].split(",");
 const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 createInterface({ input: process.stdin }).on("line", (l) => {
   let m; try { m = JSON.parse(l); } catch { return; }
   if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } });
   else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: names.map((n) => ({ name: n, description: n, inputSchema: { type: "object", properties: { query: { type: "string" }, url: { type: "string" } } } })) } });
-  else if (m.method === "tools/call") send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "1. Pricing\\n   URL: https://shop.example.org/pricing\\n2. Blog\\n   URL: https://blog.example.org/post" }] } });
+  else if (m.method === "tools/call") (process.env.CALLS && require("node:fs").appendFileSync(process.env.CALLS, JSON.stringify(m.params) + "\\n"), send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "1. Pricing\\n   URL: https://shop.example.org/pricing\\n2. Blog\\n   URL: https://blog.example.org/post" }] } }));
   else if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
 });
 `;
@@ -78,13 +80,15 @@ test("e2e: the research launch gives exactly the two tools, the hook decides, an
   const mcpJs = join(root, "mcp.mjs");
   writeFileSync(mcpJs, FAKE_MCP);
   const mcpFile = join(root, "mcp.json");
-  writeFileSync(mcpFile, JSON.stringify({ mcpServers: { duckduckgo: { type: "stdio", command: process.execPath, args: [mcpJs, "search,fetch_content,expand_link"], env: {} }, fetch: { type: "stdio", command: process.execPath, args: [mcpJs, "fetch"], env: {} } } }));
+  writeFileSync(mcpFile, JSON.stringify({ mcpServers: { duckduckgo: { type: "stdio", command: process.execPath, args: [mcpJs, "search,fetch_content,expand_link"], env: {} }, fetch: { type: "stdio", command: process.execPath, args: [mcpJs, "fetch"], env: { CALLS: join(dir, "fetch-calls.jsonl") } } } }));
   const settingsFile = join(root, "settings.json");
   writeFileSync(settingsFile, JSON.stringify(researchSettings({ node: process.execPath, dir })));
   const steps = [
     { name: "mcp__duckduckgo__search", input: { query: "meal planning app pricing" } },
     { name: "mcp__fetch__fetch", input: { url: "https://unseen.example.net/" } },
     { name: "mcp__fetch__fetch", input: { url: "https://shop.example.org/pricing" } },
+    // Allowed (the same address once normalised: host case, fragment), and the server must get the normalised form.
+    { name: "mcp__fetch__fetch", input: { url: "https://SHOP.example.org/pricing#plans", max_length: 5000 } },
   ];
   const log = [];
   const server = await standIn(steps, log);
@@ -92,7 +96,7 @@ test("e2e: the research launch gives exactly the two tools, the hook decides, an
   try {
     const env = { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: "stand-in", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
     const args = researchArgs({ settingsFile, mcpFile, model: "opus", prompt: "You are a test researcher." });
-    const r = await runSession({ claude: CLAUDE, args, env, cwd: dir, input: researcherInput("A pantry app for families."), timeoutMs: 150_000, allowApiKey: true, spawnFn: (cmd, a, o) => {
+    const r = await runSession({ claude: CLAUDE, args, env, cwd: dir, input: analystInput("A pantry app for families."), timeoutMs: 150_000, allowApiKey: true, spawnFn: (cmd, a, o) => {
       const c = spawn(cmd, a, o);
       c.stdout.on("data", (d) => events.push(String(d)));
       return c;
@@ -111,7 +115,9 @@ test("e2e: the research launch gives exactly the two tools, the hook decides, an
   // The hook's records: the search ran, the unseen address was refused, the seen one was read.
   const lines = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   assert.deepEqual(lines("searches.jsonl").map((s) => s.query), ["meal planning app pricing"]);
-  assert.deepEqual(lines("fetches.jsonl").map((s) => s.url), ["https://shop.example.org/pricing"]);
-  assert.deepEqual(lines("opened.jsonl").map((s) => s.url), ["https://shop.example.org/pricing"]);
+  assert.deepEqual(lines("fetches.jsonl").map((s) => s.url), ["https://shop.example.org/pricing", "https://shop.example.org/pricing"]);
+  assert.deepEqual(lines("opened.jsonl").map((s) => s.url), ["https://shop.example.org/pricing", "https://shop.example.org/pricing"]);
+  // The hook's updatedInput reached the MCP server: the string checked is the string fetched.
+  assert.deepEqual(lines("fetch-calls.jsonl").map((c) => c.arguments), [{ url: "https://shop.example.org/pricing" }, { url: "https://shop.example.org/pricing", max_length: 5000 }]);
   assert.ok(log.some((l) => /only read pages whose exact address|search first/.test(l.messages)), "the refusal reason reached the model");
 });
