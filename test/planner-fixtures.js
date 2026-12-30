@@ -46,6 +46,14 @@ export function sandbox({ max } = {}) {
   mkdirSync(dump);
   stubClaude(bin, dump);
   for (const b of ["tmux", "git"]) symlinkSync(which(b), join(bin, b));
+  // Linux (a CI runner has no bubblewrap): stand-ins that succeed, so start's own sandbox check passes in a start
+  // that runs as a child process too. macOS runs its real sandbox-exec check.
+  if (process.platform === "linux") {
+    for (const b of ["bwrap", "socat"]) {
+      writeFileSync(join(bin, b), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(bin, b), 0o755);
+    }
+  }
   symlinkSync(process.execPath, join(bin, "node"));
   writeFileSync(join(dump, "auth.json"), JSON.stringify(SUBSCRIPTION));
   const socket = `studio-products-test-${randomBytes(6).toString("hex")}`;
