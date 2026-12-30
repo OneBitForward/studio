@@ -96,8 +96,8 @@
   },
   "workflows-current": {
     "title": "Shared workflows up to date",
-    "what": "The pinned studio commit is the current default branch of the studio repository, or only slightly behind.",
-    "why": "A product that keeps an old pin misses new gates and security fixes in the standards.",
+    "what": "The shared checks a product gets through its pin (the two reusable workflows and the scripts and settings they load from the studio repository) are the same as on the studio default branch. Studio commits that touch nothing else do not count.",
+    "why": "A product that keeps an old pin misses new gates and security fixes in the shared checks.",
     "steps": [
       "Merge the Dependabot pull request that bumps the studio SHA, or edit the pin by hand to the SHA shown below.",
       "Review the studio changes between the two commits (the compare link below), then merge after CI passes."
@@ -229,17 +229,6 @@
         "confirmable": true
       }
     }
-  },
-  "open-prs": {
-    "title": "Open pull requests",
-    "what": "Open pull requests whose required checks are failing or still pending. Review-thread state is not readable with read-only requests and is not checked here.",
-    "why": "Pull requests with red or missing checks cannot merge and may be stuck.",
-    "steps": [
-      "Open each pull request listed and look at its checks.",
-      "Fix or re-run failing checks. A required check that never reports usually means a workflow file is missing or its name changed."
-    ],
-    "settings": "/pulls",
-    "page": "Pull requests"
   },
   "coverage": {
     "title": "Coverage gate",

@@ -121,7 +121,7 @@ export function repoGroup(id) {
   if (s.startsWith("rules-") || s.startsWith("ruleset-")) return "rules";
   if (s.startsWith("workflows-") || s === "main-runs" || s === "coverage") return "workflows";
   if (REPO_SECURITY.includes(s) || s.startsWith("deps-")) return "security";
-  if (s === "open-prs" || s === "auto-delete-branches") return "upkeep";
+  if (s === "auto-delete-branches") return "upkeep";
   return "other";
 }
 
