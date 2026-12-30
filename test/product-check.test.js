@@ -35,12 +35,18 @@ test("status: the template shape parses, and the current stage is the first unfi
 test("status: the Maintain row is optional, never a gate, and never finishes", () => {
   const five = [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
   const six = (state, date = "") => parseStatus(STATUS("pantry", { stages: [...five, ["Maintain", state, date, ""]] }), "pantry");
-  for (const state of ["not started", "in progress", "waiting for Director", "done"]) {
-    const s = six(state, state === "done" ? "2026-12-06" : "");
+  for (const state of ["not started", "in progress", "waiting for Director", "changes requested"]) {
+    const s = six(state);
     assert.equal(s.ok, true, s.errors.join("; "));
     assert.equal(s.current, "Maintain");
     assert.equal(s.stages[5].state, state);
   }
+  for (const state of ["done", "approved"]) assert.match(six(state, "2026-12-06").errors.join(), /Maintain never finishes/);
+  // A typo in the stage table is an error, not a dropped row; other tables in the file are left alone.
+  const typo = parseStatus(STATUS("pantry", { stages: [...five, ["Maintian", "in progress", "", ""]] }), "pantry");
+  assert.equal(typo.ok, false);
+  assert.match(typo.errors.join(), /unknown stage Maintian/);
+  assert.equal(parseStatus(STATUS("pantry", { stages: five }) + "\n| Date | Decision |\n| --- | --- |\n| x | y |\n", "pantry").ok, true);
   // Odd spacing and case in the row are read the same way.
   const odd = parseStatus(STATUS("pantry", { stages: five }).replace(/\n$/, "") + "\n|   maintain|in progress  |  |\t|\n", "pantry");
   assert.equal(odd.ok, true, odd.errors.join("; "));

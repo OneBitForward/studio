@@ -149,7 +149,8 @@ export function waitingFor(p) {
   if (p.status === "malformed") return { you: false, text: "Its STATUS.md has a problem, so its stage is unknown. The status command says what is wrong." };
   if (p.unverified) return { you: false, unverified: true, text: `Approval not verified: run studio product status ${p.name} (below). It is shown at ${p.current}, its last verified stage.` };
   const state = p.stages.find((x) => x.stage === p.current)?.state;
-  if ((p.current === "launched" || p.current === "Maintain") && state !== "waiting for Director") return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
+  if (p.current === "Maintain" && state === "in progress") return { you: false, text: "Launched. Maintenance work is in progress." };
+  if ((p.current === "launched" || (p.current === "Maintain" && (state === "not started" || state === undefined)))) return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const t = p.current;
   if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
   if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };

@@ -135,7 +135,9 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The planner is working on Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "not started"]) })).text, /Spec and prototype is next/);
   assert.match(waitingFor(p({ current: "launched" })).text, /Launched\. It is in Maintain now/);
-  assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })).text, /Launched\. It is in Maintain now/);
+  assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })), { you: false, text: "Launched. Maintenance work is in progress." });
+  assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved"]) })).text, /Launched\. It is in Maintain now/);
+  assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "changes requested"]) })).text, /making the changes you asked for in Maintain/);
   assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "waiting for Director"]) })), { you: true, text: "you. Answer the open question about Maintain on the Questions page." });
   for (const t of ["Build"]) {
     const w = waitingFor(p({ current: t, stages: stagesOf(["done", "approved", "approved", "waiting for Director"]) }));
@@ -168,7 +170,7 @@ test("products: what each product is waiting for, and where it is", () => {
   const maintain = lifecyclePage(MODEL, readProducts(ok([p({ name: "live-one", location: "main", branch: null, current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })])));
   assert.match(maintain, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
   assert.match(maintain, /<span class="ob-badge">Maintain<\/span>/);
-  assert.match(maintain, /It is in Maintain now; nothing is waiting for you/);
+  assert.match(maintain, /Maintenance work is in progress/);
   const unknown = lifecyclePage(MODEL, readProducts(ok([p({ status: "malformed", current: null, stages: [] })])));
   assert.match(unknown, /Stage unknown/);
   assert.ok(!unknown.includes('aria-current="step"'));
