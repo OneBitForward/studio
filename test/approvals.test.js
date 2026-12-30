@@ -2,7 +2,7 @@
 // Temporary monorepo fixtures and a temporary state folder only: never the real state folder or the Console.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { loadProduct, shown } from "../lib/product-check.js";
@@ -1082,6 +1082,39 @@ test("validation: an open question drifts when a newer research run starts", asy
   assert.equal(openDrift({ root: dir, name: NAME, gate: "validation", q: open, stateDir: state }), "files");
 });
 
+test("provenance: approvals.js without a registered provider (loaded without product.js) refuses validation, never approves it, and reports drift", async () => {
+  const { m, state, request, approve, status } = setup();
+  await research(state);
+  const go = await request("validation");
+  approve(go, "go");
+  assert.equal((await status("validation")).gates[0].state, "approved", "with the provider: approved");
+  const open = await request("validation");
+  // A fresh process that loads approvals.js alone: no provenance provider is registered there.
+  const code = `
+    import { requestApproval, verdict, openDrift, readRecords, loadApprovals } from ${JSON.stringify(new URL("../lib/approvals.js", import.meta.url).href)};
+    import { findQuestion } from ${JSON.stringify(new URL("../lib/director.js", import.meta.url).href)};
+    const [state, root, name, goRef, openRef] = process.argv.slice(1);
+    const out = {};
+    try { requestApproval({ stateDir: state, root, name, gate: "validation", summary: "again" }); out.request = "asked"; } catch (e) { out.request = e.code; out.message = e.message; }
+    const record = readRecords(state).records.find((r) => r.ref === goRef);
+    const q = findQuestion(state, goRef);
+    const v = verdict({ root, name, gate: "validation", record, binding: q.approval, stateDir: state });
+    out.verdict = v.state; out.note = v.note;
+    out.drift = openDrift({ root, name, gate: "validation", q: findQuestion(state, openRef), stateDir: state });
+    out.questions = loadApprovals(state).questions.length;
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code, state, m.dir, NAME, go, open], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: m.root, XDG_CONFIG_HOME: join(m.root, ".config") } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.request, "no-provenance");
+  assert.match(out.message, /nothing checks its research-run provenance/);
+  assert.equal(out.verdict, "changed", "the fingerprint matches, but nothing vouches for the run");
+  assert.match(out.note, /nothing here checks the research-run provenance this approval needs/);
+  assert.equal(out.drift, "files");
+  assert.equal(out.questions, loadApprovals(state).questions.length, "nothing was asked");
+});
+
 test("provenance providers: a provider needs bind and lapse", async () => {
   const { registerProvenance } = await import("../lib/approvals.js");
   assert.throws(() => registerProvenance("x", { bind() {} }), /bind and lapse/);
@@ -1101,7 +1134,7 @@ test("validation: no-go stops the product; asking again does not lift it; a newe
   const again = await request("validation");
   s = (await status("validation")).gates[0];
   assert.equal(s.state, "stopped");
-  assert.match(s.note, new RegExp(`${again} asks again and is still open, and the product stays stopped until it is answered "go"`));
+  assert.match(s.note, new RegExp(`${again} asks again and is still open, and the product stays stopped until the Director answers it "go" or "change direction"`));
   // The Director changes their mind: a newer go.
   approve(again, "go");
   s = (await status("validation")).gates[0];
@@ -1142,9 +1175,26 @@ test("validation in STATUS.md: approved needs the standing go, stopped the stand
   assert.match(approvalProblems(v(plain, "stopped"), NAME, state, m.dir)[0].message, /asked without a fingerprint/);
   const last = await request("validation");
   approve(last, "no-go");
-  assert.match((await run(["approval", "status", NAME, "validation"])).out, new RegExp(`validation {3}STOPPED by the Director in ${last} on \\d{4}-\\d{2}-\\d{2}: nothing after Validation starts until a newer validation question is answered "go"`));
+  assert.match((await run(["approval", "status", NAME, "validation"])).out, new RegExp(`validation {3}STOPPED by the Director in ${last} on \\d{4}-\\d{2}-\\d{2}: nothing after Validation starts until the Director answers a newer validation request "go" or "change direction" \\(an open question does not lift it\\)`));
   assert.equal((await run(["approval", "status", NAME, "validation"])).code, 1);
   assert.deepEqual(approvalSummary(m.dir, NAME, state).validation.state, "stopped");
+});
+
+test("validation: no-go, then the Director answers a newer request change direction: the stop is lifted on purpose, and nothing is approved", async () => {
+  const { m, state, request, approve, status } = setup();
+  await research(state);
+  const nogo = await request("validation");
+  approve(nogo, "no-go");
+  const change = await request("validation");
+  assert.equal((await status("validation")).gates[0].state, "stopped", "an open question does not lift the stop");
+  approve(change, "change direction");
+  const s = (await status("validation")).gates[0];
+  assert.equal(s.state, "not-approved", "the Director's own newer answer lifts the stop, and change direction never approves");
+  assert.equal(s.decidedBy, change);
+  const v = (ref, st) => [{ stage: "Validation", state: st, approval: ref }];
+  assert.match(approvalProblems(v(nogo, "stopped"), NAME, state, m.dir)[0].message, new RegExp(`no longer stops the product: the newer question ${change} decides the gate`));
+  assert.match(approvalProblems(v(change, "approved"), NAME, state, m.dir)[0].message, /answered "change direction", not go/);
+  assert.equal(readRecords(state).records.length, 0, "no approval record");
 });
 
 test("bindings: version 1 still reads for the gates without a state record; version 2 is strict about state and run", async () => {

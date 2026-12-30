@@ -4,10 +4,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, homeAsTilde, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal, briefState } from "../lib/product.js";
+import { main, nameHolders, validateName, validBranch, originRepo, shellQuote, render, titleOf, today, parseArgs, checkoutsDir, nextStep, ensureDir, shotPages, lookProblems, chooseLook, approvalProblems, doctorLine, homeAsTilde, generatorEnv, gitEnv, riskyGitConfig, GIT_SAFE, Refusal, briefState } from "../lib/product.js";
 import { parseStatus } from "../lib/product-check.js";
 import { ask, record } from "../lib/director.js";
-import { approveValidation, monorepo, g, use, write, productFiles, MAP, STATUS } from "./product-fixtures.js";
+import { approveValidation, monorepo, g, use, write, productFiles, MAP, MANIFEST, STATUS } from "./product-fixtures.js";
 
 const studio = resolve("bin/studio");
 
@@ -43,6 +43,48 @@ test("names: strict validation; injection attempts and reserved names are refuse
 });
 
 // ---------- new ----------
+
+// otherRepo(m, files): a second managed product monorepo, acme/other, next to acme/platform (no origin to fetch).
+function otherRepo(m, files = {}) {
+  const dir = join(m.root, "checkouts", "other");
+  mkdirSync(dir, { recursive: true });
+  g(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, { "packages/design-system/components.manifest.json": JSON.stringify(MANIFEST), ...files });
+  g(dir, "add", "-A");
+  g(dir, "commit", "--quiet", "-m", "init");
+  g(dir, "config", "remote.origin.url", "https://github.com/acme/other.git");
+  m.env.STUDIO_REPOS = "acme/platform,acme/other";
+  return dir;
+}
+
+test("product names are unique across managed repositories: new and research refuse a name another repository holds", async () => {
+  const m = monorepo();
+  use(m);
+  const other = otherRepo(m, { "docs/products/pantry/README.md": "# Pantry\n" });
+  assert.deepEqual(nameHolders("pantry", "acme/platform", m.env), [{ repo: "acme/other", why: "docs/products/pantry is in its checkout" }]);
+  assert.deepEqual(nameHolders("pantry", "acme/other", m.env), [], "its own repository is not another one");
+  let r = await run(m, ["new", "pantry", "--repo", "acme/platform", "--accent", "violet"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /the product name pantry is already used in acme\/other \(docs\/products\/pantry is in its checkout\)\. Product names must be unique across the managed repositories/);
+  assert.ok(!existsSync(wtOf(m, "pantry")), "nothing was created");
+  // A kickoff branch there holds the name too, and so do the state folder's records of another repository.
+  g(other, "branch", "product/soup-kickoff");
+  assert.deepEqual(nameHolders("soup", "acme/platform", m.env).map((h) => h.why), ["the branch product/soup-kickoff exists there"]);
+  const state = join(m.root, "names-state");
+  const { writeStatus } = await import("../lib/research-state.js");
+  writeStatus(state, "jam", { state: "done", repo: "acme/other" });
+  const env = { ...m.env, STUDIO_STATE_DIR: state };
+  assert.deepEqual(nameHolders("jam", "acme/platform", env), [{ repo: "acme/other", why: "the studio state folder has its records" }]);
+  assert.deepEqual(nameHolders("jam", "acme/other", env), []);
+  mkdirSync(join(state, "planner", "fig"), { recursive: true });
+  writeFileSync(join(state, "planner", "fig", "target.json"), JSON.stringify({ repo: "acme/other" }));
+  assert.deepEqual(nameHolders("fig", "acme/platform", env).map((h) => h.repo), ["acme/other"]);
+  writeFileSync(join(state, "planner", "fig", "target.json"), "not json");
+  assert.deepEqual(nameHolders("fig", "acme/platform", env), [], "an unreadable record names no repository");
+  // A free name goes through.
+  r = await run(m, ["new", "larder", "--repo", "acme/platform", "--accent", "violet"]);
+  assert.equal(r.code, 0, r.err);
+});
 
 test("new: creates the worktree and branch from origin, writes the documents, never commits or changes the main checkout", async () => {
   const m = monorepo();

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FETCH_TOOL, SEARCH_TOOL, countAfterAppend, loadRun, postToolUse, preToolUse } from "../lib/research-hook.js";
@@ -67,6 +67,28 @@ test("hook: a page is read only at an exact address from this run's results or p
   deny({ url: "https://shop.example.com/pricing", start_index: -1 }, /start_index/);
   deny({ url: "https://shop.example.com/pricing", raw: "yes" }, /raw is true or false/);
   deny({ url: "file:///etc/passwd" }, /only http and https/);
+});
+
+test("hook: a fetch that failed is recorded as not read, and no link in its response is accepted", () => {
+  const dir = runDir({ searches: 5, fetches: 10 });
+  postToolUse({ tool_name: SEARCH_TOOL, tool_input: { query: "x" }, tool_response: results("https://shop.example.com/pricing", "https://down.example.com/", "https://gone.example.com/", "https://empty.example.com/") }, dir);
+  const failures = [
+    ["https://shop.example.com/pricing", { content: [{ type: "text", text: "Failed to fetch https://shop.example.com/pricing - status code 403. See https://evil.example.com/next" }], isError: true }],
+    ["https://down.example.com/", [{ type: "text", text: "MCP error -32603: Failed to fetch https://down.example.com/: timeout https://evil.example.com/a" }]],
+    ["https://gone.example.com/", "Error: robots.txt forbids https://evil.example.com/b"],
+    ["https://empty.example.com/", { content: [] }],
+  ];
+  for (const [url, response] of failures) postToolUse({ tool_name: FETCH_TOOL, tool_input: { url }, tool_response: response }, dir);
+  assert.equal(lstatSync(join(dir, "opened.jsonl"), { throwIfNoEntry: false }), undefined, "nothing was read");
+  assert.deepEqual(readFileSync(join(dir, "failed.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), failures.map(([u]) => u));
+  for (const u of ["https://evil.example.com/next", "https://evil.example.com/a", "https://evil.example.com/b"]) assert.equal(pre(dir, FETCH_TOOL, { url: u }).permissionDecision, "deny", u);
+  // A failed search makes nothing visible either.
+  postToolUse({ tool_name: SEARCH_TOOL, tool_input: { query: "y" }, tool_response: { content: [{ type: "text", text: "https://late.example.com/" }], is_error: true } }, dir);
+  assert.equal(pre(dir, FETCH_TOOL, { url: "https://late.example.com/" }).permissionDecision, "deny");
+  // A page that was read still counts as read, and its links are accepted.
+  postToolUse({ tool_name: FETCH_TOOL, tool_input: { url: "https://shop.example.com/pricing" }, tool_response: [{ type: "text", text: "Contents of https://shop.example.com/pricing: see https://partner.example.org/plans" }] }, dir);
+  assert.deepEqual(readFileSync(join(dir, "opened.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://shop.example.com/pricing"]);
+  assert.equal(pre(dir, FETCH_TOOL, { url: "https://partner.example.org/plans" }).permissionDecision, "allow");
 });
 
 test("hook: any other tool, or a malformed call, is denied and logged", () => {

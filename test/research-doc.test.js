@@ -112,6 +112,10 @@ test("buildDocument: the untrusted header first, the queries and the checked add
   assert.match(d.text, /^- https:\/\/shop\.example\.com\/pricing — read in this run$/m);
   assert.match(d.text, /^- https:\/\/blog\.example\.com\/post — in this run's search results, not read$/m);
   assert.match(d.text, /^- https:\/\/never\.example\.com\/ — not seen in this run: unverified$/m);
+  assert.match(d.text, /## Pages that could not be read \(written by the harness\)\n\n- none\n/);
+  const u = buildDocument({ raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 3, fetches: 2, caps: { searches: 20, fetches: 30 }, opened: new Set(["https://shop.example.com/pricing"]), unread: new Set(["https://blog.example.com/post", "https://shop.example.com/pricing"]), seen: new Set(["https://blog.example.com/post"]) });
+  assert.match(u.text, /^- https:\/\/blog\.example\.com\/post — could not be read in this run$/m);
+  assert.match(u.text, /the page reader failed, so nothing from them is in this document:\n\n- https:\/\/blog\.example\.com\/post\n$/, "only the pages never read are listed");
   assert.equal(d.sha, sha256(d.text));
   assert.equal(d.recommendation, "go");
   const none = buildDocument({ raw: body({ Recommendation: "no-go", Sources: "None." }), name: "pantry", model: "sonnet", briefSha: "c".repeat(64), searches: 0, fetches: 0, caps: { searches: 20, fetches: 30 } });

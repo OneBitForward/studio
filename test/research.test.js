@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/research.js";
@@ -81,6 +81,17 @@ test("mcp: install creates the venv in a new folder with hashes required and whe
   assert.equal(pipCall[2].UV_PYTHON_DOWNLOADS, "never");
   assert.equal(check(st).ok, true);
   assert.deepEqual(install(st, { uv: null }), { changed: false }, "a matching venv is left alone");
+  // The new venv cannot be moved into place: the old one, moved aside first, is put back, and nothing is left over.
+  const venv = join(st, "research", "venv");
+  writeFileSync(join(venv, MARKER), "outdated\n");
+  writeFileSync(join(venv, "old-one"), "");
+  const failing = (from, to) => {
+    if (to === venv && !from.includes(".old-")) throw Object.assign(new Error("EXDEV: cross-device link"), { code: "EXDEV" });
+    renameSync(from, to);
+  };
+  assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", python: "/usr/bin/python3.12", run: run2, rename: failing, env: { PATH: "/usr/bin", HOME: "/h" } }), /could not be installed: EXDEV/);
+  assert.ok(existsSync(join(venv, "old-one")), "the old venv is back in place");
+  assert.deepEqual(readdirSync(join(st, "research")).filter((n) => n.startsWith("venv")), ["venv"], "no new or set-aside folder left");
 });
 
 test("mcp: the servers by absolute path, Python isolated, no private addresses, readability's npm install off", () => {
@@ -235,7 +246,7 @@ function startCtx(over = {}) {
   };
   return { st, ctx, notes };
 }
-const deps = (co) => ({ locateCheckout: () => ({ dir: co, repo: "acme/platform" }), briefState, parseStatus, templates: TEMPLATES });
+const deps = (co) => ({ locateCheckout: () => ({ dir: co, repo: "acme/platform" }), nameHolders: () => [], nameTaken: (n, h) => `taken ${n} ${h.map((x) => x.repo).join()}`, briefState, parseStatus, templates: TEMPLATES });
 
 test("start: the committed brief only, one run at a time, at most three a day, the Director told", () => {
   const co = checkout();
@@ -272,6 +283,7 @@ test("start: refusals before anything runs", () => {
   refuse({}, deps(checkout({ brief: "template" })), "brief-template");
   refuse({}, deps(checkout({ brief: "none" })), "brief-uncommitted");
   refuse({}, { ...deps(co), locateCheckout: () => ({ dir: tmp(), repo: "acme/platform" }) }, "no-branch");
+  refuse({}, { ...deps(co), nameHolders: (n, repo) => (n === "pantry" && repo === "acme/platform" ? [{ repo: "acme/other", why: "x" }] : []) }, "name-taken", /taken pantry acme\/other/);
   // The planner: its own product, once Brief is done in the committed STATUS.md.
   refuse({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry" } }, deps(checkout({ briefDone: false })), "brief-open");
   const { ctx, notes } = startCtx({ env: { STUDIO_AGENT: "1", STUDIO_PLANNER_PRODUCT: "pantry", CLAUDECODE: "1" } });
