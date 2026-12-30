@@ -73,6 +73,7 @@ cmd_repo() {
     check)
       have node || { say "node is required: brew install node"; return 1; }
       # The state dir holds the Director confirmations (studio confirm) the check applies.
+      # --autofix (the Console's periodic check) also runs the self-fixing checks unless STUDIO_REPO_AUTOFIX=off.
       # The read-only GitHub token (docs/repo-health.md), when stored, goes through a pipe to node's stdin only
       # (printf is a builtin, so it is never in argv or the environment): gh, git and anything else node starts
       # never get it. Only then are the Node, OpenSSL, certificate and proxy switches that could load code into,
@@ -80,6 +81,7 @@ cmd_repo() {
       tok="$(repo_admin_token)"
       if [ -n "$tok" ]; then
         printf '%s' "$tok" | STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+          STUDIO_REPO_AUTOFIX="$(config_effective STUDIO_REPO_AUTOFIX)" \
           env -u NODE_OPTIONS -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY -u NODE_TLS_REJECT_UNAUTHORIZED \
           -u OPENSSL_CONF -u SSL_CERT_FILE -u SSL_CERT_DIR -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY \
           -u http_proxy -u https_proxy -u all_proxy -u no_proxy \
@@ -89,10 +91,19 @@ cmd_repo() {
         return "$status"
       fi
       STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+        STUDIO_REPO_AUTOFIX="$(config_effective STUDIO_REPO_AUTOFIX)" \
         node "$REPO/lib/repos.js" check "$@"
       ;;
+    fix)
+      # Self-fixing checks (lib/repo-fix.js): opens or updates studio-fix/<check-id> pull requests, and with
+      # --merge-ready merges the ones that qualify. The global --dry-run is passed on.
+      have node || { say "node is required: brew install node"; return 1; }
+      [ "$DRY_RUN" = 1 ] && set -- "$@" --dry-run
+      STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" \
+        node "$REPO/lib/repo-fix.js" "$@"
+      ;;
     *)
-      say "usage: studio repo list | add owner/name | remove owner/name | check [owner/name] [--json]"
+      say "usage: studio repo list | add owner/name | remove owner/name | check [owner/name] [--json] [--autofix] | fix owner/name [check-id] [--dry-run] [--json] | fix --merge-ready owner/name"
       return 2
       ;;
   esac

@@ -332,8 +332,9 @@ gate cannot detect a language you leave out, so keep the list complete.
 The callers pin `OneBitForward/studio/.github/workflows/<file>@<40-char SHA> # <version>`.
 The template `dependabot.yml` covers `github-actions`, so Dependabot opens a PR
 that bumps the SHA and the version comment. Rolling out a new gate is: merge it
-in studio, tag it, let Dependabot open the bump in each product repo, review and
-merge. A product repo keeps the old standard until that PR merges, so a security
+in studio and let the bump reach each product repo. The harness merges Dependabot's bump by itself once
+every required check is green, or opens its own `studio-fix/workflows-current` pull request when the pin is
+behind and no bump is open (see [repo-health.md](repo-health.md#checks-that-fix-themselves)). A product repo keeps the old standard until that PR merges, so a security
 fix in the standards should be followed by a manual check that every product
 bumped. gitleaks and actionlint versions are pinned inside the reusable
 workflows (and duplicated in studio's own `security.yml`); bump them in both
