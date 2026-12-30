@@ -4,7 +4,7 @@ import http from "node:http";
 import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lifecyclePage, productsPage, readProducts, waitingFor, stageIndex } from "../dashboard/lifecycle-page.js";
+import { lifecyclePage, productsPage, readApprovals, readProducts, waitingFor, stageIndex } from "../dashboard/lifecycle-page.js";
 import { layoutLifecycle, renderLifecycleSvg, renderLifecycleStack, lifecycleDescription, lcBadge, gateLabel } from "../dashboard/lifecycle-map.js";
 import { stageFromHash, initialStage, plan, keyStage } from "../dashboard/lifecycle-client.js";
 import { createServer } from "../dashboard/server.js";
@@ -109,7 +109,7 @@ test("page: hostile model text is escaped everywhere", () => {
   m.loops[0].steps[0].text = HOSTILE;
   m.channels.whyNotChat = HOSTILE;
   m.channels.list[0].name = HOSTILE;
-  m.planned[0].title = HOSTILE;
+  m.planned.push({ id: "hostile-t", title: HOSTILE, stages: ["spec"], text: "x" });
   m.planned.push({ id: "hostile-x", title: "X", stages: ["brief"], text: "x", commands: [HOSTILE] });
   m.stages[2].commands = [HOSTILE];
   const html = lifecyclePage(m);
@@ -174,9 +174,9 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.equal(stageIndex(p({ current: "Maintain" })), 6);
   assert.equal(stageIndex(p({ current: null })), -1);
   assert.equal(stageIndex(p({ current: "Build" })), 4);
-  const launched = productsPage(MODEL, readProducts(ok([p({ name: "done-one", location: "main", branch: null, current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
+  const launched = productsPage(MODEL, readProducts(ok([p({ name: "done-one", location: "kickoff", branch: "product/done-one-kickoff", current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
   assert.match(launched, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-maintain"/);
-  assert.match(launched, /In the main checkout\. A leftover kickoff copy is still there/);
+  assert.match(launched, /In its kickoff working copy, on the branch product\/done-one-kickoff\. The main checkout also has a copy \(merged earlier\); this one is read until the kickoff working copy is removed/);
   assert.match(launched, /<span class="ob-badge">Maintain<\/span>/);
   const maintain = productsPage(MODEL, readProducts(ok([p({ name: "live-one", location: "main", branch: null, current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })])));
   assert.match(maintain, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-maintain"/);
@@ -422,4 +422,11 @@ test("route: the page's own assets are served without a session", async () => {
   const css = readFileSync(new URL("../dashboard/lifecycle.css", import.meta.url), "utf8");
   assert.match(css, /^@layer product \{/m);
   assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb\(/i, "design system tokens only");
+});
+
+test("approvals on a card: a stopped Validation shows its date and no-go; one without a date is not shown", () => {
+  const a = readApprovals({ validation: { state: "stopped", ref: "Q-4", stoppedAt: "2026-12-30T10:00:00.000Z" }, spec: { state: "not-approved" } });
+  assert.deepEqual(a.validation, { state: "stopped", ref: "Q-4", date: "2026-12-30" });
+  assert.equal(readApprovals({ validation: { state: "stopped", ref: "Q-4" } }), null);
+  assert.equal(readApprovals({ validation: { state: "halted", ref: "Q-4", stoppedAt: "2026-12-30T10:00:00.000Z" } }), null);
 });

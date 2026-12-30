@@ -195,3 +195,12 @@ test("stale: after a failed or running rerun, the stored document is marked as t
   writeStatus(st2, "pantry", { state: "failed", message: "took too long" });
   assert.match(show("pantry", { env: { STUDIO_STATE_DIR: st2 } }), /^NOTE FROM THE HARNESS: this is the previous research, not from the latest run \(failed: took too long\)\.[^]*\n\n# pantry/);
 });
+
+test("research page: the document's short digest, as a Validation question names it", async () => {
+  const { createHash } = await import("node:crypto");
+  const doc = "# pantry: validation research\n\nText.\n";
+  const html = researchPage("pantry", doc, { state: "done", finishedAt: "2026-12-30T10:00:00.000Z" }, {});
+  const d = createHash("sha256").update(doc).digest("hex").slice(0, 7);
+  assert.match(html, new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>, from the run that finished 2026-12-30 10:00 UTC\\. A Validation question names the same digest`));
+  assert.match(researchPage("pantry", doc, { state: "failed", message: "x" }, {}), new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>\\. `), "no run date when the latest run did not write it");
+});

@@ -11,6 +11,7 @@ import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
+import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
@@ -106,6 +107,54 @@ function loopCard(l) {
 
 const LOCATIONS = ["main", "kickoff"];
 const PRODUCT_STATUS = ["ok", "missing", "malformed"];
+const APPROVAL_STATES = ["approved", "changed", "not-approved", "stopped"];
+const Q_REF = /^Q-[1-9][0-9]{0,8}$/;
+
+// readApprovals: the product's gate approvals as `studio product list --json` gives them (lib/approvals.js
+// approvalSummary), gate by gate, only in the exact shape; null when there are none to show.
+export function readApprovals(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out = {};
+  for (const gate of GATES) {
+    const g = Object.hasOwn(v, gate) ? v[gate] : null;
+    if (!g || typeof g !== "object" || !APPROVAL_STATES.includes(g.state)) continue;
+    // A stopped gate (Validation's no-go) carries the date of the stop instead of an approval.
+    const at = g.state === "stopped" ? g.stoppedAt : g.approvedAt;
+    const approvedAt = typeof at === "string" && ISO.test(at) ? at : null;
+    if (g.state !== "not-approved" && !(Q_REF.test(g.ref ?? "") && approvedAt)) continue;
+    // open: every open approval question of the gate, and whether its files changed since it was asked.
+    const open = (Array.isArray(g.open) ? g.open : []).filter((o) => o && typeof o === "object" && Q_REF.test(o.ref ?? "") && typeof o.drifted === "boolean").slice(0, 10).map((o) => ({ ref: o.ref, drifted: o.drifted, ...(o.drifted ? { why: o.why === "commits" ? "commits" : "files" } : {}) }));
+    out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}), ...(open.length ? { open } : {}) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * readDrifted(result): Map of open approval question ref -> "files" (covered files changed after it was asked) or
+ * "commits" (a launch question: commits were added after it), from `studio product list --json` (the Questions page
+ * warns on them). An empty map when the list cannot be read.
+ */
+export function readDrifted(result) {
+  const r = readProducts(result);
+  const out = new Map();
+  if (r.state !== "ok") return out;
+  for (const p of r.products) for (const g of GATES) for (const o of p.approvals?.[g]?.open ?? []) if (o.drifted) out.set(o.ref, o.why);
+  return out;
+}
+
+// approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval", "Stopped <date>"
+// (Validation's no-go) or "Not approved yet".
+function approvalList(p) {
+  if (!p.approvals) return "";
+  const items = GATES.filter((g) => p.approvals[g]).map((g) => {
+    const a = p.approvals[g];
+    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : a.state === "stopped" ? badge("fail", `Stopped ${a.date} (no-go)`) : `<span class="muted">Not approved yet</span>`;
+    const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
+    const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", o.why === "commits" ? `${o.ref} open, commits added since it was asked` : `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
+    return `<li><span class="lc-approvals__gate">${esc(GATE_DEFS[g].stage)}:</span> ${what}${ref}${open}</li>`;
+  });
+  return `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>`;
+}
 
 // readProducts: the result of `studio product list --json` as the page uses it. Anything that is not the
 // exact shape is left out (and counted), so a strange STATUS.md or a hostile name never reaches the page raw.
@@ -134,7 +183,8 @@ export function readProducts(result) {
       .filter((x) => x && STAGE_TITLES.includes(x.stage) && STATES.includes(x.state))
       .map((x) => ({ stage: x.stage, state: x.state }));
     const unverified = Number.isInteger(p.unverified) && p.unverified > 0 ? Math.min(p.unverified, STAGE_TITLES.length) : 0;
-    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true });
+    const approvals = readApprovals(p.approvals);
+    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true, ...(approvals ? { approvals } : {}) });
   }
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
@@ -315,8 +365,9 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}`;
   return `<li class="ob-card ob-card__body lc-product">
 <div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
-<p class="muted small">${esc(where)}${p.leftover ? ". A leftover kickoff copy is still there; studio product list says how to remove it." : ""}</p>
+<p class="muted small">${esc(where)}${p.leftover ? ". The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
+${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
 ${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}

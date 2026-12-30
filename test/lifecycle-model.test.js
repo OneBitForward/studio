@@ -64,8 +64,8 @@ test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier l
   assert.equal(stage(m, "launch").gate.telegram, false, "Launch never counts from Telegram");
   // Drift is caught by the check, in both directions.
   const drift = clone(m);
-  stage(drift, "spec").gate.actions = ["question"];
-  assert.deepEqual(checkModel(ROOT, drift), ["stage spec: gate actions must be question, proposal-low-risk (lib/product.js APPROVAL_ACTIONS)"]);
+  stage(drift, "spec").gate.actions = ["question", "proposal-low-risk"];
+  assert.deepEqual(checkModel(ROOT, drift), ["stage spec: gate actions must be question (lib/product.js APPROVAL_ACTIONS)"]);
   const lost = clone(m);
   stage(lost, "launch").gate = { kind: "planner", text: "x" };
   assert.deepEqual(checkModel(ROOT, lost), ["stage Launch: lib/product.js APPROVAL_ACTIONS needs a Director approval, but the model's gate is not an approval"]);
@@ -123,7 +123,7 @@ test("channels: Telegram answers steer only the question they answer, and a laun
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
-  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "research", "sessions", "start", "status", "stop"]);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "approval", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "research", "sessions", "start", "status", "stop"]);
   const m = model();
   for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
   assert.equal(commandExists("studio product start NAME", inv), true);
@@ -258,6 +258,8 @@ test("schema validation catches broken models", () => {
   ];
   for (const [mutate, expected] of cases) {
     const m = clone(model());
+    // A planned entry to break (the committed model may have none).
+    m.planned.unshift({ id: "approval-fingerprint", title: "Approvals tied to the exact files", stages: ["spec"], text: "A planned item." });
     mutate(m);
     assert.match(validateModel(m).join("\n"), expected, String(expected));
   }

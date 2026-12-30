@@ -9,6 +9,7 @@
 // beside each, so a link text can never pretend to be another site; any other scheme stays text.
 import { layout } from "./pages.js";
 import { esc, codeBlock, callout, badge } from "./ui.js";
+import { createHash } from "node:crypto";
 import { readDocument, readStatus } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { normaliseUrl } from "../lib/web-policy.js";
@@ -113,6 +114,14 @@ export function renderDocument(text) {
   return out.join("\n");
 }
 
+// digestLine: the document's short digest (sha256 of its bytes, 7 characters), the one a Validation question shows
+// under "What you approve", so the Director can match the two.
+function digestLine(doc, status) {
+  const d = createHash("sha256").update(doc, "utf8").digest("hex").slice(0, 7);
+  const run = status?.state === "done" ? `, from the run that finished ${esc(when(status.finishedAt))}` : "";
+  return `<p class="small">Document digest <code class="studio-coverage__fp">${d}</code>${run}. A Validation question names the same digest when it covers this document.</p>`;
+}
+
 /** researchPage(name, doc, status, ctx): the page that shows one product's stored research. */
 export function researchPage(name, doc, status, ctx = {}) {
   const head = `<p class="eyebrow">Validation research</p><h1><code>${esc(name)}</code></h1>`;
@@ -123,7 +132,7 @@ export function researchPage(name, doc, status, ctx = {}) {
   const note = callout("warning", "Untrusted research", "The Market Analyst, an AI model, wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
   const body = doc === null
     ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
-    : `${head}${stale}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
+    : `${head}${stale}${digestLine(doc, status)}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
   return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 

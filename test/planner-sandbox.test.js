@@ -36,9 +36,9 @@ test("sandbox: on, failing closed, no unsandboxed fallback, no auto-allow, crede
 test("sandbox: only the harness's studio commands run outside it, as the catalogue spells them, commit and install for this product only", () => {
   assert.deepEqual(block().excludedCommands, [
     "studio ask *", "studio answer get *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
-    "studio product status *", "studio product check *", "studio product preview *", "studio product list", "studio product list *", "studio notify *",
-    "studio product commit pantry -m *", "studio product install pantry",
-    "studio product research pantry", "studio product research status pantry", "studio product research show pantry", "studio lesson add *",
+    "studio product status *", "studio product check *", "studio product preview *", "studio product approval status *", "studio product list", "studio product list *", "studio notify *",
+    "studio product commit pantry -m *", "studio product install pantry", "studio product research pantry", "studio product research status pantry", "studio product research show pantry",
+    "studio product approval request pantry *", "studio lesson add *",
   ]);
   // Each is an allow rule of the session, so an exclusion never runs anything that would otherwise ask.
   const rules = P.sessionRules(catalogue, "pantry");
@@ -48,6 +48,9 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
   assert.ok(!catalogue.allow.some((r) => /^Bash\((?:git add|git commit|npm ci)/.test(r)), "no direct commit or install rule");
   assert.throws(() => P.sessionRules(catalogue, "Bad Name"), P.PlannerRefusal);
   assert.equal(P.allowFamilyOf("Bash(studio product commit <name> -m *)"), "studio-product-write");
+  assert.equal(P.allowFamilyOf("Bash(studio product approval request <name> *)"), "studio-product-write");
+  assert.equal(P.allowFamilyOf("Bash(studio product approval status *)"), "studio-product-read");
+  for (const r of ["Bash(studio product approval request *)", "Bash(studio product approval *)", "Bash(studio product approval status)", "Bash(studio product approval request pantry *)"]) assert.equal(P.allowFamilyOf(r), null, r);
   for (const r of ["Bash(studio product commit *)", "Bash(studio product commit pantry -m *)", "Bash(studio product install *)", "Bash(studio product install <name> *)", "Bash(studio product commit <name> *)", "Bash(npm ci --ignore-scripts)", "Bash(git commit -m *)"]) assert.equal(P.allowFamilyOf(r), null, r);
   // Research: this product only, the three exact forms; never another product, never any arguments.
   for (const r of ["Bash(studio product research <name>)", "Bash(studio product research status <name>)", "Bash(studio product research show <name>)"]) assert.equal(P.allowFamilyOf(r), "studio-product-research", r);
