@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { attestation, confirmRepoCheck, main, USAGE } from "../lib/confirm-cli.js";
+import { attestation, confirmRepoCheck, confirmRepoChecks, main, USAGE } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
 import { rules, catalogue, fakeGh, healthyRoutes, ok, err, PRODUCT, HARNESS } from "./repo-fixtures.js";
 import { withoutAgentMarkers } from "./agent-env.js";
@@ -410,4 +410,37 @@ test("bin/studio confirm: the Director's run (no terminal, stdin never read) rec
     assert.match(d.title, /1 confirmed by you \(confirmation expires in 7 days\)/);
   }
   assert.match(run("confirm", "--list").stdout, /r4242-secret-scanning\tvalid\texample-org\/example-repo\tsecret-scanning\tuntil/);
+});
+
+test("confirmRepoChecks: several checks after one live check, all or nothing, one audit line each, the same via and device", async () => {
+  const dir = state();
+  const base = { repo: PRODUCT, checkIds: ["secret-scanning", "push-protection"], stateDir: dir, managed: [PRODUCT], via: "console-remote", device: "my-phone", gh: fakeGh(routes()), rules, catalogue, harness: HARNESS, now: () => T0 };
+  for (const [over, re] of [[{ checkIds: [] }, /name each check once/], [{ checkIds: ["secret-scanning", "secret-scanning"] }, /name each check once/], [{ checkIds: ["secret-scanning", "nope"] }, /unknown check/]]) {
+    await assert.rejects(confirmRepoChecks({ ...base, ...over }), re, JSON.stringify(over));
+  }
+  // One check cannot be confirmed (it is readable): nothing is written for the other either.
+  await assert.rejects(confirmRepoChecks({ ...base, checkIds: ["secret-scanning", "dependabot-alerts"] }), (e) => e.code === 3);
+  // The caller can refuse a check too (the Console refuses one that is already confirmed).
+  await assert.rejects(confirmRepoChecks({ ...base, only: (c) => { if (c.id === "push-protection") throw new C.ConfirmError("no", 3); } }), /no/);
+  assert.equal(C.loadValid(dir, T0).length, 0);
+  const out = await confirmRepoChecks(base);
+  assert.deepEqual(out.map((x) => x.rec.checkId), ["secret-scanning", "push-protection"]);
+  assert.equal(C.loadValid(dir, T0).length, 2);
+  const audit = readFileSync(C.confirmationPaths(dir).audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(audit.map((a) => [a.action, a.via, a.device]), [["confirm", "console-remote", "my-phone"], ["confirm", "console-remote", "my-phone"]]);
+});
+
+test("the catalogue names the settings page of every check that has one; the name never changes what a confirmation covers", () => {
+  const byPath = new Map();
+  for (const [id, e] of Object.entries(catalogue)) {
+    if (e.settings === undefined || e.settings === "") { assert.equal(e.page, undefined, `${id} has a page name but no settings page`); continue; }
+    assert.match(e.page, /^[A-Za-z][A-Za-z0-9 →-]{2,39}$/, `${id}: a fixed, plain page name`);
+    if (byPath.has(e.settings)) assert.equal(byPath.get(e.settings), e.page, `${id}: one name per settings page`);
+    byPath.set(e.settings, e.page);
+  }
+  assert.equal(new Set(byPath.values()).size, byPath.size, "different pages have different names");
+  const entry = catalogue["secret-scanning"];
+  const { page: _p, ...without } = entry;
+  assert.equal(C.catalogueHash(entry), C.catalogueHash(without));
+  assert.notEqual(C.catalogueHash(entry), C.catalogueHash({ ...without, what: "other" }));
 });

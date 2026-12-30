@@ -315,6 +315,8 @@ test("counts: confirmed leaves needs you, expiring soon is also a warning; the b
 });
 
 test("rendering: Confirmed by the Director with dates; expires soon with Renew; unconfirmed with Mark as checked; hostile text escaped", () => {
+  // One row at a time: the catalogue without page names, so nothing is grouped (grouping has its own tests).
+  const flat = Object.fromEntries(Object.entries(catalogue).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([f]) => f !== "page"))]));
   const now = Date.now();
   const dir = stateDir();
   const good = record("secret-scanning", now - DAY);
@@ -325,7 +327,7 @@ test("rendering: Confirmed by the Director with dates; expires soon with Renew; 
   const forged = confirmedCheck(record("dependabot-alerts", now - DAY, 90, "admin-only-404"), { title: '<img src=x onerror="1">' });
   const entry = { repo: REPO, kind: "product", repoId: REPO_ID, checks: [confirmedCheck(good), confirmedCheck(soon), forged, { id: "access", status: "pass", title: "Access", fix: { steps: [] } }] };
   const ctx = { csrf: "c".repeat(64), cli: "studio" };
-  const html = repoPage(REPO, entry, ctx, catalogue, { at: now, now, verify });
+  const html = repoPage(REPO, entry, ctx, flat, { at: now, now, verify });
   const row = (id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}" id="check-${id}">[^]*?</details></li>`).exec(html)[0];
   // confirmed: the check badge "Confirmed", the Director mark (the design system's person icon), the dates
   const g = row("secret-scanning");
@@ -356,15 +358,15 @@ test("rendering: Confirmed by the Director with dates; expires soon with Renew; 
   assert.match(html, /data-filter-value="manual"[^>]*>[^]*?<span class="ob-stat__value">1<\/span>/);
   assert.match(html, /1 warning\. 1 needs you\. 1 passed, 2 confirmed by you\./);
   // the Confirmed filter, server side
-  const filtered = repoParts(entry, ctx, catalogue, { repo: REPO, filter: "confirmed", now, verify }).list;
+  const filtered = repoParts(entry, ctx, flat, { repo: REPO, filter: "confirmed", now, verify }).list;
   assert.match(filtered, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts" hidden>/);
   assert.match(filtered, /<li data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">/);
   assert.match(filtered, /Showing checks you confirmed only\./);
   // without a CSRF token there is no form (only the settings link); without a state folder nothing is confirmed
-  const bare = repoPage(REPO, entry, {}, catalogue, { now });
+  const bare = repoPage(REPO, entry, {}, flat, { now });
   assert.doesNotMatch(bare, /action="\/repos\/confirm"/);
   assert.match(bare, /Open the GitHub settings page/);
-  assert.doesNotMatch(repoPage(REPO, entry, ctx, catalogue, { now }), /data-confirmed/, "no verify: nothing confirmed");
+  assert.doesNotMatch(repoPage(REPO, entry, ctx, flat, { now }), /data-confirmed/, "no verify: nothing confirmed");
   // the Console offers Mark as checked and Renew, never Clear
   assert.equal(html.match(/<form method="post" action="\/repos\/confirm"/g).length, 2);
   assert.doesNotMatch(html, /Clear/);

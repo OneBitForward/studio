@@ -229,11 +229,15 @@ const CHECK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 // confirmForm: "Mark as checked" (or "Renew") for one check, a plain POST to /repos/confirm with the
 // session's CSRF token (server.js re-checks the repository live and records the confirmation through the
 // same function as `studio confirm repo`). The GitHub settings link sits right next to the button.
+// confirmButton: just the form (the grouped rows use it on its own).
+function confirmButton(c, ctx, label, extra = "") {
+  return `<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}"><input type="hidden" name="status" value="${esc(ctx.filter || "")}"><button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${extra}</form>`;
+}
 function confirmForm(c, ctx, label) {
   const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
   const link = externalLink(fix.url, "Open the GitHub settings page");
   return `<p>Check it on GitHub first, then mark it here. It counts for 90 days.</p>
-<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}"><input type="hidden" name="status" value="${esc(ctx.filter || "")}"><button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${link}</form>`;
+${confirmButton(c, ctx, label, link)}`;
 }
 const canConfirm = (c, ctx) => Boolean(ctx && ctx.repo && ctx.csrf && CHECK_ID.test(c.id));
 
@@ -244,10 +248,10 @@ function confirmationSections(c, ctx) {
   if (c.confirmed) {
     const k = c.confirmed;
     const left = k.soon ? ` That is ${k.daysLeft === 0 ? "today" : `in ${plural(k.daysLeft, "day")}`}: check it again on GitHub and renew it.` : "";
-    const renew = k.soon && canConfirm(c, ctx) ? confirmForm(c, ctx, "Renew") : "";
+    const renew = k.soon && !ctx.grouped && canConfirm(c, ctx) ? confirmForm(c, ctx, "Renew") : "";
     return [[["Confirmed by the Director", `<p class="studio-confirmed">Confirmed on ${dateTime(k.confirmedAt)}, expires ${dateTime(k.expiresAt)}.${esc(left)}</p>${renew}`]], Boolean(renew)];
   }
-  if (c.confirmable && canConfirm(c, ctx)) {
+  if (c.confirmable && !ctx.grouped && canConfirm(c, ctx)) {
     return [[["Checked it yourself?", `<p>GitHub shows this setting only to admins, so the harness cannot read it.</p>${confirmForm(c, ctx, "Mark as checked")}`]], true];
   }
   return [[], false];
@@ -258,7 +262,7 @@ function fixSections(c, entry, ctx) {
   const [confirmation, withForm] = confirmationSections(c, ctx);
   if (c.confirmed) {
     const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
-    const link = withForm ? "" : externalLink(fix.url, "Open the GitHub settings page");
+    const link = withForm || ctx.grouped ? "" : externalLink(fix.url, "Open the GitHub settings page");
     return [...confirmation, ...(link ? [["", `<p class="ob-cluster">${link}</p>`]] : [])];
   }
   const attention = c.status === "fail" || c.status === "warn" || c.needsYou;
@@ -280,7 +284,7 @@ function fixSections(c, entry, ctx) {
     out.push(["How to fix it", `${how}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}`]);
   }
   out.push(...confirmation);
-  const links = [withForm ? "" : externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
+  const links = [withForm || ctx.grouped ? "" : externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
   if (links.length) out.push(["", `<p class="ob-cluster">${links.join("")}</p>`]);
   return out;
 }
@@ -331,6 +335,58 @@ export function checkRow(c, entry = {}, ctx = {}, { hidden = false } = {}) {
   return `<li data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""}${c.confirmed ? " data-confirmed" : ""} data-key="${esc(c.id)}" id="check-${esc(c.id)}"${hidden ? " hidden" : ""}>${checkHtml(c, entry, ctx)}</li>`;
 }
 
+
+// ---------- checks the Director confirms by hand, grouped by the GitHub settings page ----------
+
+// pageGroups: the checks the Director confirms by hand (still to confirm, or confirmed) whose catalogue entry
+// names the same settings page and a fixed page name (config/repo-checks.json `page`), when two or more share it.
+// Returns [{key, page, url, items}]. Checks with no page, or alone on theirs, are not grouped.
+export function pageGroups(list, catalogue = {}) {
+  const byPage = new Map();
+  for (const c of list) {
+    if (!c.confirmable && !c.confirmed) continue;
+    const e = catalogueEntry(catalogue, c.id);
+    if (typeof e.settings !== "string" || typeof e.page !== "string" || !e.page) continue;
+    if (!byPage.has(e.settings)) byPage.set(e.settings, { key: e.settings, page: e.page, url: c.fix && typeof c.fix === "object" ? c.fix.url : "", items: [] });
+    byPage.get(e.settings).items.push(c);
+  }
+  return [...byPage.values()].filter((g) => g.items.length >= 2);
+}
+// What one check still needs from the Director: confirming, or renewing while it expires soon.
+const needsConfirming = (c) => (c.confirmed ? Boolean(c.confirmed.soon) : c.confirmable);
+
+// groupedRow: a compact line for a check inside a page group. The status and title open the usual details;
+// under them is what to look for on that page and the check's own button.
+function groupedRow(c, entry, ctx, hidden) {
+  const look = typeof entry.attest === "string" && entry.attest ? `<p class="studio-page-check__look">Check that ${esc(entry.attest)}.</p>` : "";
+  const act = needsConfirming(c) && canConfirm(c, ctx) ? confirmButton(c, ctx, c.confirmed ? "Renew" : "Mark as checked") : "";
+  const row = checkRow(c, entry, { ...ctx, grouped: true }, { hidden });
+  return row.replace(/<\/li>$/, `${look || act ? `<div class="studio-page-check__act">${look}${act}</div>` : ""}</li>`);
+}
+
+function pageGroupSection(g, catalogue, ctx, filter) {
+  const gid = `g-page-${g.key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const visible = g.items.filter((c) => matches(c, filter)).length;
+  const todo = g.items.filter(needsConfirming);
+  const all =
+    todo.length >= 2 && ctx.csrf && ctx.repo && todo.every((c) => CHECK_ID.test(c.id))
+      ? `<form method="post" action="/repos/confirm-group" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="page" value="${esc(g.key)}">${todo.map((c) => `<input type="hidden" name="check" value="${esc(c.id)}">`).join("")}<input type="hidden" name="status" value="${esc(filter)}"><button type="submit" class="ob-button ob-button--primary">Mark all ${todo.length} as checked</button></form>`
+      : "";
+  const link = externalLink(g.url, "Open the settings page");
+  const rows = g.items
+    .sort((a, b) => rank(a) - rank(b))
+    .map((c) => groupedRow(c, catalogueEntry(catalogue, c.id), ctx, !matches(c, filter)))
+    .join("\n");
+  return {
+    visible,
+    html: `<section class="ob-check-group studio-page-group" aria-labelledby="${esc(gid)}" data-group${visible ? "" : " hidden"}>
+<div class="ob-check-group__header"><h2 class="ob-check-group__title" id="${esc(gid)}">${esc(g.page)}</h2><span class="ob-count">${g.items.length}<span class="ob-visually-hidden"> ${g.items.length === 1 ? "check" : "checks"}</span></span></div>
+<p class="ob-cluster studio-page-group__open">${link}${all}</p>
+<ul class="ob-check-list">${rows}</ul>
+</section>`,
+  };
+}
+
 // ---------- the grouped list ----------
 
 const rank = (c) => (c.status === "fail" ? 0 : c.status === "warn" ? 1 : c.needsYou ? 2 : c.confirmed ? 3 : c.status === "pass" ? 5 : 4);
@@ -349,9 +405,16 @@ export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx
     }
   }
   let shown = 0;
-  const sections = order
+  const pages = repo ? pageGroups(list, catalogue) : [];
+  const grouped = new Set(pages.flatMap((g) => g.items));
+  const pageSections = pages.map((g) => {
+    const sec = pageGroupSection(g, catalogue, rowCtx, filter);
+    shown += sec.visible;
+    return sec.html;
+  });
+  const sections = [...pageSections, ...order
     .map(([id, label]) => {
-      const items = list.filter((c) => c.group === id).sort((a, b) => rank(a) - rank(b));
+      const items = list.filter((c) => c.group === id && !grouped.has(c)).sort((a, b) => rank(a) - rank(b));
       if (!items.length) return "";
       const visible = items.filter((c) => matches(c, filter)).length;
       shown += visible;
@@ -364,7 +427,7 @@ export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx
 <ul class="ob-check-list">${items.map((c) => checkRow(c, catalogueEntry(catalogue, c.id), rowCtx, { hidden: !matches(c, filter) })).join("\n")}</ul>
 </section>`;
     })
-    .filter(Boolean)
+    .filter(Boolean)]
     .join("\n");
   const note = `<div class="studio-filter-note" data-filter-note${filter ? "" : " hidden"}><p data-filter-text>${filter ? `Showing ${esc(FILTER_NOTE[filter])} only.` : ""}</p><button type="submit" form="health-filter" name="status" value="" class="ob-button ob-button--secondary ob-button--sm">Show all checks</button></div>`;
   const none = `<div data-filter-empty${filter && !shown && list.length ? "" : " hidden"}>${emptyState("No checks match", "Nothing has this status right now. Show all checks to see the rest.", "", "pass")}</div>`;

@@ -893,7 +893,7 @@ doctor_studio_on_path() {
 
 # doctor_console_remote: remote access over Tailscale (lib/console-remote.js doctor, which reads only
 # `tailscale status --json` and `tailscale serve status --json`). On: the node's whole serve config must be
-# exactly the Console's one handler; the Director's untagged devices that are not on the list, and listed
+# exactly the Console's one handler; listed
 # devices that are gone or changed, are warnings. Off: nothing may forward to the Console's port.
 doctor_console_remote() {
   if ! have node; then
@@ -913,7 +913,7 @@ doctor_console_remote() {
       main:info) info console-remote machine "$title" "$detail" ;;
       main:fail) fail console-remote machine "$title" "$fix" true "$detail" ;;
       main:warn) warn console-remote machine "$title" "$fix" true "$detail" ;;
-      unlisted:warn) warn "console-remote-unlisted-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
+      unlisted:info) info console-remote-unlisted machine "$title" ;;
       stale:warn) warn "console-remote-stale-$(slug "$name")" machine "$title" "$fix" true "$detail" ;;
       selfcheck:warn) warn console-remote-selfcheck machine "$title" "$fix" true "$detail" ;;
       *) ;;

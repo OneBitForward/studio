@@ -76,6 +76,9 @@
   .studio-overall { display: grid; gap: var(--ob-space-2); align-content: start; justify-items: start; }
   .studio-overall__sentence { font-size: var(--ob-font-size-base); font-weight: var(--ob-font-weight-semibold); }
   .studio-overall__when { font-size: var(--ob-font-size-xs); }
+  .studio-page-group__open { margin: 0; }
+  .studio-page-check__act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); padding: 0 var(--ob-space-3) var(--ob-space-2); }
+  .studio-page-check__look { margin: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
   .studio-filter-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-2) var(--ob-space-3); }
   .studio-checklist { display: grid; gap: var(--ob-space-6); }
   /* A check's own result line, under its title (the design system's check row has no slot for it).
