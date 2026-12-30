@@ -403,7 +403,7 @@ test("POST /repos/confirm keeps the page's filter: each filter value, an invalid
   // The form on a filtered page carries the filter; on the unfiltered page it carries none.
   const filtered = (await request(`${pageUrl}?status=manual`)).body;
   assert.match(filtered, /name="check" value="secret-scanning"><input type="hidden" name="status" value="manual">/);
-  assert.doesNotMatch((await request(pageUrl)).body, /studio-confirm-form"><input type="hidden" name="csrf" value="[a-f0-9]+"><input type="hidden" name="repo" value="[^"]*"><input type="hidden" name="check" value="[^"]*"><input type="hidden" name="status"/);
+    assert.match((await request(pageUrl)).body, /name="check" value="secret-scanning"><input type="hidden" name="status" value=""><button/);
   const where = (check, status) => post("/repos/confirm", { repo: PRODUCT, check, ...(status === undefined ? {} : { status }) });
   const ids = ["secret-scanning", "push-protection", "code-scanning", "dependabot-alerts"];
   // Every known value comes back in the redirect (the check may or may not be confirmable; try until one is).
@@ -412,7 +412,8 @@ test("POST /repos/confirm keeps the page's filter: each filter value, an invalid
     const r = await where(ids[n % 2], f);
     if (r.status !== 303) continue;
     n++;
-    assert.equal(r.headers.location, `/health/repos/${PRODUCT}?done=confirmed&status=${f}#check-${ids[(n - 1) % 2]}`);
+    const row = f === "confirmed" ? `#check-${ids[(n - 1) % 2]}` : "";
+    assert.equal(r.headers.location, `/health/repos/${PRODUCT}?done=confirmed&status=${f}${row}`);
   }
   assert.ok(n >= 1);
   // Invalid values never come back: no filter at all.

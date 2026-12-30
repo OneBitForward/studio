@@ -340,7 +340,7 @@ test("rendering: Confirmed by the Director with dates; expires soon with Renew; 
   assert.match(s, /^<li data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">/);
   assert.match(s, /<\/svg>Expires soon<\/span>/);
   assert.match(s, /That is in 10 days: check it again on GitHub and renew it\./);
-  const form = (id, label) => new RegExp(`<p>Check it on GitHub first, then mark it here\\. It counts for 90 days\\.</p>\\n<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${"c".repeat(64)}"><input type="hidden" name="repo" value="example-org/example-repo"><input type="hidden" name="check" value="${id}"><button type="submit" class="ob-button ob-button--primary">${label}</button><a class="ob-link" href="https://github\\.com/[^"]+"[^>]*>Open the GitHub settings page`);
+  const form = (id, label) => new RegExp(`<p>Check it on GitHub first, then mark it here\\. It counts for 90 days\\.</p>\\n<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${"c".repeat(64)}"><input type="hidden" name="repo" value="example-org/example-repo"><input type="hidden" name="check" value="${id}"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">${label}</button><a class="ob-link" href="https://github\\.com/[^"]+"[^>]*>Open the GitHub settings page`);
   assert.match(s, form("push-protection", "Renew"));
   assert.equal(s.split("Open the GitHub settings page").length, 2, "the link once, next to the button");
   // no valid record: needs you, with the command to confirm it
@@ -546,7 +546,7 @@ test("confirmations end to end: repository page, menu and overview; forged and m
   await server.health.repos.refresh();
   const b = (await request(`/health/repos/${REPO}`)).body;
   assert.match(b, /<li data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">[^]*?Confirmed by the Director<\/span>/);
-  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
+  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
   assert.match(b, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts">/, "a forged record is ignored");
   assert.match(b, /1 warning\. 1 needs you\. 1 passed, 2 confirmed by you\./);
   // the menu: amber (one needs you, one expiring); the overview card counts it apart

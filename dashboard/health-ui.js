@@ -233,7 +233,7 @@ function confirmForm(c, ctx, label) {
   const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
   const link = externalLink(fix.url, "Open the GitHub settings page");
   return `<p>Check it on GitHub first, then mark it here. It counts for 90 days.</p>
-<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}">${ctx.filter ? `<input type="hidden" name="status" value="${esc(ctx.filter)}">` : ""}<button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${link}</form>`;
+<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}"><input type="hidden" name="status" value="${esc(ctx.filter || "")}"><button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${link}</form>`;
 }
 const canConfirm = (c, ctx) => Boolean(ctx && ctx.repo && ctx.csrf && CHECK_ID.test(c.id));
 
