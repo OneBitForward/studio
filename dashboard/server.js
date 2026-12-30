@@ -54,7 +54,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, repoFixRun, FIXABLE_CHECKS, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, savedNote, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -86,6 +86,8 @@ const PRODUCTS_TIMEOUT_MS = 15_000;
 const NEW_PRODUCT_MAX_BODY = 192 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
+// The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
+const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" } }));
 const CREATED_MS = 60 * 60 * 1000;
 const MAX_CREATED = 20;
 const MINUTE = 60_000;
@@ -638,7 +640,7 @@ export function createServer({
           // (mayMintRemote: never a prefetch, a subresource or a POST).
           if (managedLoad) await managedLoad; // repository pages are known pages once the list is read
           const to = remotePage(url);
-          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage());
+          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage({ back: req.method === "POST" ? DRAFT_FORMS[url.pathname] : "" }));
           const sid = mintRemote(remote);
           if (!sid) return html(503, remoteSignInPage({ full: true }));
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
@@ -650,7 +652,7 @@ export function createServer({
           // Served at once only when the address asked for is exactly the rebuilt one (no dropped notice or key).
           if (to === null || to !== url.pathname + url.search || !navigationSite(req)) return html(200, remoteSessionPage(to ?? HOME));
         }
-      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
+      } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }, req.method === "POST" ? DRAFT_FORMS[url.pathname] : ""));
       signedIn = true;
       const fromConsole = () => sameOrigin(req, ownOrigin, Boolean(remote));
       // A prefetch or prerender (Sec-Purpose, Purpose) is served only for the pages above, without a query:
@@ -713,10 +715,12 @@ export function createServer({
       }
 
       // POST: same-origin, bounded body, CSRF token.
-      if (!fromConsole()) return await page(403, ...FORBIDDEN);
+      // A refused POST from a form that keeps a draft says the text is saved and links back (savedNote).
+      const refused = async () => html(403, statusPage(FORBIDDEN[0], FORBIDDEN[1], await context(), savedNote(DRAFT_FORMS[url.pathname])));
+      if (!fromConsole()) return await refused();
       const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : MAX_BODY);
       if (!form) return;
-      if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...FORBIDDEN);
+      if (!safeEqual(form.get("csrf"), csrf)) return await refused();
       if (url.pathname === NEW_PRODUCT) return createProduct(html, send, form);
       // A re-check started by app.js asks for JSON and updates the page in place; a plain form gets a redirect.
       const json = req.headers.accept === "application/json";
