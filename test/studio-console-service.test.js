@@ -252,7 +252,7 @@ test("console run: rotates a log over 1 MiB, writes a start marker, runs the Con
   const log = join(sb.state, "console", "service.log");
   mkdirSync(join(sb.state, "console"), { recursive: true, mode: 0o700 });
   writeFileSync(log, "x".repeat(1024 * 1024 + 10));
-  const r = sb.run({ NODE_OPTIONS: "--require /tmp/x.js" }, "console", "run");
+  const r = sb.run({ NODE_OPTIONS: "--require /tmp/x.js", XPC_SERVICE_NAME: LABEL }, "console", "run");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.stdout, "", "everything goes to the log");
   assert.equal(statSync(`${log}.1`).size, 1024 * 1024 + 10, "the old log is kept once");
@@ -267,11 +267,11 @@ test("console run: rotates a log over 1 MiB, writes a start marker, runs the Con
   if (HEAD) assert.equal(env.STUDIO_CONSOLE_HEAD, HEAD);
   assert.equal(env.NODE_OPTIONS, undefined);
   // A small log is appended to, not rotated.
-  sb.run({}, "console", "run");
+  sb.run({ XPC_SERVICE_NAME: LABEL }, "console", "run");
   assert.equal((readFileSync(log, "utf8").match(/service started/g) ?? []).length, 2);
   // A bad port setting stops it before anything runs.
   writeFileSync(sb.cfg, `STUDIO_STATE_DIR=${sb.state}\nSTUDIO_DASHBOARD_PORT=abc\n`);
-  const bad = sb.run({}, "console", "run");
+  const bad = sb.run({ XPC_SERVICE_NAME: LABEL }, "console", "run");
   assert.notEqual(bad.status, 0);
 });
 
@@ -307,4 +307,161 @@ test("node lib/agent-markers.js refuse: usage, refusal with the marker names, si
   const ok = cli(["refuse", "studio console stop"], {});
   assert.equal(ok.status, 0);
   assert.equal(ok.stdout + ok.stderr, "");
+});
+
+// ---------- review round: a Console in a terminal, ports, agents, PATH folders, uninstall ----------
+
+// A free high port that is not the Director's Console (4317/4318).
+async function freePort() {
+  const net = await import("node:net");
+  for (;;) {
+    const port = await new Promise((done) => {
+      const s = net.createServer().listen(0, "127.0.0.1", () => {
+        const p = s.address().port;
+        s.close(() => done(p));
+      });
+    });
+    if (port !== 4317 && port !== 4318) return port;
+  }
+}
+// foreground SB: a real Console started in a terminal (no browser), with the sandbox's state folder.
+async function foreground(sb, port) {
+  const { spawn } = await import("node:child_process");
+  const stub = join(sb.dir, "studio-stub");
+  script(stub, "exit 0");
+  const child = spawn(process.execPath, [join(REPO, "dashboard", "server.js")], {
+    env: { PATH: process.env.PATH, HOME: sb.dir, STUDIO_STATE_DIR: sb.state, STUDIO_DASHBOARD_PORT: String(port), STUDIO_BIN: stub, STUDIO_CONFIG_FILE: join(sb.dir, "none.env") },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.setEncoding("utf8").on("data", (c) => (out += c));
+  child.stderr.setEncoding("utf8").on("data", (c) => (out += c));
+  for (let i = 0; i < 200 && !out.includes("Press Ctrl-C"); i++) await new Promise((r) => setTimeout(r, 25));
+  const exited = new Promise((r) => child.on("exit", r));
+  return { child, out: () => out, stop: async () => (child.kill("SIGTERM"), exited) };
+}
+const runAsync = async (sb, extra, ...args) => {
+  const { spawn } = await import("node:child_process");
+  return new Promise((done) => {
+    const c = spawn(studio, args, { env: { ...sb.base, ...extra } });
+    let stdout = "";
+    let stderr = "";
+    c.stdout.on("data", (d) => (stdout += d));
+    c.stderr.on("data", (d) => (stderr += d));
+    c.on("close", (status) => done({ status, stdout, stderr }));
+  });
+};
+
+test("install, start and restart refuse while a Console runs in a terminal (any port); a stale record does not block", async () => {
+  const sb = sandbox();
+  assert.equal(sb.run({}, "console", "install").status, 0);
+  const fg = await foreground(sb, await freePort());
+  try {
+    writeFileSync(join(sb.dir, "calls.log"), "");
+    for (const sub of ["start", "restart", "install"]) {
+      const r = await runAsync(sb, {}, "console", sub);
+      assert.equal(r.status, 1, `${sub}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /A Studio Console runs in a terminal \(port \d+\)\. Stop the Console running in a terminal \(Ctrl-C there\), then start the service\./);
+    }
+    assert.doesNotMatch(sb.calls(), /bootstrap|kickstart|bootout/, "launchd was not asked to start anything");
+  } finally {
+    await fg.stop();
+  }
+  // A record whose process is gone (or whose port does not answer) does not count.
+  writeBootstrap(sb.state, { port: 49996, key: KEY, pid: process.pid });
+  assert.equal((await runAsync(sb, {}, "console", "start")).status, 0);
+  assert.match(sb.calls(), /launchctl bootstrap/);
+});
+
+test("the port must be 1 to 65535 before install, start or restart write or start anything", () => {
+  for (const bad of ["0", "65536", "99999999", "080"]) {
+    const sb = sandbox({ env: `STUDIO_DASHBOARD_PORT=${bad}\n` });
+    const r = sb.run({}, "console", "install");
+    assert.equal(r.status, 2, bad);
+    assert.match(r.stderr, /STUDIO_DASHBOARD_PORT must be a port number from 1 to 65535/);
+    assert.ok(!existsSync(sb.plist) && !existsSync(sb.state), `${bad}: nothing written`);
+    mkdirSync(join(sb.dir, "Library", "LaunchAgents"), { recursive: true });
+    writeFileSync(sb.plist, "installed earlier");
+    for (const sub of ["start", "restart"]) assert.equal(sb.run({}, "console", sub).status, 2, `${sub} ${bad}`);
+    assert.equal(sb.calls(), "", "launchctl was not called");
+  }
+});
+
+test("console run refuses in an agent session unless launchd or systemd started it", () => {
+  const sb = sandbox({ node: false, env: "STUDIO_DASHBOARD_PORT=49997\n" });
+  script(join(sb.bin, "node"), `case "$1" in */agent-markers.js) exec ${process.execPath} "$@" ;; esac; env > "$HOME/node-env.txt"; echo "stand-in Console"`);
+  const no = sb.run({ CLAUDECODE: "1" }, "console", "run");
+  assert.equal(no.status, 1);
+  assert.match(no.stderr, /studio console run refused: this looks like an agent or CI session/);
+  assert.ok(!existsSync(join(sb.dir, "node-env.txt")));
+  for (const by of [{ XPC_SERVICE_NAME: LABEL }, { INVOCATION_ID: "0123abcd" }]) {
+    assert.equal(sb.run({ CLAUDECODE: "1", ...by }, "console", "run").status, 0, JSON.stringify(by));
+  }
+  assert.equal(sb.run({ CLAUDECODE: "1", XPC_SERVICE_NAME: "com.example.other" }, "console", "run").status, 1, "another launchd job does not count");
+  const env = readFileSync(join(sb.dir, "node-env.txt"), "utf8");
+  assert.match(env, new RegExp(`^STUDIO_CONSOLE_LOG=${sb.state}/console/service.log$`, "m"));
+});
+
+test("the service PATH skips a tool folder others can write to; the channel's plist is unchanged", () => {
+  const sb = sandbox();
+  const open = join(sb.dir, "open-bin");
+  mkdirSync(open);
+  script(join(open, "codex"), "exit 0");
+  chmodSync(open, 0o777);
+  const group = join(sb.dir, "group-bin");
+  mkdirSync(group);
+  script(join(group, "ollama"), "exit 0");
+  chmodSync(group, 0o775);
+  const r = sb.run({ PATH: `${sb.bin}:${open}:${group}` }, "console", "install", "--dry-run");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const path = /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(r.stdout)[1].split(":");
+  assert.ok(!path.includes(open), "a world-writable folder is skipped");
+  assert.ok(path.includes(group), "group-writable is accepted (Homebrew's default)");
+  // The channel's plist, byte for byte as before the helpers were shared.
+  const ch = sandbox({ env: "STUDIO_CHANNEL=telegram\nSTUDIO_DIRECTOR_TELEGRAM_ID=111111111\n" });
+  const c = ch.run({}, "channel", "install", "--dry-run");
+  assert.equal(c.status, 0, c.stdout + c.stderr);
+  const plist = c.stdout.slice(c.stdout.indexOf("<?xml"), c.stdout.indexOf("</plist>") + 9);
+  assert.equal(plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.onebitstudio.channel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${REPO}/bin/studio</string>
+    <string>channel</string>
+    <string>run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>${ch.bin}:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>STUDIO_CONFIG_FILE</key><string>${ch.cfg}</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>${ch.state}/channel/service.log</string>
+  <key>StandardErrorPath</key><string>${ch.state}/channel/service.log</string>
+</dict>
+</plist>
+`);
+});
+
+test("uninstall removes the kept sign-ins with the service", () => {
+  const sb = sandbox();
+  assert.equal(sb.run({}, "console", "install").status, 0);
+  const store = join(sb.state, "console", "sessions.json");
+  writeFileSync(store, "{}", { mode: 0o600 });
+  assert.equal(sb.run({}, "console", "uninstall").status, 0);
+  assert.ok(!existsSync(store) && !existsSync(sb.plist));
+  assert.ok(existsSync(join(sb.state, "console", "service.log")), "the log stays for reading");
+});
+
+test("status says the service waits while a Console runs in a terminal", { skip: !hasJq }, () => {
+  const sb = sandbox();
+  assert.equal(sb.run({}, "console", "install").status, 0);
+  writeFileSync(join(sb.dir, "loaded"), "");
+  writeFileSync(join(sb.state, "console", "service.log"), "== studio console service started X\nA Studio Console runs in a terminal (port 49995); the service waits until it stops (Ctrl-C in that terminal).\n");
+  assert.match(sb.run({}, "console", "status").stdout, /WARN {2}the Console service waits: a Console runs in a terminal {2}-> stop the Console running in a terminal/);
 });

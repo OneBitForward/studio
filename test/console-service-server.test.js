@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer, heldBy, heldMessage } from "../dashboard/server.js";
-import { loadSessions, openRunning, readBootstrap, saveSessions, sessionHash, SESSION_MS, validStore, writeBootstrap, SESSIONS_FILE } from "../dashboard/console-session.js";
+import { capLog, createServer, heldBy, heldMessage, LOG_MAX } from "../dashboard/server.js";
+import { foregroundConsole, loadSessions, openRunning, readBootstrap, saveSessions, sessionHash, SESSION_MS, validStore, writeBootstrap, SESSIONS_FILE } from "../dashboard/console-session.js";
 import { writeRemote } from "../lib/console-remote.js";
 import { LOGIN, NAME, PHONE, TABLET } from "./console-remote-fixtures.js";
 
@@ -279,4 +279,79 @@ test("sessions expire at their absolute time; an unsafe or out-of-shape store is
   } finally {
     await close(s2);
   }
+});
+
+test("the service waits beside a Console in a terminal: one line, no session file change, no exit", async () => {
+  const state = fresh();
+  const fg = startConsole(state, await freePort());
+  try {
+    await waitFor(() => fg.out().includes("Press Ctrl-C"));
+    const before = readFileSync(join(state, "console", "session.json"), "utf8");
+    assert.ok(await foregroundConsole(state));
+    const svcPort = await freePort();
+    const svc = startConsole(state, svcPort, { STUDIO_CONSOLE_SERVICE: "1" });
+    try {
+      await waitFor(() => svc.out().includes("the service waits"));
+      await new Promise((r) => setTimeout(r, 300));
+      assert.match(svc.out(), /^A Studio Console runs in a terminal \(port \d+\); the service waits until it stops \(Ctrl-C in that terminal\)\.\n$/, "exactly one line");
+      assert.equal(readFileSync(join(state, "console", "session.json"), "utf8"), before, "the terminal Console's session file is untouched");
+      assert.equal(svc.child.exitCode, null, "still running: no restart loop");
+      await assert.rejects(get(svcPort, "/"), "not listening while it waits");
+    } finally {
+      await svc.stop();
+    }
+  } finally {
+    await fg.stop();
+  }
+  assert.equal(await foregroundConsole(state), null, "gone once it stops");
+  writeBootstrap(state, { port: 49990, key: KEY, pid: process.pid, service: true });
+  assert.equal(await foregroundConsole(state, { identify: async () => true }), null, "the service's own record is not a terminal Console");
+  writeBootstrap(state, { port: 49990, key: KEY, pid: process.pid });
+  assert.equal(await foregroundConsole(state, { identify: async () => false }), null, "a port that does not answer");
+  assert.equal((await foregroundConsole(state, { identify: async () => true })).port, 49990);
+});
+
+test("the stored CSRF token is reused only while a stored session is still live", async () => {
+  const state = fresh();
+  const csrf = "e5".repeat(32);
+  const tokenOf = async (s) => {
+    const port = s.address().port;
+    const c = cookie(await get(port, `/?k=${s.launchKey}`), "studio_session");
+    return { c, csrf: JSON.parse(readFileSync(join(state, "console", SESSIONS_FILE), "utf8")).csrf };
+  };
+  saveSessions(state, { csrf, local: [{ h: sessionHash("x"), exp: Date.now() + 60_000 }], remote: [] });
+  let s = await listen({ stateDir: state, keepSessions: true });
+  try {
+    assert.equal((await tokenOf(s)).csrf, csrf, "a live session: the same token");
+  } finally {
+    await close(s);
+  }
+  saveSessions(state, { csrf, local: [], remote: [] });
+  s = await listen({ stateDir: state, keepSessions: true });
+  try {
+    const t = await tokenOf(s);
+    assert.notEqual(t.csrf, csrf, "no live session: a fresh token");
+    assert.match(t.csrf, /^[0-9a-f]{64}$/);
+  } finally {
+    await close(s);
+  }
+});
+
+test("capLog: a log over the cap is kept once as .1 and emptied in place; links and small files are left alone", () => {
+  const d = fresh();
+  const log = join(d, "service.log");
+  writeFileSync(log, "small\n");
+  assert.equal(capLog(log), false);
+  writeFileSync(log, "y".repeat(LOG_MAX + 1));
+  assert.equal(capLog(log), true);
+  assert.equal(statSync(log).size, 0);
+  assert.equal(statSync(`${log}.1`).size, LOG_MAX + 1);
+  const target = join(d, "target");
+  writeFileSync(target, "z".repeat(50));
+  const link = join(d, "link.log");
+  symlinkSync(target, link);
+  assert.equal(capLog(link, 10), false);
+  assert.equal(statSync(target).size, 50, "the link's target is untouched");
+  assert.equal(capLog(join(d, "missing.log")), false);
+  assert.ok(!existsSync(join(d, "missing.log.1")));
 });

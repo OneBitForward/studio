@@ -951,6 +951,11 @@ doctor_console_service() {
     return 0
   fi
   if ! console_record; then
+    if [ -f "$CS_LOG" ] && tail -n 3 "$CS_LOG" 2>/dev/null | grep -q "runs in a terminal (port [0-9]*); the service waits"; then
+      warn console-service machine "the Console service waits: a Console runs in a terminal" "stop the Console running in a terminal (Ctrl-C there)" true \
+        "The service starts by itself once that Console stops."
+      return 0
+    fi
     warn console-service machine "Console service loaded but not answering yet" "bin/studio console logs" false \
       "It may still be starting. If this stays, its log says why."
     return 0

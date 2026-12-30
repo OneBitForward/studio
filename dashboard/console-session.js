@@ -618,8 +618,33 @@ export async function openRunning({ stateDir, out = (s) => process.stdout.write(
   return 1;
 }
 
+// foregroundConsole STATE: the record of a Console started in a terminal (not the service) that is running
+// for this user: its process is alive and its port answers the identity challenge (a stale file whose pid
+// was reused never counts). Null otherwise; never throws.
+export async function foregroundConsole(stateDir, { alive = pidAlive, identify = checkIdentity } = {}) {
+  let record;
+  try {
+    ({ record } = readBootstrap(stateDir));
+  } catch {
+    return null;
+  }
+  if (!record || record.service || !alive(record.pid)) return null;
+  return (await identify(record.port, record.key)) ? record : null;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...rest] = process.argv.slice(2);
+  // foreground: exit 0 and print the port when a Console runs in a terminal (studio console install|start|restart refuse then).
+  if (cmd === "foreground" && !rest.length) {
+    let found = null;
+    try {
+      found = await foregroundConsole(stateDirOf());
+    } catch {
+      found = null;
+    }
+    if (found) console.log(found.port);
+    process.exit(found ? 0 : 1);
+  }
   if (cmd !== "open" || rest.length) {
     console.error("usage: studio console open");
     process.exit(2);

@@ -104,14 +104,28 @@ console_uptime() {
 console_port() {
   local port
   port="$(config_effective STUDIO_DASHBOARD_PORT)"
-  case "$port" in "" | *[!0-9]*) say "STUDIO_DASHBOARD_PORT must be a number" >&2; return 2 ;; esac
+  case "$port" in "" | *[!0-9]* | 0*) say "STUDIO_DASHBOARD_PORT must be a port number from 1 to 65535 (got: $port)" >&2; return 2 ;; esac
+  [ "${#port}" -le 5 ] && [ "$port" -le 65535 ] || { say "STUDIO_DASHBOARD_PORT must be a port number from 1 to 65535 (got: $port)" >&2; return 2; }
   printf '%s' "$port"
+}
+
+# console_refuse_foreground: fail while a Console started in a terminal runs (any port): the service would
+# take over its session file or fight over the port. dashboard/console-session.js decides (alive and
+# answering its identity challenge, so a stale file never blocks).
+console_refuse_foreground() {
+  local p
+  [ "$DRY_RUN" = 0 ] || return 0
+  if p="$(STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/dashboard/console-session.js" foreground 2>/dev/null)"; then
+    say "A Studio Console runs in a terminal (port $p). Stop the Console running in a terminal (Ctrl-C there), then start the service."
+    return 1
+  fi
 }
 
 console_install() {
   console_refuse_agents "studio console install" || return 1
   state_dir_safe || return 2
   console_port >/dev/null || return 2
+  console_refuse_foreground || return 1
   plain_path "$REPO" || { say "the studio repo path may only contain letters, digits and _ . / + @ : - ($REPO)"; return 2; }
   local prot
   if prot="$(channel_protected_folder)"; then
@@ -158,6 +172,8 @@ console_uninstall() {
     run systemctl --user disable --now "$CONSOLE_UNIT" 2>/dev/null || true
   fi
   if [ -f "$CS_SERVICE_FILE" ] || [ -L "$CS_SERVICE_FILE" ]; then run rm -f "$CS_SERVICE_FILE" || return 1; fi
+  # The kept sign-ins go with the service (a Console in a terminal keeps them in memory only).
+  if [ -e "$CS_DIR/sessions.json" ] || [ -L "$CS_DIR/sessions.json" ]; then run rm -f "$CS_DIR/sessions.json" || return 1; fi
   if ! os_is_macos; then run systemctl --user daemon-reload 2>/dev/null || true; fi
   say "The Console service is removed. Run the Console in a terminal with: $(studio_cmd) console"
 }
@@ -165,13 +181,18 @@ console_uninstall() {
 console_start() {
   console_paths
   console_installed || { say "the Console service is not installed: the Director runs bin/studio console install"; return 1; }
+  console_port >/dev/null || return 2
+  state_dir_safe || return 2
+  have node || { say "node is required: brew install node"; return 1; }
   if os_is_macos; then
     if [ "$DRY_RUN" = 0 ] && console_loaded; then
       say "the Console service is already running (to restart it: $(studio_cmd) console restart)"
       return 0
     fi
+    console_refuse_foreground || return 1
     run launchctl bootstrap "gui/$UID" "$CS_SERVICE_FILE"
   else
+    console_refuse_foreground || return 1
     run systemctl --user start "$CONSOLE_UNIT"
   fi
 }
@@ -179,6 +200,10 @@ console_start() {
 console_restart() {
   console_paths
   console_installed || { say "the Console service is not installed: the Director runs bin/studio console install"; return 1; }
+  console_port >/dev/null || return 2
+  state_dir_safe || return 2
+  have node || { say "node is required: brew install node"; return 1; }
+  console_refuse_foreground || return 1
   if os_is_macos; then
     if [ "$DRY_RUN" = 0 ] && console_loaded; then
       run launchctl kickstart -k "gui/$UID/$CONSOLE_LABEL"
@@ -232,11 +257,18 @@ console_logs() {
   fi
 }
 
+# console_started_by_service: launchd (XPC_SERVICE_NAME is the job's label) or systemd (INVOCATION_ID) started this.
+console_started_by_service() {
+  [ "${XPC_SERVICE_NAME:-}" = "$CONSOLE_LABEL" ] || [ -n "${INVOCATION_ID:-}" ]
+}
+
 # console_run: what the service runs. Rotates the log when it is over CONSOLE_LOG_MAX (one old copy is
 # kept), sends this run's output to a fresh log, then runs the Console headless with the checkout's HEAD.
 console_run() {
   local port head size
   console_paths
+  # An agent never starts the service's Console by hand (it would hold the port and keep sign-ins).
+  if ! console_started_by_service; then console_refuse_agents "studio console run" || return 1; fi
   state_dir_safe || return 1
   port="$(console_port)" || return 2
   have node || { say "node is required: brew install node"; return 1; }
@@ -252,7 +284,7 @@ console_run() {
   printf '%s %s\n' "$CONSOLE_START_MARKER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   head="$(git -C "$REPO" rev-parse --verify -q HEAD 2>/dev/null)" || head=""
   STUDIO_CONSOLE_SERVICE=1 STUDIO_CONSOLE_OPEN=0 STUDIO_CONSOLE_HEAD="$head" STUDIO_STATE_DIR="$(state_dir)" \
-    STUDIO_DASHBOARD_PORT="$port" exec env -u NODE_OPTIONS node "$REPO/dashboard/server.js"
+    STUDIO_DASHBOARD_PORT="$port" STUDIO_CONSOLE_LOG="$CS_LOG" exec env -u NODE_OPTIONS node "$REPO/dashboard/server.js"
 }
 
 # cmd_console_service SUB: the service subcommands of studio console.

@@ -42,7 +42,7 @@ import { createServer as createHttpServer } from "node:http";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
@@ -71,7 +71,7 @@ import { ConfirmError } from "../lib/confirmations.js";
 import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { createRemoteReader, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
-import { autoOpen, checkIdentity, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
+import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..");
@@ -273,7 +273,9 @@ export function createServer({
   keepSessions = false,
 } = {}) {
   const stored = keepSessions && stateDir ? loadSessions(stateDir) : null;
-  const csrf = stored?.csrf ?? randomBytes(32).toString("hex");
+  // The stored token is reused only while a stored session is still live (open pages of that session can
+  // still post); with none left a fresh one is made.
+  const csrf = stored && (stored.local.length || stored.remote.length) ? stored.csrf : randomBytes(32).toString("hex");
   const launchKey = randomBytes(24).toString("hex");
   const ticketOk = createTicketCheck(launchKey);
   // Local sessions: {h: SHA-256 of the cookie value, exp: absolute expiry}. Every session ends SESSION_MS
@@ -1314,6 +1316,24 @@ export function heldMessage(record) {
   return `Studio Console already runs on port ${record.port} (started in another terminal), so this one does not start.\nOpen it signed in with: studio console open`;
 }
 
+// capLog FILE MAX: the service's log, when over MAX bytes, is copied to FILE.1 and emptied in place. The
+// service's output is opened for appending (studio console run), so later lines go to the start of the
+// emptied file. Only a regular file (never a symbolic link) is touched; never throws.
+export const LOG_MAX = 1024 * 1024;
+export function capLog(file, max = LOG_MAX) {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size <= max) return false;
+    copyFileSync(file, `${file}.1`);
+    truncateSync(file, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+const LOG_CHECK_MS = 10 * MINUTE;
+const FOREGROUND_POLL_MS = 10_000;
+
 // Run directly: studio console (or studio dashboard), or the Console service (studio console run, with
 // STUDIO_CONSOLE_SERVICE=1: no browser, no launch link in its log, sessions kept across restarts). Loopback only.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -1338,6 +1358,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(heldMessage(held));
     process.exit(3);
   }
+  // The service does not start next to a Console running in a terminal (on any port): it says so once and
+  // waits, without touching the session file, until that one stops (no exit, so no restart loop in launchd).
+  if (service && confirmations) {
+    let fg = await foregroundConsole(confirmations);
+    if (fg) console.log(`A Studio Console runs in a terminal (port ${fg.port}); the service waits until it stops (Ctrl-C in that terminal).`);
+    while (fg) {
+      await new Promise((r) => setTimeout(r, FOREGROUND_POLL_MS));
+      fg = await foregroundConsole(confirmations);
+    }
+  }
+  // The service's log stays bounded during a long run too.
+  const serviceLog = service && /^\/[A-Za-z0-9_./+@:-]+$/.test(process.env.STUDIO_CONSOLE_LOG ?? "") ? process.env.STUDIO_CONSOLE_LOG : null;
+  if (serviceLog) setInterval(() => capLog(serviceLog), LOG_CHECK_MS).unref();
   const server = createServer({ repoStatusFile: join(dirname(settingsFile), ".repo-health.json"), stateDir: confirmations, keepSessions: service });
   let stateDir = null;
   const cleanup = () => {

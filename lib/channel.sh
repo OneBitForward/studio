@@ -184,6 +184,14 @@ channel_login_path() {
   printf '%s' "$out"
 }
 
+# service_dir_ok DIR: DIR (with links followed) is owned by root or this user and not world-writable, so no
+# other account can put a program in it that a service would run. Group-writable is accepted: it is
+# Homebrew's own default (775, group admin), the same rule as studio_cli_dir in bin/studio.
+service_dir_ok() {
+  have find || return 1
+  [ -n "$(find -H "$1" -maxdepth 0 -type d \( -user 0 -o -user "$(id -u)" \) ! -perm -002 -print 2>/dev/null)" ]
+}
+
 # service_path TOOL...: PATH for a background service (launchd and systemd start it with a bare PATH):
 # the directories of the real TOOLs (no terminal-app shims), then the system directories.
 service_path() {
@@ -192,6 +200,7 @@ service_path() {
     b="$(real_bin "$t")" || continue
     d="$(dirname "$b")"
     plain_path "$d" || continue
+    service_dir_ok "$d" || continue
     case ":$out:" in *":$d:"*) ;; *) out="${out:+$out:}$d" ;; esac
   done
   for d in /usr/bin /bin /usr/sbin /sbin; do
