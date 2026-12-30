@@ -233,7 +233,7 @@ function confirmForm(c, ctx, label) {
   const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
   const link = externalLink(fix.url, "Open the GitHub settings page");
   return `<p>Check it on GitHub first, then mark it here. It counts for 90 days.</p>
-<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}"><button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${link}</form>`;
+<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}">${ctx.filter ? `<input type="hidden" name="status" value="${esc(ctx.filter)}">` : ""}<button type="submit" class="ob-button ob-button--primary">${esc(label)}</button>${link}</form>`;
 }
 const canConfirm = (c, ctx) => Boolean(ctx && ctx.repo && ctx.csrf && CHECK_ID.test(c.id));
 
@@ -328,7 +328,7 @@ export function checkHtml(c, entry = {}, ctx = {}, render = ds.check) {
 
 // checkRow: the row in the list. The <li> carries what the filter needs (status, needs-you, hidden).
 export function checkRow(c, entry = {}, ctx = {}, { hidden = false } = {}) {
-  return `<li data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""}${c.confirmed ? " data-confirmed" : ""} data-key="${esc(c.id)}"${hidden ? " hidden" : ""}>${checkHtml(c, entry, ctx)}</li>`;
+  return `<li data-status="${c.status}"${c.needsYou ? " data-needs-you" : ""}${c.confirmed ? " data-confirmed" : ""} data-key="${esc(c.id)}" id="check-${esc(c.id)}"${hidden ? " hidden" : ""}>${checkHtml(c, entry, ctx)}</li>`;
 }
 
 // ---------- the grouped list ----------
@@ -339,7 +339,7 @@ const rank = (c) => (c.status === "fail" ? 0 : c.status === "warn" ? 1 : c.needs
 // While filtered, rows and groups that do not match carry `hidden`, so the list works without script
 // and app.js can switch filters in place.
 export function checkGroups(list, { groups = MACHINE_GROUPS, catalogue = {}, ctx = {}, filter = "", empty = "", repo = "" } = {}) {
-  const rowCtx = repo ? { ...ctx, repo } : ctx;
+  const rowCtx = { ...ctx, ...(repo ? { repo } : {}), filter };
   const order = [...groups];
   const known = new Set(order.map(([id]) => id));
   for (const c of list) {
