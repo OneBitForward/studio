@@ -322,6 +322,8 @@ test("start: refuses where the sandbox cannot start, and launches with the sandb
     assert.ok(!s.sandbox.filesystem.allowWrite.some((p) => p.startsWith(common)));
     assert.ok(s.permissions.allow.includes("Bash(studio product commit pantry -m *)") && s.permissions.allow.includes("Bash(studio product install pantry)"));
     assert.ok(s.sandbox.excludedCommands.includes("studio product commit pantry -m *"));
+    // The checkout this session was started for, which studio product commit and install act on.
+    assert.deepEqual(P.readTarget(sb.state, "pantry"), { repo: "acme/platform", checkout: realpathSync(sb.m.dir), worktree: realpathSync(wt) });
     assert.equal(s.sandbox.network.allowLocalBinding, true);
     assert.ok(s.permissions.allow.includes(`Edit(/${wt}/**)`), "the worktree is writable through its Edit rule");
   } finally {

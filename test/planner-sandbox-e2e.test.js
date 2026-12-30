@@ -146,6 +146,8 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
     writeFileSync(join(base, "bin", "studio"), `#!/bin/sh\ncase "$1" in product|web-guidance) exec '${join(ROOT, "bin", "studio")}' "$@" ;; esac\nexec '${process.execPath}' '${probe}' studio ${port} '${state}/asked.txt'\n`);
     chmodSync(join(base, "bin", "studio"), 0o755);
     writeFileSync(join(base, "studio.env"), "");
+    // The session's checkout, as studio product start records it; commit and install act on it.
+    P.writeTarget(P.sessionDir(state, "e2e"), { repo: "e2e/co", checkout: co, worktree: wt });
     const catalogue = P.loadCatalogue();
     const settings = P.plannerSettings({ wt, stateDir: state, dir: join(state, "planner", "e2e"), name: "e2e", node: process.execPath, catalogue, sandbox: { git: gp, home, uid, platform: process.platform, localPorts: false } });
     settings.permissions.allow.push("Bash");
@@ -199,6 +201,8 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
       STUDIO_CONFIG_FILE: join(base, "studio.env"),
       STUDIO_REPOS: "e2e/co",
       STUDIO_CHECKOUTS_DIR: base,
+      // As in a planner's pane: commit and install then need the session record.
+      STUDIO_AGENT: "1",
     };
     const code = await new Promise((res) => {
       const c = spawn(claude, ["-p", "--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--max-turns", "60", "probe"], { cwd: wt, env, stdio: ["ignore", "ignore", "ignore"] });
