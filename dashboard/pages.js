@@ -262,11 +262,17 @@ export function versionUpdate(harness, ctx = {}) {
 
 // ---------- status and error pages ----------
 
+// savedNote: shown on a refusal of a form that keeps a draft in the browser (app.js). Without script it claims
+// only what is certain; app.js checks the browser's storage (the draft key or key prefix in `draft`) and then says
+// that the text is saved, or, with no draft found, that the Back button is the way to keep what was typed.
+export const savedNote = ({ back, draft } = {}, label = "Go back to the form") =>
+  back ? `<div data-draft-refused="${esc(draft)}"><p data-draft-text>Nothing was sent. Go back to the form &mdash; if this browser saved a draft, it is restored there.</p><p data-draft-back><a class="ob-button ob-button--secondary" href="${esc(back)}">${esc(label)}</a></p></div>` : "";
+
 // unauthorizedPage: no session. The one thing to do is a command: `studio console open` opens this
 // browser signed in to the Console that is running (and says how to start it when none is).
-export function unauthorizedPage(ctx = {}) {
+export function unauthorizedPage(ctx = {}, back = "") {
   const body = `${titlebar("Sign in to Studio Console")}
-${callout("info", "This page needs a session", "In a terminal on this machine, run studio console open. It opens this page signed in.", { role: "alert", extra: codeBlock(cliCommand(ctx, "console open"), { label: "Open Studio Console" }) })}
+${callout("info", "This page needs a session", "In a terminal on this machine, run studio console open. It opens this page signed in.", { role: "alert", extra: `${codeBlock(cliCommand(ctx, "console open"), { label: "Open Studio Console" })}${savedNote(back, "Go back to the form (after you sign in)")}` })}
 <p class="ob-text-secondary">The Console is not running? Start it, and it opens your browser signed in:</p>
 ${codeBlock(cliCommand(ctx, "console"), { label: "Start Studio Console" })}`;
   return layout({ title: "Sign in needed", current: "", body, nav: false, ctx });
@@ -283,12 +289,13 @@ ${callout("danger", "This device may not use Studio Console", "Studio Console ov
 // remoteSignInPage: an allowlisted device without a session, on a request that may not start one (a POST, a
 // prefetch, a subresource). Any page load starts one; the link is such a page load.
 // With full: the session store is full (cannot happen with the per-device cap; a plain message if it does).
-export function remoteSignInPage({ full = false } = {}) {
+// back: the form a refused POST came from, when it keeps a draft in the browser (savedNote).
+export function remoteSignInPage({ full = false, back = "" } = {}) {
   const [head, text] = full
     ? ["Too many sessions", "The Console cannot start another session right now. At the Studio machine, run studio console remote on again (it ends every remote session), then open this page again."]
     : ["This page needs a session", "Open the Console's home page on this device to start one."];
   const body = `${titlebar("Open Studio Console")}
-${callout("info", head, text, { role: "alert" })}
+${callout("info", head, text, { role: "alert", extra: full ? "" : savedNote(back, "Go back to the form (after you open the home page)") })}
 <p><a class="ob-link" href="${HOME}">Open Needs you</a></p>`;
   return layout({ title: "Sign in needed", current: "", body, nav: false });
 }
@@ -447,7 +454,8 @@ const fromField = (from) => (returnFrom(from) === "questions" ? "" : hidden("fro
 // secondary, because the confirm step carries its primary button. A plain form POST (works without script);
 // the server checks the answer against the question again.
 function answerForm(q, ref, ctx, headId, from) {
-  const base = `<form method="post" action="/questions/answer" class="studio-answer" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
+  const draft = Array.isArray(q.options) && q.options.length ? "" : ` data-draft="question:${esc(ref)}:${Number.isFinite(Date.parse(q.ts)) ? Date.parse(q.ts) : 0}"`;
+  const base = `<form method="post" action="/questions/answer" class="studio-answer"${draft} aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
   if (Array.isArray(q.options) && q.options.length) {
     const twice = needsConfirmStep(q);
     const buttons = q.options
@@ -537,6 +545,10 @@ function historyItem(q) {
 // openQuestions LIST: the open ones, in the order given.
 export const openQuestions = (list) => (Array.isArray(list) ? list.filter((q) => q && q.status === "open") : []);
 
+// Marks a page that lists every open question: app.js drops saved answer drafts of questions not listed
+// (answered, withdrawn or gone). Left out when the page has no list, so nothing is dropped by mistake.
+export const DRAFT_SCOPE = `<span data-draft-scope="question:" hidden></span>`;
+
 // questionCards: the open questions as the Questions page shows them (answer, confirm step, Withdraw), for
 // that page and for the home page (`from` names the page, so a POST returns there).
 export const questionCards = (open, ctx = {}, from = "questions") =>
@@ -554,7 +566,7 @@ export function questionsPage(list, ctx = {}) {
     ? `<section class="studio-section" id="${HISTORY_ID}" aria-labelledby="history-h"><h2 id="history-h">History</h2><ul class="studio-history">${past.map(historyItem).join("\n")}</ul></section>`
     : "";
   const body = `${titlebar("Questions", "", "Open questions from agents for the Product Director. Answer them here. Routine ones can also be answered in Telegram; high-stakes ones only here or in a terminal.")}
-${content}
+${DRAFT_SCOPE}${content}
 ${history}`;
   return layout({ title: "Questions", current: "questions", body, ctx });
 }

@@ -13,7 +13,7 @@ const MODEL = JSON.parse(readFileSync(new URL("../lifecycle/model.json", import.
 const HOSTILE = '<script>alert("x")</script>&\'';
 const clone = (v) => structuredClone(v);
 const IDS = MODEL.stages.map((s) => s.id);
-const stagesOf = (states) => ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: states[i] ?? "not started" }));
+const stagesOf = (states) => ["Brief", "Spec and prototype", "Architecture", "Build", "Launch", "Maintain"].map((stage, i) => ({ stage, state: states[i] ?? "not started" }));
 const PRODUCT = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Spec and prototype", stages: stagesOf(["done", "waiting for Director"]), leftover: false };
 const ok = (products, extra = {}) => ({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products, ...extra }), timedOut: false });
 
@@ -23,7 +23,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
   assert.match(html, /<h1>How a product goes from idea to live<\/h1>/);
-  assert.match(html, /3 live &middot; 3 partly built &middot; 0 planned/);
+  assert.match(html, /4 live &middot; 2 partly built &middot; 0 planned/);
   assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief spec architecture build launch maintain">/);
   assert.ok(!/data-arch[ >]/.test(html), "the Architecture script does not start here");
   assert.match(html, /<svg class="map-svg lc-svg" [^>]*role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">/);
@@ -32,7 +32,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
     assert.ok(html.includes(`href="#stage-${s.id}" data-stage="${s.id}"`), `${s.id} is selectable in the diagram`);
   }
   // Status in form and words: a pill with an icon, and the node class.
-  assert.match(html, /<a class="node lc-node s-partly" href="#stage-brief" data-stage="brief" aria-label="Stage 1, Brief: Partly built">/);
+  assert.match(html, /<a class="node lc-node s-live" href="#stage-brief" data-stage="brief" aria-label="Stage 1, Brief: Live">/);
   assert.match(html, /<span class="ob-badge ob-badge--warning arch-status" data-status="partly"><svg[^]*?<\/svg>Partly built<\/span>/);
   // The two loops, drawn and described.
   assert.equal((html.match(/class="edge lc-loop"/g) ?? []).length, 2, "review loop over Build and Maintain");
@@ -120,7 +120,7 @@ test("products: hostile names, stages and fields from the product list never rea
   assert.equal(r.state, "ok");
   assert.deepEqual(r.products.map((p) => p.name), ["kept"]);
   assert.equal(r.skipped, 6);
-  assert.deepEqual(r.products[0].stages.map((s) => s.stage), ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"], "unknown stages and states are dropped");
+  assert.deepEqual(r.products[0].stages.map((s) => s.stage), ["Brief", "Spec and prototype", "Architecture", "Build", "Launch", "Maintain"], "unknown stages and states are dropped");
   const html = lifecyclePage(MODEL, r);
   assert.ok(!html.includes("<script>alert"));
   assert.match(html, /6 entries in the product list could not be read and are not shown\./);
@@ -135,6 +135,10 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The planner is working on Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "not started"]) })).text, /Spec and prototype is next/);
   assert.match(waitingFor(p({ current: "launched" })).text, /Launched\. It is in Maintain now/);
+  assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })), { you: false, text: "Launched. Maintenance work is in progress." });
+  assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved"]) })).text, /Launched\. It is in Maintain now/);
+  assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "changes requested"]) })).text, /making the changes you asked for in Maintain/);
+  assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "waiting for Director"]) })), { you: true, text: "you. Answer the open question about Maintain on the Questions page." });
   for (const t of ["Build"]) {
     const w = waitingFor(p({ current: t, stages: stagesOf(["done", "approved", "approved", "waiting for Director"]) }));
     assert.deepEqual(w, { you: true, text: "you. Answer the open question about Build on the Questions page." }, "Build has no stage approval");
@@ -156,12 +160,17 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.match(waitingFor(p({ status: "missing", current: null })).text, /STATUS.md is missing/);
   assert.match(waitingFor(p({ status: "malformed", current: null })).text, /STATUS.md has a problem/);
   assert.equal(stageIndex(p({ current: "launched" })), 5);
+  assert.equal(stageIndex(p({ current: "Maintain" })), 5);
   assert.equal(stageIndex(p({ current: null })), -1);
   assert.equal(stageIndex(p({ current: "Build" })), 3);
   const launched = lifecyclePage(MODEL, readProducts(ok([p({ name: "done-one", location: "main", branch: null, current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
   assert.match(launched, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
   assert.match(launched, /In the main checkout\. A leftover kickoff copy is still there/);
   assert.match(launched, /<span class="ob-badge">Maintain<\/span>/);
+  const maintain = lifecyclePage(MODEL, readProducts(ok([p({ name: "live-one", location: "main", branch: null, current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })])));
+  assert.match(maintain, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
+  assert.match(maintain, /<span class="ob-badge">Maintain<\/span>/);
+  assert.match(maintain, /Maintenance work is in progress/);
   const unknown = lifecyclePage(MODEL, readProducts(ok([p({ status: "malformed", current: null, stages: [] })])));
   assert.match(unknown, /Stage unknown/);
   assert.ok(!unknown.includes('aria-current="step"'));
@@ -209,12 +218,12 @@ test("diagram: layout, description, narrow stack and labels", () => {
   assert.deepEqual(l.gates.map((g) => [g.stage, g.telegram]), [["spec", true], ["architecture", true], ["launch", false]]);
   assert.equal(l.arrows.length, 5);
   const d = lifecycleDescription(MODEL);
-  assert.match(d, /^The stages run from left to right: 1, Brief \(Partly built\); 2, Spec and prototype \(Live\)/);
-  assert.match(d, /Launch ends with your approval \(terminal only\)/);
+  assert.match(d, /^The stages run from left to right: 1, Brief \(Live\); 2, Spec and prototype \(Live\)/);
+  assert.match(d, /Launch ends with your approval \(console or terminal\)/);
   assert.match(d, /A review loop runs inside Build and Maintain/);
   const stack = renderLifecycleStack(MODEL);
   assert.match(stack, /<ol class="lc-stack" aria-label="The stages, in order">/);
-  assert.match(stack, /You approve: Terminal only/);
+  assert.match(stack, /You approve: Console or terminal/);
   assert.equal(gateLabel({ kind: "planner" }), "");
   assert.match(lcBadge("weird"), /data-status="planned"/);
   // A model without loops or approvals still draws.

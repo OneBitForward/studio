@@ -66,6 +66,8 @@ test("new: creates the worktree and branch from origin, writes the documents, ne
   assert.equal(status.ok, true, status.errors.join("; "));
   assert.deepEqual([status.fields.character, status.fields.accent, status.fields.branch, status.current], ["soft", "violet", "product/pantry-kickoff", "Brief"]);
   assert.equal(status.stages[0].date, "2026-12-29");
+  assert.match(readFileSync(join(wt, "docs/products/pantry/STATUS.md"), "utf8"), /\| Launch \| not started \| \| \|\n\| Maintain \| not started \| \| \|\n/, "the new tracker has the sixth row");
+  assert.deepEqual(status.stages.map((s) => s.stage).slice(-2), ["Launch", "Maintain"]);
   assert.match(r.out, /skip {4}no new:product script/);
   assert.match(r.out, /Nothing was committed or pushed/);
   assert.ok(r.out.includes("     studio product start pantry"), "the next step is the harness's start command");
@@ -431,6 +433,20 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   assert.equal(r.code, 1);
   assert.match(r.out, /problem stage Brief: state must be one of/);
   assert.match((await run(m, ["list"])).out, /^pantry\tSTATUS.md malformed/m);
+  // A launched product is in Maintain, whether its tracker has five rows (written before Maintain existed) or six.
+  const launchedRows = [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
+  const file = join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md");
+  writeFileSync(file, STATUS("pantry", { stages: launchedRows }));
+  r = await run(m, ["status", "pantry"]);
+  assert.match(r.out, /^stage {3}Maintain: not started$/m);
+  assert.match(r.out, /^current Maintain$/m);
+  assert.doesNotMatch(r.out, /launched/);
+  assert.equal(readFileSync(file, "utf8"), STATUS("pantry", { stages: launchedRows }), "an existing file is never rewritten");
+  assert.match((await run(m, ["list"])).out, /^pantry\tMaintain\t/m);
+  writeFileSync(file, STATUS("pantry", { stages: [...launchedRows, ["Maintain", "in progress", "2026-12-06", ""]] }));
+  r = await run(m, ["status", "pantry"]);
+  assert.match(r.out, /^stage {3}Maintain: in progress, 2026-12-06$/m);
+  assert.match(r.out, /^current Maintain$/m);
   r = await run(m, ["status", "reminders"]);
   assert.equal(r.code, 1);
   assert.match(r.out, /STATUS.md is missing/);
@@ -919,7 +935,8 @@ test("list --json: one JSON document with each product's stage table and no path
   assert.equal(data.ok, true);
   assert.equal(data.repo, "acme/platform");
   const pantry = data.products.find((p) => p.name === "pantry");
-  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 5, unverified: 0, leftover: false });
+  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 6, unverified: 0, leftover: false });
+  assert.deepEqual(pantry.stages[5], { stage: "Maintain", state: "not started", date: "", approval: "", verified: true });
   assert.deepEqual(pantry.stages[0], { stage: "Brief", state: "in progress", date: pantry.stages[0].date, approval: "", verified: true });
   assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], unverified: 0, leftover: false });
   assert.ok(!r.out.includes(m.dir), "no checkout paths in the JSON");

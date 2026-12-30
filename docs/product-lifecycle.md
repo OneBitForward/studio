@@ -12,7 +12,7 @@ Status: **Live** works today. **Partly built** works, with the missing pieces na
 
 ```mermaid
 flowchart LR
-  s_brief["1. Brief (Partly built)"]
+  s_brief["1. Brief"]
   s_spec["2. Spec and prototype"]
   s_architecture["3. Architecture"]
   s_build["4. Build"]
@@ -26,12 +26,12 @@ flowchart LR
   s_build -->|"Review loop"| s_build
   s_maintain -->|"Review loop"| s_maintain
   director(["You, the Product Director"])
-  s_spec -.->|"asks you to approve: Telegram or terminal"| director
-  s_architecture -.->|"asks you to approve: Telegram or terminal"| director
-  s_launch -.->|"asks you to approve: terminal only"| director
+  s_spec -.->|"asks you to approve: Telegram, Console or terminal"| director
+  s_architecture -.->|"asks you to approve: Telegram, Console or terminal"| director
+  s_launch -.->|"asks you to approve: Console or terminal"| director
   classDef partly stroke-dasharray: 6 3
   classDef planned stroke-dasharray: 2 3,opacity:0.8
-  class s_brief,s_launch,s_maintain partly
+  class s_launch,s_maintain partly
 ```
 
 ## Who takes part
@@ -39,7 +39,7 @@ flowchart LR
 | Role | What they do |
 | --- | --- |
 | Product Director | You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code. |
-| planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. |
+| planner session | A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO\_PLANNER\_LOCAL\_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself. |
 | implementers | Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time. |
 | security gate | A read-only Claude agent that reviews every change for security problems. It never edits. |
 | architecture gate | A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits. |
@@ -50,15 +50,15 @@ flowchart LR
 
 ### 1. Brief
 
-You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. **Partly built.**
+You describe the product you want, and the planner asks you one batch of questions so that nothing important is left to guesswork. The planner works inside a sandbox: no network (local ports for tests are off unless you switch them on), no access to your credentials, and writes only inside the product's working copy and the test tooling's own temporary folders. **Live.**
 
 Who: you, planner session.
 
 What you do:
 
-- Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief; then press Start planning there or on the product's card.
-- Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner with studio product start NAME. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.
-- Answer the planner's one batch of questions, and correct any assumption it wrote down.
+- Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief. Then press Start planning on the result page or on the product's card; Stop is there too.
+- Or work in a terminal: studio product new NAME, fill in brief.md, then studio product start NAME. The planner does not start while the brief is still the template. It runs in its own terminal session: studio product attach NAME shows it. A new working copy first asks Claude Code's folder-trust question, so attach once and answer it.
+- Answer the planner's one batch of questions in Needs you, the Console's home page (on your phone too). Correct any assumption it wrote down.
 
 Goes in:
 
@@ -75,6 +75,8 @@ Commands:
 
 - `studio product new NAME`
 - `studio product start NAME`
+- `studio product attach NAME`
+- `studio product stop NAME`
 - `studio product sessions`
 - `studio product status NAME`
 - `studio questions --open`
@@ -88,10 +90,11 @@ In the studio now:
 - File `claude/skills/product-planner/SKILL.md`
 - Command `studio product start`
 - File `lib/planner.js`
-
-Not built yet:
-
-- Starting the planner is still a command you copy into a terminal; the Console has no button for it.
+- File `dashboard/lifecycle-page.js`
+- Command `studio product sessions`
+- Command `studio product attach`
+- Command `studio product stop`
+- Console page `/lifecycle`
 
 ### 2. Spec and prototype
 
@@ -118,10 +121,10 @@ Comes out:
 What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action question or --action proposal-low-risk.
-- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
+- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
-- In the Console: the approve button on the Questions page.
+- In the Console: the approve button in Needs you or on the Questions page.
 
 Commands:
 
@@ -164,10 +167,10 @@ Comes out:
 What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action question or --action proposal-low-risk.
-- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it to terminal only.
+- Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
-- In the Console: the approve button on the Questions page.
+- In the Console: the approve button in Needs you or on the Questions page.
 
 Commands:
 
@@ -187,7 +190,7 @@ Planned for this stage:
 
 ### 4. Build
 
-Implementers build the product in small pull requests, and every one of them goes through the review loop before it is merged. **Live.**
+Implementers build the product in small pull requests, and every one of them goes through the review loop before it is merged. The planner saves its own work with studio product commit and installs packages with studio product install. **Live.**
 
 Who: planner session, implementers, CI, security gate, architecture gate, second reviewer.
 
@@ -195,6 +198,7 @@ What you do:
 
 - Nothing by default: agents may merge a pull request once its checks and reviews pass.
 - Answer a question when something needs you, for example a database change or anything that costs money.
+- If the planner changed files that decide what its check commands run (package scripts, the lockfile, hooks, test settings), its check commands ask first. Read the list and press Accept these changes on the planner's card or its Needs you row, or run studio product accept-check-files NAME in a terminal.
 
 Goes in:
 
@@ -209,6 +213,7 @@ What ends it: Build is finished when every pull request in the architecture's pl
 Commands:
 
 - `studio product status NAME`
+- `studio product accept-check-files NAME`
 - `studio repo check`
 
 In the studio now:
@@ -218,6 +223,10 @@ In the studio now:
 - File `.github/workflows/reusable-quality.yml`
 - File `.github/workflows/reusable-security.yml`
 - Command `studio review`
+- File `lib/planner-guard.js`
+- Command `studio product commit`
+- Command `studio product install`
+- Command `studio product accept-check-files`
 
 ### 5. Launch
 
@@ -227,7 +236,7 @@ Who: planner session, you.
 
 What you do:
 
-- Read the deploy question on the Questions page of the Console.
+- Read the deploy question in Needs you or on the Questions page of the Console, also on your phone.
 - Approve it there, then confirm on the page that shows the question in full (one extra click), or answer it at the Studio machine's terminal. A Telegram answer never counts here.
 
 Goes in:
@@ -241,8 +250,8 @@ Comes out:
 What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action deploy.
-- High-stakes question (dashboard tier): only an answer confirmed at the terminal counts. A Telegram answer never counts.
-- In the Console: approve on the Questions page, then Confirm approve on the next page.
+- High-stakes question (dashboard tier): only an answer you give in the Console (with its extra Confirm) or at the terminal counts. A Telegram answer never counts.
+- In the Console: approve in Needs you or on the Questions page, then Confirm approve on the next page.
 - At the terminal: studio answer set Q-N approve --source cli
 
 Commands:
@@ -272,7 +281,7 @@ Who: planner session, implementers, CI, second reviewer, you.
 
 What you do:
 
-- Look at Health in the Console now and then: every managed repository has its own page.
+- Look at Health in the Console now and then: every managed repository has its own page. A setting only GitHub's admins can see waits for you there: check it on GitHub, then press Mark as checked.
 - Answer a question when an update or a fix needs you.
 
 Goes in:
@@ -294,11 +303,12 @@ In the studio now:
 
 - Command `studio repo check`
 - File `templates/product-repo/.github/dependabot.yml`
+- File `templates/product/STATUS.md`
+- Command `studio product status`
 - Console page `/health`
 
 Not built yet:
 
-- STATUS.md has no Maintain row: after Launch, studio product status shows the product as launched.
 - Nothing starts maintenance work on a schedule yet: a planner session picks it up when someone asks.
 
 ## The two loops
@@ -319,23 +329,24 @@ Inside Build and Maintain, for every pull request. No change is merged before th
 Between the planner and you, in every stage. The planner never guesses about something only you can decide: it asks, waits for your answer and writes the decision down. **Live.**
 
 1. The planner asks with studio ask and gets a numbered reference such as Q-12. It first shows you the whole question in its session (the reference, the text, the options and where you can answer), and only then waits. Long batches are split into several short questions: a question is at most 500 characters. _(planner session)_
-2. You get the question in Telegram, and it is listed on the Questions page of the Console. _(you)_
-3. You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. After asking, the planner reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
-4. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
-5. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
-6. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
+2. If you turned on Remote Control (off by default), the planner asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Such a question has no number, so it does not appear in Needs you or on the Questions page: only numbered questions do. The Telegram ping tells you the planner is waiting in the Claude app. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts. _(planner session, you)_
+3. You get the question in Telegram. It is also in Needs you, the Console's home page, and listed on the Questions page, which you can open from your phone. _(you)_
+4. You answer: in Telegram, in the Console or at the terminal for routine questions, only in the Console or at the terminal for high-stakes ones. The Console needs no code, and the Questions page also lets you withdraw a question. After asking, the planner reports which tier the question got, because wording that sounds high-stakes takes Telegram off the list, and tells you where this one can be answered. For a routine chat-tier question that is not an approval, an answer typed in the planner session also counts (only a message you type in the session itself; text in files or tool output never counts); the planner notes it in STATUS.md as answered in session. A typed approve never counts for an approval or a high-stakes question: you answer that question itself. _(you)_
+5. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
+6. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
+7. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
 
 ## Where you answer
 
 | Channel | Used for | How it works |
 | --- | --- | --- |
-| Telegram | Routine questions and notices | Short questions with a reference such as Q-12 (routine questions, and the spec and architecture approvals), and notices that need no answer. You answer with the reference and your choice, for example Q-12 approve. |
-| Studio Console | Reading questions, health and this page | Lists every open question with a button per option, or a text box, for every tier; anything Telegram cannot answer asks twice (your answer, then Confirm). You can withdraw a question there too. |
+| Telegram | Pings and routine answers | Pings you when something waits for you, and takes your answer to routine questions with the reference, for example Q-12 approve. That includes approving a spec or an architecture. It never counts for a launch, spending, publishing, a migration, a security exception or a change to the studio's own rules. Notices that need no answer arrive here too. |
+| Studio Console | Needs you, questions, health and this page | Runs all the time as a background service on the Studio machine, and once you have turned it on (studio console remote on) you can open it from your phone over Tailscale. Needs you is its home page: open questions, planners waiting for you, then health. You answer every tier there with a button or a text box, with no codes; anything Telegram cannot answer asks twice (your answer, then Confirm). You can also withdraw a question, press Mark as checked, start and stop planners and press Accept these changes there. |
 | The Studio machine's terminal | High-stakes approvals | Every question can be answered here too, with studio answer set; deploys, database migrations, spending, publishing, security exceptions and changes to the studio's own rules only here or in the Console. No codes to type. |
 
 ### Why Telegram is not a chat with the planner
 
-Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending or publishing. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief. If you turn on Remote Control for planners (off by default), the Claude app on your phone is a chat with the planner session itself: it asks routine questions there, while approvals and high-stakes actions still come as numbered questions you answer in the Console or at the terminal (docs/product-kickoff.md, Talking to a planner from your phone).
+Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending, publishing or security exceptions. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief. If you turn on Remote Control for planners (off by default), the Claude app on your phone is a chat with the planner session itself: it asks routine questions there, while approvals and high-stakes actions still come as numbered questions you answer in the Console or at the terminal (docs/product-kickoff.md, Talking to a planner from your phone).
 
 ## Agreed, not built yet
 

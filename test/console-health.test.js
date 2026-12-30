@@ -50,6 +50,7 @@ const s = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, "scenario.json")
 const a = process.argv.slice(2);
 const out = (v, code = 0) => setTimeout(() => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exitCode = code; }, s.slowMs || 0);
 if (a[0] === "doctor") out(s.doctorBroken ? "nope" : s.doctor);
+else if (a[0] === "repo" && a[1] === "fix") out(s.fix || { repo: a[2], actions: [{ repo: a[2], action: "opened", id: a[3], pr: { number: 31, url: "https://github.com/example-org/example-repo/pull/31" } }] });
 else if (a[0] === "repo") out(s.repoBroken ? "nope" : s.repos);
 else if (a[0] === "config" && a[1] === "list" && s.configBroken) out("nope", 1);
 else if (a[0] === "config" && a[1] === "list") out([{ key: "STUDIO_REPOS", kind: "repos", value: s.managed, default: "", allowed: null, description: "Repos", cliOnly: true }]);
@@ -432,6 +433,27 @@ test("re-check JSON: errors are a short message, never a blank page; concurrent 
   await server.health.repos.refresh(); // the next tests read a good result again
 });
 
+test("Fix now with the real one-per-minute limit: the re-check is throttled, the new pull request shows at once", async () => {
+  scenario();
+  const { s, req, p } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const token = csrfOf((await req(`/health/repos/${REPO}`)).body); // starts the first check
+    await settle(s);
+    const before = spawns.length;
+    const r = await postForm(req, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" }, {}, `http://127.0.0.1:${p}`);
+    assert.equal(r.headers.location, `/health/repos/${REPO}?done=checked`);
+    assert.deepEqual(spawns.slice(before), [`repo fix ${REPO} workflows-current --json`], "no extra repository check inside the minute");
+    const page = (await req(`/health/repos/${REPO}`)).body;
+    assert.match(page, /the harness opened pull request #31 and merges it when the checks pass/);
+    // plain Re-check keeps its limit
+    const again = await postForm(req, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" }, `http://127.0.0.1:${p}`);
+    assert.match(JSON.parse(again.body).notice, /less than a minute old/);
+  } finally {
+    s.close();
+  }
+});
+
 test("re-check JSON with the real one-per-minute limit: a notice, or a short error when there is no result", async () => {
   const { s, req } = await startServer({ repoCacheMs: undefined, repoRecheckMs: undefined });
   try {
@@ -461,9 +483,9 @@ test("re-check JSON with the real one-per-minute limit: a notice, or a short err
     assert.equal(r.status, 429);
     assert.match(JSON.parse(r.body).message, /try again in a minute/);
     // a failed check is never repeated by a page view (no extra GitHub calls)
-    const n = spawns.filter((x) => x === "repo check --json").length;
+    const n = spawns.filter((x) => x === "repo check --json --autofix").length;
     assert.equal((await second.req(`/health/repos/${REPO}`)).status, 502);
-    assert.equal(spawns.filter((x) => x === "repo check --json").length, n);
+    assert.equal(spawns.filter((x) => x === "repo check --json --autofix").length, n);
   } finally {
     second.s.close();
     scenario();
@@ -615,10 +637,10 @@ test("repository re-check: 30 concurrent POSTs start one check and one config li
   const token = csrfOf((await request("/health/machine")).body);
   scenario({ slowMs: 300 });
   const count = (a) => spawns.filter((x) => x === a).length;
-  const [lists, checks] = [count("config list --json"), count("repo check --json")];
+  const [lists, checks] = [count("config list --json"), count("repo check --json --autofix")];
   const all = await Promise.all(Array.from({ length: 30 }, () => postForm(request, "/health/repos/recheck", { csrf: token, repo: REPO }, { Accept: "application/json" })));
   assert.ok(all.every((r) => r.status === 200));
-  assert.equal(count("repo check --json") - checks, 1, "one repository check");
+  assert.equal(count("repo check --json --autofix") - checks, 1, "one repository check");
   assert.equal(count("config list --json") - lists, 1, "one config list");
   scenario();
   // the real one-per-minute limit: the second re-check is throttled and reads nothing
@@ -714,4 +736,85 @@ test("filter tiles: the design system's stat grid as filter buttons, with its pr
   assert.doesNotMatch(css.slice(0, narrowAt), /studio-stat\b|\.ob-stat/);
   const ds = readFileSync(join(ROOT, "dashboard", "vendor", "design-system", "design-system.css"), "utf8");
   assert.match(ds, /\.ob-stat\[aria-pressed="true"\], \.ob-stat\[aria-current="true"\]/);
+});
+
+test("self-fixing checks: Fix now on the repository page, Fixing itself with the pull request once it is open", async () => {
+  await settle(server);
+  const page = (await request(`/health/repos/${REPO}`)).body;
+  const token = csrfOf(page);
+  assert.match(page, new RegExp(`<form method="post" action="/health/repos/fix" class="ob-cluster studio-fix-form"><input type="hidden" name="csrf" value="${token}"><input type="hidden" name="repo" value="${reEsc(REPO)}"><input type="hidden" name="check" value="workflows-current"><button type="submit" class="ob-button ob-button--secondary">Fix now</button></form>`));
+  assert.match(page, /This fixes itself: the harness opens a pull request/);
+  const before = spawns.length;
+  const r = await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.location, `/health/repos/${REPO}?done=checked`);
+  assert.deepEqual(spawns.slice(before, before + 2), [`repo fix ${REPO} workflows-current --json`, "repo check --json --autofix"]);
+  // the re-check result (which does not know the pull request yet) gets the fix folded in: shown at once
+  const folded = (await request(`/health/repos/${REPO}`)).body;
+  assert.match(folded, /the harness opened pull request #31 and merges it when the checks pass/);
+  // the kept report never knows the pull request (the stub's report has none), so what the page shows comes
+  // from the fold, whether the re-check ran or was throttled
+  scenario({ repos: repoReport(), fix: { repo: REPO, actions: [{ repo: REPO, action: "opened", id: "workflows-current", pr: { number: 32, url: `https://github.com/${REPO}/pull/32` } }] } });
+  await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" });
+  assert.match((await request(`/health/repos/${REPO}`)).body, /opened pull request #32/);
+  // only a pull request of this repository with GitHub's own address is folded in
+  scenario({ repos: repoReport(), fix: { repo: REPO, actions: [{ repo: REPO, action: "opened", id: "workflows-current", pr: { number: 33, url: "https://evil.example/pull/33" } }, { repo: "other/repo", action: "opened", id: "workflows-current", pr: { number: 34, url: "https://github.com/other/repo/pull/34" } }] } });
+  await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "workflows-current" });
+  assert.doesNotMatch((await request(`/health/repos/${REPO}`)).body, /pull request #3[34]/);
+  scenario();
+  // refused before anything runs: a check that does not fix itself, an unmanaged repository, no CSRF token, another origin
+  const n = spawns.length;
+  assert.equal((await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "main-runs" })).status, 400);
+  assert.equal((await postForm(request, "/health/repos/fix", { csrf: token, repo: "other/repo", check: "deps-npmrc" })).status, 400);
+  assert.equal((await postForm(request, "/health/repos/fix", { repo: REPO, check: "deps-npmrc" })).status, 403);
+  assert.equal((await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "deps-npmrc" }, {}, "http://evil.example")).status, 403);
+  assert.equal((await request("/health/repos/fix")).status, 405);
+  assert.equal(spawns.length, n, "nothing ran");
+  // a failed fix says so
+  scenario({ fix: { repo: REPO, actions: [{ action: "error", id: "deps-npmrc", reason: "x" }] } });
+  const bad = await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "deps-npmrc" });
+  assert.equal(bad.headers.location, `/health/repos/${REPO}?notice=fix-error`);
+  const shown = (await request(bad.headers.location)).body;
+  assert.match(shown, /The fix could not run: GitHub did not answer or refused a request/);
+  scenario({ fix: { repo: REPO, actions: [{ action: "deferred", id: "deps-npmrc", reason: "x" }] } });
+  assert.equal((await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "deps-npmrc" })).headers.location, `/health/repos/${REPO}?notice=fix-deferred`);
+  // only fixed codes are shown; text in the address never reaches the page
+  const forgedNotice = (await request(`/health/repos/${REPO}?notice=${encodeURIComponent("<script>x</script>")}`)).body;
+  assert.doesNotMatch(forgedNotice, /<script>x|Not fixed/);
+  // the open pull request: Fixing itself, info not a warning, with the link and no Fix now button
+  const report = repoReport();
+  report.repos[0].checks[0].fixing = { number: 31, url: "https://github.com/example-org/example-repo/pull/31" };
+  scenario({ repos: report });
+  await postForm(request, "/health/repos/recheck", { csrf: token, repo: REPO });
+  await settle(server);
+  const fixed = (await request(`/health/repos/${REPO}`)).body;
+  assert.match(fixed, /Fixing itself/);
+  assert.match(fixed, /the harness opened pull request #31 and merges it when the checks pass\. Nothing for you to do\./);
+  assert.match(fixed, /href="https:\/\/github\.com\/example-org\/example-repo\/pull\/31"/);
+  assert.doesNotMatch(fixed, /studio-fix-form/);
+  // GitHub needs a person for the pull request: Needs you with the link, never "Nothing for you to do"
+  const r2 = repoReport();
+  r2.repos[0].checks[0].review = { number: 31, url: "https://github.com/example-org/example-repo/pull/31", reason: "the default branch requires a code owner's review; review and merge it" };
+  r2.repos[0].checks[0].manual = true;
+  r2.repos[0].checks[0].fixing = { number: 31, url: "https://github.com/example-org/example-repo/pull/31" };
+  scenario({ repos: r2 });
+  await sleep(1100);
+  await postForm(request, "/health/repos/recheck", { csrf: token, repo: REPO });
+  await settle(server);
+  const rev = (await request(`/health/repos/${REPO}`)).body;
+  assert.match(rev, /Review and merge pull request #31\. The harness opened it, but GitHub will not merge it without you: the default branch requires a code owner&#39;s review; review and merge it\./);
+  assert.doesNotMatch(rev, /Nothing for you to do\.<\/p><p class="ob-cluster"><a[^>]*pull\/31/);
+  const nr = normaliseChecks([r2.repos[0].checks[0]], "repo")[0];
+  assert.equal(nr.needsYou, true);
+  assert.equal(nr.fixing, null);
+  assert.equal(nr.status, "warn");
+  // a forged link is not shown as fixing
+  const forged = normaliseChecks([{ id: "deps-npmrc", status: "warn", fixing: { number: 1, url: "javascript:alert(1)" } }], "repo");
+  assert.equal(forged[0].fixing, null);
+  assert.equal(forged[0].status, "warn");
+  assert.equal(forged[0].fixable, true);
+  const n2 = normaliseChecks([{ id: "deps-npmrc", status: "warn", fixing: { number: 2, url: "https://github.com/a/b/pull/2" } }, { id: "main-runs", status: "fail" }], "repo");
+  assert.equal(n2[0].status, "info");
+  assert.equal(n2[1].fixable, false, "never offered for checks that do not fix themselves");
+  scenario();
 });

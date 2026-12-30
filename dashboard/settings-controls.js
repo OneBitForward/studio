@@ -123,6 +123,7 @@ const ENUM_LABELS = {
   STUDIO_SKIP_MODELS: { "": "No, pull the local models", 1: "Yes, skip model pulls" },
   STUDIO_HEALTH_MACHINE_MINUTES: MINUTES([15, 30, 60, 120, 240]),
   STUDIO_HEALTH_REPOS_MINUTES: MINUTES([60, 180, 360, 720, 1440]),
+  STUDIO_REPO_AUTOFIX: { on: "On: open the fix and merge it when the checks pass", off: "Off: only report" },
 };
 const enumLabel = (key, v) => ENUM_LABELS[key]?.[v] ?? (v === "" ? "Not set" : v);
 
