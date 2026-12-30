@@ -80,7 +80,8 @@ export function sandbox({ max } = {}) {
     const out = [];
     const err = [];
     use(m);
-    const code = await main(argv, { env: { ...env, ...(extra.env ?? {}) }, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), ...extra, ...(extra.env ? { env: { ...env, ...extra.env } } : {}) });
+    // sandboxCheck: Claude Code's sandbox counts as available (a CI runner has no bubblewrap); a test passes its own.
+    const code = await main(argv, { env: { ...env, ...(extra.env ?? {}) }, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), sandboxCheck: () => null, ...extra, ...(extra.env ? { env: { ...env, ...extra.env } } : {}) });
     return { code, out: out.join("\n"), err: err.join("\n") };
   }
   async function product(name, { brief = true } = {}) {

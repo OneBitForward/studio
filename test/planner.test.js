@@ -68,7 +68,9 @@ test("catalogue: no allow rule reaches git difftool, show-branch, a diff of two 
 const WT = "/work/co/.claude/worktrees/product-pantry";
 const ST = "/state";
 const SETTINGS = `${ST}/planner/pantry/settings.json`;
-const composed = () => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue: P.loadCatalogue(), harnessDeny: ["Bash(studio confirm*)"] });
+const GIT = { common: "/work/co/.git", admin: "/work/co/.git/worktrees/product-pantry", ref: "refs/heads/product/pantry-kickoff" };
+const SB = { git: GIT, home: "/home/dir", uid: 501, platform: "darwin", localPorts: false };
+const composed = (sandbox = SB) => P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue: P.loadCatalogue(), harnessDeny: ["Bash(studio confirm*)"], sandbox });
 
 test("launch: pinned flags and settings pass; any bypass, auto-accept, extra flag or broad rule refuses", () => {
   const catalogue = P.loadCatalogue();
@@ -80,9 +82,9 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   assert.equal(s.permissions.disableAutoMode, "disable");
   assert.ok(s.permissions.allow.includes(`Read(/${WT}/**)`) && s.permissions.allow.includes(`Edit(/${WT}/**)`));
   for (const d of [`Edit(/${WT}/.claude/**)`, `Edit(/${ST}/**)`, `Read(/${ST}/**)`, "Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.claude/.credentials.json)", "Bash(studio confirm*)"]) assert.ok(s.permissions.deny.includes(d), d);
-  const other = P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"] });
+  const other = P.plannerSettings({ wt: WT, stateDir: ST, dir: `${ST}/planner/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"], sandbox: SB });
   for (const d of ["Read(//work/co/.claude/worktrees/product-meals/**)", "Edit(//work/co/.claude/worktrees/product-meals/**)"]) assert.ok(other.permissions.deny.includes(d), d);
-  assert.equal(Object.keys(s).sort().join(), "hooks,permissions");
+  assert.equal(Object.keys(s).sort().join(), "hooks,permissions,sandbox");
   assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "PreToolUse", "UserPromptSubmit"]);
   assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/planner-hook\.js' '\/state\/planner\/pantry' 'pantry' notify \|\| true$/);
   // The checks guard: every tool (Monitor runs commands too), failing closed, within its timeout.
@@ -122,7 +124,8 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   bad((c) => c.settings.hooks.PreToolUse[0].hooks.push({ type: "command", command: "x" }), "a second guard hook");
   assert.throws(() => P.guardCommand("/odd path/node", "/d", "x1"), /plain path/);
   bad((c) => (c.settings = []), "not object");
-  assert.throws(() => P.plannerSettings({ wt: "/a b", stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [] }), /plain path/);
+  assert.throws(() => P.plannerSettings({ wt: "/a b", stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [], sandbox: SB }), /plain path/);
+  assert.throws(() => P.plannerSettings({ wt: WT, stateDir: ST, dir: ST, name: "x1", node: "/n", catalogue, harnessDeny: [] }), /no sandbox settings/);
   assert.throws(() => P.hookCommand("/odd path/node", "/d", "x1", "notify"), /plain path/);
 });
 

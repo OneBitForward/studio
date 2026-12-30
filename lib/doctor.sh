@@ -735,6 +735,30 @@ doctor_claude_deny_rules() {
   esac
 }
 
+# doctor_planner_sandbox: Claude Code's sandbox can start here (studio product start refuses otherwise), and the
+# Claude Code version is the one the planner's sandbox settings were verified with (information when not).
+# Read-only (lib/planner.js sandbox-doctor).
+doctor_planner_sandbox() {
+  if ! have node; then
+    info planner-sandbox agents "planner sandbox not checked: node is not installed"
+    return 0
+  fi
+  local out status title fix detail
+  out="$(env -u NODE_OPTIONS node "$REPO/lib/planner.js" sandbox-doctor 2>/dev/null)" || {
+    warn planner-sandbox agents "planner sandbox could not be checked" "bin/studio doctor"
+    return 0
+  }
+  status="$(printf '%s\n' "$out" | sed -n 's/^status //p')"
+  title="$(printf '%s\n' "$out" | sed -n 's/^title //p')"
+  fix="$(printf '%s\n' "$out" | sed -n 's/^fix //p')"
+  detail="$(printf '%s\n' "$out" | sed -n 's/^detail //p')"
+  case "$status" in
+    pass) pass planner-sandbox agents "$title" "$detail" ;;
+    info) info planner-sandbox agents "$title" "$detail" "$fix" ;;
+    *) warn planner-sandbox agents "${title:-planner sandbox could not be checked}" "$fix" false "$detail" ;;
+  esac
+}
+
 # doctor_fonttools: fonttools (pyftsubset) prepares the design system's fonts. Needed only on a machine that
 # prepares them, so missing is a warning.
 doctor_fonttools() {
@@ -939,6 +963,7 @@ doctor_collect() {
   doctor_links
   doctor_web_guidance
   doctor_claude_deny_rules
+  doctor_planner_sandbox
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"
   else
