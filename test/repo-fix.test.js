@@ -773,7 +773,7 @@ test("templates name the configured harness and trigger on the product's default
   const tpl = "name: x\non:\n  push:\n    branches: [main]\njobs:\n  q:\n    uses: OneBitForward/studio/.github/workflows/reusable-quality.yml@__STUDIO_SHA__ # __STUDIO_VERSION__\n";
   const out = F.renderTemplate(tpl, MAIN, LABEL, "example-org/studio-example", "trunk");
   assert.match(out, /branches: \[trunk\]/);
-  assert.match(out, new RegExp(`uses: example-org/studio-example/\\.github/workflows/reusable-quality\\.yml@${MAIN} # ${LABEL.replace(/[()]/g, "\\$&")}`));
+  assert.match(out, new RegExp(`uses: example-org/studio-example/\\.github/workflows/reusable-quality\\.yml@${MAIN} # ${LABEL.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
   assert.doesNotMatch(out, /OneBitForward/);
   assert.match(F.renderTemplate(tpl, MAIN, LABEL, H, "release: 1"), /branches: \["release: 1"\]/);
   // the real templates through the fixer, and the guard validates the same rendering
