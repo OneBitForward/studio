@@ -21,3 +21,4 @@ STUDIO_TIMEZONE;timezone;;;Time zone for quiet hours (empty = system time zone);
 STUDIO_REPOS;repos;;;Managed GitHub repositories, comma-separated owner/name, at most 20 (see: studio repo list);cli-only
 STUDIO_PLANNER_MAX_SESSIONS;enum;1;1|2|3|4;How many planner sessions (studio product start) may run at once;
 STUDIO_PLANNER_LOCAL_PORTS;enum;off;off|on;Let a planner's sandboxed commands bind and connect to local ports (on also reaches every local service, such as Ollama, which can send data out);cli-only
+STUDIO_PLANNER_REMOTE_CONTROL;enum;off;off|on;Start planner sessions with Claude Code's Remote Control, reachable from your Claude apps (studio product start --remote or --no-remote overrides it once, and the conversation is stored on Anthropic's servers while connected);cli-only

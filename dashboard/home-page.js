@@ -75,6 +75,7 @@ function plannersSection(sessions, ctx, now) {
 <h3 class="studio-home__name"><code>${esc(s.name)}</code></h3>
 <p>Waiting for input${since ? ` since ${since}` : ""}. ${s.guard?.waiting ? `${esc(guardLine(s.guard))} ` : ""}Attach to it and answer at its terminal.</p>
 ${codeBlock(cliCommand(ctx, `product attach ${s.name}`), { label: "Attach to the planner" })}
+${s.remoteControl === "requested" ? `<p class="small">Remote control was requested at start, so you may also answer it in the Claude app (<code>${esc(s.name)} planner</code>).</p>` : ""}
 ${s.guard?.waiting && s.pending ? acceptBlock(s.name, s.pending, ctx, "home") : ""}
 <p><a class="ob-link" href="${LIFECYCLE}#planner-${esc(s.name)}">See ${esc(s.name)} on the Product lifecycle page</a></p>
 </li>`;
