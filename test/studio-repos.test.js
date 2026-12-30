@@ -36,7 +36,7 @@ test("healthy harness repo passes every rule", async () => {
 test("healthy product repo passes, with current pin", async () => {
   const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product"));
   assert.equal(res.kind, "product");
-  for (const id of ["workflows-present", "workflows-pinned", "workflows-current", "main-runs", "coverage", "dependency-graph", "open-prs"]) {
+  for (const id of ["workflows-present", "workflows-pinned", "workflows-current", "main-runs", "coverage", "dependency-graph"]) {
     assert.equal(byId(res, id).status, "pass", id);
   }
   assert.match(byId(res, "workflows-current").detail, /is the current main/);
@@ -454,52 +454,6 @@ test("coverage: only GitHub Actions check runs count", async () => {
   assert.equal(byId(await cov(ok(crOf({ name: N, app: null }))), "coverage").status, "warn");
 });
 
-test("open pull requests: every PR is inspected, partial looks never pass", async () => {
-  const listPath = `repos/${PRODUCT}/pulls?state=open&per_page=100`;
-  const req = rules.kinds.product.requiredChecks;
-  const sha = (n) => String(n % 9 + 1).repeat(40);
-  const mkPr = (n, title = `Title ${n}`) => ({ number: n, title, head: { sha: sha(n) } });
-  const crp = (n) => `repos/${PRODUCT}/commits/${sha(n)}/check-runs?per_page=100`;
-  const allGood = crOf(...req.map((name) => ({ name })));
-  const routes = {
-    [listPath]: ok([mkPr(1), mkPr(2, "Title 2 <b>\u0007"), mkPr(3), mkPr(4), mkPr(5), mkPr(6)]),
-    [crp(1)]: ok(allGood),
-    [crp(2)]: ok(crOf({ name: req[0], conclusion: "failure" }, ...req.slice(1).map((name) => ({ name })))),
-    [crp(3)]: ok(crOf(...req.slice(1).map((name) => ({ name })))),
-    [crp(4)]: err("error", 500),
-    [crp(5)]: ok({ total_count: 300, check_runs: allGood.check_runs }),
-    [crp(6)]: ok(crOf(...req.map((name) => ({ name, app: { id: 999 } })))),
-  };
-  // distinct shas per PR: use different numbers that map to different shas
-  const res = await run(PRODUCT, healthyRoutes(PRODUCT, "product", routes));
-  const c = byId(res, "open-prs");
-  assert.equal(c.status, "warn");
-  assert.match(c.detail, /#2 Title 2 <b> : failing 1/);
-  assert.match(c.detail, /#3 .*: 1 pending/);
-  assert.match(c.detail, /#4 .*checks unreadable/);
-  assert.match(c.detail, /#5 .*not fully inspected/);
-  assert.match(c.detail, /#6 .*: 7 pending/); // right names from the wrong app do not count
-  assert.doesNotMatch(c.detail, /#1 /);
-  // the 11th PR failing is found
-  // give every PR its own sha
-  const p = (n) => ({ number: n, title: `T${n}`, head: { sha: String(n).padStart(2, "0").repeat(20) } });
-  const own = Array.from({ length: 11 }, (_, i) => p(i + 1));
-  const ownRoutes = { [listPath]: ok(own) };
-  for (const x of own) ownRoutes[`repos/${PRODUCT}/commits/${x.head.sha}/check-runs?per_page=100`] = ok(x.number === 11 ? crOf({ name: req[0], conclusion: "failure" }, ...req.slice(1).map((name) => ({ name }))) : allGood);
-  const found = byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", ownRoutes)), "open-prs");
-  assert.equal(found.status, "warn");
-  assert.match(found.detail, /#11 T11: failing 1/);
-  const clean = { [listPath]: ok([own[0]]), [`repos/${PRODUCT}/commits/${own[0].head.sha}/check-runs?per_page=100`]: ok(allGood) };
-  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", clean)), "open-prs").status, "pass");
-  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: err("ratelimit", 403) })), "open-prs").status, "warn");
-  assert.equal(byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: ok([{ number: 1, title: "x", head: { sha: "nope" } }]) })), "open-prs").status, "warn");
-  // a full page means there may be more: never a pass
-  const hundred = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: "t", head: { sha: own[0].head.sha } }));
-  const big = byId(await run(PRODUCT, healthyRoutes(PRODUCT, "product", { [listPath]: ok(hundred), [`repos/${PRODUCT}/commits/${own[0].head.sha}/check-runs?per_page=100`]: ok(allGood) })), "open-prs");
-  assert.equal(big.status, "warn");
-  assert.match(big.detail, /^100\+ open.*only the first 100/);
-});
-
 test("rulesets: must be active, bypass list, integrations", async () => {
   const rs = (extra = {}) => ({ [`repos/${PRODUCT}/rulesets/1`]: ok({ name: "main rules", enforcement: "active", bypass_actors: [], ...extra }) });
   const go = (routes) => run(PRODUCT, healthyRoutes(PRODUCT, "product", routes));
@@ -667,17 +621,6 @@ test("shared-workflow text hints: deep or odd action directories and local refer
   const r = await run(PRODUCT, wfRoutes(chain));
   assert.equal(byId(r, "workflows-present").status, "pass");
   assert.deepEqual(R.scanWorkflow("steps:\n  - uses: ./tools/x\n", "workflows/a.yml", [], "").locals, ["./tools/x"]);
-});
-
-test("pull requests: only success counts as passing", async () => {
-  const listPath = `repos/${PRODUCT}/pulls?state=open&per_page=100`;
-  const req = rules.kinds.product.requiredChecks;
-  for (const conclusion of ["cancelled", "timed_out", "action_required", "stale", "failure", "startup_failure", "skipped", "neutral"]) {
-    const sha = "d".repeat(40);
-    const res = await run(PRODUCT, wfRoutes({ [listPath]: ok([{ number: 7, title: "t", head: { sha } }]), [`repos/${PRODUCT}/commits/${sha}/check-runs?per_page=100`]: ok(crOf({ name: req[0], conclusion }, ...req.slice(1).map((name) => ({ name })))) }));
-    assert.equal(byId(res, "open-prs").status, "warn", conclusion);
-    assert.match(byId(res, "open-prs").detail, /#7 t: failing 1/);
-  }
 });
 
 test("clean strips the extra invisible characters", () => {
@@ -1165,6 +1108,73 @@ test("pin currency judges the shared paths only", async () => {
   assert.match(changed.detail, /\.github\/scripts\/a\.mjs, \.github\/scripts\/b\.mjs, lib\/text\.js, config\/dependencies\.json, package-lock\.json, and 1 more/);
   assert.ok(!/docs\/x\.md/.test(changed.detail));
   assert.equal(changed.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
+  // a rename away from a shared path counts; a failed listing still warns, without a count
+  const renamed = await cur({ ...base, files: [f("old/x.js", { previous_filename: "lib/text.js" })] });
+  assert.equal(renamed.status, "warn");
+  assert.match(renamed.detail, /the shared checks changed since/);
+  // truncated compare: cannot rule out
+  const big = await cur({ ...base, files: Array.from({ length: 300 }, (_, i) => f(`docs/${i}.md`)) });
+  assert.equal(big.status, "warn");
+  assert.match(big.detail, /at most 300 changed files/);
+  // not an ancestor, unknown commit, API failure: as before
+  assert.equal((await cur({ ...base, status: "diverged", files: [] })).status, "fail");
+  assert.equal((await cur({ ...base, merge_base_commit: { sha: SHA_B }, files: [] })).status, "fail");
+});
+
+test("shared path list covers everything the reusable workflows load from the studio checkout", () => {
+  const root = join(fileURLToPath(new URL("..", import.meta.url)));
+  const seen = new Set();
+  const queue = [];
+  for (const wf of ["reusable-quality.yml", "reusable-security.yml"]) {
+    const text = readFileSync(join(root, ".github/workflows", wf), "utf8");
+    assert.ok(R.isSharedPath(`.github/workflows/${wf}`), wf);
+    for (const m of text.matchAll(/\.studio-ci\/([A-Za-z0-9_./-]+)/g)) queue.push(m[1].replace(/[.]+$/, ""));
+  }
+  assert.ok(queue.length > 5);
+  while (queue.length) {
+    const p = queue.pop();
+    if (seen.has(p) || p === "node_modules" || p === "") continue;
+    seen.add(p);
+    if (/\/$/.test(p)) continue;
+    assert.ok(R.isSharedPath(p), `${p} is loaded by a reusable workflow but is not in the shared path list`);
+    if (!/\.(m?js)$/.test(p)) continue;
+    const src = readFileSync(join(root, p), "utf8");
+    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+    for (const m of src.matchAll(/(?:from\s+|import\s*\(\s*|new URL\()["'](\.{1,2}\/[^"']+)["']/g)) {
+      const parts = (dir ? `${dir}/${m[1]}` : m[1]).split("/");
+      const out = [];
+      for (const x of parts) { if (x === "..") out.pop(); else if (x !== ".") out.push(x); }
+      queue.push(out.join("/"));
+    }
+  }
+  assert.ok(seen.has("lib/text.js"));
+});
+
+test("pin currency judges the shared paths only", async () => {
+  const f = (filename, extra = {}) => ({ filename, ...extra });
+  const base = { status: "ahead", ahead_by: 13, behind_by: 0, merge_base_commit: { sha: SHA_A, commit: { committer: { date: "2026-12-01T00:00:00Z" } } } };
+  const calls = [];
+  const cur = async (cmp, extra = {}) => byId(await R.checkRepo(PRODUCT, { gh: fakeGh(healthyRoutes(PRODUCT, "product", { [cmpPath()]: ok(cmp), ...extra }), calls), rules, catalogue, harness: HARNESS }), "workflows-current");
+  const same = await cur({ ...base, files: [f("dashboard/server.js"), f("docs/x.md")] });
+  assert.equal(same.status, "pass");
+  assert.match(same.detail, /^The shared checks are unchanged since the pinned commit \(.{7}, 13 commits behind main overall\)/);
+  assert.equal(same.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
+  // changed: a warning that counts commits (not the pin itself) and lists at most 5 files
+  const C1 = "1".repeat(40), C2 = "2".repeat(40);
+  const names = [".github/scripts/a.mjs", ".github/scripts/b.mjs", "lib/text.js", "config/dependencies.json", "package-lock.json", ".github/workflows/reusable-security.yml", "docs/x.md"];
+  const listing = (n) => `repos/${HARNESS}/commits?path=${encodeURIComponent(n)}&sha=main&since=${encodeURIComponent("2026-12-01T00:00:00Z")}&per_page=100`;
+  const routes = {};
+  names.slice(0, 6).forEach((n, i) => { routes[listing(n)] = ok([{ sha: i % 2 ? C1 : C2 }, { sha: SHA_A }]); });
+  const changed = await cur({ ...base, files: names.map((n) => f(n)) }, routes);
+  assert.equal(changed.status, "warn");
+  assert.match(changed.detail, /2 commits changed the shared checks since/);
+  assert.match(changed.detail, /\.github\/scripts\/a\.mjs, \.github\/scripts\/b\.mjs, lib\/text\.js, config\/dependencies\.json, package-lock\.json, and 1 more/);
+  assert.ok(!/docs\/x\.md/.test(changed.detail));
+  assert.equal(changed.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
+  // the real case: the policy script changed (it allows update-notifier now), the workflows did not
+  const policy = await cur({ ...base, files: [f("lib/product-deps.js"), f("dashboard/server.js")] });
+  assert.equal(policy.status, "warn");
+  assert.match(policy.detail, /changed since.*Changed: lib\/product-deps\.js/);
   // a rename away from a shared path counts; a failed listing still warns, without a count
   const renamed = await cur({ ...base, files: [f("old/x.js", { previous_filename: "lib/text.js" })] });
   assert.equal(renamed.status, "warn");

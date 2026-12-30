@@ -213,16 +213,6 @@
       }
     }
   },
-  "open-prs": {
-    "title": "Open pull requests",
-    "what": "Open pull requests whose required checks are failing or still pending. Review-thread state is not readable with read-only requests and is not checked here.",
-    "why": "Pull requests with red or missing checks cannot merge and may be stuck.",
-    "steps": [
-      "Open each pull request listed and look at its checks.",
-      "Fix or re-run failing checks. A required check that never reports usually means a workflow file is missing or its name changed."
-    ],
-    "settings": "/pulls"
-  },
   "coverage": {
     "title": "Coverage gate",
     "what": "The latest coverage-check run on the default branch head.",
