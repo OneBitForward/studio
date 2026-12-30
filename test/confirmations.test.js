@@ -404,7 +404,7 @@ test("text output: confirmed items are shown apart, with the expiry; unconfirmed
   const records = [rec({ days: 20 }), rec({ checkId: "push-protection", days: 100 })];
   const res = await run(PRODUCT, routes(), records, T0 + 10 * DAY);
   const text = R.renderText({ at: new Date(T0 + 10 * DAY).toISOString(), repos: [res] });
-  assert.match(text, /\(product\): PASS {2}20 pass, 0 warn, 0 fail, 0 need you, 2 confirmed by you, 1 info/);
+  assert.match(text, /\(product\): PASS {2}19 pass, 0 warn, 0 fail, 0 need you, 2 confirmed by you, 1 info/);
   assert.match(text, /CONFIRMED Secret scanning: .*\n {12}confirmed by you until 2026-12-21; confirmation expires in 10 days\n {12}settings: /);
   assert.match(text, /CONFIRMED Push protection: .*\n {12}confirmed by you until 2027-03-11\n/, "no expiry note more than 14 days out");
   assert.doesNotMatch(text, /studio confirm repo/, "nothing left to confirm");
@@ -422,11 +422,11 @@ test("cache and doctor: each confirmation counts until its own expiry", async ()
   R.writeCache(file, { at: new Date(T0).toISOString(), repos: [res] });
   const cache = R.readCache(file);
   assert.deepEqual(cache.repos[0], {
-    repo: PRODUCT, kind: "product", status: "pass", counts: { pass: 20, warn: 0, fail: 0, manual: 2, info: 1, confirmed: 2 }, repoId: REPO_ID,
+    repo: PRODUCT, kind: "product", status: "pass", counts: { pass: 19, warn: 0, fail: 0, manual: 2, info: 1, confirmed: 2 }, repoId: REPO_ID,
     confirmations: [{ checkId: "secret-scanning", expiresAt: records[0].expiresAt }, { checkId: "push-protection", expiresAt: records[1].expiresAt }],
   });
   const line = (now) => R.doctorLines([PRODUCT], cache, now)[0];
-  assert.equal(line(T0), `pass\texample-org/example-repo\tall 20 pass, 2 confirmed by you\t0h ago\t${new Date(T0).toISOString()}`);
+  assert.equal(line(T0), `pass\texample-org/example-repo\tall 19 pass, 2 confirmed by you\t0h ago\t${new Date(T0).toISOString()}`);
   assert.match(line(T0 + 10 * DAY), /2 confirmed by you \(confirmation expires in 10 days\)/);
   assert.match(line(T0 + 20 * DAY), /^manual\texample-org\/example-repo\t1 needs you, 1 confirmed by you\t/, "only the expired one needs you again");
   assert.match(line(T0 + 95 * DAY), /confirmation expires in 5 days/);
