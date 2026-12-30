@@ -670,8 +670,8 @@ Commands:
                     "summary" [--option A --option B ...] [--link URL]
               ACTION: question | feedback | proposal-low-risk (chat allowed), or
                       deploy | migration | spend | publish | security-exception | harness-rule (dashboard only)
-  answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer; exit 3 when none yet, 8 when withdrawn)
-              answer set REF VALUE --source cli (the Director only; also from the Console's Questions page)
+  answer      answer get REF [--wait SECONDS]  (JSON of the accepted answer and the Director's note, if any; exit 3 when none yet, 8 when withdrawn)
+              answer set REF VALUE [--note "text"] --source cli (the Director only; also from the Console's Questions page)
   questions   List questions for the Director: questions [--open | --history N] [--json]  (--history: open ones and the newest N settled, 1-200)
               The Director only (terminal or Console): questions withdraw REF [--reason "text"]
   lesson      Record what went wrong and what fixed it (no secrets, customer data or code):

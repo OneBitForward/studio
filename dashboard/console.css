@@ -313,8 +313,14 @@
   .studio-confirm .ob-card__title { overflow-wrap: anywhere; }
   .studio-confirm__answer { overflow-wrap: anywhere; white-space: pre-wrap; }
   .studio-confirm__actions { display: flex; flex-wrap: wrap; gap: var(--ob-space-2); }
+  .studio-confirm__form { display: grid; gap: var(--ob-space-3); max-inline-size: 48rem; }
+  /* The note with an answer: always there (nothing appears or moves when an option is chosen); it grows with its
+     text where field-sizing is supported, up to a limit, and keeps its width. */
+  .studio-note__text { field-sizing: content; max-block-size: 14lh; }
   .studio-history { display: grid; gap: var(--ob-space-3); margin: 0; padding: 0; list-style: none; }
   .studio-history__item { overflow-wrap: anywhere; }
+  .studio-history__answer, .studio-history__note { display: block; margin-block-start: var(--ob-space-1); }
+  .studio-history__note { white-space: pre-wrap; }
 
   /* Lessons: an Add form (a disclosure card), the filter dropdowns, and one expandable card per lesson. */
   .studio-lessons { display: grid; gap: var(--ob-space-3); margin: 0; padding: 0; list-style: none; }

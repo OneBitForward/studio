@@ -165,7 +165,7 @@ test("high-stakes: the first POST only shows the confirm page; the second record
   assert.match(step.body, /<dt>Action<\/dt><dd><code>deploy<\/code><\/dd>/);
   assert.match(step.body, /<dt>Link<\/dt><dd><code>https:\/\/example.com\/pr\/9<\/code><\/dd>/);
   assert.match(step.body, /<dt>Your answer<\/dt><dd><strong class="studio-confirm__answer">approve<\/strong><\/dd>/);
-  assert.match(step.body, /<input type="hidden" name="answer" value="approve"><input type="hidden" name="step" value="confirm">\s*<button type="submit" class="ob-button ob-button--primary">Confirm Approve<\/button>/);
+  assert.match(step.body, /<input type="hidden" name="answer" value="approve"><input type="hidden" name="step" value="confirm">\s*<div class="ob-field studio-note"><label class="ob-field__label" for="note-confirm">Add a note \(optional\)<\/label>[^]*?<div class="studio-confirm__actions"><button type="submit" class="ob-button ob-button--primary">Confirm Approve<\/button>/);
   assert.match(step.body, new RegExp(`name="csrf" value="${csrf}"`));
   assert.match(step.body, /<a class="ob-button ob-button--ghost" href="\/questions">Cancel<\/a>/);
   assert.equal(findQuestion(stateDir, ref).status, "open", "nothing recorded by the first step");
@@ -237,6 +237,110 @@ test("asks twice for every dashboard-tier question (action, approval kind, wordi
   assert.match(chatCard, /Or answer in Telegram/);
   assert.equal((await post("/questions/answer", { ref: chat, answer: "Jot" })).status, 303);
   assert.equal(findQuestion(stateDir, chat).answer.answer, "Jot");
+});
+
+// ---------- the Director's note with an answer ----------
+
+const cardOf = (page, ref) => page.slice(page.indexOf(`<code>${ref}</code>`)).split("</li>")[0];
+
+test("note: every question with options has an optional note field above its buttons, kept as a browser draft; the hint names the options it is for", async () => {
+  const spec = askOne({ summary: "Spec ready", options: ["approve", "changes"] });
+  const spend = askOne({ action: "spend", summary: "Buy a domain?", options: ["Approve", "Decline"] });
+  const plain = askOne({ summary: "Pick a time", options: ["08:00", "09:00"] });
+  const free = askOne({ summary: "Anything else?" });
+  const page = (await request("/questions")).body;
+  const ts = Date.parse(findQuestion(stateDir, spec).ts);
+  const card = cardOf(page, spec);
+  assert.match(card, new RegExp(`<form method="post" action="/questions/answer" class="studio-answer" data-draft="question:${spec}:${ts}"`));
+  // The field comes before the buttons (in the same form, so a click sends both), and is never required.
+  assert.match(card, new RegExp(`<label class="ob-field__label" for="note-${spec}">Add a note \\(optional\\)</label>\n<textarea class="ob-textarea studio-note__text" id="note-${spec}" name="note" rows="2" maxlength="1000" aria-describedby="note-${spec}-hint"></textarea>[^]*<div class="studio-answer__options"`));
+  assert.doesNotMatch(card.slice(card.indexOf("studio-note"), card.indexOf("</textarea>")), /required/);
+  assert.match(card, /Sent with the option you choose, up to 1000 characters\. Choosing Changes\? Say what should change\./);
+  assert.match(cardOf(page, spend), /Choosing Decline\? Say why\./);
+  assert.match(cardOf(page, plain), /Sent with the option you choose, up to 1000 characters\.<\/p>/);
+  // A free-text question has no separate note: its answer is the text.
+  assert.doesNotMatch(cardOf(page, free), /name="note"/);
+});
+
+test("note: chat tier: approve with a note is one click; changes without a note asks what should change; with a note it is one click", async () => {
+  const a = askOne({ summary: "Spec A", options: ["approve", "changes"] });
+  const r1 = await post("/questions/answer", { ref: a, answer: "approve", note: "Nice work.\r\nShip it." });
+  assert.equal(r1.status, 303);
+  assert.deepEqual([answers(a)[0].answer, answers(a)[0].note], ["approve", "Nice work.\nShip it."]);
+  // An empty or blank note is no note.
+  const b = askOne({ summary: "Spec B", options: ["approve", "changes"] });
+  assert.equal((await post("/questions/answer", { ref: b, answer: "approve", note: "  \r\n " })).status, 303);
+  assert.ok(!("note" in answers(b)[0]));
+  // Changes without a note: the second page; nothing recorded until it is sent, with or without a note.
+  const c = askOne({ summary: `Spec C ${HOSTILE}`, options: ["approve", "changes"] });
+  const step = await post("/questions/answer", { ref: c, answer: "changes" });
+  assert.equal(step.status, 200);
+  assert.match(step.body, /<h1 class="studio-title">Your answer to Q-\d+<\/h1>/);
+  assert.doesNotMatch(step.body, /High-stakes/);
+  assert.match(step.body, /<label class="ob-field__label" for="note-confirm">What should change\?<\/label>/);
+  assert.match(step.body, /Optional\. Up to 1000 characters\. It goes with your answer, which stays <strong>Changes<\/strong>\./);
+  assert.match(step.body, /<button type="submit" class="ob-button ob-button--primary">Send Changes<\/button>/);
+  assert.match(step.body, new RegExp(`data-draft="question:${c}:\\d+" data-draft-server`), "the same draft as the card; what the server sent wins");
+  assert.ok(!step.body.includes("<script>alert"));
+  assert.deepEqual(answers(c), []);
+  assert.equal((await post("/questions/answer", { ref: c, answer: "changes", step: "confirm", note: "Fewer steps." })).status, 303);
+  assert.deepEqual([answers(c)[0].answer, answers(c)[0].note], ["changes", "Fewer steps."]);
+  const d = askOne({ summary: "Spec D", options: ["approve", "changes"] });
+  assert.equal((await post("/questions/answer", { ref: d, answer: "changes" })).status, 200);
+  assert.equal((await post("/questions/answer", { ref: d, answer: "changes", step: "confirm" })).status, 303, "the note stays optional");
+  assert.deepEqual([answers(d)[0].answer, "note" in answers(d)[0]], ["changes", false]);
+  // With a note typed on the card: one click.
+  const e = askOne({ summary: "Spec E", options: ["approve", "changes"] });
+  assert.equal((await post("/questions/answer", { ref: e, answer: "changes", note: "Use the blue accent." })).status, 303);
+  assert.deepEqual([answers(e)[0].answer, answers(e)[0].note], ["changes", "Use the blue accent."]);
+  // A note can never pick or change the option: an answer that is not an option is refused, whatever the note.
+  const f = askOne({ summary: "Spec F", options: ["approve", "changes"] });
+  assert.equal((await post("/questions/answer", { ref: f, answer: "", note: "approve" })).status, 400);
+  assert.equal((await post("/questions/answer", { ref: f, answer: "changes: approve", note: "approve", step: "confirm" })).status, 400);
+  assert.deepEqual(answers(f), []);
+});
+
+test("note: dashboard tier: the confirm page carries the card's note (escaped) and the option's label; Decline asks why", async () => {
+  const ref = askOne({ action: "spend", summary: "Buy the domain?", options: ["Approve", "Decline"] });
+  const step = await post("/questions/answer", { ref, answer: "Approve", note: `Max 15 EUR ${HOSTILE}` });
+  assert.equal(step.status, 200);
+  assert.match(step.body, /Confirm your answer to/);
+  assert.match(step.body, /<label class="ob-field__label" for="note-confirm">Add a note \(optional\)<\/label>/);
+  assert.match(step.body, /<textarea class="ob-textarea studio-note__text" id="note-confirm" name="note" rows="2" maxlength="1000" aria-describedby="note-confirm-hint">Max 15 EUR &lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &#39;q&#39;<\/textarea>/);
+  assert.ok(!step.body.includes("<script>alert"));
+  assert.deepEqual(answers(ref), []);
+  assert.equal((await post("/questions/answer", { ref, answer: "Approve", note: `Max 15 EUR ${HOSTILE}`, step: "confirm" })).status, 303);
+  assert.deepEqual([answers(ref)[0].answer, answers(ref)[0].note], ["Approve", `Max 15 EUR ${HOSTILE}`]);
+  const no = askOne({ action: "spend", summary: "Buy the other domain?", options: ["Approve", "Decline"] });
+  const why = await post("/questions/answer", { ref: no, answer: "Decline" });
+  assert.match(why.body, /for="note-confirm">Why\?<\/label>/);
+  assert.match(why.body, />Confirm Decline<\/button>/);
+  // The history shows the answer and the note under it, escaped, line breaks kept.
+  const page = (await request("/questions")).body;
+  const item = page.slice(page.indexOf(`<code>${ref}</code>`)).split("</li>")[0];
+  assert.match(item, /<span class="studio-history__answer">Answer: <strong>Approve<\/strong><\/span><span class="studio-history__note"><span class="ob-text-secondary">Your note:<\/span> Max 15 EUR &lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &#39;q&#39;<\/span>/);
+  assert.ok(!page.includes("<script>alert"));
+});
+
+test("note: refused when too long, secret-looking or with control characters, before any page; nothing is written; a long non-Latin note fits the body limit", async () => {
+  const ref = askOne({ summary: "Spec G", options: ["approve", "changes"] });
+  for (const [note, re] of [
+    ["n".repeat(1001), /The note is too long \(1001 &gt; 1000 characters\)/],
+    [`here ${"ghp_" + "a1B2".repeat(8)}`, /The note looks like it contains a secret/],
+    ["bad\u0007bell", /The note must not contain control characters/],
+  ]) {
+    for (const step of [undefined, "confirm"]) {
+      const r = await post("/questions/answer", { ref, answer: "changes", note, ...(step ? { step } : {}) });
+      assert.equal(r.status, 400, `${note.slice(0, 20)} ${step}`);
+      assert.match(r.body, re);
+      assert.match(r.body, /data-draft-refused="question:"/, "says whether the draft is saved in this browser");
+    }
+  }
+  assert.deepEqual(answers(ref), []);
+  const long = "あ".repeat(1000);
+  const r = await post("/questions/answer", { ref, answer: "changes", note: long });
+  assert.equal(r.status, 303, "about 9 KB once encoded: within the answer route's body limit");
+  assert.equal(answers(ref)[0].note, long);
 });
 
 test("withdraw: optional reason, recorded from the Console; the notice step follows the channel; refusals", async () => {

@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import {
   ask as rawAsk, record, state, ingest, findQuestion, rejectReason, secretKind, cleanText, validLink, validProject, validRef,
   isHighStakes, resolveTier, skeleton, mixedScriptWord, paths, withLock, readLines, writeSnapshot, DirectorError, LIMITS, ensureDir,
-  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS,
+  ACTIONS, CHAT_ACTIONS, DASHBOARD_ACTIONS, appendLine, effectiveTier, REPLY_SETTLE_MS, cleanNote,
 } from "../lib/director.js";
 import { flush, outboxStatus, queueReceipt } from "../lib/notify.js";
 import { main } from "../lib/director-cli.js";
@@ -480,7 +480,7 @@ test("cli: questions lists text and JSON, --open filters", async () => {
   record(dir, { ref: "Q-1", answer: "ok", source: "cli" });
   c.reset();
   await c.run("questions");
-  assert.match(c.out(), /^Q-1\tanswered\tp\tquestion\tchat\t\d+m\tFirst$/m);
+  assert.match(c.out(), /^Q-1\tanswered\tp\tquestion\tchat\t\d+m\tFirst\tanswer: ok$/m);
   c.reset();
   await c.run("questions", "--open", "--json");
   const list = JSON.parse(c.out());
@@ -620,4 +620,103 @@ test("receipts: queued before the reply file is removed, once per reply even aft
   assert.equal((await flush({ stateDir: many, env, now: new Date(T0.getTime() + 3_600_001), fetchImpl })).sent, 10);
   assert.equal((await flush({ stateDir: many, env, now: new Date(T0.getTime() + 2 * 3_600_002), fetchImpl })).sent, 5);
   assert.equal(sends, 25);
+});
+
+// ---------- the Director's note with an answer ----------
+
+test("note: cleaned like other Director text; empty means none; refused notes write nothing", () => {
+  assert.equal(cleanNote(undefined), undefined);
+  assert.equal(cleanNote(null), undefined);
+  assert.equal(cleanNote(" \r\n\t "), undefined);
+  assert.equal(cleanNote("  one\r\ntwo\rthree  "), "one\ntwo\nthree");
+  assert.equal(cleanNote("ﬁne"), "fine", "NFKC");
+  assert.equal(cleanNote("x".repeat(LIMITS.note)).length, 1000);
+  for (const [bad, re] of [
+    [42, /note must be text/],
+    ["x".repeat(LIMITS.note + 1), /note is too long \(1001 > 1000 characters\)/],
+    [`see ${FAKE.gh}`, /note looks like it contains a secret/],
+    [FAKE.key, /note looks like it contains a secret/],
+    ["a\u0007b", /note must not contain control characters/],
+    ["a\u202eb", /note must not contain invisible or direction characters/],
+    ["аpprove", /note mixes Latin with lookalike letters/],
+  ]) assert.throws(() => cleanNote(bad), re);
+  const dir = tmp();
+  ask(dir, { project: "p", summary: "Spec ready", options: ["approve", "changes"] }, T0);
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "changes", note: `token ${FAKE.op}`, source: "cli" }, T0), /secret/);
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "changes", note: "y".repeat(1001), source: "cli" }, T0), /too long/);
+  assert.deepEqual(readLines(paths(dir).answers), [], "a refused note records nothing, not even the answer");
+  // Accepted: the answer stays the option, the note is its own field, and a blank note is no field at all.
+  const r = record(dir, { ref: "Q-1", answer: "CHANGES", note: "Rename the screen.\r\nKeep the colours.", source: "cli" }, T0);
+  assert.deepEqual([r.reason, r.answer.answer, r.answer.note], [null, "changes", "Rename the screen.\nKeep the colours."]);
+  assert.deepEqual(Object.keys(r.answer), ["ref", "ts", "source", "answer", "by", "note"]);
+  assert.deepEqual(findQuestion(dir, "Q-1").answer.note, "Rename the screen.\nKeep the colours.");
+  ask(dir, { project: "p", summary: "Again", options: ["approve", "changes"] }, T0);
+  assert.ok(!("note" in record(dir, { ref: "Q-2", answer: "approve", note: "   ", source: "cli" }, T0).answer));
+  assert.ok(!("note" in findQuestion(dir, "Q-2").answer));
+});
+
+test("note: rejectReason ignores it; a damaged stored note is dropped, never the answer", () => {
+  const q = { ref: "Q-1", tier: "chat", options: ["approve", "changes"] };
+  for (const note of [undefined, "approve", 42, { answer: "approve" }]) {
+    assert.equal(rejectReason(q, { source: "cli", answer: "changes", note }), null);
+    assert.equal(rejectReason(q, { source: "cli", answer: "nope", note }), "answer is not one of the options");
+  }
+  const dir = tmp();
+  const p = paths(dir);
+  ask(dir, { project: "p", summary: "One", options: ["approve", "changes"] }, T0);
+  ask(dir, { project: "p", summary: "Two", options: ["approve", "changes"] }, T0);
+  ask(dir, { project: "p", summary: "Three", options: ["approve", "changes"] }, T0);
+  appendLine(p.answers, { ref: "Q-1", ts: T0.toISOString(), source: "cli", answer: "changes", by: "x", note: { approve: true } });
+  appendLine(p.answers, { ref: "Q-2", ts: T0.toISOString(), source: "cli", answer: "changes", by: "x", note: "a\u0007b\u202e\nc" });
+  appendLine(p.answers, { ref: "Q-3", ts: T0.toISOString(), source: "cli", answer: "approve", by: "x", note: "z".repeat(5000) });
+  const [a1, a2, a3] = state(dir, T0).map((x) => x.answer);
+  assert.deepEqual([a1.answer, "note" in a1], ["changes", false]);
+  assert.deepEqual([a2.answer, a2.note], ["changes", "a b\nc"]);
+  assert.deepEqual([a3.answer, a3.note.length], ["approve", LIMITS.note]);
+});
+
+test("note: Telegram replies never carry one, whatever the reply file says", () => {
+  const dir = tmp();
+  const p = paths(dir);
+  ensureDir(p.replies);
+  ask(dir, { project: "p", summary: "Spec ready", options: ["approve", "changes"] }, T0);
+  writeReply(join(p.replies, "Q-1-a.json"), JSON.stringify({ ref: "Q-1", answer: "changes", note: "approve" }));
+  assert.equal(ingest(dir, T0).accepted, 1);
+  const a = findQuestion(dir, "Q-1").answer;
+  assert.deepEqual([a.source, a.answer, "note" in a], ["telegram", "changes", false]);
+  assert.ok(!("note" in readLines(p.answers)[0]));
+});
+
+test("cli: answer set --note; answer get returns it in its JSON; questions shows it on one line", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("ask", "--project", "p", "--action", "question", "Spec ready", "--option", "approve", "--option", "changes");
+  await c.run("ask", "--project", "p", "--action", "question", "Other", "--option", "approve", "--option", "changes");
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-1", "changes", "--note", `secret ${FAKE.gh}`, "--source", "cli"), 2);
+  assert.match(c.err(), /note looks like it contains a secret/);
+  assert.equal(await c.run("answer", "set", "Q-1", "changes", "--note", "a", "--note", "b", "--source", "cli"), 2);
+  assert.match(c.err(), /--note given twice/);
+  assert.equal(await c.run("answer", "set", "Q-1", "changes", "--note"), 2);
+  assert.deepEqual(readLines(paths(dir).answers), []);
+  c.reset();
+  assert.equal(await c.run("answer", "set", "Q-1", "changes", "--note", "Shorter onboarding.\n\tDrop step 3.", "--source", "cli"), 0);
+  assert.equal(JSON.parse(c.out()).note, "Shorter onboarding.\n\tDrop step 3.");
+  assert.equal(JSON.parse(c.out()).answer, "changes");
+  c.reset();
+  assert.equal(await c.run("answer", "get", "Q-1"), 0);
+  const got = JSON.parse(c.out());
+  assert.deepEqual([got.answer, got.note], ["changes", "Shorter onboarding.\n\tDrop step 3."]);
+  c.reset();
+  await c.run("answer", "set", "Q-2", "approve", "--source", "cli");
+  c.reset();
+  await c.run("answer", "get", "Q-2");
+  assert.ok(!("note" in JSON.parse(c.out())), "no note: no field");
+  c.reset();
+  await c.run("questions");
+  assert.match(c.out(), /^Q-1\tanswered\tp\tquestion\tchat\t\d+m\tSpec ready\tanswer: changes\tnote: Shorter onboarding\. Drop step 3\.$/m);
+  assert.match(c.out(), /^Q-2\tanswered\tp\tquestion\tchat\t\d+m\tOther\tanswer: approve$/m);
+  c.reset();
+  await c.run("questions", "--json");
+  assert.equal(JSON.parse(c.out()).find((q) => q.ref === "Q-1").answer.note, "Shorter onboarding.\n\tDrop step 3.");
 });

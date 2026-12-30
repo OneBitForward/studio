@@ -55,7 +55,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, repoFixRun, FIXABLE_CHECKS, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, savedNote, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, asksForNote, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, savedNote, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -66,7 +66,7 @@ import { createHarnessStatus } from "./harness-status.js";
 import { codexModels, readValue } from "./settings-controls.js";
 import { codeBlock } from "./ui.js";
 import { createStudioCommand } from "./studio-command.js";
-import { DirectorError, LIMITS, WITHDRAWN, cleanReason, findQuestion, record, state as questionState, withdraw } from "../lib/director.js";
+import { DirectorError, LIMITS, WITHDRAWN, cleanNote, cleanReason, findQuestion, record, state as questionState, withdraw } from "../lib/director.js";
 import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
@@ -89,6 +89,9 @@ const PRODUCTS_TIMEOUT_MS = 15_000;
 const NEW_PRODUCT_MAX_BODY = 192 * 1024;
 // A lesson's what and fix are up to 1500 characters each; percent-encoded non-Latin text takes up to 9 bytes a character.
 const LESSON_MAX_BODY = 64 * 1024;
+// An answer and the Director's note are up to 1000 characters each (lib/director.js LIMITS), at up to 9 bytes a
+// character once percent-encoded.
+const ANSWER_MAX_BODY = 32 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
 // The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
@@ -746,7 +749,7 @@ export function createServer({
       // A refused POST from a form that keeps a draft says the text is saved and links back (savedNote).
       const refused = async () => html(403, statusPage(FORBIDDEN[0], FORBIDDEN[1], await context(), savedNote(DRAFT_FORMS[url.pathname])));
       if (!fromConsole()) return await refused();
-      const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : url.pathname === LESSONS_ADD ? LESSON_MAX_BODY : MAX_BODY);
+      const form = await readForm(req, res, send, url.pathname === NEW_PRODUCT ? NEW_PRODUCT_MAX_BODY : url.pathname === LESSONS_ADD ? LESSON_MAX_BODY : url.pathname === "/questions/answer" ? ANSWER_MAX_BODY : MAX_BODY);
       if (!form) return;
       if (!safeEqual(form.get("csrf"), csrf)) return await refused();
       if (url.pathname === NEW_PRODUCT) return createProduct(html, send, form);
@@ -1289,13 +1292,13 @@ export function createServer({
   }
 
   // answerQuestion: the Director's answer from the Questions page. Options: exactly one of them; free text:
-  // 1 to 1000 characters. Dashboard-tier questions (needsConfirmStep, on the effective tier
+  // 1 to 1000 characters; an optional note of up to 1000 characters with either. Dashboard-tier questions (needsConfirmStep, on the effective tier
   // that findQuestion returns) first show the confirm page; only its second POST (step=confirm) records, so a
   // direct POST without it never records a dashboard-tier answer. Recorded with source "console" and the Console's provenance.
   async function answerQuestion(html, send, form, remote) {
     const ctx = await context();
     const from = returnFrom(form.get("from"));
-    const refuse = (status, title, message) => html(status, questionNoticePage(title, message, ctx, from));
+    const refuse = (status, title, message, opts) => html(status, questionNoticePage(title, message, ctx, from, opts));
     const { q, ref, refused } = openQuestion(form);
     if (refused) return refuse(...refused);
     if (q.status !== "open") return refuse(409, "Not recorded", `${ref} is already ${q.status === "withdrawn" ? "withdrawn" : "answered"}, so it cannot be answered again.`);
@@ -1308,10 +1311,22 @@ export function createServer({
     } else if (answer.length > LIMITS.answer) {
       return refuse(400, "Not recorded", `The answer is longer than ${LIMITS.answer} characters.`);
     }
-    if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, { ...ctx, drifted: await drifted([q]) }, from));
+    // The Director's optional note (why, or what should change): checked here first, so a refused note is said at
+    // once (the browser keeps the draft), and again by record(). It never decides anything: the answer is the option.
+    let note;
+    try {
+      note = cleanNote(form.get("note") ?? undefined);
+    } catch (e) {
+      if (e instanceof DirectorError) return refuse(400, "Not recorded", `The ${e.message}.`, { draft: true });
+      throw e;
+    }
+    // The second page: every dashboard-tier answer, and an option that is not the approving one chosen without a
+    // note (it asks what should change, or why; the note stays optional there).
+    const second = needsConfirmStep(q) || (!note && asksForNote(q, answer));
+    if (second && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, { ...ctx, drifted: await drifted([q]) }, from, note ?? ""));
     let r;
     try {
-      r = record(stateDir, { ref, answer, source: "console", by: consoleBy(remote), confirm: consoleProvenance(remote) }, stamp());
+      r = record(stateDir, { ref, answer, source: "console", by: consoleBy(remote), confirm: consoleProvenance(remote), note }, stamp());
     } catch (e) {
       if (e instanceof DirectorError) return refuse(e.code === WITHDRAWN ? 409 : 400, "Not recorded", e.message);
       throw e;

@@ -45,7 +45,7 @@ test("home page: every section, in order: questions, waiting planners, repositor
   assert.match(html, /<a class="ob-nav__link" href="\/" aria-current="page">/, "the menu marks Needs you as the current page");
   assert.ok(!html.includes("Nothing needs you right now."));
   // a. the Questions page's own card and form, with from=home; History is on the Questions page.
-  assert.match(html, /<form method="post" action="\/questions\/answer" class="studio-answer" aria-labelledby="q-Q-7-h"><input type="hidden" name="csrf" value="c{64}"><input type="hidden" name="ref" value="Q-7"><input type="hidden" name="from" value="home">/);
+  assert.match(html, /<form method="post" action="\/questions\/answer" class="studio-answer" data-draft="question:Q-7:\d+" aria-labelledby="q-Q-7-h"><input type="hidden" name="csrf" value="c{64}"><input type="hidden" name="ref" value="Q-7"><input type="hidden" name="from" value="home">/);
   assert.match(html, /<form method="post" action="\/questions\/withdraw" class="studio-withdraw__form"><input type="hidden" name="csrf" value="c{64}"><input type="hidden" name="ref" value="Q-7"><input type="hidden" name="from" value="home">/);
   assert.match(html, /<a class="ob-link" href="\/questions#history">History<\/a>/);
   // b. only the waiting planner: since when, the attach command with Copy, and a link to its card.
