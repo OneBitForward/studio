@@ -614,7 +614,14 @@ channel_install() {
   say "== service"
   if [ "$DRY_RUN" = 0 ]; then mkdir -p "$(dirname "$CH_SERVICE_FILE")" || return 1; fi
   if os_is_macos; then
+    local plist_old=""
+    if [ "$DRY_RUN" = 0 ] && [ -f "$CH_SERVICE_FILE" ] && [ ! -L "$CH_SERVICE_FILE" ]; then plist_old="$(cat "$CH_SERVICE_FILE")"; fi
     channel_plist | channel_write "$CH_SERVICE_FILE" 644 || return 1
+    # install never loads the job; a loaded one keeps its old definition until it is unloaded (a restart
+    # with kickstart keeps it too).
+    if [ -n "$plist_old" ] && [ "$(cat "$CH_SERVICE_FILE")" != "$plist_old" ] && channel_service_loaded; then
+      say "The channel service is running with its old definition. To load the new one: $(studio_cmd) channel stop, then $(studio_cmd) channel start"
+    fi
   else
     channel_unit | channel_write "$CH_SERVICE_FILE" 644 || return 1
   fi
@@ -646,6 +653,65 @@ service_loaded() {
 }
 
 channel_service_loaded() { service_loaded "$CHANNEL_LABEL" "$CHANNEL_UNIT"; }
+
+# service_launchd_detail TEXT: launchd's own message, one line, control characters removed, without its
+# "re-run as root" hint (a LaunchAgent in the user's own domain never needs root).
+service_launchd_detail() {
+  printf '%s\n' "$1" | grep -v -i 'as root' | channel_printable | tr '\n' ' ' | sed 's/  */ /g; s/ $//'
+}
+
+# service_wait_unloaded LABEL: after a bootout, wait up to 10 s until launchd has removed LABEL. bootout
+# returns before the job is gone, and a bootstrap in that window fails with "5: Input/output error".
+service_wait_unloaded() {
+  local i=0
+  while launchctl print "gui/$UID/$1" >/dev/null 2>&1; do
+    [ "$i" -lt 20 ] || return 1
+    sleep 0.5 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+}
+
+# service_bootstrap LABEL FILE WHAT NEXT: load FILE into launchd. When launchd refuses, says in plain words
+# what happened and what to run next (NEXT, a studio command), with launchd's message as detail; returns 1.
+# A job that is loaded after all (another load won the race) counts as loaded.
+service_bootstrap() {
+  local err
+  if [ "$DRY_RUN" = 1 ]; then say "[dry-run] launchctl bootstrap gui/$UID $2"; return 0; fi
+  err="$(launchctl bootstrap "gui/$UID" "$2" 2>&1)" && return 0
+  launchctl print "gui/$UID/$1" >/dev/null 2>&1 && return 0
+  say "launchd did not start the $3 (it said: $(service_launchd_detail "$err"))."
+  say "  Its service file is $2. If launchd lists the service as disabled (launchctl print-disabled gui/$UID | grep $1),"
+  say "  enable it with: launchctl enable gui/$UID/$1"
+  say "  Then run: $4"
+  return 1
+}
+
+# service_reload LABEL FILE WHAT NEXT: replace a loaded launchd job with FILE's definition (a loaded job keeps
+# its old one): unload it, wait until launchd has let go of it, load the file.
+service_reload() {
+  if [ "$DRY_RUN" = 1 ]; then
+    say "[dry-run] launchctl bootout gui/$UID/$1"
+    service_bootstrap "$@"
+    return
+  fi
+  launchctl bootout "gui/$UID/$1" >/dev/null 2>&1 || true
+  if ! service_wait_unloaded "$1"; then
+    say "launchd is still stopping the old $3 after 10 seconds, so the new definition was not loaded."
+    say "  Wait a few seconds, then run: $4"
+    return 1
+  fi
+  service_bootstrap "$@"
+}
+
+# service_kickstart LABEL WHAT NEXT: restart a loaded launchd job, with a plain message when launchd refuses.
+service_kickstart() {
+  local err
+  if [ "$DRY_RUN" = 1 ]; then say "[dry-run] launchctl kickstart -k gui/$UID/$1"; return 0; fi
+  err="$(launchctl kickstart -k "gui/$UID/$1" 2>&1)" && return 0
+  say "launchd did not restart the $2 (it said: $(service_launchd_detail "$err"))."
+  say "  Run: $3"
+  return 1
+}
 
 # service_list_line LABEL: "PID STATUS" from `launchctl list` for LABEL (PID is - when it is not running),
 # or nothing when launchd does not list it.
@@ -687,9 +753,9 @@ channel_start() {
   fi
   if os_is_macos; then
     if [ "$DRY_RUN" = 0 ] && channel_service_loaded; then
-      run launchctl kickstart -k "gui/$UID/$CHANNEL_LABEL"
+      service_kickstart "$CHANNEL_LABEL" "channel service" "$(studio_cmd) channel stop, then $(studio_cmd) channel start"
     else
-      run launchctl bootstrap "gui/$UID" "$CH_SERVICE_FILE"
+      service_bootstrap "$CHANNEL_LABEL" "$CH_SERVICE_FILE" "channel service" "$(studio_cmd) channel start"
     fi
   else
     run systemctl --user daemon-reload || return 1
