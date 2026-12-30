@@ -863,7 +863,7 @@ test("doctor-line: one line with the products and any malformed tracker", async 
 // ---------- through bin/studio ----------
 
 // Never links the real command: temp HOME, a prefix of its own, no Homebrew or ~/.local/bin on PATH.
-const studioEnv = (home, extra = {}) => ({ ...process.env, HOME: home, PATH: (process.env.PATH ?? "").split(":").filter((d) => d && !d.includes("homebrew") && !d.includes(".local/bin")).join(":"), STUDIO_TEST: "1", STUDIO_TEST_HOME: home, STUDIO_BREW_PREFIX: join(home, "brew"), STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "none.env"), ...extra });
+const studioEnv = (home, extra = {}) => ({ ...process.env, HOME: home, PATH: (process.env.PATH ?? "").split(":").filter((d) => d && !d.includes("homebrew") && !d.includes(".local/bin")).join(":"), STUDIO_TEST: "1", STUDIO_TEST_HOME: home, STUDIO_BREW_PREFIX: join(home, "brew"), STUDIO_CLAUDE_HOME: home, STUDIO_BIN_DIR: join(home, "cli-bin"), STUDIO_CONFIG_FILE: join(home, "none.env"), ...extra });
 
 test("bin/studio: help lists product; the command passes arguments through unchanged", () => {
   const home = mkdtempSync(join(tmpdir(), "studio-home-"));

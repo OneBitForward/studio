@@ -45,7 +45,7 @@ esac`);
   for (const [name, body] of Object.entries(stubs)) script(join(bin, name), body);
   const cfg = join(dir, "machine.local.env");
   writeFileSync(cfg, env);
-  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos", STUDIO_BIN_DIRS: "", STUDIO_SKIP_NETWORK_CHECK: "1" };
+  const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_BIN_DIR: join(dir, "cli-bin"), STUDIO_OS: "macos", STUDIO_BIN_DIRS: "", STUDIO_SKIP_NETWORK_CHECK: "1" };
   const run = (extra, ...args) => spawnSync(studio, args, { env: { ...base, ...extra }, encoding: "utf8" });
   const json = (extra = {}) => {
     const r = run(extra, "doctor", "--json");

@@ -903,11 +903,33 @@ doctor_studio_on_path() {
       "It points to a checkout that was moved or removed. studio link points it at this checkout."
   elif [ "$real" = "$REPO/bin/studio" ]; then
     pass studio-on-path machine "the studio command on PATH runs this checkout"
+  elif is_studio_script "$real" && repo_is_worktree; then
+    # A worktree holds unmerged work: the command should keep running the checkout it runs.
+    pass studio-on-path machine "the studio command on PATH runs $(dirname "$(dirname "$real")"), not this worktree (as it should)"
   elif is_studio_script "$real"; then
-    warn studio-on-path machine "the studio command on PATH runs another checkout ($(dirname "$(dirname "$real")"))" "bin/studio link" false \
-      "Typing studio runs that other checkout, not this one. Run bin/studio link here to point it at this checkout."
+    warn studio-on-path machine "the studio command on PATH runs another checkout ($(dirname "$(dirname "$real")"))" "bin/studio link --force-cli" false \
+      "Typing studio runs that other checkout, not this one. If this checkout is the machine's, run bin/studio link --force-cli here to point the command at it."
   else
     warn studio-on-path machine "the studio command on PATH ($p) is not OneBit Studio" "remove $p, then bin/studio link" false
+  fi
+}
+
+# doctor_studio_command_settings: the studio command on PATH must run the checkout that holds the machine settings
+# file (machine.local.env), or every studio typed at a terminal, and every service and hook that calls it, runs
+# without the machine's settings (a worktree has none).
+doctor_studio_command_settings() {
+  local p real co
+  p="$(studio_on_path)"
+  [ -n "$p" ] && real="$(resolve_link "$p")" && is_studio_script "$real" || return 0
+  co="$(dirname "$(dirname "$real")")"
+  if [ -f "$co/machine.local.env" ]; then
+    pass studio-command-settings machine "the studio command runs the checkout that holds the machine settings file"
+  elif [ -f "$REPO/machine.local.env" ] && [ "$co" != "$REPO" ]; then
+    warn studio-command-settings machine "the studio command runs $co, which has no machine settings file; this checkout ($REPO) holds it" "bin/studio link --force-cli" false \
+      "Typing studio runs that checkout without your settings. Run the fix from $REPO to point the command back here."
+  else
+    warn studio-command-settings machine "the studio command runs $co, which has no machine settings file (machine.local.env)" "studio link --force-cli, from the checkout that holds machine.local.env" false \
+      "Typing studio runs without the machine's settings."
   fi
 }
 
@@ -995,6 +1017,7 @@ doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
   doctor_studio_on_path
+  doctor_studio_command_settings
   doctor_harness_deps
   doctor_test_overrides
   doctor_timezone

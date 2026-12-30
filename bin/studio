@@ -287,6 +287,11 @@ studio_brew_prefix() {
 # ~/.local/bin. Group-writable is accepted: it is Homebrew's own default (mode 775, group admin).
 studio_cli_dir() {
   local prefix
+  # STUDIO_BIN_DIR: an explicit folder for the command link (tests and manual checks point it at a temp
+  # folder, as STUDIO_CLAUDE_HOME does for the Claude config). It must be an absolute path.
+  if [ -n "${STUDIO_BIN_DIR:-}" ]; then
+    case "$STUDIO_BIN_DIR" in /*) printf '%s' "$STUDIO_BIN_DIR"; return 0 ;; *) return 2 ;; esac
+  fi
   # Test runs (STUDIO_TEST=1, or any child of `node --test`) never ask the real Homebrew: the prefix
   # comes from STUDIO_BREW_PREFIX (a temp dir) and without it there is no place to link to.
   if is_test_run && [ -z "${STUDIO_BREW_PREFIX:-}" ]; then return 1; fi
@@ -310,10 +315,23 @@ is_studio_script() {
 # link_cli: the command `studio` on PATH, a symlink to this checkout's bin/studio. A link to another
 # or a moved (dangling) studio checkout is re-pointed, so moving the checkout heals by running
 # `studio link` from the new place. A regular file, or a link to anything else, is never replaced.
+# repo_is_worktree: this checkout is a git worktree the harness or an agent made under .claude/worktrees/.
+repo_is_worktree() { case "$REPO/" in */.claude/worktrees/*) return 0 ;; esac; return 1; }
+
 link_cli() {
-  local dir dest want t real old
-  if ! dir="$(studio_cli_dir)"; then
-    say "skip    the studio command link: a test run only links under STUDIO_BREW_PREFIX, or ~/.local/bin when STUDIO_TEST_HOME is HOME"
+  local dir dest want t real old rc=0
+  # A worktree never takes over the machine's studio command: it holds unmerged work and no machine settings.
+  # Only an explicit STUDIO_BIN_DIR (a folder of the caller's own) or a test run's temp folders are linked from one.
+  if [ -z "${STUDIO_BIN_DIR:-}" ] && ! is_test_run && repo_is_worktree; then
+    say "skip    the studio command link: $REPO is a worktree, and a worktree never takes over the studio command (STUDIO_BIN_DIR names a folder of your own to link into)"
+    return 0
+  fi
+  dir="$(studio_cli_dir)" || rc=$?
+  if [ "$rc" = 2 ]; then
+    say "WARN    STUDIO_BIN_DIR must be an absolute path; the studio command was not linked."
+    return 1
+  elif [ "$rc" != 0 ]; then
+    say "skip    the studio command link: a test run only links under STUDIO_BIN_DIR or STUDIO_BREW_PREFIX, or ~/.local/bin when STUDIO_TEST_HOME is HOME"
     return 0
   fi
   dest="$dir/studio"
@@ -322,8 +340,17 @@ link_cli() {
     t="$(readlink "$dest")"
     if real="$(resolve_link "$dest")" && [ "$real" = "$want" ]; then
       say "ok      $dest -> $t"
-    elif { [ -n "$real" ] && is_studio_script "$real"; } || { [ -z "$real" ] && case "$t" in */bin/studio) true ;; *) false ;; esac; }; then
-      say "relink  $dest -> $want (was $t)"
+    elif [ -n "$real" ] && is_studio_script "$real"; then
+      # Another checkout owns the command: only it (where this branch is "ok"), or --force-cli, moves it.
+      if [ "${FORCE_CLI:-0}" != 1 ]; then
+        say "WARN    $dest runs another studio checkout ($(dirname "$(dirname "$real")")); not modified. Run studio link from that checkout, or bin/studio link --force-cli here to point it at $want."
+        return 1
+      fi
+      say "replace $dest -> $want (was $t, another checkout; --force-cli)"
+      run ln -sfn "$want" "$dest"
+    elif [ -z "$real" ] && case "$t" in */bin/studio) true ;; *) false ;; esac; then
+      # A link to a checkout that was moved or removed: point it here.
+      say "relink  $dest -> $want (was $t, which no longer exists)"
       run ln -sfn "$want" "$dest"
     else
       say "WARN    $dest is a link to $t, not a studio checkout; not modified. Remove it, then run bin/studio link again."
@@ -372,6 +399,14 @@ remove_stale_links() {
 
 cmd_link() {
   local sub f rc=0
+  FORCE_CLI=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force-cli) FORCE_CLI=1 ;;
+      *) say "usage: studio link [--force-cli] [--dry-run]"; return 2 ;;
+    esac
+    shift
+  done
   run mkdir -p "$CLAUDE_HOME/agents" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME/skills"
   for sub in agents output-styles; do
     for f in "$REPO/claude/$sub"/*.md; do
@@ -700,7 +735,9 @@ Commands:
   doctor      Read-only health check (PASS/WARN/FAIL), non-zero exit on FAIL; --json for machines
   link        Link Claude config (STUDIO.md, agents, output styles, skills) into STUDIO_CLAUDE_HOME (default ~/.claude),
               add the harness deny rules (config/claude-permissions.json) to its settings.json, and put the studio
-              command on PATH (Homebrew's bin, else ~/.local/bin); --dry-run shows the change
+              command on PATH (Homebrew's bin, else ~/.local/bin; STUDIO_BIN_DIR names another folder). A command
+              link to another checkout is only moved with --force-cli; a worktree never takes it over. --dry-run
+              shows the change
   web-guidance  Chrome's Modern Web Guidance at the pinned version, offline:
                 web-guidance search "<query>" | retrieve <id>[,<id>...] | list [--categories | -c <category>] | fetch
   config      List, get or set per-machine settings (list [--json] | get KEY | set KEY VALUE)
@@ -743,6 +780,7 @@ Commands:
 
 Environment:
   STUDIO_CLAUDE_HOME   Claude config directory (default ~/.claude)
+  STUDIO_BIN_DIR       Folder for the studio command link (default: Homebrew's bin, else ~/.local/bin)
   STUDIO_SKIP_MODELS   Skip model pulls (set in machine.local.env)
   STUDIO_CONFIG_FILE   Settings file (default: machine.local.env in the repo)
   STUDIO_CHECKOUTS_DIR Folder that holds the product monorepo checkout (default: the folder that holds this one)
@@ -778,7 +816,7 @@ case "$CMD" in
   _ollama_config) step_ollama_config ;;
   _manifest_models) manifest_models ;;
   doctor) cmd_doctor ${ARGS[@]+"${ARGS[@]}"} ;;
-  link) cmd_link ;;
+  link) cmd_link ${ARGS[@]+"${ARGS[@]}"} ;;
   repo) cmd_repo ${ARGS[@]+"${ARGS[@]}"} ;;
   product) cmd_product ${ARGS[@]+"${ARGS[@]}"} ;;
   confirm) cmd_confirm ${ARGS[@]+"${ARGS[@]}"} ;;

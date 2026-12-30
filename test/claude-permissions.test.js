@@ -639,7 +639,9 @@ test("command line: usage, link, --dry-run, check and refusals with exit codes",
 test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-run, and HOME unset changes nothing", () => {
   const dir = home();
   const studio = resolve(ROOT, "bin", "studio");
-  const env = { PATH: testPath(), HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  const path = testPath();
+  // STUDIO_BIN_DIR: the command link goes to the fake Homebrew bin, named explicitly (no test markers in this env).
+  const env = { PATH: path, HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env"), STUDIO_BIN_DIR: path.split(":")[0] };
   let r = spawnSync(studio, ["link", "--dry-run"], { env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes(`[dry-run] deny    ${MANAGED[0]} (would create ${join(dir, ".claude", "settings.json")})`));
@@ -656,7 +658,8 @@ test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-r
   assert.equal(readFileSync(join(dir, ".claude", "settings.json"), "utf8"), "{ // mine\n}\n");
   // HOME unset and no STUDIO_CLAUDE_HOME: studio stops before doing anything.
   const bare = home();
-  r = spawnSync(studio, ["link"], { env: { PATH: testPath(), STUDIO_CONFIG_FILE: join(bare, "none.env") }, cwd: bare, encoding: "utf8" });
+  const barePath = testPath();
+  r = spawnSync(studio, ["link"], { env: { PATH: barePath, STUDIO_CONFIG_FILE: join(bare, "none.env"), STUDIO_BIN_DIR: barePath.split(":")[0] }, cwd: bare, encoding: "utf8" });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /HOME/);
   assert.deepEqual(files(bare), []);
@@ -703,7 +706,8 @@ test("studio link and doctor use CLAUDE_CONFIG_DIR like Claude Code; STUDIO_CLAU
   const studio = resolve(ROOT, "bin", "studio");
   const cfg = join(dir, "claude-config");
   mkdirSync(cfg, { mode: 0o700 });
-  const base = { PATH: testPath(), HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  const basePath = testPath();
+  const base = { PATH: basePath, HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env"), STUDIO_BIN_DIR: basePath.split(":")[0] };
   let r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: `${cfg}/` }, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(cfg, "settings.json"), "utf8")), { permissions: { deny: MANAGED } });

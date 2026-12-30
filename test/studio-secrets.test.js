@@ -58,7 +58,7 @@ echo "secret-tool $*" >> "${log}"
   }
   const cfgFile = join(dir, "machine.local.env");
   writeFileSync(cfgFile, envFile);
-  const env = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfgFile, STUDIO_CLAUDE_HOME: join(dir, "claude") };
+  const env = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfgFile, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_BIN_DIR: join(dir, "cli-bin") };
   const studioRun = (extraEnv, ...args) =>
     spawnSync(studio, args, { env: { ...env, ...extraEnv }, encoding: "utf8" });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
