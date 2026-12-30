@@ -141,19 +141,43 @@ console_install() {
     mkdir -p "$(dirname "$CS_SERVICE_FILE")" || return 1
     (umask 077 && : >>"$CS_LOG") || return 1
   fi
+  local c again=""
+  c="$(studio_cmd)"
   if os_is_macos; then
-    console_plist | channel_write "$CS_SERVICE_FILE" 644 || return 1
-    # A loaded job keeps its old definition: unload it, then load the new file.
-    if [ "$DRY_RUN" = 1 ] || console_loaded; then run launchctl bootout "gui/$UID/$CONSOLE_LABEL" 2>/dev/null || true; fi
-    run launchctl bootstrap "gui/$UID" "$CS_SERVICE_FILE" || return 1
+    # Idempotent: a second install with the service loaded never shows launchd's raw "Bootstrap failed".
+    #   loaded, same definition, running   nothing to do
+    #   loaded, same definition, stopped   kickstart -k (launchd keeps a failing job loaded)
+    #   loaded, new definition             write it, unload, wait until launchd lets go, load
+    #   not loaded                         write it, load
+    local new old="" loaded=0
+    new="$(console_plist)"
+    if [ "$DRY_RUN" = 0 ]; then
+      if [ -f "$CS_SERVICE_FILE" ] && [ ! -L "$CS_SERVICE_FILE" ]; then old="$(cat "$CS_SERVICE_FILE")"; fi
+      if console_loaded; then loaded=1; fi
+    fi
+    if [ "$loaded" = 1 ] && [ "$new" = "$old" ]; then
+      if [ -n "$(console_service_pid)" ]; then
+        say "The Console service is already installed and running; nothing to do."
+        return 0
+      fi
+      service_kickstart "$CONSOLE_LABEL" "Console service" "$c console status" || return 1
+      again="already installed; restarted"
+    else
+      printf '%s\n' "$new" | channel_write "$CS_SERVICE_FILE" 644 || return 1
+      if [ "$DRY_RUN" = 1 ] || [ "$loaded" = 1 ]; then
+        service_reload "$CONSOLE_LABEL" "$CS_SERVICE_FILE" "Console service" "$c console install" || return 1
+        [ "$loaded" = 1 ] && again="already installed; restarted with the updated service file"
+      else
+        service_bootstrap "$CONSOLE_LABEL" "$CS_SERVICE_FILE" "Console service" "$c console install" || return 1
+      fi
+    fi
   else
     console_unit | channel_write "$CS_SERVICE_FILE" 644 || return 1
     run systemctl --user daemon-reload || return 1
     run systemctl --user enable "$CONSOLE_UNIT" || return 1
     run systemctl --user restart "$CONSOLE_UNIT" || return 1
   fi
-  local c
-  c="$(studio_cmd)"
+  if [ -n "$again" ]; then say "The Console service was $again."; fi
   say "Studio Console now runs as a service: it starts at login and restarts by itself."
   say "  $c console open     sign this machine's browser in"
   say "  $c console status   is it running, on which code"
@@ -190,7 +214,7 @@ console_start() {
       return 0
     fi
     console_refuse_foreground || return 1
-    run launchctl bootstrap "gui/$UID" "$CS_SERVICE_FILE"
+    service_bootstrap "$CONSOLE_LABEL" "$CS_SERVICE_FILE" "Console service" "$(studio_cmd) console start"
   else
     console_refuse_foreground || return 1
     run systemctl --user start "$CONSOLE_UNIT"
@@ -206,9 +230,9 @@ console_restart() {
   console_refuse_foreground || return 1
   if os_is_macos; then
     if [ "$DRY_RUN" = 0 ] && console_loaded; then
-      run launchctl kickstart -k "gui/$UID/$CONSOLE_LABEL"
+      service_kickstart "$CONSOLE_LABEL" "Console service" "$(studio_cmd) console status"
     else
-      run launchctl bootstrap "gui/$UID" "$CS_SERVICE_FILE"
+      service_bootstrap "$CONSOLE_LABEL" "$CS_SERVICE_FILE" "Console service" "$(studio_cmd) console restart"
     fi
   else
     run systemctl --user restart "$CONSOLE_UNIT"

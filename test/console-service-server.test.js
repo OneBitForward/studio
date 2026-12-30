@@ -178,7 +178,7 @@ test("the service keeps local and remote sessions and the CSRF token across a re
   writeRemote(state, { v: 1, name: NAME, login: LOGIN, port, devices: [PHONE, TABLET], at });
   const phone = { Host: NAME, "Tailscale-User-Login": LOGIN, "X-Forwarded-For": PHONE.ips[0], "Sec-Fetch-Site": "none" };
   const local = cookie(await get(port, `/?k=${s.launchKey}`), "studio_session");
-  const remoteFirst = await get(port, "/", phone);
+  const remoteFirst = await get(port, "/", { ...phone, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" });
   const remote = cookie(remoteFirst, "__Host-studio_session");
   assert.ok(local && remote);
   // The file: 0600, the hashes only, never a cookie value.
