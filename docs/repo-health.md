@@ -167,7 +167,7 @@ the token, delete the item; nothing else changes.
 
 **How the harness uses it.**
 
-- `studio repo check` reads `github-admin-read` through `studio secrets` and pipes it to the check's stdin. It is
+- `studio repo check` reads `github-admin-read` through `studio secrets` and, when it is stored, pipes it to the check's stdin. It is
   never in the environment, argv, a file, a log, the repository health cache, an error message or the Console,
   and the programs the check starts (`gh`, `git`) never get it. It is read only when repositories are managed.
   Agents do not get it in their environment: it is not in `config/secrets.map`, so `studio secrets run` never
@@ -178,7 +178,9 @@ the token, delete the item; nothing else changes.
   no other request is sent. `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `NODE_USE_ENV_PROXY`,
   `NODE_TLS_REJECT_UNAUTHORIZED`, `OPENSSL_CONF`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the proxy variables
   (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, also lowercase) are removed from the check's environment
-  (so `gh` in the check runs without a proxy too), and with TLS verification switched off the token is not sent.
+  only when a token is stored and piped in (`gh` in that check then runs without a proxy too); without a token
+  the check's environment is unchanged, so a machine that needs a proxy keeps working. With TLS verification
+  switched off the token is not sent.
 - Only a fine-grained token (`github_pat_...`) is used. A classic token (`ghp_...`), or any answer that reports
   OAuth scopes (only classic tokens have them), stops its use and `studio doctor` fails `github-admin-read`: a
   classic token with the `repo` scope can write everywhere. GitHub does not let a fine-grained token read its own

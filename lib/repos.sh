@@ -37,7 +37,7 @@ repo_set() {
 }
 
 cmd_repo() {
-  local sub="${1:-}" name cur item next reason
+  local sub="${1:-}" name cur item next reason tok="" status=0
   [ "$#" -gt 0 ] && shift
   case "$sub" in
     list)
@@ -73,14 +73,23 @@ cmd_repo() {
     check)
       have node || { say "node is required: brew install node"; return 1; }
       # The state dir holds the Director confirmations (studio confirm) the check applies.
-      # The read-only GitHub token (docs/repo-health.md) goes through a pipe to node's stdin only: never the
-      # environment or argv, so gh, git and anything else node starts never get it. No token, an empty pipe.
-      # Node options that could load code into, or redirect, the process that holds it are removed.
-      repo_admin_token | STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
-        env -u NODE_OPTIONS -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY -u NODE_TLS_REJECT_UNAUTHORIZED \
-        -u OPENSSL_CONF -u SSL_CERT_FILE -u SSL_CERT_DIR -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY \
-        -u http_proxy -u https_proxy -u all_proxy -u no_proxy \
-        node "$REPO/lib/repos.js" check --admin-token-stdin "$@"
+      # The read-only GitHub token (docs/repo-health.md), when stored, goes through a pipe to node's stdin only
+      # (printf is a builtin, so it is never in argv or the environment): gh, git and anything else node starts
+      # never get it. Only then are the Node, OpenSSL, certificate and proxy switches that could load code into,
+      # or redirect, the process that holds it removed. Without a token the check runs exactly as before.
+      tok="$(repo_admin_token)"
+      if [ -n "$tok" ]; then
+        printf '%s' "$tok" | STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+          env -u NODE_OPTIONS -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY -u NODE_TLS_REJECT_UNAUTHORIZED \
+          -u OPENSSL_CONF -u SSL_CERT_FILE -u SSL_CERT_DIR -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY \
+          -u http_proxy -u https_proxy -u all_proxy -u no_proxy \
+          node "$REPO/lib/repos.js" check --admin-token-stdin "$@"
+        status=$?
+        tok=""
+        return "$status"
+      fi
+      STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+        node "$REPO/lib/repos.js" check "$@"
       ;;
     *)
       say "usage: studio repo list | add owner/name | remove owner/name | check [owner/name] [--json]"

@@ -107,3 +107,13 @@ test("repo check removes TLS, OpenSSL, proxy and Node switches from the process 
   assert.match(ghEnv, /GH_PROMPT_DISABLED=1/);
   for (const n of names) assert.ok(!new RegExp(`^${n}=`, "m").test(ghEnv), `${n} reached the check's children`);
 });
+
+test("without a stored token the check's environment is unchanged: proxy and certificate settings still reach gh", () => {
+  const names = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "OPENSSL_CONF", "NODE_EXTRA_CA_CERTS"];
+  const extraEnv = Object.fromEntries(names.map((n) => [n, `marker-${n}`]));
+  const sb = sandbox({ extraEnv });
+  const r = sb.run("repo", "check", "--json");
+  assert.equal(JSON.parse(r.stdout).adminToken, undefined, r.stderr);
+  const ghEnv = sb.read("gh-env.log");
+  for (const n of names) assert.match(ghEnv, new RegExp(`^${n}=marker-${n}$`, "m"), `${n} was removed without a token`);
+});
