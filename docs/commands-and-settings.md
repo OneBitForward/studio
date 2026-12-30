@@ -19,16 +19,19 @@
 | `bin/studio channel install \| login \| start \| stop \| status \| logs \| attach` | Telegram concierge service (`install --dry-run` shows every generated file) |
 | `bin/studio bench embed\|prose MODEL... \| concurrency A B \| list \| compare [files] [--json]` | Benchmark local models ([see Choosing local models](local-models.md)) |
 | `bin/studio console` | Studio Console, the local web app: health of this machine and every managed repository, questions, settings, architecture and the design system gallery. `bin/studio dashboard` is the same command under its original name |
+| `bin/studio console start \| restart \| status \| logs` | Studio Console as an always-on service (runs at login, restarts by itself); install, uninstall and stop are the Director's: `bin/studio console install \| uninstall \| stop` ([doctor-and-console.md](doctor-and-console.md#always-on-the-console-service)) |
 | `bin/studio console remote on [--device NAME]... \| off \| status` | The Director only: Studio Console from your own phone over Tailscale, your login and a device list checked on every request ([console-remote.md](console-remote.md)) |
 | `bin/studio web-guidance search "<query>" \| retrieve <id>[,<id>] \| list [--categories \| -c <category>] \| fetch` | Chrome's Modern Web Guidance at the pinned, reviewed version, offline and sandboxed (see [docs/web-guidance.md](web-guidance.md)) |
 | `bin/studio product new <name> [--character C] [--accent A] [--repo owner/name] [--dry-run]` | Start a product in the product monorepo: a worktree on `product/<name>-kickoff`, the brief, spec and stage tracker, and the next step, `studio product start <name>` (see [docs/product-kickoff.md](product-kickoff.md)) |
 | `bin/studio product list \| status <name> \| check <name> \| preview <name> [--port N] [--screenshots DIR]` | Products and their stages; the spec-to-prototype check; the prototype served on 127.0.0.1 with optional light and dark screenshots at 1440 and 390 pixels |
-| `bin/studio product start <name> [--detach] \| attach <name> \| stop <name> \| sessions [--json]` | The planner session of a product, in its own tmux session (socket `studio-products`) with the harness permission allowlist (`config/planner-permissions.json`), a scrubbed environment and a notice when it waits at its terminal; also Start planning and Stop on the Console's Product lifecycle page (see [docs/product-kickoff.md](product-kickoff.md#planner-sessions)) |
+| `bin/studio product start <name> [--detach] [--remote \| --no-remote] \| attach <name> \| stop <name> \| sessions [--json]` | The planner session of a product, in its own tmux session (socket `studio-products`) with the harness permission allowlist (`config/planner-permissions.json`), a scrubbed environment and a notice when it waits at its terminal; also Start planning and Stop on the Console's Product lifecycle page (see [docs/product-kickoff.md](product-kickoff.md#planner-sessions)) |
 | `bin/studio version` | Short git SHA and date |
 
 ## Settings
 
 Per-machine settings live in `machine.local.env` (gitignored, created from `machine.local.env.example`). Change them with `bin/studio config set KEY VALUE`, which validates the key and value, keeps other lines and comments, and writes atomically. Only the keys below are accepted, so secrets cannot be written there. `STUDIO_CONFIG_FILE` points the commands at another file.
+
+Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_REVIEWER`, `STUDIO_SECRETS`, `STUDIO_OP_VAULT`, `STUDIO_CLAUDE_HOME`, `STUDIO_DIRECTOR_TELEGRAM_ID`, `STUDIO_STATE_DIR`, `STUDIO_REPOS`, `STUDIO_PLANNER_LOCAL_PORTS`, `STUDIO_PLANNER_REMOTE_CONTROL`) mean: only the Director, at a terminal. Studio Console shows them read-only and refuses a change (403), and `studio config set` refuses them in an agent or CI session (the marker variables of `lib/agent-markers.js`, such as `CLAUDECODE`, `STUDIO_AGENT` or `CI`). That stops accidents, not a determined same-user process ([threat model](threat-model.md)). There is no `config unset` or reset command; `config set KEY ""` is the only way to clear a key, and it is refused the same way.
 
 `bin/studio config list` prints one tab-separated line per key: key, effective value, default, allowed values, description. `--json` prints the same as a JSON array (needs `jq`). The schema is `config/schema.txt`. A setup UI can drive the harness through these commands.
 
@@ -47,5 +50,8 @@ Per-machine settings live in `machine.local.env` (gitignored, created from `mach
 | `STUDIO_STATE_DIR` | `~/.local/state/studio` | absolute path or `~/...` (durable state: Director questions, channel files) |
 | `STUDIO_QUIET_HOURS` | empty (none) | `HH:MM-HH:MM`, e.g. `22:00-08:00` |
 | `STUDIO_TIMEZONE` | empty (system time zone) | IANA name this machine knows, e.g. `Europe/Bucharest` (checked by `config set`; an unknown zone at run time falls back to the system zone and doctor warns) |
+| `STUDIO_PLANNER_MAX_SESSIONS` | `1` | `1` to `4` (planner sessions at once) |
+| `STUDIO_PLANNER_LOCAL_PORTS` | `off` | `off`, `on` (cli-only; local ports for a planner's sandboxed commands) |
+| `STUDIO_PLANNER_REMOTE_CONTROL` | `off` | `off`, `on` (cli-only; planners start with Claude Code's Remote Control, [product-kickoff.md](product-kickoff.md#talking-to-a-planner-from-your-phone)) |
 
 `doctor` prints the effective reviewer and fails when the CLI of a configured reviewer is not on PATH.

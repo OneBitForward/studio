@@ -160,7 +160,7 @@ test("environment lists: clean-exec.sh planner allows exactly the names lib/plan
   assert.deepEqual(list("KEYRING"), P.PANE_KEYRING);
   assert.deepEqual(list("LOCALE"), P.PANE_LOCALE);
   const pe = P.paneEnv({ PATH: "/bin", HOME: "/h", GH_TOKEN: "t", ANTHROPIC_API_KEY: "k", SSH_AUTH_SOCK: "/s", LANG: "en;rm", TERM: "xterm", CLAUDE_CONFIG_DIR: "/h/.claude-alt", STUDIO_TELEGRAM_API_BASE: "x" }, "/st");
-  assert.deepEqual(pe, { PATH: "/bin", HOME: "/h", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/.claude-alt", STUDIO_AGENT: "1" });
+  assert.deepEqual(pe, { PATH: "/bin", HOME: "/h", STUDIO_STATE_DIR: "/st", CLAUDE_CONFIG_DIR: "/h/.claude-alt", STUDIO_AGENT: "1", STUDIO_PLANNER_REMOTE: "0" });
   assert.throws(() => P.paneEnv({ CLAUDE_CONFIG_DIR: "/st/claude" }, "/st"), /concierge/);
   assert.throws(() => P.paneEnv({ CLAUDE_CONFIG_DIR: "rel" }, "/st"), /absolute/);
   // clean-exec.sh itself: everything else is dropped, the concierge's config dir too, STUDIO_AGENT=1 added.
@@ -376,7 +376,7 @@ test("exact targets: stopping or attaching ab never touches abc; sessions lists 
     assert.equal(st.code, 0, st.err);
     const left = sb.tmux(["list-sessions", "-F", "#{session_name}"]).trim().split("\n").sort();
     assert.deepEqual(left, ["studio-product-Evil", "studio-product-a--b", "studio-product-abc"]);
-    assert.match((await sb.run(["sessions"])).out, /^abc\tstarted \d{4}-\d\d-\d\d \d\d:\d\d UTC\trunning$/);
+    assert.match((await sb.run(["sessions"])).out, /^abc\tstarted \d{4}-\d\d-\d\d \d\d:\d\d UTC\trunning\tremote control: off$/);
   } finally {
     sb.kill();
   }
