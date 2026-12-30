@@ -54,8 +54,12 @@ function request(path, { method = "GET", headers = {}, cookie: withCookie = true
 
 test("CSS: cross-document view transitions on, off for reduced motion, menu and heading named, 150 ms fade", () => {
   const css = readFileSync(join(ROOT, "dashboard", "console.css"), "utf8");
-  assert.match(css, /\n@view-transition \{ navigation: auto; \}/, "opted in at the top level of the stylesheet");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*@view-transition \{ navigation: none; \}\s*\}/, "no transition for reduced motion");
+  // The opt-in has a stylesheet of its own (view-transitions.css, first in <head>; see the next test).
+  const optIn = readFileSync(join(ROOT, "dashboard", "view-transitions.css"), "utf8");
+  assert.match(optIn, /\n@view-transition \{ navigation: auto; \}/, "opted in at the top level of the stylesheet");
+  assert.match(optIn, /@media \(prefers-reduced-motion: reduce\) \{\s*@view-transition \{ navigation: none; \}\s*\}/, "no transition for reduced motion");
+  assert.equal(optIn.replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}\s][^{}]*\{/g).map((s) => s.trim()).join(" | "), "@view-transition { | @media (prefers-reduced-motion: reduce) { | @view-transition {", "the opt-in and nothing else");
+  assert.ok(!/@view-transition/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")), "console.css does not opt in a second time");
   assert.match(css, /\.studio-shell \.ob-sidebar \{ view-transition-name: studio-menu; \}/);
   assert.match(css, /\.studio-titlebar \{ view-transition-name: studio-header; \}/);
   assert.match(css, /::view-transition-old\(root\), ::view-transition-new\(root\) \{ animation-duration: 150ms; \}/);
@@ -68,8 +72,13 @@ test("CSS: cross-document view transitions on, off for reduced motion, menu and 
 });
 
 test("every page waits for its main content before the transition starts, and names no element twice", async () => {
-  for (const p of ["/health", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/", "/health/machine"]) {
+  for (const p of ["/health", "/questions", "/settings", "/architecture", "/lifecycle", "/products", "/design-system", "/", "/health/machine"]) {
     const { body } = await request(p);
+    // The opt-in is the first stylesheet: a page whose other stylesheets arrive first would otherwise read as
+    // not opted in and lose its transition (view-transitions.css says why).
+    const sheets = [...body.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
+    assert.equal(sheets[0], "/view-transitions.css", `${p}: the opt-in is the first stylesheet (${sheets})`);
+    assert.ok(body.indexOf('<link rel="stylesheet" href="/view-transitions.css">') < body.indexOf("<link rel=\"preload\""), `${p}: before the font preload and every other stylesheet`);
     assert.ok(body.includes('<link rel="expect" href="#main" blocking="render">'), p);
     assert.equal((body.match(/id="main"/g) || []).length, 1, p);
     assert.ok((body.match(/class="[^"]*\bstudio-titlebar\b/g) || []).length <= 1, `${p}: one heading at most`);
@@ -92,12 +101,12 @@ test("speculation rules: a public same-origin JSON file, prefetch only, moderate
   assert.deepEqual(rule.where.and[1].href_matches, LISTED);
   assert.equal(rule.where.and.length, 2);
   assert.ok(!r.body.includes("/console") && !/[?]/.test(r.body), "no sign-in, no query");
-  for (const left of ["/", "/questions", "/settings", "/lifecycle", "/health/machine", "/health/repos", "/products/new", "/health/status"]) assert.ok(!r.body.includes(`"${left}"`), left);
+  for (const left of ["/", "/questions", "/settings", "/lifecycle", "/products", "/health/machine", "/health/repos", "/products/new", "/health/status"]) assert.ok(!r.body.includes(`"${left}"`), left);
   assert.equal((await request("/speculation-rules.json", { method: "POST", cookie: false })).status, 401, "GET only: a POST is handled like any unsigned request");
 });
 
 test("speculation header: every signed-in page names the rules file; nothing else does", async () => {
-  for (const p of ["/", "/health", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/health/machine", "/nope"]) {
+  for (const p of ["/", "/health", "/questions", "/settings", "/architecture", "/lifecycle", "/products", "/design-system", "/health/machine", "/nope"]) {
     assert.equal((await request(p)).headers["speculation-rules"], '"/speculation-rules.json"', p);
   }
   for (const r of [await request("/health", { cookie: false }), await request("/design-system/gallery"), await request("/app.js", { cookie: false }), await request("/speculation-rules.json", { cookie: false }), await request("/console/signed-in", { cookie: false })]) {
@@ -106,7 +115,7 @@ test("speculation header: every signed-in page names the rules file; nothing els
 });
 
 test("CSP and the other headers are unchanged: exact string, no unsafe-inline, no-store, no inline script", async () => {
-  for (const p of ["/health", "/questions", "/", "/nope", "/speculation-rules.json", "/console.css"]) {
+  for (const p of ["/health", "/questions", "/", "/nope", "/speculation-rules.json", "/console.css", "/view-transitions.css"]) {
     const r = await request(p);
     assert.equal(r.headers["content-security-policy"], CSP, p);
     assert.ok(!/unsafe-inline|inline-speculation-rules/.test(r.headers["content-security-policy"]), p);
@@ -125,7 +134,7 @@ test("a speculative request (Sec-Purpose or Purpose) gets the listed pages and n
       const r = await request(p, { headers: { "Sec-Fetch-Site": "same-origin", ...h } });
       assert.equal(r.status, 200, `${p} ${JSON.stringify(h)}`);
     }
-    for (const p of ["/", "/questions", "/lifecycle", "/settings", "/health/machine", "/health/repos/example-org/example-repo", "/health/status", "/products/new", "/products/created", "/design-system/gallery", "/health?notice=throttled", "/questions?done=checked", "/repos", "/design-system/"]) {
+    for (const p of ["/", "/questions", "/lifecycle", "/products", "/settings", "/health/machine", "/health/repos/example-org/example-repo", "/health/status", "/products/new", "/products/created", "/design-system/gallery", "/health?notice=throttled", "/questions?done=checked", "/repos", "/design-system/"]) {
       const r = await request(p, { headers: { "Sec-Fetch-Site": "same-origin", ...h } });
       assert.equal(r.status, 503, `${p} ${JSON.stringify(h)}`);
       assert.equal(r.headers["set-cookie"], undefined);

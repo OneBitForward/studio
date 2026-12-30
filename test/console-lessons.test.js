@@ -90,13 +90,17 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("the menu lists Lessons after Questions; an empty store shows what will appear and the Add form", async () => {
+test("the menu lists Lessons last in the Work group, after Health, with its own icon; an empty store shows what will appear and the Add form", async () => {
   const r = await request("/lessons");
   assert.equal(r.status, 200);
   assert.match(r.headers["content-security-policy"] ?? "", /default-src 'self'/);
   const links = [...r.body.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(links[links.indexOf("/questions") + 1], "/lessons");
-  assert.match(r.body, /<a class="ob-nav__link" href="\/lessons" aria-current="page"/);
+  // Health's sub-entries (machine, repositories) sit between Health and Lessons.
+  assert.deepEqual(links.filter((h) => !h.startsWith("/health/")).slice(0, 5), ["/", "/products", "/questions", "/health", "/lessons"]);
+  const work = r.body.slice(r.body.indexOf('<p class="ob-nav__heading">Work</p>'), r.body.indexOf('<div class="studio-nav__ref">'));
+  assert.match(work, /<a class="ob-nav__link" href="\/lessons" aria-current="page"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-search"\/><\/svg>/);
+  const icons = [...r.body.slice(r.body.indexOf("<nav"), r.body.indexOf("</nav>")).matchAll(/class="ob-nav__link" href="[^"]+"[^>]*><svg class="ob-icon" aria-hidden="true"><use href="#(ob-icon-[a-z-]+)"/g)].map((m) => m[1]);
+  assert.equal(icons.filter((i) => i === "ob-icon-search").length, 1, "no other menu entry uses the Lessons icon");
   assert.match(r.body, /No lessons yet/);
   assert.match(r.body, /<summary class="studio-lesson-add__summary"><svg[^>]*><use href="#ob-icon-plus"\/><\/svg>Add a lesson<\/summary>/);
   // Dropdowns for the known values: every stage and kind, the products from studio product list.

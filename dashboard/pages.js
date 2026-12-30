@@ -1,6 +1,6 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
-import { esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
+import { PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
@@ -10,16 +10,22 @@ export { esc, plural, fixParts, renderFix, catalogueEntry };
 
 export const APP = "Studio Console";
 
-// The Console's entry page ("Needs you", home-page.js) is the first menu item; then Health and its areas;
-// then these. Health's sub-entries come from the status board (data, not code).
+// The menu has two groups. "Work" is what is used every day, in this order: Needs you (the Console's entry
+// page, home-page.js), Products, Questions, Health (its sub-entries come from the status board: data, not
+// code), Lessons. "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
 export const HOME = "/";
-const NAV = [
+const WORK_BEFORE_HEALTH = [
+  ["/products", "products", "Products", "info"],
   ["/questions", "questions", "Questions", "info"],
-  ["/lessons", "lessons", "Lessons", "pass"],
-  ["/settings", "settings", "Settings", "menu"],
-  ["/architecture", "architecture", "Architecture", "monitor"],
+];
+// Lessons: right after Health, the last item of the Work group (search: a record to look things up in; no other
+// menu entry uses it).
+const WORK_AFTER_HEALTH = [["/lessons", "lessons", "Lessons", "search"]];
+const REFERENCE = [
   ["/lifecycle", "lifecycle", "Product lifecycle", "help"],
+  ["/architecture", "architecture", "Architecture", "monitor"],
   ["/design-system", "design-system", "Design system", "mark"],
+  ["/settings", "settings", "Settings", "menu"],
 ];
 
 // shellQuote: a path as one shell word (only when it needs quoting).
@@ -133,8 +139,18 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
     ...(children.length ? { children } : {}),
   };
   const home = { href: HOME, label: "Needs you", icon: "user", current: current === "home" };
-  const rest = NAV.map(([href, key, label, ic]) => ({ href, label, icon: ic, current: current === key }));
-  return withCount(ds.nav({ label: "Console", heading: "Studio", items: [home, health, ...rest] }), needsCount(needs));
+  const work = [home, ...WORK_BEFORE_HEALTH.map(item), health, ...WORK_AFTER_HEALTH.map(item)];
+  // One <nav> with two lists: the design system renders the first; the Reference group (a label and a list,
+  // pushed to the bottom of the menu by console.css) closes it.
+  const top = ds.nav({ label: "Console", heading: "Work", items: work });
+  const reference = `<div class="studio-nav__ref"><p class="ob-nav__heading">Reference</p><ul class="ob-nav">${REFERENCE.map((r) => ds.navItem(item(r))).join("")}</ul></div>`;
+  // Products: the Console's own box symbol (ui.js); the renderer only knows the design system's icons, so it is swapped in here.
+  const own = top.replace(/(<a class="ob-nav__link" href="\/products"[^>]*><svg class="ob-icon" aria-hidden="true"><use href=")#ob-icon-info"/, `$1#${PRODUCTS_ICON}"`);
+  return withCount(own.replace(/<\/nav>$/, `${reference}</nav>`), needsCount(needs));
+
+  function item([href, key, label, ic]) {
+    return { href, label, icon: ic, current: current === key };
+  }
 }
 
 // barCount: the "Needs you" count on the narrow top bar's Menu button, so it is seen without opening the menu
@@ -184,6 +200,7 @@ ${themeControl()}
 <meta name="color-scheme" content="light dark">
 ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/view-transitions.css">
 <script src="${VENDOR}/theme-init.js"></script>
 <link rel="preload" href="${VENDOR}/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${VENDOR}/fonts-inter.css">

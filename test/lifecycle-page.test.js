@@ -4,7 +4,7 @@ import http from "node:http";
 import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lifecyclePage, readProducts, waitingFor, stageIndex } from "../dashboard/lifecycle-page.js";
+import { lifecyclePage, productsPage, readProducts, waitingFor, stageIndex } from "../dashboard/lifecycle-page.js";
 import { layoutLifecycle, renderLifecycleSvg, renderLifecycleStack, lifecycleDescription, lcBadge, gateLabel } from "../dashboard/lifecycle-map.js";
 import { stageFromHash, initialStage, plan, keyStage } from "../dashboard/lifecycle-client.js";
 import { createServer } from "../dashboard/server.js";
@@ -18,7 +18,7 @@ const PRODUCT = { name: "pantry", location: "kickoff", branch: "product/pantry-k
 const ok = (products, extra = {}) => ({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products, ...extra }), timedOut: false });
 
 test("page: hero, legend, diagram, stage sections, products, loops, channels and planned work", () => {
-  const html = lifecyclePage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" });
+  const html = lifecyclePage(MODEL, { cli: "studio" });
   assert.match(html, /<title>Product lifecycle - Studio Console<\/title>/);
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
@@ -48,25 +48,36 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /Why Telegram is not a chat with the planner/);
   const plannedModel = clone(MODEL);
   plannedModel.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
-  const plannedHtml = lifecyclePage(plannedModel, readProducts(ok([PRODUCT])), { cli: "studio" });
+  const plannedHtml = lifecyclePage(plannedModel, { cli: "studio" });
   assert.match(plannedHtml, /id="planned-product-frob"[^]*Command, once it exists \(not available yet, so there is nothing to copy\): <span class="lc-future">studio product frob NAME<\/span>/);
   assert.ok(!/data-ob-copy-target="[^"]+"[^]{0,400}studio product frob/.test(plannedHtml), "a planned command has no Copy button");
-  // Products: current stage highlighted, waiting for you.
-  assert.match(html, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-spec" data-stage-link="spec">/);
-  assert.match(html, /<li class="lc-track__step is-done"><a href="#stage-brief"/);
-  assert.match(html, /<strong>Waiting for:<\/strong> you\. Answer the Spec and prototype approval question on the Questions page\. <a class="ob-link" href="\/questions">Open Questions<\/a>/);
-  assert.match(html, /In its kickoff working copy, on the branch product\/pantry-kickoff/);
+  // The products are on the Products page; this page only links to it.
+  assert.match(html, /<a class="ob-link" href="\/products">Your products and what each one waits for are on the Products page\.<\/a>/);
+  assert.ok(!/lc-products|lc-track|href="\/products\/new"/.test(html), "no product cards, no New product button here");
+  // Products page: current stage highlighted, waiting for you; the stage links go to the lifecycle page.
+  const prod = productsPage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" });
+  assert.match(prod, /<title>Products - Studio Console<\/title>/);
+  assert.match(prod, /<a class="ob-nav__link" href="\/products" aria-current="page">[^]*?Products<\/a>/);
+  assert.equal((prod.match(/class="ob-nav__link" href="[^"]*" aria-current="page"/g) ?? []).length, 1, "aria-current on Products only");
+  assert.match(prod, /<h1 class="studio-title">Products<\/h1>/);
+  assert.match(prod, /<a class="ob-button ob-button--primary" href="\/products\/new">[^]*?New product<\/a>/);
+  assert.match(prod, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-spec">/);
+  assert.match(prod, /<li class="lc-track__step is-done"><a href="\/lifecycle#stage-brief"/);
+  assert.match(prod, /<strong>Waiting for:<\/strong> you\. Answer the Spec and prototype approval question on the Questions page\. <a class="ob-link" href="\/questions">Open Questions<\/a>/);
+  assert.match(prod, /In its kickoff working copy, on the branch product\/pantry-kickoff/);
 });
 
 test("page: commands are code with a Copy button, written the way this machine runs studio", () => {
-  const linked = lifecyclePage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" });
-  assert.match(linked, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>studio product new NAME<\/code>/);
-  const unlinked = lifecyclePage(MODEL, readProducts(ok([PRODUCT])), { cli: "~/studio/bin/studio" });
+  const linked = productsPage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" });
+  const lifecycle = lifecyclePage(MODEL, { cli: "studio" });
+  assert.match(lifecycle, /data-ob-copy-target="(cmd-\d+-code)"[^]*?<code class="ob-command__code" id="\1" data-ob-copy-source>studio product new NAME<\/code>/);
+  const unlinked = productsPage(MODEL, readProducts(ok([PRODUCT])), { cli: "~/studio/bin/studio" });
+  const unlinkedLifecycle = lifecyclePage(MODEL, { cli: "~/studio/bin/studio" });
   assert.match(unlinked, /data-ob-copy-source>~\/studio\/bin\/studio product status pantry<\/code>/);
-  assert.match(unlinked, /data-ob-copy-source>~\/studio\/bin\/studio answer set Q-N approve --source cli<\/code>/);
-  assert.match(lifecyclePage(MODEL, null), /data-ob-copy-source>studio product list<\/code>/, "defaults to studio");
+  assert.match(unlinkedLifecycle, /data-ob-copy-source>~\/studio\/bin\/studio answer set Q-N approve --source cli<\/code>/);
+  assert.match(productsPage(MODEL, null), /data-ob-copy-source>studio product list<\/code>/, "defaults to studio");
   // Director rule: every command shown as code has a Copy button (with products, empty and failing lists too).
-  for (const html of [linked, lifecyclePage(MODEL, readProducts(ok([])), { cli: "studio" }), lifecyclePage(MODEL, null, { cli: "studio" })]) {
+  for (const html of [linked, lifecycle, productsPage(MODEL, readProducts(ok([])), { cli: "studio" }), productsPage(MODEL, null, { cli: "studio" })]) {
     for (const m of html.matchAll(/<code([^>]*)>([^<]*)<\/code>/g)) {
       if (/^studio /.test(m[2])) assert.match(m[1], /^ class="ob-command__code" id="cmd-\d+-code" data-ob-copy-source$/, m[2]);
     }
@@ -74,7 +85,7 @@ test("page: commands are code with a Copy button, written the way this machine r
 });
 
 test("page: no inline script, style or event handler (the CSP forbids them)", () => {
-  const html = lifecyclePage(MODEL, readProducts(ok([PRODUCT])));
+  const html = lifecyclePage(MODEL);
   assert.ok(!/ style=| on[a-z]+=["']/i.test(html));
   assert.deepEqual(html.match(/<script\b[^>]*>/gi), ['<script src="/vendor/design-system/theme-init.js">', '<script src="/vendor/design-system/copy.js" defer>', '<script src="/vendor/design-system/theme-switch.js" defer>', '<script src="/app.js" defer>']);
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
@@ -101,7 +112,7 @@ test("page: hostile model text is escaped everywhere", () => {
   m.planned[0].title = HOSTILE;
   m.planned.push({ id: "hostile-x", title: "X", stages: ["brief"], text: "x", commands: [HOSTILE] });
   m.stages[2].commands = [HOSTILE];
-  const html = lifecyclePage(m, readProducts(ok([PRODUCT])));
+  const html = lifecyclePage(m);
   assert.ok(!html.includes("<script>alert"));
   assert.ok(html.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;"));
 });
@@ -121,11 +132,11 @@ test("products: hostile names, stages and fields from the product list never rea
   assert.deepEqual(r.products.map((p) => p.name), ["kept"]);
   assert.equal(r.skipped, 6);
   assert.deepEqual(r.products[0].stages.map((s) => s.stage), ["Brief", "Spec and prototype", "Architecture", "Build", "Launch", "Maintain"], "unknown stages and states are dropped");
-  const html = lifecyclePage(MODEL, r);
+  const html = productsPage(MODEL, r);
   assert.ok(!html.includes("<script>alert"));
   assert.match(html, /6 entries in the product list could not be read and are not shown\./);
   assert.match(html, /In its kickoff working copy, on the branch &lt;script&gt;/);
-  assert.match(lifecyclePage(MODEL, readProducts(ok([null, PRODUCT]))), /One entry in the product list could not be read and is not shown\./);
+  assert.match(productsPage(MODEL, readProducts(ok([null, PRODUCT]))), /One entry in the product list could not be read and is not shown\./);
 });
 
 test("products: what each product is waiting for, and where it is", () => {
@@ -152,32 +163,32 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.match(waitingFor(unv[0]).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Spec and prototype, its last verified stage\.$/);
   const brief = readProducts(ok([p({ current: "Brief", stages: stagesOf(["done", "not started"]), unverified: 1 })])).products[0];
   assert.match(waitingFor(brief).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Brief/);
-  assert.match(lifecyclePage(MODEL, { state: "ok", repo: "acme/platform", products: [brief], skipped: 0 }), /Approval not verified<\/span>/);
-  const unvPage = lifecyclePage(MODEL, { state: "ok", repo: "acme/platform", products: [unv[0]], skipped: 0 });
+  assert.match(productsPage(MODEL, { state: "ok", repo: "acme/platform", products: [brief], skipped: 0 }), /Approval not verified<\/span>/);
+  const unvPage = productsPage(MODEL, { state: "ok", repo: "acme/platform", products: [unv[0]], skipped: 0 });
   assert.match(unvPage, /Approval not verified<\/span>/);
   assert.match(unvPage, /In the main checkout, on the branch try-out/);
-  assert.ok(!/Needs you|merged/i.test(unvPage.slice(unvPage.indexOf('id="products"'), unvPage.indexOf("</section>", unvPage.indexOf('id="products"')))), "never claims merged, never asks for an approval it cannot verify");
+  assert.ok(!/Needs you|merged/i.test(unvPage.slice(unvPage.indexOf('class="lc-products"'), unvPage.indexOf("</section>", unvPage.indexOf('class="lc-products"')))), "never claims merged, never asks for an approval it cannot verify");
   assert.match(waitingFor(p({ status: "missing", current: null })).text, /STATUS.md is missing/);
   assert.match(waitingFor(p({ status: "malformed", current: null })).text, /STATUS.md has a problem/);
   assert.equal(stageIndex(p({ current: "launched" })), 5);
   assert.equal(stageIndex(p({ current: "Maintain" })), 5);
   assert.equal(stageIndex(p({ current: null })), -1);
   assert.equal(stageIndex(p({ current: "Build" })), 3);
-  const launched = lifecyclePage(MODEL, readProducts(ok([p({ name: "done-one", location: "main", branch: null, current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
-  assert.match(launched, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
+  const launched = productsPage(MODEL, readProducts(ok([p({ name: "done-one", location: "main", branch: null, current: "launched", stages: stagesOf(["done", "approved", "approved", "done", "approved"]), leftover: true })])));
+  assert.match(launched, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-maintain"/);
   assert.match(launched, /In the main checkout\. A leftover kickoff copy is still there/);
   assert.match(launched, /<span class="ob-badge">Maintain<\/span>/);
-  const maintain = lifecyclePage(MODEL, readProducts(ok([p({ name: "live-one", location: "main", branch: null, current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })])));
-  assert.match(maintain, /<li class="lc-track__step is-current" aria-current="step"><a href="#stage-maintain"/);
+  const maintain = productsPage(MODEL, readProducts(ok([p({ name: "live-one", location: "main", branch: null, current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })])));
+  assert.match(maintain, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-maintain"/);
   assert.match(maintain, /<span class="ob-badge">Maintain<\/span>/);
   assert.match(maintain, /Maintenance work is in progress/);
-  const unknown = lifecyclePage(MODEL, readProducts(ok([p({ status: "malformed", current: null, stages: [] })])));
+  const unknown = productsPage(MODEL, readProducts(ok([p({ status: "malformed", current: null, stages: [] })])));
   assert.match(unknown, /Stage unknown/);
   assert.ok(!unknown.includes('aria-current="step"'));
 });
 
 test("products: an empty list shows how to start one; a failure is a short notice and the page still renders", () => {
-  const empty = lifecyclePage(MODEL, readProducts(ok([])), { cli: "studio" });
+  const empty = productsPage(MODEL, readProducts(ok([])), { cli: "studio" });
   assert.match(empty, /<h2 class="ob-empty-state__title">No products yet<\/h2>/);
   assert.match(empty, /data-ob-copy-source>studio product new NAME<\/code>/);
   const cases = [
@@ -193,7 +204,7 @@ test("products: an empty list shows how to start one; a failure is a short notic
   // Several product repositories: a clear notice with the command to copy, not an error or an empty list.
   const several = readProducts({ code: 1, stdout: JSON.stringify({ ok: false, code: "several-repos", message: "several product monorepo checkouts: a/b, c/d. Pick one with --repo owner/name" }) });
   assert.deepEqual(several, { state: "several-repos" });
-  const sp = lifecyclePage(MODEL, several, { cli: "studio" });
+  const sp = productsPage(MODEL, several, { cli: "studio" });
   assert.match(sp, /More than one product repository is managed/);
   assert.match(sp, /This page lists products of one repository at a time/);
   assert.match(sp, /More than one[^]*ob-copy__button[^]*>studio product list --repo OWNER\/NAME</);
@@ -201,11 +212,11 @@ test("products: an empty list shows how to start one; a failure is a short notic
   for (const [result, expected] of cases) {
     const r = readProducts(result);
     assert.equal(r.state, "error");
-    const html = lifecyclePage(MODEL, r);
+    const html = productsPage(MODEL, r);
     assert.match(html, /Your products could not be read/);
     assert.match(html, expected);
     assert.ok(!html.includes("<script>alert"));
-    assert.match(html, /id="stage-maintain"/, "the rest of the page is there");
+    assert.match(html, /<h1 class="studio-title">Products<\/h1>/, "the rest of the page is there");
   }
 });
 
@@ -299,31 +310,47 @@ test("route: needs a session, like every other page", async () => {
   const r = await request("/lifecycle", { headers: { Cookie: undefined } });
   assert.equal(r.status, 401);
   assert.ok(!r.body.includes("idea to live"));
+  assert.equal((await request("/products", { headers: { Cookie: undefined } })).status, 401);
 });
 
-test("route: renders the model and the products with the security headers; the menu lists it after Architecture", async () => {
-  const r = await request("/lifecycle");
+test("route: the Products page renders the products with the security headers; the menu has Work and Reference groups", async () => {
+  const r = await request("/products");
   assert.equal(r.status, 200);
   assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   assert.match(r.body, /<code>pantry<\/code>/);
   assert.match(readFileSync(join(dir, "calls.log"), "utf8"), /\["product","list","--json"\]/);
   const links = [...r.body.matchAll(/<a class="ob-nav__link" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/", "/health", "/health/machine", "/questions", "/lessons", "/settings", "/architecture", "/lifecycle", "/design-system"]);
+  assert.deepEqual(links, ["/", "/products", "/questions", "/health", "/health/machine", "/lessons", "/lifecycle", "/architecture", "/design-system", "/settings"]);
+  assert.match(r.body, /href="\/products" aria-current="page"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-products"\/>/, "Products has its own box icon, not the Copy icon");
+  assert.match(r.body, /<p class="ob-nav__heading">Work<\/p>[^]*<div class="studio-nav__ref"><p class="ob-nav__heading">Reference<\/p>/);
+  // The Product lifecycle page reads no products and starts no process.
+  const before = readFileSync(join(dir, "calls.log"), "utf8").length;
+  const lc = await request("/lifecycle");
+  assert.equal(lc.status, 200);
+  assert.ok(!/<code>pantry<\/code>/.test(lc.body));
+  assert.equal(readFileSync(join(dir, "calls.log"), "utf8").length, before);
+});
+
+test("route: an old Product lifecycle address with a one-shot toast goes on to Products", async () => {
+  const r = await request("/lifecycle?done=planner-started");
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.location, "/products?done=planner-started");
+  assert.equal((await request("/lifecycle?done=planner-started", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
 });
 
 test("route: a hostile product list and a failing one still render the page", async () => {
   try {
     setProducts({ ok: true, repo: "acme/platform", products: [{ ...PRODUCT, name: HOSTILE }, { ...PRODUCT, name: "fine", current: HOSTILE }] });
-    let r = await request("/lifecycle");
+    let r = await request("/products");
     assert.equal(r.status, 200);
     assert.ok(!r.body.includes("<script>alert"));
     assert.match(r.body, /2 entries in the product list could not be read/);
     setProducts({ ok: false, message: "no product monorepo checkout found" });
-    r = await request("/lifecycle");
+    r = await request("/products");
     assert.equal(r.status, 200);
     assert.match(r.body, /Your products could not be read[^]*no product monorepo checkout found/);
     setProducts("not json <script>");
-    r = await request("/lifecycle");
+    r = await request("/products");
     assert.equal(r.status, 200);
     assert.match(r.body, /did not return a product list/);
     assert.ok(!r.body.includes("not json <script>"));
@@ -337,10 +364,10 @@ test("route: concurrent page loads share one product list run (single flight, no
   const count = () => readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter((l) => l.includes('"product","list"')).length;
   try {
     const before = count();
-    const pages = await Promise.all([request("/lifecycle"), request("/lifecycle"), request("/lifecycle")]);
+    const pages = await Promise.all([request("/products"), request("/products"), request("/products")]);
     for (const r of pages) assert.match(r.body, /<code>pantry<\/code>/);
     assert.equal(count() - before, 1, "one run for three concurrent loads");
-    await request("/lifecycle");
+    await request("/products");
     assert.equal(count() - before, 2, "the next load runs it again");
   } finally {
     rmSync(join(dir, "slow"), { force: true });
@@ -360,6 +387,8 @@ test("route: only GET, only same-origin page loads", async () => {
   const post = await request("/lifecycle", { method: "POST" });
   assert.equal(post.status, 405);
   assert.equal(post.headers.allow, "GET");
+  assert.equal((await request("/products", { method: "POST" })).status, 405);
+  assert.equal((await request("/products", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   assert.equal((await request("/lifecycle", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   assert.equal((await request("/lifecycle", { headers: { "Sec-Fetch-Site": "same-site" } })).status, 403);
   assert.equal((await request("/lifecycle", { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 200);
@@ -370,11 +399,13 @@ test("route: an unreadable or invalid model is a 502 with a hint, not a crash", 
   try {
     for (const broken of ["{ not json", JSON.stringify({ ...MODEL, stages: "nope" }), JSON.stringify({ ...MODEL, title: "" }), "[]", "null", JSON.stringify({ ...MODEL, stages: MODEL.stages.slice(1) })]) {
       writeFileSync(join(dir, "model.json"), broken);
-      const r = await request("/lifecycle");
-      assert.equal(r.status, 502, broken.slice(0, 30));
-      assert.match(r.body, /Product lifecycle unavailable/);
-      assert.match(r.body, /npm run lifecycle:check/);
-      assert.match(r.body, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">/);
+      for (const [path, title] of [["/lifecycle", "Product lifecycle"], ["/products", "Products"]]) {
+        const r = await request(path);
+        assert.equal(r.status, 502, broken.slice(0, 30));
+        assert.match(r.body, new RegExp(`${title} unavailable`));
+        assert.match(r.body, /npm run lifecycle:check/);
+        assert.match(r.body, new RegExp(`<a class="ob-nav__link" href="${path}" aria-current="page">`));
+      }
     }
   } finally {
     writeFileSync(join(dir, "model.json"), JSON.stringify(MODEL));
