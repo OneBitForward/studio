@@ -931,11 +931,11 @@ export function createServer({
       productsFlight = null;
     }));
 
-  // drifted LIST: the open approval questions whose covered files changed after they were asked (read from
-  // `studio product list --json`, which recomputes it), so the question cards can warn. It runs only when an open
-  // question carries an approval binding; otherwise an empty set without running anything.
+  // drifted LIST: Map of the open approval questions that drifted after they were asked -> why ("files",
+  // "commits"; read from `studio product list --json`, which recomputes it), so the question cards can warn. It runs
+  // only when an open question carries an approval binding; otherwise an empty map without running anything.
   async function drifted(list) {
-    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return new Set();
+    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return new Map();
     return readDrifted(await productList());
   }
 

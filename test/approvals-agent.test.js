@@ -6,13 +6,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { main } from "../lib/product.js";
+import { homeAsTilde, main } from "../lib/product.js";
 import { findQuestion, record } from "../lib/director.js";
 import { coverage, nestedGit } from "../lib/approvals.js";
 import * as P from "../lib/planner.js";
 import { STATUS, g, monorepo, productFiles, use, write } from "./product-fixtures.js";
 
 const NAME = "pantry";
+const re = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 async function kickoff() {
   const m = monorepo();
@@ -124,7 +125,7 @@ test("one root per command: with the product in the main checkout AND the planne
     assert.equal(q.approval.fingerprint, coverage(wt, NAME, "spec").fingerprint);
     record(state, { ref: q.ref, answer: "approve", source: "cli", by: "cli:test" });
     const st = await run(["status", NAME], { env: agent, cwd });
-    assert.match(st.out, new RegExp(`^product ${NAME} at ${wt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"), `status from ${cwd}`);
+    assert.match(st.out, new RegExp(`^product ${NAME} at ${re(homeAsTilde(wt, m.root))}$`, "m"), `status from ${cwd}`);
   }
   // STATUS.md in the worktree names the approval; status and check verify it against the worktree, which matches,
   // while the main checkout's spec differs (verifying against main would report it as changed).
@@ -138,6 +139,9 @@ test("one root per command: with the product in the main checkout AND the planne
   }
   const s = JSON.parse((await run(["approval", "status", NAME, "spec", "--json"], { env: agent, cwd: m.dir })).out);
   assert.equal(s.gates[0].state, "approved");
+  assert.equal(s.root, homeAsTilde(wt, m.root), "approval status names the working copy it used");
+  assert.match((await run(["approval", "status", NAME], { env: agent, cwd: m.dir })).out, new RegExp(`^approvals of ${NAME} at ${re(homeAsTilde(wt, m.root))}$`, "m"));
+  assert.ok(homeAsTilde(wt, m.root).startsWith("~") || !wt.startsWith(m.root), "home shown as ~");
   // Changing the worktree's spec lapses it, whatever main holds.
   write(wt, { [`docs/products/${NAME}/spec.md`]: "# Changed in the worktree\n" });
   const r = await run(["status", NAME], { env: agent, cwd: m.dir });
@@ -147,7 +151,7 @@ test("one root per command: with the product in the main checkout AND the planne
   g(m.dir, "add", "-A");
   g(m.dir, "commit", "--quiet", "-m", "larder on main");
   const larder = await run(["status", "larder"], { env: agent, cwd: wt });
-  assert.match(larder.out, new RegExp(`^product larder at ${realpathSync(m.dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+  assert.match(larder.out, new RegExp(`^product larder at ${re(homeAsTilde(realpathSync(m.dir), m.root))}$`, "m"));
   const none = await run(["approval", "request", "meals", "spec", "Spec ready"], { env: agent, cwd: wt });
   assert.equal(none.code, 1);
   assert.match(none.err, /no product meals \(no docs\/products\/meals in the planner's kickoff worktree or in /);
@@ -155,10 +159,10 @@ test("one root per command: with the product in the main checkout AND the planne
   g(wt, "checkout", "--quiet", "--", `docs/products/${NAME}/spec.md`);
   const fake = await run(["approval", "request", NAME, "spec", "Spec ready. Approve covers 1 file"], { env: agent, cwd: wt });
   assert.equal(fake.code, 1);
-  assert.match(fake.err, /must not contain "Approve covers": the harness writes that line itself/);
+  assert.match(fake.err, /must not contain "Approve covers" or "\[harness\]": the harness writes that line itself/);
   // At a terminal (no agent markers) the Director's usual resolution applies: from the main checkout, main.
   const t = await run(["status", NAME], { cwd: m.dir });
-  assert.match(t.out, new RegExp(`^product ${NAME} at ${realpathSync(m.dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+  assert.match(t.out, new RegExp(`^product ${NAME} at ${re(homeAsTilde(realpathSync(m.dir), m.root))}$`, "m"));
 });
 
 test("nested repositories: any spelling of .git on a covered path is refused (request, status and the check)", async () => {

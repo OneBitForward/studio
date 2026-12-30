@@ -119,21 +119,22 @@ export function readApprovals(v) {
     const approvedAt = typeof g.approvedAt === "string" && ISO.test(g.approvedAt) ? g.approvedAt : null;
     if (g.state !== "not-approved" && !(Q_REF.test(g.ref ?? "") && approvedAt)) continue;
     // open: every open approval question of the gate, and whether its files changed since it was asked.
-    const open = (Array.isArray(g.open) ? g.open : []).filter((o) => o && typeof o === "object" && Q_REF.test(o.ref ?? "") && typeof o.drifted === "boolean").slice(0, 10).map((o) => ({ ref: o.ref, drifted: o.drifted }));
+    const open = (Array.isArray(g.open) ? g.open : []).filter((o) => o && typeof o === "object" && Q_REF.test(o.ref ?? "") && typeof o.drifted === "boolean").slice(0, 10).map((o) => ({ ref: o.ref, drifted: o.drifted, ...(o.drifted ? { why: o.why === "commits" ? "commits" : "files" } : {}) }));
     out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}), ...(open.length ? { open } : {}) };
   }
   return Object.keys(out).length ? out : null;
 }
 
 /**
- * readDrifted(result): the refs of open approval questions whose covered files changed after they were asked, from
- * `studio product list --json` (the Questions page warns on them). An empty set when the list cannot be read.
+ * readDrifted(result): Map of open approval question ref -> "files" (covered files changed after it was asked) or
+ * "commits" (a launch question: commits were added after it), from `studio product list --json` (the Questions page
+ * warns on them). An empty map when the list cannot be read.
  */
 export function readDrifted(result) {
   const r = readProducts(result);
-  const out = new Set();
+  const out = new Map();
   if (r.state !== "ok") return out;
-  for (const p of r.products) for (const g of GATES) for (const o of p.approvals?.[g]?.open ?? []) if (o.drifted) out.add(o.ref);
+  for (const p of r.products) for (const g of GATES) for (const o of p.approvals?.[g]?.open ?? []) if (o.drifted) out.set(o.ref, o.why);
   return out;
 }
 
@@ -144,7 +145,7 @@ function approvalList(p) {
     const a = p.approvals[g];
     const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : `<span class="muted">Not approved yet</span>`;
     const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
-    const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
+    const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", o.why === "commits" ? `${o.ref} open, commits added since it was asked` : `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
     return `<li><span class="lc-approvals__gate">${esc(GATE_DEFS[g].stage)}:</span> ${what}${ref}${open}</li>`;
   });
   return `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>`;

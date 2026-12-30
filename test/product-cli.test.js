@@ -461,7 +461,7 @@ test("list and status read STATUS.md from the main checkout and the kickoff work
   assert.match(r.out, /leftover kickoff worktree at .*product-pantry \(product\/pantry-kickoff\); remove with git -C .* worktree remove .*product-pantry/);
   r = await run(m, ["status", "pantry"]);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, new RegExp(`product pantry at ${m.dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`));
+  assert.match(r.out, new RegExp(`product pantry at ${m.dir.replace(m.root, "~").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`), "the working copy it used, home as ~");
   assert.match(r.out, /note {4}leftover kickoff worktree at .*product-pantry/);
   assert.match(r.out, /current Spec and prototype/);
   use(m);

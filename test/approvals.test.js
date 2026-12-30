@@ -371,7 +371,7 @@ test("drift: an open approval question whose covered files changed is flagged in
   assert.equal(w.length, 1);
   assert.match(w[0], new RegExp(`this commit changed files of Spec and prototype while its approval question ${ref} is open`));
   const list = JSON.parse((await run(["list", "--json"])).out);
-  assert.deepEqual(list.products.find((x) => x.name === NAME).approvals.spec, { state: "not-approved", open: [{ ref, drifted: true }] });
+  assert.deepEqual(list.products.find((x) => x.name === NAME).approvals.spec, { state: "not-approved", open: [{ ref, drifted: true, why: "files" }] });
   // Every open question is checked, not only the newest: an older one keeps its own drift.
   const newer = await request("spec");
   s = await status("spec");
@@ -602,4 +602,25 @@ test("cost: one load keeps each gate's result per (root, gate, commit); git's sa
   });
   assert.equal(seen, calls[0]);
   assert.equal(calls[0], calls[1]);
+});
+
+test("drift for launch: commits added after an open launch question are flagged; approving covers the bound commit, not the latest", async () => {
+  const { m, state, commit, request, status, run } = setup();
+  const c1 = commit({ [`docs/products/${NAME}/launch.md`]: "# Launch checklist\n" });
+  const ref = await request("launch");
+  let s = await status("launch");
+  assert.deepEqual(s.gates[0].pending, [{ ref, drifted: false }]);
+  commit({ "packages/x.js": "export const x = 2;\n" }, "a fix after the question");
+  s = await status("launch");
+  assert.equal(s.gates[0].pending[0].drifted, true);
+  assert.equal(s.gates[0].pending[0].why, "commits");
+  assert.equal(s.gates[0].pending[0].warning, `${ref} is open, and commits were added after this question was asked; approving covers commit ${c1}, not the latest`);
+  const t = await run(["approval", "status", NAME, "launch"]);
+  assert.match(t.out, new RegExp(`WARNING {6}${ref} is open, and commits were added after this question was asked; approving covers commit ${c1}, not the latest`));
+  const list = JSON.parse((await run(["list", "--json"])).out);
+  assert.deepEqual(list.products.find((x) => x.name === NAME).approvals.launch.open, [{ ref, drifted: true, why: "commits" }]);
+  // An edit to the checklist itself is "files" drift, whatever the commits.
+  write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# edited\n" });
+  assert.equal((await status("launch")).gates[0].pending[0].why, "files");
+  void state;
 });

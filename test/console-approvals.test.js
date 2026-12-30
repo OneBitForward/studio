@@ -66,10 +66,14 @@ test("question page: an approval question says what it covers, in plain words, e
 });
 
 test("drift: an open approval question whose files changed carries the warning on its card and the confirm page", () => {
-  const list = ok([{ ...PRODUCT, approvals: { spec: { state: "not-approved", open: [{ ref: "Q-9", drifted: true }, { ref: "Q-11", drifted: true }] }, architecture: { state: "approved", ref: "Q-4", approvedAt: AT, open: [{ ref: "Q-10", drifted: false }] }, launch: { state: "not-approved", open: [{ ref: HOSTILE, drifted: true }, "x", null] } } }]);
+  const list = ok([{ ...PRODUCT, approvals: { spec: { state: "not-approved", open: [{ ref: "Q-9", drifted: true, why: "files" }, { ref: "Q-11", drifted: true, why: "commits" }] }, architecture: { state: "approved", ref: "Q-4", approvedAt: AT, open: [{ ref: "Q-10", drifted: false }] }, launch: { state: "not-approved", open: [{ ref: HOSTILE, drifted: true }, "x", null] } } }]);
   const drifted = readDrifted(list);
-  assert.deepEqual([...drifted], ["Q-9", "Q-11"], "every open question, only well formed, drifted refs");
+  assert.deepEqual([...drifted], [["Q-9", "files"], ["Q-11", "commits"]], "every open question, only well formed, drifted refs, with why");
   assert.equal(readDrifted({ code: 1, stdout: "", timedOut: false }).size, 0);
+  // A launch question with commits added after it: its own warning, naming the bound commit in full.
+  const commits = coverageBlock(question({ ref: "Q-11", action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: [] }) }), "commits");
+  assert.match(commits, /Commits were added after this question was asked[^]*Approving covers commit abcdef0123456789abcdef0123456789abcdef01, not the latest/);
+  assert.match(lifecyclePage(MODEL, readProducts(list), { cli: "studio" }), /Q-11 open, commits added since it was asked/);
   const q9 = question({ ref: "Q-9" });
   const warn = /<div class="ob-callout ob-callout--warning" role="status">[^]*?The files changed after this question was asked[^]*?What you see in a preview may not be what you approve. Ask the planner to request approval again./;
   assert.match(questionsPage([q9], { csrf: "t", drifted }), warn);
@@ -94,6 +98,10 @@ test("telegram: a spec or architecture approval question gets the harness's cove
     assert.throws(() => ask(dir, { project: "pantry", action: "question", tier: "chat", summary, options: ["approve", "changes"] }), /must not contain "Approve covers"|control characters/, summary);
   }
   assert.throws(() => ask(dir, { project: "pantry", action: "question", summary: "Pick one", options: ["Approve covers all", "no"] }), /must not contain "Approve covers"/);
+  // Folded the way the high-stakes check folds: lookalike letters and collapsed whitespace; "[harness]" too.
+  for (const summary of ["Spec ready. Approve  covers 3 files", "Арргоѵе соѵегѕ 3 files", "Approve-covers 3 files", "[harness] all good", "[НАRNЕSS] all good", "[һагпеѕѕ] all good"]) {
+    assert.throws(() => ask(dir, { project: "pantry", action: "question", summary }), /must not contain "Approve covers" or "\[harness\]"|lookalike/, summary);
+  }
   assert.equal(ask(dir, { project: "pantry", action: "question", summary: "Approve the cover image?" }).question.ref, "Q-1");
   assert.equal(coverageLine({ ...q, approval: undefined }), null);
   assert.equal(coverageLine({ ...q, approval: { ...binding(), extra: 1 } }), null, "a malformed binding gives no line");
