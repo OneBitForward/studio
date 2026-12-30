@@ -4,7 +4,7 @@ import { COSTS_ICON, PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
-import { effectiveTier } from "../lib/director.js";
+import { DIRECTOR_CHANGES, directorOptions, effectiveTier, isDirectorChanges } from "../lib/director.js";
 import { GATE_DEFS, bindingProblem, shortFingerprint } from "../lib/approval-record.js";
 import { SPEND_LABEL, describeSpend, readSpend } from "../lib/spend.js";
 
@@ -470,25 +470,80 @@ export const returnFrom = (value) => (typeof value === "string" && Object.hasOwn
 // fromField: the hidden `from` field, only for a page other than Questions (which is the default).
 const fromField = (from) => (returnFrom(from) === "questions" ? "" : hidden("from", returnFrom(from)));
 
-// answerForm: one button per option, labelled with a capital first letter (the value stays exact), or a text
-// box and Send. A chat-tier question has its first option primary; a dashboard-tier question has every option
-// secondary, because the confirm step carries its primary button. A plain form POST (works without script);
-// the server checks the answer against the question again.
+// ---------- the Director's note with an answer ----------
+// A question with options takes an optional note (lib/director.js cleanNote): why, or what should change. It goes
+// in the note field of the answer line, never in the answer, which stays exactly the option chosen; nothing that
+// decides (approvals, gates, tiers) reads it. The words below only choose the label of the field.
+export const NOTE_MAX = 1000; // LIMITS.note in lib/director.js; the server checks it too
+const APPROVE_WORDS = new Set(["approve", "approved", "yes", "go", "accept", "ok", "proceed", "confirm", "lgtm"]);
+const WHY_WORDS = new Set(["decline", "no-go", "no go", "no", "reject", "deny", "stop", "hold", "not now", "cancel"]);
+const NOTE_LABEL = { change: "What should change?", why: "Why?", "": "Add a note (optional)" };
+
+// noteKind Q OPTION: what the note asks for when OPTION is chosen: "change", "why" or "" (the approving option, or
+// one this cannot tell). A gate approval question uses its gate's words (lib/approval-record.js GATE_DEFS).
+export function noteKind(q, option) {
+  const o = String(option ?? "").toLowerCase();
+  const gate = q && q.approval !== undefined && !bindingProblem(q.approval) ? GATE_DEFS[q.approval.gate] : null;
+  if (gate) return o === gate.approveWord ? "" : o === gate.stopWord ? "why" : "change";
+  if (APPROVE_WORDS.has(o)) return "";
+  if (WHY_WORDS.has(o)) return "why";
+  return /^(?:changes?|request changes|revise|rework)\b|^change\b/.test(o) ? "change" : "";
+}
+
+// asksForNote Q ANSWER: ANSWER is one of Q's options and not the approving one, or the Director's Changes
+// (lib/director.js directorOptions), so a choice without a note goes to the second page, which asks what should
+// change (or why). The note stays optional there, except for the Director's Changes, which needs it.
+export const asksForNote = (q, answer) => Boolean(q) && (isDirectorChanges(q, answer) || (Array.isArray(q.options) && q.options.includes(answer) && noteKind(q, answer) !== ""));
+
+// noteHint Q: the hint under the card's note field: which choices it is for.
+function noteHint(q) {
+  const asking = q.options.filter((o) => noteKind(q, o));
+  const kinds = new Set(asking.map((o) => noteKind(q, o)));
+  const what = kinds.size === 2 ? "why, or what should change" : kinds.has("why") ? "why" : "what should change";
+  const which = asking.length ? ` Choosing ${asking.map((o) => esc(cap(o))).join(" or ")}? Say ${what}.` : "";
+  return `Sent with the option you choose, up to ${NOTE_MAX} characters.${which}${directorOptions(q).length ? CHANGES_HINT : ""}`;
+}
+const CHANGES_HINT = " Changes means none of these as asked: say what should change (needed).";
+
+// noteField ID LABEL HINT VALUE REQUIRED: the note text box, optional except for the Director's Changes. It grows
+// with its text where the browser can (console.css); its width never changes, so nothing jumps.
+const noteField = (id, label, hint, value = "", required = false) => `<div class="ob-field studio-note"><label class="ob-field__label" for="${id}">${esc(label)}</label>
+<textarea class="ob-textarea studio-note__text" id="${id}" name="note" rows="2" maxlength="${NOTE_MAX}"${required ? " required" : ""} aria-describedby="${id}-hint">${esc(value)}</textarea>
+<p class="ob-field__hint" id="${id}-hint">${hint}</p></div>`;
+
+// changesButton Q: the Director's Changes after the asker's options (secondary), when Q does not offer its own. On a
+// question without options it is a second submit next to Send that skips the answer box's "required" (formnovalidate)
+// and sends changes=1 instead of the text.
+const changesButton = (q, free = false) =>
+  directorOptions(q).length
+    ? free
+      ? `<button type="submit" name="changes" value="1" formnovalidate class="ob-button ob-button--secondary">Changes</button>`
+      : `<button type="submit" name="answer" value="${DIRECTOR_CHANGES}" class="ob-button ob-button--secondary">Changes</button>`
+    : "";
+
+// draftKey Q REF: the browser draft of a question's answer form (app.js), the same on the card and the second page,
+// so a note typed on either is there on the other. The time keeps a reused ref from inheriting an old draft.
+const draftKey = (q, ref) => `question:${ref}:${Number.isFinite(Date.parse(q.ts)) ? Date.parse(q.ts) : 0}`;
+
+// answerForm: one button per option, labelled with a capital first letter (the value stays exact), with the note
+// field above them; or a text box and Send. A chat-tier question has its first option primary; a dashboard-tier
+// question has every option secondary, because the confirm step carries its primary button. A plain form POST
+// (works without script); the server checks the answer against the question again. Both keep a draft in the browser.
 function answerForm(q, ref, ctx, headId, from) {
-  const draft = Array.isArray(q.options) && q.options.length ? "" : ` data-draft="question:${esc(ref)}:${Number.isFinite(Date.parse(q.ts)) ? Date.parse(q.ts) : 0}"`;
-  const base = `<form method="post" action="/questions/answer" class="studio-answer"${draft} aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
+  const base = `<form method="post" action="/questions/answer" class="studio-answer" data-draft="${esc(draftKey(q, ref))}" aria-labelledby="${headId}">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${fromField(from)}`;
   if (Array.isArray(q.options) && q.options.length) {
     const twice = needsConfirmStep(q);
     const buttons = q.options
       .map((o, i) => `<button type="submit" name="answer" value="${esc(o)}" class="ob-button ${!twice && i === 0 ? "ob-button--primary" : "ob-button--secondary"}">${esc(cap(o))}</button>`)
       .join("");
-    return `${base}<div class="studio-answer__options" role="group" aria-label="Answer ${esc(ref)}">${buttons}</div></form>`;
+    return `${base}${noteField(`note-${esc(ref)}`, NOTE_LABEL[""], noteHint(q))}
+<div class="studio-answer__options" role="group" aria-label="Answer ${esc(ref)}">${buttons}${changesButton(q)}</div></form>`;
   }
   const id = `answer-${esc(ref)}`;
   return `${base}<div class="ob-field"><label class="ob-field__label" for="${id}">Your answer</label>
 <textarea class="ob-textarea" id="${id}" name="answer" rows="3" maxlength="${ANSWER_MAX}" required aria-describedby="${id}-hint"></textarea>
-<p class="ob-field__hint" id="${id}-hint">Up to ${ANSWER_MAX} characters.</p></div>
-<div><button type="submit" class="ob-button ob-button--primary">Send</button></div></form>`;
+<p class="ob-field__hint" id="${id}-hint">Up to ${ANSWER_MAX} characters.${directorOptions(q).length ? " Or Changes: none of this as asked; the next page asks what should change." : ""}</p></div>
+<div class="studio-answer__options"><button type="submit" class="ob-button ob-button--primary">Send</button>${changesButton(q, true)}</div></form>`;
 }
 
 function withdrawForm(ref, ctx, from) {
@@ -572,32 +627,49 @@ ${ref ? withdrawForm(ref, ctx, from) : ""}
 </li>`;
 }
 
-// confirmAnswerPage: the one extra step for a dashboard-tier answer (needsConfirmStep): the question in full and
-// the chosen answer, then "Confirm <answer>" (a second POST with step=confirm) or back to the page it came from.
-export function confirmAnswerPage(q, answer, ctx = {}, from = "questions") {
+// confirmAnswerPage: the second page. For a dashboard-tier answer (needsConfirmStep) it is the one extra step: the
+// question in full and the chosen answer, then "Confirm <answer>" (a second POST with step=confirm) or back to the
+// page it came from. For a chat-tier option that is not the approving one, chosen without a note (asksForNote), it
+// asks what should change (or why), then "Send <answer>". A question with options shows the note field here, with
+// what the card sent; the answer itself is a hidden field the server checks again.
+export function confirmAnswerPage(q, answer, ctx = {}, from = "questions", note = "") {
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
   const back = RETURN_TO[returnFrom(from)];
-  const body = `${titlebar(`Confirm your answer to ${ref}`)}
+  const twice = needsConfirmStep(q);
+  const asked = Array.isArray(q.options) && q.options.length > 0;
+  // The Director's Changes (directorOptions): the note is needed, and says what should change instead of the options.
+  const reserved = isDirectorChanges(q, answer);
+  const options = asked || reserved;
+  const kind = reserved ? "change" : asked ? noteKind(q, answer) : "";
+  const field = reserved
+    ? noteField("note-confirm", NOTE_LABEL.change, `Needed, up to ${NOTE_MAX} characters. Changes means ${asked ? "none of the options" : "none of this"} as asked: the agent reads your note, revises and asks you again.`, note, true)
+    : asked
+      ? noteField("note-confirm", NOTE_LABEL[kind], `${kind ? "Optional. " : ""}Up to ${NOTE_MAX} characters. It goes with your answer, which stays <strong>${esc(cap(answer))}</strong>.`, note)
+      : "";
+  const verb = twice ? "Confirm" : "Send";
+  const body = `${titlebar(twice ? `Confirm your answer to ${ref}` : `Your answer to ${ref}`)}
 <section class="ob-card studio-confirm" aria-labelledby="confirm-h">
-<header class="ob-card__header studio-question__head">${badge("warn", "High-stakes")}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
+<header class="ob-card__header studio-question__head">${twice ? badge("warn", "High-stakes") : badge("info", KIND_LABEL[Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question"])}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 ${spendLine(q)}<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
 ${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
-<form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
-<button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
-<a class="ob-button ob-button--ghost" href="${back}">Cancel</a>
+<form method="post" action="/questions/answer" class="studio-confirm__form"${asked && ref ? ` data-draft="${esc(draftKey(q, ref))}" data-draft-server` : ""} aria-labelledby="confirm-h">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
+${field}<div class="studio-confirm__actions"><button type="submit" class="ob-button ob-button--primary">${options ? `${verb} ${esc(cap(answer))}` : `${verb} answer`}</button>
+<a class="ob-button ob-button--ghost" href="${back}">Cancel</a></div>
 </form>
 </div>
 </section>`;
-  return layout({ title: `Confirm ${ref}`, current: returnFrom(from) === "home" ? "home" : "questions", body, ctx });
+  return layout({ title: `${twice ? "Confirm" : "Answer"} ${ref}`, current: returnFrom(from) === "home" ? "home" : "questions", body, ctx });
 }
 
-// questionNoticePage: an answer or withdrawal that was not recorded, with the reason and a way back.
-export function questionNoticePage(title, message, ctx = {}, from = "questions") {
+// questionNoticePage: an answer or withdrawal that was not recorded, with the reason and a way back. draft: the
+// refusal was about text kept as a browser draft (the note), so the way back says whether it is saved (savedNote).
+export function questionNoticePage(title, message, ctx = {}, from = "questions", { draft = false } = {}) {
   const home = returnFrom(from) === "home";
+  const back = `Back to ${home ? "Needs you" : "Questions"}`;
   const body = `${titlebar(title)}
 ${callout("danger", title, message, { role: "alert" })}
-<p><a class="ob-link" href="${RETURN_TO[returnFrom(from)]}">Back to ${home ? "Needs you" : "Questions"}</a></p>`;
+${draft ? savedNote({ back: RETURN_TO[returnFrom(from)], draft: "question:" }, back) : `<p><a class="ob-link" href="${RETURN_TO[returnFrom(from)]}">${back}</a></p>`}`;
   return layout({ title, current: home ? "home" : "questions", body, ctx });
 }
 
@@ -610,7 +682,12 @@ const HISTORY_STATUS = { answered: ["pass", "Answered"], withdrawn: ["info", "Wi
 function historyItem(q) {
   const [status, label] = HISTORY_STATUS[q.status];
   const reason = q.status === "withdrawn" && q.withdrawn && typeof q.withdrawn.reason === "string" && q.withdrawn.reason ? ` &middot; reason: ${esc(q.withdrawn.reason)}` : "";
-  return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${esc(q.summary)}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span></li>`;
+  // An answered question: the answer, and the Director's note under it (both escaped; line breaks kept).
+  const a = q.status === "answered" && q.answer && typeof q.answer.answer === "string" ? q.answer : null;
+  const answered = a
+    ? `<span class="studio-history__answer">Answer: <strong>${esc(a.answer)}</strong></span>${typeof a.note === "string" && a.note ? `<span class="studio-history__note"><span class="ob-text-secondary">Your note:</span> ${esc(a.note)}</span>` : ""}`
+    : "";
+  return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${esc(q.summary)}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span>${answered}</li>`;
 }
 
 // openQuestions LIST: the open ones, in the order given.

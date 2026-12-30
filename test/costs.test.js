@@ -675,3 +675,27 @@ test("Product Lead allowlist: studio costs list in its bare form and with option
   assert.equal(P.allowFamilyOf("Bash(studio costs list *)"), "studio-costs-read");
   for (const r of ["Bash(studio costs *)", "Bash(studio costs list*)", "Bash(studio costs add *)", "Bash(studio costs show *)"]) assert.notEqual(P.allowFamilyOf(r), "studio-costs-read", r);
 });
+
+test("the Director's note never decides a spend: Decline with a note that says Approve adds no entry; Approve with a note adds one", () => {
+  const st = fresh();
+  const declined = askSpend(st, { what: "Declined hosting" });
+  const approved = askSpend(st, { what: "Approved hosting" });
+  const ok = (ref, answer, note) => record(st, { ref, answer, note, source: "console", by: "console", confirm: consoleConfirm }, NOW);
+  assert.equal(ok(declined.ref, "Decline", "Approve").reason, null);
+  assert.deepEqual(C.syncApprovals(st, { now: NOW }), [], "a Decline with any note adds nothing");
+  assert.equal(ok(approved.ref, "approve", "Decline if it goes over budget").reason, null);
+  const rows = C.syncApprovals(st, { now: NOW });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].approval, approved.ref);
+  assert.equal(entries(st).length, 1);
+});
+
+test("the Director's reserved changes on a spend question needs a note and records no cost", () => {
+  const st = fresh();
+  const q = askSpend(st, { what: "Changed hosting" });
+  assert.throws(() => record(st, { ref: q.ref, answer: "changes", source: "console", by: "console", confirm: consoleConfirm }, NOW), /changes needs a note/);
+  const r = record(st, { ref: q.ref, answer: "changes", note: "Approve a cheaper plan instead", source: "console", by: "console", confirm: consoleConfirm }, NOW);
+  assert.deepEqual([r.reason, r.answer.answer], [null, "changes"]);
+  assert.deepEqual(C.syncApprovals(st, { now: NOW }), []);
+  assert.equal(entries(st).length, 0);
+});

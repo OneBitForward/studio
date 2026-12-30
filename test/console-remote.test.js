@@ -425,6 +425,36 @@ test("POST on the ts.net Host needs Origin exactly https://<name>, Sec-Fetch-Sit
   assert.equal(okRes.headers.location, "/?done=answered");
 });
 
+test("a note with an answer from the phone: the note page, then the answer with its note and the device's provenance; refused origins record nothing", async () => {
+  const r = askOne({ summary: "Spec for notes ready", options: ["approve", "changes"] });
+  // Changes without a note: the second page asks what should change; nothing is recorded yet.
+  const page = await remotePost("/questions/answer", { ref: r, answer: "changes", from: "home" });
+  assert.equal(page.status, 200);
+  assert.match(page.body, /<label class="ob-field__label" for="note-confirm">What should change\?<\/label>/);
+  assert.match(page.body, /<input type="hidden" name="answer" value="changes"><input type="hidden" name="step" value="confirm"><input type="hidden" name="from" value="home">/);
+  assert.equal(findQuestion(stateDir, r).status, "open");
+  // Cross-origin with a note: refused, nothing recorded.
+  assert.equal((await remotePost("/questions/answer", { ref: r, answer: "changes", note: "x", step: "confirm" }, { Origin: `http://${NAME}` })).status, 403);
+  assert.equal(findQuestion(stateDir, r).status, "open");
+  const done = await remotePost("/questions/answer", { ref: r, answer: "changes", note: "Bigger buttons <b>please</b>", step: "confirm", from: "home" });
+  assert.equal(done.status, 303);
+  const a = readLines(paths(stateDir).answers).find((x) => x.ref === r);
+  assert.deepEqual([a.answer, a.note, a.confirm.method, a.by], ["changes", "Bigger buttons <b>please</b>", "console-remote", "console-remote"]);
+});
+
+test("the Director's Changes from the phone: the note page, a note is needed, then recorded with the device's provenance", async () => {
+  const r = askOne({ summary: "Automate the export?", options: ["Build it", "Keep manual"] });
+  const page = await remotePost("/questions/answer", { ref: r, answer: "changes", from: "home" });
+  assert.equal(page.status, 200);
+  assert.match(page.body, /What should change\?<\/label>\n<textarea[^>]*required/);
+  assert.equal((await remotePost("/questions/answer", { ref: r, answer: "changes", step: "confirm", from: "home" })).status, 400);
+  assert.equal((await remotePost("/questions/answer", { ref: r, answer: "changes", note: "x", step: "confirm" }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal(findQuestion(stateDir, r).status, "open");
+  assert.equal((await remotePost("/questions/answer", { ref: r, answer: "changes", note: "Neither: ask the vendor.", step: "confirm", from: "home" })).status, 303);
+  const a = readLines(paths(stateDir).answers).find((x) => x.ref === r);
+  assert.deepEqual([a.answer, a.note, a.confirm.method], ["changes", "Neither: ask the vendor.", "console-remote"]);
+});
+
 test("the ts.net Host refuses the launch key, tickets, /console/identify and the file: ticket exception", async () => {
   const ticket = makeTicket(server.launchKey, Date.now());
   for (const [path, headers] of [

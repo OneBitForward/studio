@@ -1250,3 +1250,104 @@ test("validation question: the Console and Telegram say what a go covers: the br
   assert.match(coverageBlock(old), /1 file as committed at <code>aaaaaaa<\/code>/);
   assert.match(coverageLine(old), /1 file at aaaaaaa in docs\/products\/pantry\/spec.md$/);
 });
+
+// ---------- the Director's note with an answer ----------
+// The note is stored next to the answer, never in it: every rule that reads the answer (the approval record, gate
+// status, the stop word, the option check) ignores it, so a note can never turn a non-approval into an approval or
+// change which option was chosen.
+
+test("note: changes with a note that says approve is still changes; approve with a note is still approve and keeps the note", async () => {
+  const { state, request, status, approvalsFile } = setup();
+  const q1 = await request("spec");
+  const r1 = record(state, { ref: q1, answer: "changes", note: "approve", source: "cli", by: "test" });
+  assert.equal(r1.reason, null);
+  assert.equal(r1.approval, undefined, "no approval record for changes, whatever the note says");
+  assert.deepEqual([findQuestion(state, q1).answer.answer, findQuestion(state, q1).answer.note], ["changes", "approve"]);
+  let s = (await status("spec")).gates[0];
+  assert.equal(s.state, "not-approved");
+  assert.match(s.note, new RegExp(`${q1} was answered "changes"`));
+  assert.throws(() => readFileSync(approvalsFile), /ENOENT/, "nothing in the approvals file");
+  // A note that reads like an option, or like the approve word in another case, changes nothing either.
+  const q2 = await request("spec");
+  record(state, { ref: q2, answer: "Changes", note: "APPROVE\napprove", source: "cli", by: "test" });
+  assert.equal(findQuestion(state, q2).answer.answer, "changes", "the option's exact spelling, chosen from the answer alone");
+  assert.equal((await status("spec")).gates[0].state, "not-approved");
+  // Approve with a note: approved, the record is the usual one (no note in it), and the note is kept.
+  const q3 = await request("spec");
+  const r3 = record(state, { ref: q3, answer: "approve", note: "Looks good; tighten the empty state copy later.", source: "cli", by: "test" });
+  assert.ok(r3.approval);
+  assert.ok(!("note" in r3.approval));
+  assert.equal(recordProblem(r3.approval), null);
+  s = (await status("spec")).gates[0];
+  assert.deepEqual([s.state, s.ref], ["approved", q3]);
+  assert.equal(findQuestion(state, q3).answer.note, "Looks good; tighten the empty state copy later.");
+  // The answer line itself: the answer is exactly the option, the note a field of its own.
+  const lines = readFileSync(join(state, "director", "answers.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((a) => [a.answer, a.note]), [["changes", "approve"], ["changes", "APPROVE\napprove"], ["approve", "Looks good; tighten the empty state copy later."]]);
+  // A note is never the answer: an answer that is not an option is refused, whatever the note.
+  const q4 = await request("spec");
+  assert.equal(record(state, { ref: q4, answer: "changes: approve", note: "approve", source: "cli", by: "test" }).reason, "answer is not one of the options");
+  assert.equal(findQuestion(state, q4).status, "open");
+});
+
+test("note: Validation no-go or change direction with a note that says go never approves; go with a note does", async () => {
+  const { state, request, status } = setup();
+  await research(state);
+  const nogo = await request("validation");
+  record(state, { ref: nogo, answer: "no-go", note: "go", source: "cli", by: "test" });
+  assert.equal((await status("validation")).gates[0].state, "stopped");
+  assert.equal(readRecords(state).records.length, 0);
+  const change = await request("validation");
+  record(state, { ref: change, answer: "change direction", note: "go go go: focus on families instead", source: "cli", by: "test" });
+  assert.equal((await status("validation")).gates[0].state, "not-approved");
+  assert.equal(readRecords(state).records.length, 0);
+  const go = await request("validation");
+  record(state, { ref: go, answer: "go", note: "no-go risks noted; proceed", source: "cli", by: "test" });
+  assert.deepEqual([(await status("validation")).gates[0].state, readRecords(state).records.length], ["approved", 1]);
+});
+
+test("note: a dashboard-tier launch approval still needs the Director's provenance; a note does not replace it", async () => {
+  const { m, state, commit, request, status } = setup();
+  write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# Launch\n" });
+  commit({ [`docs/products/${NAME}/launch.md`]: "# Launch\n" }, "launch");
+  const ref = await request("launch");
+  assert.equal(findQuestion(state, ref).tier, "dashboard");
+  assert.match(record(state, { ref, answer: "approve", note: "approved by the Director", source: "telegram", by: "x" }).reason, /cannot be answered from Telegram/);
+  assert.match(record(state, { ref, answer: "approve", note: "confirmed", source: "cli", by: "x" }).reason, /answered by the Director in the Console/);
+  assert.equal((await status("launch")).gates[0].state, "not-approved");
+  const ok = record(state, { ref, answer: "approve", note: "Ship it.", source: "console", by: "console", confirm: { method: "console", at: new Date().toISOString() } });
+  assert.equal(ok.reason, null);
+  assert.equal(ok.approval.via, "console");
+  assert.equal(findQuestion(state, ref).answer.note, "Ship it.");
+});
+
+test("changes (reserved): every gate offers its own changes option, so the reserved one is never added; a reserved changes to Validation is refused; nothing ever approves", async () => {
+  const { m, state, commit, request, status } = setup();
+  const { directorOptions } = await import("../lib/director.js");
+  await research(state);
+  write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# Launch\n" });
+  commit({ [`docs/products/${NAME}/launch.md`]: "# Launch\n" }, "launch");
+  for (const gate of ["validation", "spec", "launch"]) {
+    const ref = await request(gate);
+    const q = findQuestion(state, ref);
+    assert.deepEqual(directorOptions(q), [], `${gate}: its own option is the changes answer`);
+    const confirm = q.tier === "dashboard" ? { method: "console", at: new Date().toISOString() } : undefined;
+    const r = record(state, { ref, answer: "changes", note: "approve go", source: confirm ? "console" : "cli", by: "test", confirm });
+    if (gate === "validation") assert.equal(r.reason, "answer is not one of the options", "Validation's own word is change direction");
+    else assert.equal(r.reason, null);
+    assert.equal(r.approval, undefined, gate);
+    assert.notEqual((await status(gate)).gates[0].state, "approved", gate);
+  }
+  assert.equal(readRecords(state).records.length, 0, "no approval record from any changes answer");
+});
+
+test("changes (reserved): no gate's approve or stop word is a changes word, and every gate's options already hold one", async () => {
+  const { GATE_DEFS } = await import("../lib/approval-record.js");
+  const { directorOptions, isDirectorChanges } = await import("../lib/director.js");
+  for (const [gate, def] of Object.entries(GATE_DEFS)) {
+    assert.deepEqual(directorOptions({ options: def.options }), [], gate);
+    assert.notEqual(def.approveWord, "changes", gate);
+    assert.notEqual(def.stopWord, "changes", gate);
+    assert.equal(isDirectorChanges({ options: def.options }, def.approveWord), false, gate);
+  }
+});

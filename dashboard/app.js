@@ -681,7 +681,9 @@ function startLifecycle(m, page) {
     if (!M || !form.isConnected) return;
     const sk = M.draftStorageKey(form.dataset.draft);
     if (!sk) return;
-    if (fieldsOf(form).every(sameAsDefault)) return void store((s) => s.removeItem(sk)); // nothing written: no draft
+    // Nothing written: no draft. A form the server filled in (data-draft-server: the answer's second page, a refused
+    // form) shows what the draft already holds, so leaving it unchanged (Cancel, Back) keeps the draft as it is.
+    if (fieldsOf(form).every(sameAsDefault)) return void (form.hasAttribute("data-draft-server") || store((s) => s.removeItem(sk)));
     const text = M.encodeDraft(snapshot(form), Date.now());
     if (text) store((s) => s.setItem(sk, text)); // too large: the last saved one stays
   }

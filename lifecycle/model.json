@@ -145,7 +145,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer go. The Product Lead asks with studio product approval request NAME validation, which offers go, no-go and change direction and records the fingerprint of what you decide on: the brief as committed and the research document in the state folder (its run and short digest, shown on the question and on the research page). Go approves Validation; studio product approval status says whether it still stands: a commit that changes the brief, or a new research run, makes it lapse, and you are asked again. No-go stops the product: nothing after it starts until you answer a newer validation request go or change direction (an open question does not lift it). No spec work starts before go. If you answer change direction, the Product Lead at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again (any committed change to the brief needs a new run), and asks you again with a new question. A free-text answer never counts as an approval.",
+        "text": "The stage ends only when you answer go. The Product Lead asks with studio product approval request NAME validation, which offers go, no-go and change direction and records the fingerprint of what you decide on: the brief as committed and the research document in the state folder (its run and short digest, shown on the question and on the research page). Go approves Validation; studio product approval status says whether it still stands: a commit that changes the brief, or a new research run, makes it lapse, and you are asked again. No-go stops the product: nothing after it starts until you answer a newer validation request go or change direction (an open question does not lift it). No spec work starts before go. If you answer change direction with a note that says what should change (the Console's note field, or studio answer set --note), the Product Lead uses it; without one, it at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again (any committed change to the brief needs a new run), and asks you again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "question"
         ],
@@ -214,7 +214,7 @@
       ],
       "whatYouDo": [
         "Click through the prototype in the preview, or read the screenshots.",
-        "Answer the approval question with approve, or with changes; then say in your own words what should change when the Product Lead asks."
+        "Answer the approval question with approve, or with changes and a note that says what should change (without a note, the Product Lead asks you)."
       ],
       "inputs": [
         {
@@ -247,7 +247,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer approve. The Product Lead asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the Product Lead asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the Product Lead has to ask you again. If you answer changes, the Product Lead at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "The stage ends only when you answer approve. The Product Lead asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the Product Lead asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the Product Lead has to ask you again. If you answer changes with a note that says what should change, the Product Lead uses it; without one, it at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "question"
         ],
@@ -310,7 +310,7 @@
       ],
       "whatYouDo": [
         "Read the Product Lead's short summary, and architecture.md on the product's branch if you want the detail.",
-        "Approve it, or answer changes and then say in your own words what should change. You review the design, not code."
+        "Approve it, or answer changes with a note that says what should change (without a note, the Product Lead asks). You review the design, not code."
       ],
       "inputs": [
         {
@@ -333,7 +333,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer approve, after the Security and Architecture Reviewers have reviewed the design. The Product Lead asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the Product Lead asked; if they change afterwards, the approval lapses and the Product Lead has to ask you again. If you answer changes, the Product Lead at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "The stage ends only when you answer approve, after the Security and Architecture Reviewers have reviewed the design. The Product Lead asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the Product Lead asked; if they change afterwards, the approval lapses and the Product Lead has to ask you again. If you answer changes with a note that says what should change, the Product Lead uses it; without one, it at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "question"
         ],
@@ -563,7 +563,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist. Before deploying, the Product Lead checks with studio product approval status NAME launch --commit SHA (the commit's full id) that the commit it deploys is the approved one; anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the Product Lead at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist. Before deploying, the Product Lead checks with studio product approval status NAME launch --commit SHA (the commit's full id) that the commit it deploys is the approved one; anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes with a note that says what should change, the Product Lead uses it; without one, it at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "deploy"
         ],
@@ -784,7 +784,7 @@
           ]
         },
         {
-          "text": "When you answer changes to an approval, the Product Lead asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question.",
+          "text": "When you answer changes to an approval, you can add a note that says what should change (in the Console or with studio answer set --note); the Product Lead uses it. Without a note, the Product Lead asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. Any question, not only approvals, can be answered Changes with a note in the Console or at the terminal, even when it was not one of the options: it means none of them as asked, approves nothing, and the Product Lead revises and asks again.",
           "who": [
             "Product Lead",
             "Product Director"
@@ -869,7 +869,7 @@
         "id": "console",
         "name": "Studio Console",
         "use": "Needs you, questions, health and this page",
-        "text": "Runs all the time as a background service on the Studio machine, and once you have turned it on (studio console remote on) you can open it from your phone over Tailscale. Needs you is its home page: open questions, Product Leads waiting for you, then health. You answer every tier there with a button or a text box, with no codes; anything Telegram cannot answer asks twice (your answer, then Confirm). You can also withdraw a question, press Mark as checked, start and stop Product Leads and press Accept these changes there."
+        "text": "Runs all the time as a background service on the Studio machine, and once you have turned it on (studio console remote on) you can open it from your phone over Tailscale. Needs you is its home page: open questions, Product Leads waiting for you, then health. You answer every tier there with a button or a text box, with no codes, and can add a note to any choice (for example what should change); anything Telegram cannot answer asks twice (your answer, then Confirm). You can also withdraw a question, press Mark as checked, start and stop Product Leads and press Accept these changes there."
       },
       {
         "id": "terminal",
