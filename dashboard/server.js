@@ -95,6 +95,22 @@ const HEADERS = {
   "Cache-Control": "no-store",
 };
 
+// Speculative loading of the menu (prefetch only, on hover or press). The pages stay no-store; the rules are
+// a same-origin JSON file named by the Speculation-Rules response header on signed-in pages, so the CSP needs
+// no inline script. Only these pages are ever prefetched: each is a plain GET that renders from memory or a
+// file (the shared, cached harness read every page makes aside) and starts no check and no other process.
+// Every page reads the open questions for the menu's badge, so a prefetched page can be a little behind;
+// app.js renders a prefetched page again once when it is more than 20 seconds old (data-rendered-at on
+// <main>). Home, Questions, Settings and Product lifecycle are not listed and are refused to a prefetch
+// because they run a subprocess (sessions, questions, settings, products) or show live decisions; This
+// machine and the repository pages may also start a first check.
+const SPECULATION_PATH = "/speculation-rules.json";
+const SPECULATIVE_PAGES = ["/health", "/architecture", "/design-system"];
+const SPECULATION_RULES = JSON.stringify({
+  prefetch: [{ tag: "console-menu", eagerness: "moderate", where: { and: [{ selector_matches: ".ob-sidebar a.ob-nav__link" }, { href_matches: SPECULATIVE_PAGES }] } }],
+});
+const SPECULATION_TYPE = "application/speculationrules+json";
+
 // The design system gallery document is the only response that may be framed, and only by this
 // origin (the Design system page shows it in an iframe). Everything else keeps frame-ancestors 'none'.
 const GALLERY_CSP = "default-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
@@ -427,7 +443,10 @@ export function createServer({
     const text = (status, msg, extra) => send(status, "text/plain; charset=utf-8", `${msg}\n`, extra);
     const page = async (status, title, msg, extra) => html(status, statusPage(title, msg, await context()), extra);
     const FORBIDDEN = ["Request refused", "This request did not come from a Console page. Go back to Needs you and try again."];
-    const html = (status, body, extra) => send(status, "text/html; charset=utf-8", body, extra);
+    // Every signed-in page (whatever its status, so the menu works from an error page too) names the speculation rules (a pure enhancement: browsers without them ignore the header).
+    let signedIn = false;
+    const html = (status, body, extra) =>
+      send(status, "text/html; charset=utf-8", body, signedIn && req.method === "GET" ? { "Speculation-Rules": `"${SPECULATION_PATH}"`, ...extra } : extra);
     try {
       const port = server.address().port;
       const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
@@ -441,6 +460,9 @@ export function createServer({
         const extra = type === WOFF2 ? { "Cross-Origin-Resource-Policy": "same-origin" } : {};
         return send(200, type, await readFile(join(HERE, file)), extra);
       }
+
+      // The rules for the menu's prefetch: public like the other static files (they list page addresses only).
+      if (req.method === "GET" && url.pathname === SPECULATION_PATH) return send(200, SPECULATION_TYPE, SPECULATION_RULES);
 
       // Identity challenge for `studio console open`: proves this server holds the launch key without
       // revealing it (an HMAC of the caller's random nonce). No session needed; never cross-site.
@@ -479,6 +501,13 @@ export function createServer({
         return html(200, signedInPage(SIGNED_IN[Object.hasOwn(SIGNED_IN, to ?? "") ? to : "home"]));
       }
       if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
+      signedIn = true;
+      // A prefetch or prerender (Sec-Purpose, Purpose) is served only for the pages above, without a query:
+      // nothing else runs, redirects or changes anything because a browser guessed. A refusal is not a
+      // success, so the browser drops it and the real navigation asks again.
+      if (req.method === "GET" && (req.headers["sec-purpose"] !== undefined || req.headers.purpose !== undefined) && (url.search !== "" || !SPECULATIVE_PAGES.includes(url.pathname))) {
+        return text(503, "Not available to speculative loading");
+      }
       if (url.pathname === "/architecture") return architecture(req, url, html, text);
       if (url.pathname === "/lifecycle") return lifecycle(req, url, html, text);
       if (url.pathname === PLANNER_START || url.pathname === PLANNER_STOP || url.pathname === PLANNER_ACCEPT) return plannerAction(req, res, url, { send, text, page, hosts, forbidden: FORBIDDEN });

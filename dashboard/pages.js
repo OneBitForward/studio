@@ -173,6 +173,7 @@ ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""
 <link rel="stylesheet" href="${VENDOR}/design-system.css">
 <link rel="stylesheet" href="/console.css">
 ${css.map((c) => `<link rel="stylesheet" href="${esc(c)}">`).join("\n")}
+<link rel="expect" href="#main" blocking="render">
 <script src="${VENDOR}/copy.js" defer></script>
 <script src="${VENDOR}/theme-switch.js" defer></script>
 <script src="/app.js" defer></script>
@@ -183,7 +184,7 @@ ${SPRITE_HTML}
 <div class="ob-shell studio-shell">
 <div class="ob-shell__layout">
 ${sidebar}
-<main class="ob-shell__main studio-main${fill ? " studio-main--fill" : ""}" id="main" tabindex="-1">
+<main class="ob-shell__main studio-main${fill ? " studio-main--fill" : ""}" id="main" tabindex="-1" data-rendered-at="${Date.now()}">
 ${nav ? checkoutBanner(ctx.harness, ctx) : ""}
 ${body}
 </main>

@@ -4,6 +4,24 @@
 // theme-switch.js). The logic that can be tested without a browser is in console-client.js.
 const client = import("/console-client.js");
 
+// A prefetched page that has been waiting longer than a few seconds is rendered again once (see
+// prefetchIsStale). The reload is a normal navigation, so it is never prefetched itself; the one-shot
+// guard in sessionStorage is a second safety against a loop.
+client.then((m) => {
+  try {
+    const nav = performance.getEntriesByType("navigation")[0];
+    const main = document.getElementById("main");
+    const key = "studio-prefetch-reload";
+    const reloaded = sessionStorage.getItem(key) === location.href;
+    sessionStorage.removeItem(key);
+    if (!nav || !main || !m.prefetchIsStale({ type: nav.type, delivery: nav.deliveryType, renderedAt: main.dataset.renderedAt, now: Date.now(), reloaded })) return;
+    sessionStorage.setItem(key, location.href);
+    location.reload();
+  } catch {
+    // no storage or no timing entry: the page stays as it is
+  }
+});
+
 // announce: a polite, visually hidden live region (one per page, from layout()).
 function announce(text) {
   const region = document.querySelector("[data-announce]");
