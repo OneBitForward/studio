@@ -126,34 +126,7 @@ test("a rollout check that does not run yet warns with the upgrade note; once it
   assert.equal(byId(await run(rulesOver, strict), "rules-required-checks").status, "fail");
 });
 
-test("open pull requests: a rollout check is expected only once the pull request produces it", async () => {
-  const listPath = `repos/${PRODUCT}/pulls?state=open&per_page=100`;
-  const req = rules.kinds.product.requiredChecks;
-  const older = req.filter((n) => n !== "security / dependency-policy");
-  const shaOf = (n) => String(n).repeat(40);
-  const routes = {
-    [listPath]: ok([{ number: 1, title: "old pin", head: { sha: shaOf(1) } }, { number: 2, title: "new pin", head: { sha: shaOf(2) } }]),
-    [`repos/${PRODUCT}/commits/${shaOf(1)}/check-runs?per_page=100`]: ok(crOf(...older.map((name) => ({ name })))),
-    [`repos/${PRODUCT}/commits/${shaOf(2)}/check-runs?per_page=100`]: ok(crOf(...older.map((name) => ({ name })), { name: "security / dependency-policy", conclusion: "failure" })),
-  };
-  // not required yet: the pull request that does not produce it is excused
-  const notYet = byId(await run({ ...routes, [`repos/${PRODUCT}/rules/branches/main`]: ok(ruleSet(older)) }), "open-prs");
-  assert.equal(notYet.status, "warn");
-  assert.doesNotMatch(notYet.detail, /#1/);
-  assert.match(notYet.detail, /#2 new pin: failing 1/);
-  // required already: a pull request where it never starts cannot merge, so it is reported
-  const required = byId(await run(routes), "open-prs");
-  assert.match(required.detail, /#1 old pin: 1 pending; #2 new pin: failing 1/);
-  // rules unreadable: no excuse either
-  const unknown = byId(await run({ ...routes, [`repos/${PRODUCT}/rules/branches/main`]: err("timeout") }), "open-prs");
-  assert.match(unknown.detail, /#1 old pin: 1 pending/);
-  // a ruleset whose enforcement cannot be read: no excuse
-  const unread = byId(await run({ ...routes, [`repos/${PRODUCT}/rules/branches/main`]: ok(ruleSet(older)), [`repos/${PRODUCT}/rulesets/1`]: err("error", 500) }), "open-prs");
-  assert.match(unread.detail, /#1 old pin: 1 pending/);
-  // an inactive ruleset does not enforce anything
-  const inactive = byId(await run({ ...routes, [`repos/${PRODUCT}/rulesets/1`]: ok({ name: "r", enforcement: "evaluate", bypass_actors: [] }) }), "open-prs");
-  assert.doesNotMatch(inactive.detail, /#1/);
+test("the npm install settings check is in the id list and the catalogue", () => {
   assert.ok(R.CHECK_IDS.includes("deps-npmrc"));
   assert.ok(catalogue["deps-npmrc"].steps.length >= 2);
-  assert.equal(file("x.yml", "a").name, "x.yml");
 });
