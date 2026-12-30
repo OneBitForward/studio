@@ -175,7 +175,7 @@ function world(over = {}) {
       const t = (w.files[m[2]] || {})[decodeURIComponent(m[1])];
       return t === undefined ? nf : ok(b64(t));
     }
-    if (path === `repos/${R}/rules/branches/main?per_page=100`) return w.rulesFull ? ok(Array.from({ length: 100 }, () => ({ type: "deletion" }))) : ok([{ type: "pull_request" }, { type: "required_status_checks", parameters: { required_status_checks: w.required } }]);
+    if (path === `repos/${R}/rules/branches/main?per_page=100`) return w.rulesFull ? ok(Array.from({ length: 100 }, () => ({ type: "deletion" }))) : ok([{ type: "pull_request", parameters: { required_approving_review_count: w.approvals || 0, require_code_owner_review: w.codeOwners === true } }, { type: "required_status_checks", parameters: { required_status_checks: w.required } }]);
     // GitHub's list answers leave out changed_files (and other detail fields); the single pull request has them.
     if (path === `repos/${R}/pulls?state=open&per_page=100`) return ok(w.prs.filter((p) => p.state === "open").map(listShape));
     if (path.startsWith(`repos/${R}/pulls?head=`)) return ok([...w.prs, ...w.history].map(listShape));
@@ -725,5 +725,64 @@ test("jsonMap keeps a private file in the state folder", () => {
     assert.equal(m.get("a"), undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a review the rules require, or a merge GitHub refuses, needs a person: one notice per head, never fixing itself", async () => {
+  const head = withHead({ [QWF]: bumped() });
+  const owners = world({ prs: [pr()], files: head, codeOwners: true });
+  const [a] = await F.mergeReady(R, owners.deps);
+  assert.equal(a.action, "needs-review");
+  assert.match(a.reason, /requires a code owner's review; review and merge it/);
+  assert.equal(a.told, "notified");
+  assert.ok(!owners.sent.some((x) => x.method === "PUT"), "not even tried");
+  assert.equal((await F.mergeReady(R, owners.deps))[0].told, "already");
+  const two = world({ prs: [pr()], files: head, approvals: 2, reviews: [{ user: { id: 1, login: "a" }, state: "APPROVED" }] });
+  assert.match((await F.mergeReady(R, two.deps))[0].reason, /requires 2 approving review/);
+  const approved = world({ prs: [pr()], files: head, approvals: 1, reviews: [{ user: { id: 1, login: "a" }, state: "APPROVED" }] });
+  assert.equal((await F.mergeReady(R, approved.deps))[0].action, "merged", "the approval is there");
+  for (const status of [405, 422]) {
+    const w = world({ prs: [pr()], files: head, merge: { ok: false, status, kind: "error", message: "Repository rule violations found" } });
+    const [r] = await F.mergeReady(R, w.deps);
+    assert.equal(r.action, "needs-review", String(status));
+    assert.match(r.reason, new RegExp(`HTTP ${status}.*Repository rule violations found; review and merge it`));
+    assert.equal(r.told, "notified");
+  }
+  // in the report: Needs you with the link, not "Fixing itself"
+  const rep = world({ prs: [pr()], files: head, codeOwners: true });
+  const report = { repos: [{ repo: R, kind: "product", checks: [{ id: "workflows-current", status: "warn" }] }] };
+  await F.autofix(report, rep.deps);
+  const c = report.repos[0].checks[0];
+  assert.equal(c.fixing, undefined);
+  assert.equal(c.manual, true);
+  assert.deepEqual({ number: c.review.number, url: c.review.url }, { number: 7, url: `https://github.com/${R}/pull/7` });
+  assert.equal(report.repos[0].counts.warn, 1);
+});
+
+test("an open pin pull request with an older target is brought up to the commit the fixer wants now", async () => {
+  // valid (the harness wrote OTHER, on main, newer than the base pin), but studio main has moved to MAIN since
+  const w = world({ prs: [pr()], files: withHead({ [QWF]: caller(OTHER, "reusable-quality.yml", `# ${LABEL}`) }), branch: { sha: HEAD, author: ME } });
+  w.deps.written.set(`${R}#studio-fix/workflows-current`, OTHER);
+  const a = await F.applyFix(R, "workflows-current", w.deps);
+  assert.equal(a.action, "updated", a.reason);
+  assert.equal(w.sent.find((x) => x.path.endsWith("/git/trees")).body.tree[0].content, bumped());
+  assert.equal(w.deps.written.get(`${R}#studio-fix/workflows-current`), MAIN);
+});
+
+test("templates name the configured harness and trigger on the product's default branch", () => {
+  const tpl = "name: x\non:\n  push:\n    branches: [main]\njobs:\n  q:\n    uses: OneBitForward/studio/.github/workflows/reusable-quality.yml@__STUDIO_SHA__ # __STUDIO_VERSION__\n";
+  const out = F.renderTemplate(tpl, MAIN, LABEL, "example-org/studio-example", "trunk");
+  assert.match(out, /branches: \[trunk\]/);
+  assert.match(out, new RegExp(`uses: example-org/studio-example/\\.github/workflows/reusable-quality\\.yml@${MAIN} # ${LABEL.replace(/[()]/g, "\\$&")}`));
+  assert.doesNotMatch(out, /OneBitForward/);
+  assert.match(F.renderTemplate(tpl, MAIN, LABEL, H, "release: 1"), /branches: \["release: 1"\]/);
+  // the real templates through the fixer, and the guard validates the same rendering
+  const real = F.loadTemplates();
+  const r = F.runFixer("workflows-present", snap({ workflows: [] }), { ...ctx, templates: real, defaultBranch: "trunk" });
+  assert.ok(r.edits.length >= 2);
+  for (const e of r.edits) {
+    assert.doesNotMatch(e.content, /OneBitForward\/studio|__STUDIO_/);
+    assert.match(e.content, /branches: \[trunk\]/);
+    assert.match(e.content, new RegExp(`${H}/\\.github/workflows/reusable-[a-z-]+\\.yml@${MAIN}`));
   }
 });

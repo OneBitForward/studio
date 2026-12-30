@@ -709,7 +709,7 @@ export function createServer({
         if (!target || !FIXABLE_CHECKS.includes(check)) return await page(400, "Cannot fix this", "This repository is not managed, or this check does not fix itself.");
         const fixed = await repoFix(target, check);
         await repoCheck.refresh({ manual: true });
-        return send(303, "text/plain; charset=utf-8", "", { Location: `${repoHref(target)}?${fixed.ok ? "done=checked" : "notice=fix-failed"}` });
+        return send(303, "text/plain; charset=utf-8", "", { Location: `${repoHref(target)}?${fixed.ok ? "done=checked" : `notice=${fixed.code}`}` });
       }
       if (url.pathname === REPOS_RECHECK) {
         const filter = parseFilter(form.get("status"), REPO_FILTERS);
@@ -1030,12 +1030,13 @@ export function createServer({
     if (!snap.result) snap = firstView(repoCheck);
     const ctx = await context(url);
     const notice = url.searchParams.get("notice") === "throttled";
+    const fixNotice = url.searchParams.get("notice") || "";
     if (!snap.result) {
       if (snap.running || !snap.failure) return html(200, repoPending(repo, ctx));
       return html(502, repoFailed(repo, snap.failure.error, ctx));
     }
     const entry = snap.result.repos.find((r) => r && r.repo === repo) ?? null;
-    return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at: snap.at, throttled: notice, failure: snap.failure, verify }));
+    return html(200, repoPage(repo, entry, ctx, loadRepoCatalogue(), { filter, at: snap.at, throttled: notice, failure: snap.failure, verify, fixNotice }));
   }
 
   // waitingKinds: checks with no result and no failure yet (the first run is running or about to start).

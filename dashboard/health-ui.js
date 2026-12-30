@@ -136,8 +136,9 @@ export function normaliseChecks(checks, source = "machine", { confirmedOf = () =
     const confirmed = source === "repo" ? confirmedOf(c) : null;
     if (confirmed) status = confirmed.soon ? "warn" : "pass";
     // A check that fixes itself and has its pull request open: information, not something for a person.
-    const fixing = source === "repo" && (status === "warn" || status === "fail") ? fixingOf(c) : null;
-    const fixable = source === "repo" && !fixing && (status === "warn" || status === "fail") && SELF_FIXING.includes(c.id);
+    const review = source === "repo" && (status === "warn" || status === "fail") ? reviewOf(c) : null;
+    const fixing = source === "repo" && !review && (status === "warn" || status === "fail") ? fixingOf(c) : null;
+    const fixable = source === "repo" && !fixing && !review && (status === "warn" || status === "fail") && SELF_FIXING.includes(c.id);
     if (fixing) status = "info";
     return {
       id: typeof c.id === "string" ? c.id : "",
@@ -150,6 +151,7 @@ export function normaliseChecks(checks, source = "machine", { confirmedOf = () =
       confirmed,
       confirmable: source === "repo" && !confirmed && confirmableOf(c),
       fixing,
+      review,
       fixable,
       fixNote: fixable && typeof c.fixNote === "string" ? c.fixNote.slice(0, 300) : "",
     };
@@ -159,6 +161,12 @@ export function normaliseChecks(checks, source = "machine", { confirmedOf = () =
 // The repository checks that fix themselves (lib/repo-fix.js FIXABLE).
 export const SELF_FIXING = Object.freeze(["deps-npmrc", "workflows-pinned", "workflows-current", "workflows-present"]);
 export const FIXING_MARK = "Fixing itself";
+// reviewOf: a self-fix pull request GitHub will not merge without a person (a required review, a refused merge).
+const reviewOf = (c) => {
+  const r = c.review;
+  const pr = fixingOf({ fixing: r });
+  return pr ? { ...pr, reason: typeof r.reason === "string" ? r.reason.slice(0, 300) : "" } : null;
+};
 const fixingOf = (c) => {
   const f = c.fixing;
   return f && typeof f === "object" && Number.isSafeInteger(f.number) && f.number > 0 && /^https:\/\/github\.com\/[A-Za-z0-9_.\/-]+$/.test(f.url || "") ? { number: f.number, url: f.url } : null;
@@ -279,6 +287,10 @@ function fixNowForm(c, ctx) {
 
 // fixSections: what to do about a check, as [heading, trusted HTML] sections of the check's body.
 function fixSections(c, entry, ctx) {
+  if (c.review) {
+    const n = Number(c.review.number);
+    return [["Needs you", `<p>Review and merge pull request #${n}. The harness opened it, but GitHub will not merge it without you${c.review.reason ? `: ${esc(c.review.reason)}` : ""}.</p><p class="ob-cluster">${externalLink(c.review.url, `Review pull request #${n}`)}</p>`]];
+  }
   if (c.fixing) {
     return [[FIXING_MARK, `<p>This fixes itself: the harness opened pull request #${Number(c.fixing.number)} and merges it when the checks pass. Nothing for you to do.</p><p class="ob-cluster">${externalLink(c.fixing.url, `Open pull request #${Number(c.fixing.number)}`)}</p>`]];
   }

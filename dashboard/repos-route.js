@@ -45,7 +45,7 @@ export function repoCheckRun(studio, timeoutMs = CHECK_TIMEOUT_MS) {
 export const FIXABLE_CHECKS = Object.freeze(["deps-npmrc", "workflows-pinned", "workflows-current", "workflows-present"]);
 export function repoFixRun(studio, timeoutMs = FIX_TIMEOUT_MS) {
   return async (repo, check) => {
-    if (!FIXABLE_CHECKS.includes(check)) return { ok: false, message: "This check does not fix itself." };
+    if (!FIXABLE_CHECKS.includes(check)) return { ok: false, code: "fix-skipped", actions: [] };
     const r = await studio(["repo", "fix", repo, check, "--json"], timeoutMs);
     let actions = [];
     try {
@@ -54,6 +54,9 @@ export function repoFixRun(studio, timeoutMs = FIX_TIMEOUT_MS) {
     } catch {
       actions = [];
     }
-    return { ok: !r.timedOut && actions.length > 0 && !actions.some((a) => a && a.action === "error"), actions, timedOut: Boolean(r.timedOut) };
+    const has = (k) => actions.some((a) => a && a.action === k);
+    // A fixed code for the page (FIX_NOTICES in health-pages.js); never text from the run.
+    const code = r.timedOut ? "fix-timeout" : !actions.length || has("error") ? "fix-error" : has("deferred") ? "fix-deferred" : has("skipped") ? "fix-skipped" : "";
+    return { ok: !code, code, actions, timedOut: Boolean(r.timedOut) };
   };
 }

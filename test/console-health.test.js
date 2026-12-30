@@ -739,7 +739,14 @@ test("self-fixing checks: Fix now on the repository page, Fixing itself with the
   // a failed fix says so
   scenario({ fix: { repo: REPO, actions: [{ action: "error", id: "deps-npmrc", reason: "x" }] } });
   const bad = await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "deps-npmrc" });
-  assert.equal(bad.headers.location, `/health/repos/${REPO}?notice=fix-failed`);
+  assert.equal(bad.headers.location, `/health/repos/${REPO}?notice=fix-error`);
+  const shown = (await request(bad.headers.location)).body;
+  assert.match(shown, /The fix could not run: GitHub did not answer or refused a request/);
+  scenario({ fix: { repo: REPO, actions: [{ action: "deferred", id: "deps-npmrc", reason: "x" }] } });
+  assert.equal((await postForm(request, "/health/repos/fix", { csrf: token, repo: REPO, check: "deps-npmrc" })).headers.location, `/health/repos/${REPO}?notice=fix-deferred`);
+  // only fixed codes are shown; text in the address never reaches the page
+  const forgedNotice = (await request(`/health/repos/${REPO}?notice=${encodeURIComponent("<script>x</script>")}`)).body;
+  assert.doesNotMatch(forgedNotice, /<script>x|Not fixed/);
   // the open pull request: Fixing itself, info not a warning, with the link and no Fix now button
   const report = repoReport();
   report.repos[0].checks[0].fixing = { number: 31, url: "https://github.com/example-org/example-repo/pull/31" };
@@ -751,6 +758,22 @@ test("self-fixing checks: Fix now on the repository page, Fixing itself with the
   assert.match(fixed, /the harness opened pull request #31 and merges it when the checks pass\. Nothing for you to do\./);
   assert.match(fixed, /href="https:\/\/github\.com\/example-org\/example-repo\/pull\/31"/);
   assert.doesNotMatch(fixed, /studio-fix-form/);
+  // GitHub needs a person for the pull request: Needs you with the link, never "Nothing for you to do"
+  const r2 = repoReport();
+  r2.repos[0].checks[0].review = { number: 31, url: "https://github.com/example-org/example-repo/pull/31", reason: "the default branch requires a code owner's review; review and merge it" };
+  r2.repos[0].checks[0].manual = true;
+  r2.repos[0].checks[0].fixing = { number: 31, url: "https://github.com/example-org/example-repo/pull/31" };
+  scenario({ repos: r2 });
+  await sleep(1100);
+  await postForm(request, "/health/repos/recheck", { csrf: token, repo: REPO });
+  await settle(server);
+  const rev = (await request(`/health/repos/${REPO}`)).body;
+  assert.match(rev, /Review and merge pull request #31\. The harness opened it, but GitHub will not merge it without you: the default branch requires a code owner&#39;s review; review and merge it\./);
+  assert.doesNotMatch(rev, /Nothing for you to do\.<\/p><p class="ob-cluster"><a[^>]*pull\/31/);
+  const nr = normaliseChecks([r2.repos[0].checks[0]], "repo")[0];
+  assert.equal(nr.needsYou, true);
+  assert.equal(nr.fixing, null);
+  assert.equal(nr.status, "warn");
   // a forged link is not shown as fixing
   const forged = normaliseChecks([{ id: "deps-npmrc", status: "warn", fixing: { number: 1, url: "javascript:alert(1)" } }], "repo");
   assert.equal(forged[0].fixing, null);

@@ -97,7 +97,10 @@ fix has changed (studio moved on), it adds a commit on top that also brings in t
 moves forward: no force push. If you close the pull request, the harness leaves the check to you until you
 delete the branch.
 
-A branch is only rewritten when its content differs from the fixer's output. A failed read (a 5xx answer,
+A branch is only rewritten when its content differs from the fixer's output for the current studio `main`
+(an open pin pull request with an older target is brought up to date; the merge step runs first in every run,
+so a pull request that is already green merges before it would be rewritten). `workflows-present` renders the
+templates with the configured harness repository and the product's own default branch. A failed read (a 5xx answer,
 for example) or any other refusal leaves the pull request as it is until the next run.
 `workflows-current` is fixed only when the check warns or fails, so the fixer uses the check's judgement:
 a studio commit that changes none of the shared paths does not open a pin pull request.
@@ -127,7 +130,10 @@ Every decision reads the single pull request (`pulls/<n>`; the list leaves field
 file must be plain added or modified with tree mode `100644` (no symbolic link, executable or submodule).
 It merges (squash) only when every required check of the default branch is green on the head commit (for
 commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
-reviewer's latest review asks for changes. A full page of rules or reviews cannot be judged, so it waits. The merge names that head commit, so GitHub refuses
+reviewer's latest review asks for changes. A full page of rules or reviews cannot be judged, so it waits.
+When the rules require an approving review or a code owner's review that is not there, it does not try;
+when GitHub refuses the merge (anything but "the head moved"), it does not retry silently. Either way the
+check shows "Needs you: review and merge" with the link, and you get the one notice per head. The merge names that head commit, so GitHub refuses
 if it moved. Branch rules still apply. The only branch it deletes is its own merged `studio-fix/*`. A red
 check or an open thread sends you one notice (`studio notify`, with the link) per pull request head. A head
 is remembered only once the notice went out (`repo-fix/escalations.json` in the state folder), so a failed send is tried again. If a new head fails
@@ -140,7 +146,7 @@ the setting `STUDIO_REPO_AUTOFIX` on (the default; `off` only reports), that run
 fixers for every managed product repository. A check whose pull request is open shows as "Fixing itself"
 with the link, and counts as information, not as a warning. Each such check without an open pull request has a
 "Fix now" button (a protected POST to `/health/repos/fix`, like Re-check) that runs `studio repo fix` for
-that check. If a fixer could not run, the check says why ("Not fixed by itself yet"). Agents may run
+that check; if nothing was fixed, the page says why with one of a few fixed messages. If a fixer could not run, the check says why ("Not fixed by itself yet"). Agents may run
 `studio repo fix`. The studio repository itself is never fixed this way.
 
 ## What counts as a pass
