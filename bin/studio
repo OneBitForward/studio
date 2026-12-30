@@ -654,7 +654,7 @@ Commands:
               The Director only (terminal or Console): questions withdraw REF [--reason "text"]
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
-  repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json]
+  repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json] [--autofix] | fix owner/name [check-id] [--json] | fix --merge-ready owner/name
   product     Start and track a product through brief, spec + prototype, architecture, build, launch:
                 product new <name> [--character crisp|soft|editorial] [--accent ACCENT] [--repo owner/name] [--brief-stdin] [--dry-run]
                 product looks [--json] | list [--json] | status <name> | check <name> | preview <name> [--port N] [--screenshots DIR]

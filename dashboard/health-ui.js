@@ -135,6 +135,10 @@ export function normaliseChecks(checks, source = "machine", { confirmedOf = () =
     let status = statusOf(c.status);
     const confirmed = source === "repo" ? confirmedOf(c) : null;
     if (confirmed) status = confirmed.soon ? "warn" : "pass";
+    // A check that fixes itself and has its pull request open: information, not something for a person.
+    const fixing = source === "repo" && (status === "warn" || status === "fail") ? fixingOf(c) : null;
+    const fixable = source === "repo" && !fixing && (status === "warn" || status === "fail") && SELF_FIXING.includes(c.id);
+    if (fixing) status = "info";
     return {
       id: typeof c.id === "string" ? c.id : "",
       title: c.title,
@@ -145,9 +149,20 @@ export function normaliseChecks(checks, source = "machine", { confirmedOf = () =
       group: source === "repo" ? repoGroup(c.id) : c.group === undefined || c.group === null || c.group === "" ? "other" : String(c.group),
       confirmed,
       confirmable: source === "repo" && !confirmed && confirmableOf(c),
+      fixing,
+      fixable,
+      fixNote: fixable && typeof c.fixNote === "string" ? c.fixNote.slice(0, 300) : "",
     };
   });
 }
+
+// The repository checks that fix themselves (lib/repo-fix.js FIXABLE).
+export const SELF_FIXING = Object.freeze(["deps-npmrc", "workflows-pinned", "workflows-current", "workflows-present"]);
+export const FIXING_MARK = "Fixing itself";
+const fixingOf = (c) => {
+  const f = c.fixing;
+  return f && typeof f === "object" && Number.isSafeInteger(f.number) && f.number > 0 && /^https:\/\/github\.com\/[A-Za-z0-9_.\/-]+$/.test(f.url || "") ? { number: f.number, url: f.url } : null;
+};
 
 // countChecks: per status; a confirmed check counts as confirmed (and as a warning while it expires soon),
 // never as passed or needs you.
@@ -253,8 +268,16 @@ function confirmationSections(c, ctx) {
   return [[], false];
 }
 
+// fixNowForm: "Fix now" for a check that fixes itself, a POST to /health/repos/fix (CSRF, like Re-check).
+function fixNowForm(c, ctx) {
+  return `<form method="post" action="/health/repos/fix" class="ob-cluster studio-fix-form"><input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="repo" value="${esc(ctx.repo)}"><input type="hidden" name="check" value="${esc(c.id)}"><button type="submit" class="ob-button ob-button--secondary">Fix now</button></form>`;
+}
+
 // fixSections: what to do about a check, as [heading, trusted HTML] sections of the check's body.
 function fixSections(c, entry, ctx) {
+  if (c.fixing) {
+    return [[FIXING_MARK, `<p>This fixes itself: the harness opened pull request #${Number(c.fixing.number)} and merges it when the checks pass. Nothing for you to do.</p><p class="ob-cluster">${externalLink(c.fixing.url, `Open pull request #${Number(c.fixing.number)}`)}</p>`]];
+  }
   const [confirmation, withForm] = confirmationSections(c, ctx);
   if (c.confirmed) {
     const fix = c.fix && typeof c.fix === "object" ? c.fix : {};
@@ -277,7 +300,9 @@ function fixSections(c, entry, ctx) {
   if (attention && steps.length) {
     const copy = Array.isArray(fix.copy) && fix.copy.length ? `<p>Exact names to add:</p><ul class="studio-names">${fix.copy.map(copyName).join("")}</ul>` : "";
     const cmd = fix.command ? codeBlock(fix.command, { label: "Command" }) : "";
-    out.push(["How to fix it", `${how}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}`]);
+    const now = c.fixable && canConfirm(c, ctx) ? fixNowForm(c, ctx) : "";
+    const note = c.fixNote ? `<p class="studio-fix-note">Not fixed by itself yet: ${esc(c.fixNote)}</p>` : "";
+    out.push(["How to fix it", `${how}${note}<ol class="studio-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${copy}${cmd}${now}`]);
   }
   out.push(...confirmation);
   const links = [withForm ? "" : externalLink(fix.url, "Open the GitHub settings page"), ...(Array.isArray(fix.links) ? fix.links : []).map((l) => externalLink(l && l.url, l && l.label))].filter(Boolean);
@@ -310,7 +335,7 @@ export function checkHtml(c, entry = {}, ctx = {}, render = ds.check) {
   let html = render({
     status: CHECK_STATUS[c.status] ?? "info",
     title,
-    ...(c.confirmed ? { label: c.confirmed.soon ? "Expires soon" : "Confirmed" } : {}),
+    ...(c.confirmed ? { label: c.confirmed.soon ? "Expires soon" : "Confirmed" } : c.fixing ? { label: FIXING_MARK } : {}),
     trailing: c.confirmed ? { status: "needs-you", label: CONFIRMED_MARK } : c.needsYou && c.status !== "manual" ? { status: "needs-you" } : undefined,
     what: typeof entry.what === "string" ? entry.what : undefined,
     why: typeof entry.why === "string" ? entry.why : undefined,

@@ -73,7 +73,8 @@
       "Replace the SHA placeholder with the 40-character commit SHA of the studio release and the version placeholder with its tag.",
       "Open a pull request, let CI run, and merge it."
     ],
-    "settings": "/actions"
+    "settings": "/actions",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
   },
   "workflows-pinned": {
     "title": "Shared workflows pinned to a commit",
@@ -84,7 +85,8 @@
       "Replace the text after the at sign in the uses line with the 40-character SHA of the studio commit you want, keeping the version in the trailing comment.",
       "Open a pull request and merge it after CI passes."
     ],
-    "settings": "/actions"
+    "settings": "/actions",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
   },
   "workflows-current": {
     "title": "Shared workflows up to date",
@@ -94,7 +96,8 @@
       "Merge the Dependabot pull request that bumps the studio SHA, or edit the pin by hand to the SHA shown below.",
       "Review the studio changes between the two commits (the compare link below), then merge after CI passes."
     ],
-    "settings": "/pulls"
+    "settings": "/pulls",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
   },
   "workflows-other-unpinned": {
     "title": "Other workflows pinned",
@@ -291,6 +294,7 @@
       "Make sure it contains the two lines shown below, each on its own line, with no spaces or quotes.",
       "Remove every other line that is not on the allowed list (see docs/product-repos.md, .npmrc format) and delete .npmrc files in other folders. Then open a pull request; the security / dependency-policy check verifies the same rules."
     ],
-    "settings": ""
+    "settings": "",
+    "how": "This fixes itself: the harness opens a pull request and merges it when the checks pass. Nothing for you to do. If it cannot (the detail or the Console says why), use the steps below."
   }
 }

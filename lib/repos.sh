@@ -65,11 +65,21 @@ cmd_repo() {
     check)
       have node || { say "node is required: brew install node"; return 1; }
       # The state dir holds the Director confirmations (studio confirm) the check applies.
+      # --autofix (the Console's periodic check) also runs the self-fixing checks unless STUDIO_REPO_AUTOFIX=off.
       STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
+        STUDIO_REPO_AUTOFIX="$(config_effective STUDIO_REPO_AUTOFIX)" \
         node "$REPO/lib/repos.js" check "$@"
       ;;
+    fix)
+      # Self-fixing checks (lib/repo-fix.js): opens or updates studio-fix/<check-id> pull requests, and with
+      # --merge-ready merges the ones that qualify. The global --dry-run is passed on.
+      have node || { say "node is required: brew install node"; return 1; }
+      [ "$DRY_RUN" = 1 ] && set -- "$@" --dry-run
+      STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_STATE_DIR="$(state_dir)" \
+        node "$REPO/lib/repo-fix.js" "$@"
+      ;;
     *)
-      say "usage: studio repo list | add owner/name | remove owner/name | check [owner/name] [--json]"
+      say "usage: studio repo list | add owner/name | remove owner/name | check [owner/name] [--json] [--autofix] | fix owner/name [check-id] [--dry-run] [--json] | fix --merge-ready owner/name"
       return 2
       ;;
   esac

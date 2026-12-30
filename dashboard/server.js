@@ -49,7 +49,7 @@ import { NAME_RE } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
+import { repoCheckRun, repoFixRun, FIXABLE_CHECKS, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
 import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
@@ -223,6 +223,7 @@ const QREF = /^Q-[1-9][0-9]{0,8}$/;
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
 const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
 const REPO_PAGE = "/health/repos/";
+const REPOS_FIX = "/health/repos/fix";
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -363,6 +364,7 @@ export function createServer({
     return { value, error: value ? "" : doctorFailure(r.timedOut), timedOut: Boolean(r.timedOut) };
   };
   const reposRun = repoCheckRun(studio);
+  const repoFix = repoFixRun(studio);
   const machineCheck = createRefresher({
     run: doctorRun,
     intervalMs: intervalMinutes("machine", "") * MINUTE,
@@ -612,6 +614,7 @@ export function createServer({
         "/health/status": "GET", // STATUS_PATH
         "/health/machine/recheck": "POST",
         "/health/repos/recheck": "POST",
+        [REPOS_FIX]: "POST",
         "/settings": "GET, POST",
         "/questions": "GET",
         "/questions/answer": "POST",
@@ -664,6 +667,16 @@ export function createServer({
         const done = snap.failure ? "" : "done=checked";
         const query = [done, filter && !fromOverview ? `status=${filter}` : ""].filter(Boolean).join("&");
         return send(303, "text/plain; charset=utf-8", "", { Location: `${fromOverview ? "/health" : "/health/machine"}${query ? `?${query}` : ""}` });
+      }
+      if (url.pathname === REPOS_FIX) {
+        // "Fix now": the same function as the periodic run, for one managed repository and one check of the
+        // fixed list; then a re-check (it joins a running one), so the page shows the pull request.
+        const target = board.isManaged(form.get("repo")) ? form.get("repo") : null;
+        const check = form.get("check");
+        if (!target || !FIXABLE_CHECKS.includes(check)) return await page(400, "Cannot fix this", "This repository is not managed, or this check does not fix itself.");
+        const fixed = await repoFix(target, check);
+        await repoCheck.refresh({ manual: true });
+        return send(303, "text/plain; charset=utf-8", "", { Location: `${repoHref(target)}?${fixed.ok ? "done=checked" : "notice=fix-failed"}` });
       }
       if (url.pathname === REPOS_RECHECK) {
         const filter = parseFilter(form.get("status"), REPO_FILTERS);
