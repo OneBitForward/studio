@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { loadProduct } from "../lib/product-check.js";
 import { join } from "node:path";
 import { approvalProblems, main } from "../lib/product.js";
 import { main as directorMain } from "../lib/director-cli.js";
@@ -627,9 +629,9 @@ test("drift for launch: commits added after an open launch question are flagged;
 });
 
 test("a committed name that is not valid UTF-8 inside a covered folder is counted, fingerprinted, and changing it lapses the approval", async () => {
-  const { m, request, approve, status, state } = setup();
+  const { m, request, approve, status, state, run } = setup();
   // APFS refuses such names on disk, so the file exists only in git: the index entry is written from a blob and
-  // marked skip-worktree (git does not look for it in the working tree), then committed.
+  // marked skip-worktree (so git itself reports nothing), then committed.
   const name = Buffer.concat([Buffer.from(`${PROTO}/bad-`), Buffer.from([0xff, 0xfe]), Buffer.from(".html")]);
   const put = (content) => {
     const blob = execFileSync("git", ["-C", m.dir, "hash-object", "-w", "--stdin"], { input: content, encoding: "utf8" }).trim();
@@ -637,23 +639,136 @@ test("a committed name that is not valid UTF-8 inside a covered folder is counte
     execFileSync("git", ["-C", m.dir, "update-index", "-z", "--skip-worktree", "--stdin"], { input: Buffer.concat([name, Buffer.from([0])]) });
     g(m.dir, "commit", "--quiet", "-m", "a file with a name that is not UTF-8");
   };
+  approve(await request("spec"));
   const before = coverage(m.dir, NAME, "spec");
   put("<p>one</p>\n");
   const after = coverage(m.dir, NAME, "spec");
   assert.equal(after.entries.length, before.entries.length + 1, "it is counted");
   assert.notEqual(after.fingerprint, before.fingerprint, "it is fingerprinted");
-  assert.deepEqual(after.dirty, [], "skip-worktree: no false uncommitted change");
-  const ref = await request("spec");
-  const q = findQuestion(state, ref);
-  assert.equal(q.approval.count, after.entries.length);
-  assert.ok(!q.approval.files.some((f) => f.includes("bad-")), "never shown as text");
-  approve(ref);
-  assert.equal((await status("spec")).gates[0].state, "approved");
+  const hex = `hex:${name.toString("hex")}`;
+  assert.deepEqual(after.dirty, [hex], "not on disk (git's skip-worktree does not hide it): the preview cannot show it");
+  let s = await status("spec");
+  assert.equal(s.gates[0].state, "changed", "adding it lapses the approval");
+  assert.deepEqual([s.gates[0].changed, s.gates[0].uncommitted], [[], []], "never shown as text");
+  assert.equal(s.gates[0].more + s.gates[0].uncommittedMore, 2, "but counted (committed, and not as committed on disk)");
+  assert.equal(commitWarnings({ root: m.dir, name: NAME, stateDir: state }).length, 1, "the commit warning matches it on the bytes");
+  const r = await run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /commit first: a covered file has uncommitted changes \(1 more\)/);
+  // Changing only its content is a change too.
   put("<p>two</p>\n");
-  const s = await status("spec");
-  assert.equal(s.gates[0].state, "changed", "changing it lapses the approval");
-  assert.deepEqual(s.gates[0].changed, [], "not shown as text");
-  assert.equal(s.gates[0].more, 1, "but counted");
-  // The commit warning sees it too (matched on the bytes).
-  assert.equal(commitWarnings({ root: m.dir, name: NAME, stateDir: state }).length, 1);
+  assert.notEqual(coverage(m.dir, NAME, "spec").fingerprint, after.fingerprint);
+  s = await status("spec");
+  assert.equal(s.gates[0].state, "changed");
+});
+
+// ---------- what is served is what is fingerprinted ----------
+
+const blobOf = (buf, len) => createHash(len === 64 ? "sha256" : "sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+
+test("served is fingerprinted: every file the preview serves is a covered entry with the same bytes, and the disk set equals the committed set", () => {
+  const { m } = setup();
+  const cov = coverage(m.dir, NAME, "spec");
+  assert.deepEqual([cov.dirty, cov.special], [[], []]);
+  const served = loadProduct(m.dir, NAME).snapshot;
+  assert.ok(served.size > 0);
+  const byKey = new Map(cov.entries.map((e) => [e.key, e]));
+  for (const [rel, buf] of served) {
+    const e = byKey.get(`${PROTO}/${rel}`);
+    assert.ok(e, `${rel} is served, so it must be covered`);
+    assert.equal(e.oid, blobOf(buf, cov.commit.length), `${rel}: the served bytes are the fingerprinted bytes`);
+  }
+});
+
+test("hidden from git, not from the preview: ignored files (.gitignore in the prototype, info/exclude), skip-worktree and assume-unchanged edits refuse a request, drift an open question and lapse an approval", async () => {
+  const cases = [
+    ["a .gitignore inside the prototype folder", ({ m, commit }) => {
+      commit({ [`${PROTO}/.gitignore`]: "extra.html\n" });
+      return () => write(m.dir, { [`${PROTO}/extra.html`]: "<p>not committed, served</p>\n" });
+    }, `${PROTO}/extra.html`],
+    ["a rule in .git/info/exclude", ({ m }) => {
+      writeFileSync(join(m.dir, ".git", "info", "exclude"), "hidden.css\n");
+      return () => write(m.dir, { [`${PROTO}/hidden.css`]: "body{color:red}\n" });
+    }, `${PROTO}/hidden.css`],
+    ["skip-worktree", ({ m }) => {
+      g(m.dir, "update-index", "--skip-worktree", SPEC_FILE);
+      return () => write(m.dir, { [SPEC_FILE]: "# edited behind git's back\n" });
+    }, SPEC_FILE],
+    ["assume-unchanged", ({ m }) => {
+      g(m.dir, "update-index", "--assume-unchanged", `${PROTO}/index.html`);
+      return () => write(m.dir, { [`${PROTO}/index.html`]: "<!doctype html><title>edited</title>\n" });
+    }, `${PROTO}/index.html`],
+  ];
+  for (const [what, arrange, path] of cases) {
+    const ctx = setup();
+    const { m, run, request, approve, status } = ctx;
+    const act = arrange(ctx);
+    // Approved while clean; then the hidden change: git status sees nothing, the approval lapses.
+    const ref = await request("spec");
+    approve(ref);
+    act();
+    assert.equal(g(m.dir, "status", "--porcelain", "--", PROTO, SPEC_FILE), "", `${what}: git status shows nothing`);
+    let s = await status("spec");
+    assert.equal(s.gates[0].state, "changed", what);
+    assert.deepEqual(s.gates[0].uncommitted, [path], what);
+    // A request is refused, naming it.
+    const r = await run(["approval", "request", NAME, "spec", "Spec ready"]);
+    assert.equal(r.code, 1, what);
+    assert.match(r.err, new RegExp(`commit first: a covered file has uncommitted changes \\(${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`), what);
+    // An open question drifts (a fresh working copy: asked while clean, then the hidden change).
+    const fresh = setup();
+    const act2 = arrange(fresh);
+    const open = await fresh.request("spec");
+    act2();
+    s = await fresh.status("spec");
+    assert.deepEqual(s.gates[0].pending.map((p) => [p.ref, p.drifted]), [[open, true]], what);
+  }
+});
+
+test("special entries and renames: links, submodules, case-only renames and sparse checkout are refused or read as changed", async (t) => {
+  // A symbolic link in the prototype folder (the preview never follows it): refused, named.
+  let c = setup();
+  symlinkSync("/etc/hosts", join(c.m.dir, PROTO, "link.html"));
+  let r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, new RegExp(`${PROTO}/link.html is a symbolic link, submodule or other special entry on a covered path`));
+  // A committed symbolic link too.
+  c.commit({});
+  r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.match(r.err, /link\.html is a symbolic link, submodule or other special entry/);
+  // A named pipe (neither a file, a link nor a folder): refused, named.
+  c = setup();
+  execFileSync("mkfifo", [join(c.m.dir, PROTO, "pipe.html")]);
+  r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.match(r.err, new RegExp(`${PROTO}/pipe.html is a symbolic link, submodule or other special entry`));
+  // A submodule (gitlink) under a covered folder.
+  c = setup();
+  const head = g(c.m.dir, "rev-parse", "HEAD");
+  g(c.m.dir, "update-index", "--add", "--cacheinfo", `160000,${head},${PROTO}/sub`);
+  g(c.m.dir, "commit", "--quiet", "-m", "a gitlink");
+  r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, new RegExp(`${PROTO}/sub is a symbolic link, submodule or other special entry`));
+  // A case-only rename on disk (git with core.ignorecase may not report it): refused, and an approval lapses.
+  c = setup();
+  c.approve(await c.request("spec"));
+  renameSync(join(c.m.dir, PROTO, "index.html"), join(c.m.dir, PROTO, "INDEX.html"));
+  const s = await c.status("spec");
+  assert.equal(s.gates[0].state, "changed");
+  assert.ok(s.gates[0].uncommitted.includes(`${PROTO}/INDEX.html`) && s.gates[0].uncommitted.includes(`${PROTO}/index.html`), JSON.stringify(s.gates[0].uncommitted));
+  r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /commit first: 2 covered files have uncommitted changes/);
+  // Sparse checkout that leaves the prototype off the disk: what the preview would show is not what was
+  // committed, so it is refused.
+  c = setup();
+  try {
+    g(c.m.dir, "sparse-checkout", "set", "--no-cone", "/*", "!/products/");
+  } catch (e) {
+    t.diagnostic(`sparse checkout not available in this git: ${String(e.message).slice(0, 120)}`);
+    return;
+  }
+  r = await c.run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /commit first: \d+ covered files have uncommitted changes/);
 });
