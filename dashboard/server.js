@@ -1210,7 +1210,11 @@ export function createServer({
     verify.reset();
     repoCheck.patch((report) => withConfirmation(report, rec));
     studio(["notify", "--project", "studio", "--kind", "info", `${repo}: ${rec.checkId} confirmed by the Director in the Console${remote ? ` (remote, from ${remote.device.name})` : ""} until ${rec.expiresAt.slice(0, 10)}`], CONFIG_TIMEOUT_MS);
-    return redirect(send, `${repoHref(repo)}?done=confirmed`);
+    // The filter the page had (a fixed list, else none) and the row (a validated check id) come back with it.
+    const filter = parseFilter(form.get("status"), REPO_FILTERS);
+    // A confirmed check leaves every filter but "Confirmed", so only then does its row still exist to scroll to.
+    const row = (!filter || filter === "confirmed") && /^[a-z0-9][a-z0-9-]{0,39}$/.test(rec.checkId) ? `#check-${rec.checkId}` : "";
+    return redirect(send, `${repoHref(repo)}?done=confirmed${filter ? `&status=${filter}` : ""}${row}`);
   }
 
   // withConfirmation REPORT REC: the kept repository report with REC applied to its check (same repository

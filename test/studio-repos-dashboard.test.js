@@ -216,7 +216,7 @@ test("helpers: timeout, catalogue, links, relative times, groups for every repos
   assert.equal(repoGroup("brand-new"), "other");
   assert.equal(REPO_GROUPS.at(-1)[0], "other");
   const [c] = normaliseChecks([{ id: "x", status: "fail", title: "t", fix: null }], "repo");
-  assert.match(checkRow(c), /^<li data-status="fail" data-key="x"><details class="ob-check">/);
+  assert.match(checkRow(c), /^<li data-status="fail" data-key="x" id="check-x"><details class="ob-check">/);
   assert.match(checkRow(normaliseChecks([{ id: "y", status: "info", title: "t", fix: 5 }], "repo")[0]), /No further details/);
   const page = repoPage("a/b", { repo: "a/b", kind: "harness", checks: [] }, {}, {});
   assert.match(page, /Harness repository\./);

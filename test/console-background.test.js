@@ -326,10 +326,10 @@ test("rendering: Confirmed by the Director with dates; expires soon with Renew; 
   const entry = { repo: REPO, kind: "product", repoId: REPO_ID, checks: [confirmedCheck(good), confirmedCheck(soon), forged, { id: "access", status: "pass", title: "Access", fix: { steps: [] } }] };
   const ctx = { csrf: "c".repeat(64), cli: "studio" };
   const html = repoPage(REPO, entry, ctx, catalogue, { at: now, now, verify });
-  const row = (id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}">[^]*?</details></li>`).exec(html)[0];
+  const row = (id) => new RegExp(`<li data-status="[^"]*"[^>]* data-key="${id}" id="check-${id}">[^]*?</details></li>`).exec(html)[0];
   // confirmed: the check badge "Confirmed", the Director mark (the design system's person icon), the dates
   const g = row("secret-scanning");
-  assert.match(g, /^<li data-status="pass" data-confirmed data-key="secret-scanning">/);
+  assert.match(g, /^<li data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">/);
   assert.match(g, /<span class="ob-badge ob-badge--success"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-pass"\/><\/svg>Confirmed<\/span>/);
   assert.match(g, /<span class="ob-check__meta"><span class="ob-badge ob-badge--info"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Confirmed by the Director<\/span><\/span>/);
   assert.match(g, new RegExp(`<h3 class="ob-check__heading">Confirmed by the Director</h3><p class="studio-confirmed">Confirmed on <time datetime="${good.confirmedAt}">[^<]+</time>, expires <time datetime="${good.expiresAt}">[^<]+</time>\\.</p>`));
@@ -337,15 +337,15 @@ test("rendering: Confirmed by the Director with dates; expires soon with Renew; 
   assert.match(g, /Open the GitHub settings page/);
   // expiring within 14 days: a warning, "Expires soon", and the renew command with Copy
   const s = row("push-protection");
-  assert.match(s, /^<li data-status="warn" data-confirmed data-key="push-protection">/);
+  assert.match(s, /^<li data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">/);
   assert.match(s, /<\/svg>Expires soon<\/span>/);
   assert.match(s, /That is in 10 days: check it again on GitHub and renew it\./);
-  const form = (id, label) => new RegExp(`<p>Check it on GitHub first, then mark it here\\. It counts for 90 days\\.</p>\\n<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${"c".repeat(64)}"><input type="hidden" name="repo" value="example-org/example-repo"><input type="hidden" name="check" value="${id}"><button type="submit" class="ob-button ob-button--primary">${label}</button><a class="ob-link" href="https://github\\.com/[^"]+"[^>]*>Open the GitHub settings page`);
+  const form = (id, label) => new RegExp(`<p>Check it on GitHub first, then mark it here\\. It counts for 90 days\\.</p>\\n<form method="post" action="/repos/confirm" class="ob-cluster studio-confirm-form"><input type="hidden" name="csrf" value="${"c".repeat(64)}"><input type="hidden" name="repo" value="example-org/example-repo"><input type="hidden" name="check" value="${id}"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">${label}</button><a class="ob-link" href="https://github\\.com/[^"]+"[^>]*>Open the GitHub settings page`);
   assert.match(s, form("push-protection", "Renew"));
   assert.equal(s.split("Open the GitHub settings page").length, 2, "the link once, next to the button");
   // no valid record: needs you, with the command to confirm it
   const f = row("dependabot-alerts");
-  assert.match(f, /^<li data-status="manual" data-needs-you data-key="dependabot-alerts">/);
+  assert.match(f, /^<li data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts">/);
   assert.match(f, /<h3 class="ob-check__heading">Checked it yourself\?<\/h3>/);
   assert.match(f, form("dependabot-alerts", "Mark as checked"));
   assert.equal(f.split("Open the GitHub settings page").length, 2);
@@ -357,8 +357,8 @@ test("rendering: Confirmed by the Director with dates; expires soon with Renew; 
   assert.match(html, /1 warning\. 1 needs you\. 1 passed, 2 confirmed by you\./);
   // the Confirmed filter, server side
   const filtered = repoParts(entry, ctx, catalogue, { repo: REPO, filter: "confirmed", now, verify }).list;
-  assert.match(filtered, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" hidden>/);
-  assert.match(filtered, /<li data-status="pass" data-confirmed data-key="secret-scanning">/);
+  assert.match(filtered, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts" hidden>/);
+  assert.match(filtered, /<li data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">/);
   assert.match(filtered, /Showing checks you confirmed only\./);
   // without a CSRF token there is no form (only the settings link); without a state folder nothing is confirmed
   const bare = repoPage(REPO, entry, {}, catalogue, { now });
@@ -545,9 +545,9 @@ test("status endpoint: GET with the session only, same-origin, states and times 
 test("confirmations end to end: repository page, menu and overview; forged and missing records stay needs you", async () => {
   await server.health.repos.refresh();
   const b = (await request(`/health/repos/${REPO}`)).body;
-  assert.match(b, /<li data-status="pass" data-confirmed data-key="secret-scanning">[^]*?Confirmed by the Director<\/span>/);
-  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
-  assert.match(b, /<li data-status="manual" data-needs-you data-key="dependabot-alerts">/, "a forged record is ignored");
+  assert.match(b, /<li data-status="pass" data-confirmed data-key="secret-scanning" id="check-secret-scanning">[^]*?Confirmed by the Director<\/span>/);
+  assert.match(b, /<li data-status="warn" data-confirmed data-key="push-protection" id="check-push-protection">[^]*?Expires soon[^]*?name="check" value="push-protection"><input type="hidden" name="status" value=""><button type="submit" class="ob-button ob-button--primary">Renew<\/button>/);
+  assert.match(b, /<li data-status="manual" data-needs-you data-key="dependabot-alerts" id="check-dependabot-alerts">/, "a forged record is ignored");
   assert.match(b, /1 warning\. 1 needs you\. 1 passed, 2 confirmed by you\./);
   // the menu: amber (one needs you, one expiring); the overview card counts it apart
   assert.match(b, /example-repo<span class="ob-nav__status ob-nav__status--warn" role="img" aria-label="Needs attention, checked just now">/);
@@ -557,7 +557,7 @@ test("confirmations end to end: repository page, menu and overview; forged and m
   C.clearRecord(confirmations, soon0.id, Date.now());
   await sleep(2100); // the reader reads the records at most every 2 seconds
   const after2 = (await request(`/health/repos/${REPO}`)).body;
-  assert.match(after2, /<li data-status="manual" data-needs-you data-key="push-protection">/);
+  assert.match(after2, /<li data-status="manual" data-needs-you data-key="push-protection" id="check-push-protection">/);
   assert.match(after2, /2 need you\. 1 passed, 1 confirmed by you\./);
   C.writeRecord(confirmations, soon0, now0);
 });
