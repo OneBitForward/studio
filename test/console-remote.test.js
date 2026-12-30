@@ -251,7 +251,8 @@ test("a cross-site or same-site page load (a link in another app or site, a reop
     assert.equal(r.status, 200, path);
     assert.match(cookieOf(r), COOKIE_RE, path);
     assert.match(r.body, HOP(to), `${path} -> ${to}`);
-    assert.equal(r.body, remoteSessionPage(to), `${path}: the hop page only, no page and no notice`);
+    const unstamped = (b) => b.replace(/ data-rendered-at="\d+"/, ""); // the render time differs by a millisecond or so
+    assert.equal(unstamped(r.body), unstamped(remoteSessionPage(to)), `${path}: the hop page only, no page and no notice`);
   }
   // A typed address that is not a known page goes to the home page the same way.
   const typed = await remote("/no-such-page?x=1", { headers: { ...fresh, ...NAV } });
