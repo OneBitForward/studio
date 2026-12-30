@@ -420,12 +420,19 @@
           "value": "templates/product-repo/.github/dependabot.yml"
         },
         {
+          "type": "file",
+          "value": "templates/product/STATUS.md"
+        },
+        {
+          "type": "command",
+          "value": "studio product status"
+        },
+        {
           "type": "route",
           "value": "/health"
         }
       ],
       "wouldBe": [
-        "STATUS.md has no Maintain row: after Launch, studio product status shows the product as launched.",
         "Nothing starts maintenance work on a schedule yet: a planner session picks it up when someone asks."
       ]
     }

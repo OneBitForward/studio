@@ -23,7 +23,34 @@ test("status: the template shape parses, and the current stage is the first unfi
   assert.equal(s.current, "Spec and prototype");
   assert.deepEqual(s.fields, { product: "pantry", character: "crisp", accent: "violet", branch: "product/pantry-kickoff" });
   const done = STATUS("pantry", { stages: [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]] });
-  assert.equal(parseStatus(done, "pantry").current, "launched");
+  const launched = parseStatus(done, "pantry");
+  assert.equal(launched.ok, true, launched.errors.join("; "));
+  assert.equal(launched.current, "Maintain");
+  // A five-row file reads as Maintain not started, and gets the row in the result without being rewritten.
+  assert.equal(launched.stages.length, 6);
+  assert.deepEqual(launched.stages[5], { stage: "Maintain", state: "not started", date: "", approval: "" });
+  assert.equal(parseStatus(STATUS("pantry"), "pantry").stages.length, 6);
+});
+
+test("status: the Maintain row is optional, never a gate, and never finishes", () => {
+  const five = [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
+  const six = (state, date = "") => parseStatus(STATUS("pantry", { stages: [...five, ["Maintain", state, date, ""]] }), "pantry");
+  for (const state of ["not started", "in progress", "waiting for Director", "done"]) {
+    const s = six(state, state === "done" ? "2026-12-06" : "");
+    assert.equal(s.ok, true, s.errors.join("; "));
+    assert.equal(s.current, "Maintain");
+    assert.equal(s.stages[5].state, state);
+  }
+  // Odd spacing and case in the row are read the same way.
+  const odd = parseStatus(STATUS("pantry", { stages: five }).replace(/\n$/, "") + "\n|   maintain|in progress  |  |\t|\n", "pantry");
+  assert.equal(odd.ok, true, odd.errors.join("; "));
+  assert.deepEqual(odd.stages[5], { stage: "Maintain", state: "in progress", date: "", approval: "" });
+  // Maintain before Launch is finished is refused; so is a row out of order or twice.
+  const early = parseStatus(STATUS("pantry", { stages: [...five.slice(0, 4), ["Launch", "in progress", "", ""], ["Maintain", "in progress", "", ""]] }), "pantry");
+  assert.match(early.errors.join(), /started before/);
+  assert.equal(early.current, "Launch");
+  assert.match(parseStatus(STATUS("pantry", { stages: [...five, ["Maintain", "in progress", "", ""], ["Maintain", "in progress", "", ""]] }), "pantry").errors.join(), /once each/);
+  assert.match(parseStatus(STATUS("pantry", { stages: [["Maintain", "not started", "", ""], ...five] }), "pantry").errors.join(), /in that order/);
 });
 
 test("status: malformed trackers are reported, each with its reason", () => {
