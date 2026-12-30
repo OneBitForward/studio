@@ -208,3 +208,10 @@ test("review-guard: exactly one JSON array; unknown severity; credential shapes 
     assert.deepEqual(s.findings, []);
   }
 });
+
+test("addedSecrets: an added line that starts with ++ or -- is content, read by the hunk's own counts", () => {
+  const key = `${"AKIA"}${"ABCDEFGHIJKLMNOP"}`;
+  const diff = ["diff --git a/x.md b/x.md", "--- a/x.md", "+++ b/x.md", "@@ -1 +1,3 @@", "-old", `+++ ${key}`, `+-- b/${key}`, "+ok", "\\ No newline at end of file", "diff --git a/y.md b/y.md", "--- a/y.md", "+++ b/y.md", "@@ -2,2 +2 @@", "-a", "-b", `+${key}`].join("\n");
+  const hits = R.addedSecrets(diff);
+  assert.deepEqual(hits.map((h) => `${h.path}:${h.line}`), ["x.md:1", "x.md:2", "y.md:2"]);
+});

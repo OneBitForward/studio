@@ -3,6 +3,7 @@
 // client that reads that bare repository. No network, no real repository, no real state folder.
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -961,6 +962,35 @@ test("ship: a secret in any commit being published is refused, even when a later
   assert.throws(() => PR.historySecrets(k2.wt, g(k2.wt, "rev-parse", "HEAD~1"), g(k2.wt, "rev-parse", "HEAD"), { commits: 10, bytes: 10 }), /could not be scanned/);
 });
 
+test("historySecrets: framing bytes, NUL and very long messages never hide a secret in a message or a patch", async () => {
+  const k = await kickoff();
+  const fake = ["ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("");
+  const base = g(k.wt, "rev-parse", "HEAD");
+  const tree = g(k.wt, "rev-parse", "HEAD^{tree}");
+  // Commits written as raw objects, so the message can hold any byte (git commit would refuse some).
+  const commitWith = (parent, message, t = tree) => {
+    const body = `tree ${t}\nparent ${parent}\nauthor t <t@example.test> 1 +0000\ncommitter t <t@example.test> 1 +0000\n\n${message}`;
+    return execFileSync("git", ["-C", k.wt, "hash-object", "-t", "commit", "-w", "--stdin", "--literally"], { input: Buffer.from(body, "utf8"), encoding: "utf8" }).trim();
+  };
+  const cases = [`docs\n\u0002token = ${fake}`, `\u0001${"0".repeat(40)}\n\u0002 x \u0001 token = ${fake}`, `docs\u0000token = ${fake}`, `${"long line ".repeat(200000)}\ntoken = ${fake}\n`];
+  for (const msg of cases) {
+    const c = commitWith(base, msg);
+    const hits = PR.historySecrets(k.wt, base, c, { commits: 10, bytes: 32 * 1024 * 1024 });
+    assert.equal(hits.length, 1, JSON.stringify(msg.slice(0, 30)));
+    assert.equal(hits[0].where, "its message");
+    assert.equal(hits[0].commit, c);
+  }
+  // A forged frame in an earlier commit's message does not hide the next commit's patch.
+  const c1 = commitWith(base, "a\n\u0002");
+  commitIn(k.wt, { [`products/${NAME}/src/k.js`]: `++ ${fake}\n` }, "add");
+  const tip = g(k.wt, "rev-parse", "HEAD");
+  const t2 = g(k.wt, "rev-parse", "HEAD^{tree}");
+  const c2 = commitWith(c1, "b", t2);
+  const hits = PR.historySecrets(k.wt, base, c2, { commits: 10, bytes: 32 * 1024 * 1024 });
+  assert.deepEqual(hits.map((h) => [h.commit, h.where]), [[c2, `products/${NAME}/src/k.js:1`]]);
+  assert.ok(tip);
+});
+
 test("ship: gitleaks runs with the harness's config, no ignore file of the repository, over the published commits only", async () => {
   const { chmodSync } = await import("node:fs");
   const k = await kickoff();
@@ -1416,7 +1446,7 @@ test("ship: a raced push whose pull request was closed without a merge keeps the
 });
 
 test("next is retryable: a crash after the reset, or after the rebaseline, completes on the next run", async () => {
-  const guard = await import("../lib/product-lead-guard.js");
+  const guard = {};
   for (const when of ["after-reset", "after-rebaseline"]) {
     const k = await kickoff();
     commitIn(k.wt, DOCS);
@@ -1430,9 +1460,9 @@ test("next is retryable: a crash after the reset, or after the rebaseline, compl
       rebaselineMerged: (...a) => {
         calls += 1;
         if (calls === 1 && when === "after-reset") throw new Error("crashed after the reset");
-        const r = guard.rebaselineMerged(...a);
+        // This fixture has no checks baseline; the stand-in rebaseline succeeds.
         if (calls === 1) throw new Error("crashed after the rebaseline");
-        return r;
+        return { ok: true, accepted: 0, args: a.length };
       },
     };
     await assert.rejects(PR.next({ name: NAME }, ctx, { ...depsFor(), guard: crashing }), /crashed/);
@@ -1447,4 +1477,21 @@ test("next is retryable: a crash after the reset, or after the rebaseline, compl
     assert.equal(n.at(-1).nextTarget, null);
     await assert.rejects(PR.next({ name: NAME }, ctx, depsFor()), /already moved on/);
   }
+});
+
+test("next: a rebaseline that reports { ok: false } is not done; the transition stays for a retry", async () => {
+  const guard = await import("../lib/product-lead-guard.js");
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  assert.equal(await work(k, fakeGitHub(k.m)), "merged");
+  const { ctx } = ctxFor(k.m);
+  const failing = { ...guard, rebaselineMerged: () => ({ ok: false, accepted: 0, error: "it could not read the default branch" }) };
+  await assert.rejects(PR.next({ name: NAME }, ctx, { ...depsFor(), guard: failing }), /checks baseline could not be moved with it \(it could not read the default branch\)/);
+  const main = g(k.m.bare, "rev-parse", "refs/heads/main");
+  assert.equal(current(k).nextDone, false);
+  assert.deepEqual(current(k).nextTarget, { from: current(k).mergedSha, to: main });
+  const n = await PR.next({ name: NAME }, ctx, depsFor());
+  assert.equal(n.at(-1).nextDone, true);
+  assert.equal(n.at(-1).nextTarget, null);
 });
