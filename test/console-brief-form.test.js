@@ -107,7 +107,7 @@ test("GET /products/new: the form, with labels, hints, limits, the free accents 
   assert.equal(r.status, 200);
   assert.match(r.headers["content-security-policy"], /default-src 'self'/);
   const b = r.body;
-  assert.match(b, /<form class="studio-brief" method="post" action="\/products\/new" data-busy="Creating"/);
+  assert.match(b, /<form class="studio-brief" method="post" action="\/products\/new" data-draft="\/products\/new" data-busy="Creating"/);
   assert.match(b, /<input type="hidden" name="csrf" value="[0-9a-f]{64}">/);
   assert.match(b, /<label class="ob-field__label" for="f-name">Product name<\/label>\n<input class="ob-input" type="text" id="f-name" name="name" value="" required minlength="2" maxlength="32" pattern="[^"]+" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="f-name-hint">/);
   assert.match(b, /id="f-name-hint">2 to 32 characters: lowercase letters, digits and single hyphens/);
