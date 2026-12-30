@@ -1,6 +1,6 @@
 # Studio settings: single source of truth for `studio config`.
 # Fields (semicolon separated): KEY, kind, default, allowed, description, flags.
-# flags: cli-only = the dashboard shows the value but never changes it (security-relevant keys until remote identity exists).
+# flags: cli-only = only the Director, at a terminal: the dashboard shows the value but never changes it, and studio config set refuses it in an agent or CI session (security-relevant keys).
 # kind: enum (allowed is a | separated list, an empty item means "empty is valid"), text, path, digits (digits only, empty allowed), ident (letters, digits, _ . -), repos (comma-separated owner/name list, empty allowed),
 #   timerange (HH:MM-HH:MM, empty allowed), timezone (IANA name such as Europe/Bucharest, empty = system time zone).
 STUDIO_REVIEWER;enum;codex;codex|claude|both|none;Second reviewer for pull requests;cli-only

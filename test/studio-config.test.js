@@ -4,19 +4,58 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { withoutAgentMarkers } from "./agent-env.js";
+import { AGENT_MARKERS, AGENT_MARKER_PREFIXES } from "../lib/agent-markers.js";
 
 const studio = resolve("bin/studio");
 const hasJq = spawnSync("jq", ["--version"]).error === undefined;
 
-function setup(initial) {
+// setup(initial, extra): the Director at a terminal (no agent markers) unless extra adds some.
+function setup(initial, extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), "studio-config-"));
   const file = join(dir, "machine.local.env");
   if (initial !== undefined) writeFileSync(file, initial);
-  const env = { ...process.env, STUDIO_CONFIG_FILE: file };
+  const env = { ...withoutAgentMarkers(process.env), STUDIO_CONFIG_FILE: file };
   for (const k of Object.keys(env)) if (k.startsWith("STUDIO_") && k !== "STUDIO_CONFIG_FILE") delete env[k];
+  Object.assign(env, extra);
   const cfg = (...args) => spawnSync(studio, ["config", ...args], { env, encoding: "utf8" });
   return { file, cfg };
 }
+
+const SCHEMA = readFileSync(resolve("config/schema.txt"), "utf8");
+const CLI_ONLY = SCHEMA.split("\n").filter((l) => /^STUDIO_[A-Z0-9_]+;/.test(l) && l.endsWith(";cli-only")).map((l) => l.split(";")[0]);
+
+test("cli-only keys: config set refuses in an agent or CI session, for every such key; other keys are unchanged", () => {
+  assert.ok(CLI_ONLY.includes("STUDIO_PLANNER_REMOTE_CONTROL") && CLI_ONLY.includes("STUDIO_PLANNER_LOCAL_PORTS") && CLI_ONLY.includes("STUDIO_REVIEWER"));
+  // A value the schema accepts for each key, so only the marker can refuse it.
+  const valid = (key) => {
+    const [, kind, def, allowed] = SCHEMA.split("\n").find((l) => l.startsWith(`${key};`)).split(";");
+    if (kind === "enum") return allowed.split("|").find((v) => v !== "") ?? "";
+    return def;
+  };
+  for (const marker of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1" }, { CODEX_SANDBOX: "x" }, { CLAUDE_CODE_SSE_PORT: "1" }, { CI: "true" }, { GITHUB_ACTIONS: "" }]) {
+    for (const key of CLI_ONLY) {
+      const { file, cfg } = setup("", marker);
+      const r = cfg("set", key, valid(key));
+      assert.equal(r.status, 1, `${key} ${Object.keys(marker)}`);
+      assert.match(r.stderr + r.stdout, new RegExp(`studio config set ${key} refused: this looks like an agent or CI session \\(${Object.keys(marker)[0]} set\\)\\. ${key} is cli-only: only the Director sets it, at a terminal\\.`));
+      assert.equal(readFileSync(file, "utf8"), "", "nothing was written");
+    }
+    const { cfg } = setup("", marker);
+    assert.equal(cfg("set", "STUDIO_CODEX_MODEL", "x").status, 0, "a key that is not cli-only is unchanged");
+    assert.equal(cfg("get", "STUDIO_PLANNER_REMOTE_CONTROL").status, 0, "reading stays open");
+  }
+  // The Director at a terminal sets each of them.
+  for (const key of CLI_ONLY) {
+    const { cfg } = setup("");
+    assert.equal(cfg("set", key, valid(key)).status, 0, key);
+  }
+  // The shell's marker list is lib/agent-markers.js's.
+  const sh = readFileSync(resolve("lib/config.sh"), "utf8");
+  assert.deepEqual(/^CONFIG_AGENT_MARKERS="([^"]*)"/m.exec(sh)[1].split(" "), [...AGENT_MARKERS]);
+  assert.deepEqual(/^CONFIG_AGENT_PREFIXES="([^"]*)"/m.exec(sh)[1].split(" "), [...AGENT_MARKER_PREFIXES]);
+  assert.match(readFileSync(resolve("docs/commands-and-settings.md"), "utf8"), /cli-only[^\n]*only the Director, at a terminal/);
+});
 
 test("list shows defaults when no file exists", () => {
   const { cfg } = setup();

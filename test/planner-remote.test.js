@@ -139,6 +139,38 @@ test("remoteCheck: variables and settings that switch Remote Control off refuse 
     refusal(true, /20-rc\.json sets disableRemoteControl\. Start with --no-remote/);
     writeFileSync(join(sys, "managed-settings.d", "20-rc.json"), "{");
     assert.throws(() => check(true), (e) => e.code === "managed-settings" && /20-rc\.json is not valid JSON/.test(e.message));
+    rmSync(join(sys, "managed-settings.d"), { recursive: true });
+    // remoteControlAtStartup in managed settings: refused the same way when remote is not requested.
+    writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ remoteControlAtStartup: true }));
+    refusal(false, /the managed settings file .*managed-settings\.json sets remoteControlAtStartup, so this planner session would be reachable/, "remote-at-startup");
+    check(true);
+    writeFileSync(join(sys, "managed-settings.json"), "{}");
+    // Claude Code's global config (~/.claude.json, or CLAUDE_CONFIG_DIR/.claude.json): /config may keep the switch there.
+    const global = join(home, ".claude.json");
+    writeFileSync(global, JSON.stringify({ numStartups: 3, remoteControlAtStartup: true }));
+    refusal(false, /\.claude\.json sets remoteControlAtStartup/, "remote-at-startup");
+    check(true);
+    writeFileSync(global, JSON.stringify({ remoteControlAtStartup: false }));
+    assert.deepEqual(check(false), []);
+    const alt = join(home, "alt");
+    mkdirSync(alt);
+    writeFileSync(join(alt, ".claude.json"), JSON.stringify({ remoteControlAtStartup: true }));
+    assert.throws(() => P.remoteCheck({ remote: false, pane, env: { ...env, CLAUDE_CONFIG_DIR: alt } }), (e) => e.code === "remote-at-startup" && e.message.includes(join(alt, ".claude.json")), "CLAUDE_CONFIG_DIR's global config, not the home folder's");
+    // Unreadable (mid-write, not JSON, an array): a note, never a refusal, and never its contents.
+    for (const bad of ["{\"remoteControlAtStartup\": tr", "[]"]) {
+      writeFileSync(global, bad);
+      const notes = check(false);
+      assert.equal(notes.length, 1);
+      assert.match(notes[0], /could not read .*\.claude\.json to check remoteControlAtStartup/);
+      assert.ok(!notes[0].includes("tr\""), "no file content in the note");
+    }
+    rmSync(global);
+    assert.deepEqual(check(false), [], "no global config: nothing to say");
+    assert.deepEqual(P.readGlobalConfig({}), {});
+    assert.deepEqual(P.readGlobalConfig({ HOME: "relative" }), {});
+    mkdirSync(global);
+    assert.equal(P.readGlobalConfig(env).unreadable, true, "a folder is not a config file");
+    rmSync(global, { recursive: true });
     // A user settings file that cannot be read refuses, as for every start.
     writeFileSync(user, "{");
     assert.throws(() => check(false), (e) => e.code === "user-settings");
@@ -334,6 +366,12 @@ test("skill: with STUDIO_PLANNER_REMOTE=1 routine questions go in the conversati
   assert.match(part, /remote {2}requested: this planner session was started with Remote Control \(STUDIO_PLANNER_REMOTE=1\)/, "the exact status line the harness prints");
   assert.match(part, /Routine questions \(`question`, `feedback`, `proposal-low-risk`[^)]*\) are asked directly in the conversation/);
   assert.match(part, /wait for the Director's reply/);
+  // "Requested" is not "connected": one fixed-shape notice, no question text; no reply on resume: studio ask.
+  assert.match(part, /"Requested" does not mean the app is connected/);
+  assert.match(part, /run exactly one notice, with this fixed text and nothing else \(no question text, no names other than the product's, no secrets\): `studio notify --project <name> --kind info "<name> planner is waiting for you in the Claude app"`/);
+  assert.match(part, /If you are resumed or asked to continue and the question has no reply, do not assume an answer: ask it again through `studio ask`/);
+  assert.ok(P.loadCatalogue().allow.includes("Bash(studio notify *)"), "the notice runs without asking");
+  assert.ok(P.excludedCommands(P.loadCatalogue(), "pantry").includes("studio notify *"), "and outside the sandbox (it sends to Telegram)");
   for (const a of ["deploy", "migration", "spend", "publish", "security-exception", "harness-rule"]) assert.ok(part.includes(`\`${a}\``), a);
   assert.match(part, /still goes through `studio ask` with the honest `--action`/);
   assert.match(part, /An answer typed into the conversation never counts as approval for these/);
