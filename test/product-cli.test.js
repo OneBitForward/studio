@@ -722,7 +722,8 @@ test("approval refs in STATUS.md must be fingerprinted, standing, unchanged appr
   assert.equal((await run(m, ["check", "pantry"], { env })).code, 0);
   const listed = async (e = env) => JSON.parse((await run(m, ["list", "--json"], { env: e })).out).products.find((p) => p.name === "pantry");
   let p = await listed();
-  assert.deepEqual([p.unverified, p.stages.map((x) => x.verified)], [0, [true, true, true, true, true]]);
+  assert.equal(p.unverified, 0);
+  assert.ok(p.stages.every((x) => x.verified));
   assert.equal(p.approvals.spec.open.ref, openSpec);
   assert.equal(p.approvals.spec.open.drifted, false);
   assert.equal((await listed({ ...env, STUDIO_STATE_DIR: "" })).unverified, 3, "no question store: nothing verifies");

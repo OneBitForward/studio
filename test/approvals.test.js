@@ -9,7 +9,7 @@ import { main as directorMain } from "../lib/director-cli.js";
 import { ask, findQuestion, record } from "../lib/director.js";
 import { approvalSummary, bindingOf, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords } from "../lib/approvals.js";
 import { approvalRecordFor, bindingProblem, recordPayload, recordProblem, sha256, viaOf } from "../lib/approval-record.js";
-import { g, monorepo, productFiles, write } from "./product-fixtures.js";
+import { STATUS, g, monorepo, productFiles, write } from "./product-fixtures.js";
 
 const NAME = "pantry";
 const SPEC_FILE = `docs/products/${NAME}/spec.md`;
@@ -20,10 +20,10 @@ function setup({ extra = {} } = {}) {
   const state = join(m.root, "state");
   mkdirSync(state, { mode: 0o700 });
   const env = { ...m.env, STUDIO_STATE_DIR: state };
-  const run = async (args, more = {}) => {
+  const run = async (args, more = {}, ctxMore = {}) => {
     const out = [];
     const err = [];
-    const code = await main(args, { env: { ...env, ...more }, cwd: m.dir, out: (s) => out.push(s), err: (s) => err.push(s) });
+    const code = await main(args, { env: { ...env, ...more }, cwd: m.dir, out: (s) => out.push(s), err: (s) => err.push(s), ...ctxMore });
     return { code, out: out.join("\n"), err: err.join("\n") };
   };
   const commit = (files, message = "change") => {
@@ -526,4 +526,22 @@ test("stored covers: a question is checked against the paths it covered, not tod
   const s = await status("spec");
   assert.equal(s.gates[0].state, "changed");
   assert.deepEqual(s.gates[0].changed, [SPEC_FILE]);
+});
+
+test("preview: a lapsed approval is a warning there, not a refusal (the changed files are shown to be approved again)", async () => {
+  const { m, request, approve, run } = setup();
+  const ref = await request("spec");
+  approve(ref);
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", ref], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  write(m.dir, { [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }), [SPEC_FILE]: readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nOne more line.\n" });
+  const out = join(m.root, "shots");
+  const chromeRunner = async ({ shots }) => {
+    for (const s of shots) writeFileSync(s.file, "png");
+    return { results: shots.map(() => ({ ok: true })), blocked: [] };
+  };
+  const r = await run(["preview", NAME, "--screenshots", out], { STUDIO_CHROME: process.execPath }, { chromeRunner });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, new RegExp(`^warning STATUS.md stage Spec and prototype: approval ref ${ref} changed since the approval \\(docs/products/pantry/spec.md\\)`, "m"));
+  const st = await run(["status", NAME]);
+  assert.equal(st.code, 1, "status still reports it");
 });

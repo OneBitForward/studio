@@ -40,7 +40,7 @@
     },
     {
       "rule": "Bash(studio product approval status *)",
-      "reason": "Whether a gate approval still covers the files as they are now (skill 2.12)."
+      "reason": "Whether a gate approval still covers the files as they are now, or the commit being deployed (skill 2.12a, 2.26)."
     },
     {
       "rule": "Bash(studio product list)",
