@@ -4,7 +4,7 @@
 
 Every product goes through the same six stages, in this order. Agents do the work; you describe what you want, answer questions and give the approvals that matter. This page shows who does what in each stage, what you personally do, which files come out of it, and what has to happen before the next stage starts.
 
-The same model drives the Product lifecycle page of Studio Console (`studio console`, then Product lifecycle), which also shows where each of your products is. Tests fail when a command or file named here stops existing, or when the approvals here differ from the code.
+The same model drives the Product lifecycle page of Studio Console (`studio console`, then Product lifecycle); the Products page shows where each of your products is. Tests fail when a command or file named here stops existing, or when the approvals here differ from the code.
 
 Status: **Live** works today. **Partly built** works, with the missing pieces named. **Planned** is agreed but not built.
 
@@ -56,7 +56,7 @@ Who: you, planner session.
 
 What you do:
 
-- Start the product with New product on the Product lifecycle page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief; then press Start planning there or on the product's card.
+- Start the product with New product on the Products page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief; then press Start planning on the product's card.
 - Or start it in a terminal with studio product new. It prints the next steps in order: fill in brief.md, then start the planner with studio product start NAME. The planner runs in its own terminal session with the studio's permission allowlist and does not start while the brief is still the template. Attach to it with studio product attach NAME to answer its prompts there.
 - Answer the planner's one batch of questions, and correct any assumption it wrote down.
 

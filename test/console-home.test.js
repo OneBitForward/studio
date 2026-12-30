@@ -54,7 +54,7 @@ test("home page: every section, in order: questions, waiting planners, repositor
   assert.match(html, /Waiting for input since <time datetime="2026-12-29T11:45:00.000Z">11:45 UTC<\/time>\./);
   assert.match(html, /class="ob-command[^"]*"[^]*?studio product attach pantry/);
   assert.match(html, /data-ob-copy-target=/, "the command has the design system's Copy button");
-  assert.match(html, /<a class="ob-link" href="\/lifecycle#planner-pantry">/);
+  assert.match(html, /<a class="ob-link" href="\/products#planner-pantry">/);
   // c. the repository with checks that need you, linked with the Needs-you filter; no Mark-as-checked here.
   const repos = html.slice(html.indexOf('id="home-repos"'), html.indexOf(`id="${HOME_HEALTH_ID}"`));
   assert.match(repos, new RegExp(`<a class="studio-pointer" href="/health/repos/${REPO}\\?status=manual">`));
@@ -187,7 +187,7 @@ test("pieces: area lines, since times, repository needs, expiring confirmations"
 test("menu: Needs you is first, with a count of open questions and waiting planners only", () => {
   const v = view([fresh("machine", {})]);
   const html = navMenu("", v, { questions: 2, planners: 1 });
-  assert.match(html, /^<nav aria-label="Console"><p class="ob-nav__heading">Studio<\/p><ul class="ob-nav"><li><a class="ob-nav__link" href="\/"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<span class="ob-count" data-needs-count>3<span class="ob-visually-hidden"> waiting<\/span><\/span><\/a><\/li><li class="ob-nav__item"><a class="ob-nav__link" href="\/health">/);
+  assert.match(html, /^<nav aria-label="Console"><p class="ob-nav__heading">Work<\/p><ul class="ob-nav"><li><a class="ob-nav__link" href="\/"><svg class="ob-icon" aria-hidden="true"><use href="#ob-icon-user"\/><\/svg>Needs you<span class="ob-count" data-needs-count>3<span class="ob-visually-hidden"> waiting<\/span><\/span><\/a><\/li><li><a class="ob-nav__link" href="\/products">[^]*?<\/a><\/li><li><a class="ob-nav__link" href="\/questions">[^]*?<\/a><\/li><li><a class="ob-nav__link" href="\/products">[^]*?<\/a><\/li><li><a class="ob-nav__link" href="\/questions">[^]*?<\/a><\/li><li class="ob-nav__item"><a class="ob-nav__link" href="\/health">/);
   assert.equal((html.match(/data-needs-count/g) || []).length, 1);
   for (const needs of [null, undefined, {}, { questions: 0, planners: 0 }, { questions: null, planners: null }, { questions: -2, planners: 1.5 }, { questions: "3" }]) {
     assert.doesNotMatch(navMenu("", v, needs), /data-needs-count/, JSON.stringify(needs));
@@ -441,12 +441,12 @@ test("a Console without its state folder: the home page says the questions could
 
 // ---------- review round ----------
 
-test("the Product lifecycle page's menu count is the one after its own session read", async () => {
+test("the Products page's menu count is the one after its own session read", async () => {
   setSessions([]);
   await request("/"); // count: no waiting planner
   setSessions([{ name: "pantry", started: "2026-12-29T10:00:00.000Z", state: "waiting for input" }]);
   const open = readLines(paths(stateDir).questions).filter((x) => findQuestion(stateDir, x.ref)?.status === "open").length;
-  const page = await request("/lifecycle");
+  const page = await request("/products");
   assert.equal(page.status, 200);
   assert.equal(Number((/data-needs-count>(\d+)</.exec(page.body) || [])[1] ?? 0), open + 1);
   setSessions([]);
@@ -459,7 +459,7 @@ test("error pages lead back to Needs you", async () => {
   assert.ok(!nf.body.includes("Back to Health"));
 });
 
-test("planner sessions are read once for quick reloads (home and Lifecycle share it); Start and Stop clear it", async () => {
+test("planner sessions are read once for quick reloads (home and Products share it); Start and Stop clear it", async () => {
   const s = createServer({ studioCommand: UNLINKED, studioBin: join(dir, "studio"), codexHome: join(dir, "no-codex"), harnessStatus: async () => null, stateDir, sessionsCacheMs: 60_000 });
   await new Promise((r) => s.listen(0, "127.0.0.1", r));
   const p = s.address().port;
@@ -480,12 +480,12 @@ test("planner sessions are read once for quick reloads (home and Lifecycle share
     const before = sessionReads();
     assert.match((await req("/", { headers: { Cookie: c } })).body, /<code>pantry<\/code>/);
     await req("/", { headers: { Cookie: c } });
-    await req("/lifecycle", { headers: { Cookie: c } });
+    await req("/products", { headers: { Cookie: c } });
     assert.equal(sessionReads(), before + 1, "one read for three quick views");
     setSessions([]);
     assert.match((await req("/", { headers: { Cookie: c } })).body, /<code>pantry<\/code>/, "still the kept read");
     const form = new URLSearchParams({ csrf: token, name: "pantry" }).toString();
-    const stop = await req("/lifecycle/planner/stop", { method: "POST", headers: { Cookie: c, Origin: `http://127.0.0.1:${p}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(form) }, body: form });
+    const stop = await req("/products/planner/stop", { method: "POST", headers: { Cookie: c, Origin: `http://127.0.0.1:${p}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(form) }, body: form });
     assert.equal(stop.status, 303);
     const after = await req("/", { headers: { Cookie: c } });
     assert.ok(!after.body.includes("<code>pantry</code>"), "Stop cleared the kept read");

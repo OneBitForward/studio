@@ -263,7 +263,7 @@ ${textInput("c_ruled", "Ruled out", "Anything that is out of the question for th
  */
 export function newProductPage(ctx, { looks, values = EMPTY, errors = [], failure = null } = {}) {
   const v = { ...EMPTY, ...values };
-  const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/lifecycle">Product lifecycle</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
+  const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/products">Products</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
   const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares the product's own working copy with this brief, then you start the planner.", above);
   let notice = "";
   if (looks?.state === "several-repos") {
@@ -277,7 +277,7 @@ export function newProductPage(ctx, { looks, values = EMPTY, errors = [], failur
       extra: `<p>The form needs them. To see why, run:</p>${codeBlock(cliCommand(ctx, "product looks"), { label: "See why in a terminal" })}`,
     });
   }
-  if (notice) return layout({ title: "New product", current: "lifecycle", body: `${head}\n${notice}`, ctx });
+  if (notice) return layout({ title: "New product", current: "products", body: `${head}\n${notice}`, ctx });
   const fail = failure
     ? callout("danger", "The product was not created", failure.message, {
         role: errors.length ? "" : "alert",
@@ -312,11 +312,11 @@ ${lookFields(looks, v, errors)}
 </section>
 <div class="studio-brief__actions">
 <button type="submit" class="ob-button ob-button--primary">Create product</button>
-<a class="ob-button ob-button--secondary" href="/lifecycle">Cancel</a>
+<a class="ob-button ob-button--secondary" href="/products">Cancel</a>
 <p class="ob-field__hint">Creating takes up to a minute: it checks the repository against GitHub and prepares the working copy. Nothing is committed or pushed.</p>
 </div>
 </form>`;
-  return layout({ title: errors.length || failure ? "Problem: New product" : "New product", current: "lifecycle", body, ctx });
+  return layout({ title: errors.length || failure ? "Problem: New product" : "New product", current: "products", body, ctx });
 }
 
 /** failureCommands(ctx, args, timedOut): what to run in a terminal after a failure (the name is already valid). */
@@ -329,12 +329,12 @@ export function failureCommands(ctx, { name, character, accent }, timedOut) {
 
 /** createdPage(ctx, result): the product exists and its brief is filled; the next step as a command to copy. */
 export function createdPage(ctx, result) {
-  const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/lifecycle">Product lifecycle</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
+  const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/products">Products</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
   if (!result) {
     const body = `${titlebar("New product", "", "", above)}
-${callout("info", "This result is no longer here", "The Console keeps the result of a new product for an hour, until it restarts. Your products and their next steps are on the Product lifecycle page.", { role: "status" })}
-<p><a class="ob-button ob-button--primary" href="/lifecycle#products">Your products</a></p>`;
-    return layout({ title: "New product", current: "lifecycle", body, ctx });
+${callout("info", "This result is no longer here", "The Console keeps the result of a new product for an hour, until it restarts. Your products and their next steps are on the Products page.", { role: "status" })}
+<p><a class="ob-button ob-button--primary" href="/products">Your products</a></p>`;
+    return layout({ title: "New product", current: "products", body, ctx });
   }
   const body = `${titlebar(`${result.name} is ready for the planner`, "", "", above)}
 ${callout("success", "Product created", `The working copy of ${result.name} is ready, with your brief in docs/products/${result.name}/brief.md. Nothing was committed or pushed.`, { role: "status" })}
@@ -347,6 +347,6 @@ ${codeBlock(plannerCommand(ctx, result), { label: "Start the planner" })}
 ${result.worktree ? "" : `<p>The studio did not say where the working copy is. This command shows it:</p>${codeBlock(cliCommand(ctx, `product status ${result.name}`), { label: "Find the working copy" })}`}
 <p class="ob-text-secondary">To read or add to the brief first, open <code>docs/products/${esc(result.name)}/brief.md</code> in that folder.</p>
 </section>
-<p class="ob-cluster"><a class="ob-button ob-button--secondary" href="/lifecycle#products">See it in Your products</a><a class="ob-link" href="${NEW_PRODUCT}">Start another product</a></p>`;
-  return layout({ title: `${result.name} created`, current: "lifecycle", body, ctx });
+<p class="ob-cluster"><a class="ob-button ob-button--secondary" href="/products">See it in Products</a><a class="ob-link" href="${NEW_PRODUCT}">Start another product</a></p>`;
+  return layout({ title: `${result.name} created`, current: "products", body, ctx });
 }

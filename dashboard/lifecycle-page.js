@@ -1,8 +1,9 @@
-// The Product lifecycle page: server-rendered from lifecycle/model.json on every request, with the
-// Director's products from `studio product list --json`. Everything is readable without JavaScript:
+// The Product lifecycle page (lifecyclePage) and the Products page (productsPage). Both are server-rendered
+// from lifecycle/model.json on every request; the Products page adds the Director's products from
+// `studio product list --json`. The lifecycle page is the reference: explanation, diagram and stages. Everything is readable without JavaScript:
 // every stage's details are on the page as sections the diagram links to. dashboard/app.js (with
 // lifecycle-client.js) only shows the selected stage's section and hides the others until found.
-import { layout, cliCommand } from "./pages.js";
+import { layout, cliCommand, titlebar } from "./pages.js";
 import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
 import { STAGE_TITLES, gateFacts } from "../lib/lifecycle.js";
@@ -161,9 +162,9 @@ export function waitingFor(p) {
 
 // ---------- planner sessions ----------
 
-export const PLANNER_START = "/lifecycle/planner/start";
-export const PLANNER_STOP = "/lifecycle/planner/stop";
-export const PLANNER_ACCEPT = "/lifecycle/planner/accept";
+export const PLANNER_START = "/products/planner/start";
+export const PLANNER_STOP = "/products/planner/stop";
+export const PLANNER_ACCEPT = "/products/planner/accept";
 const SESSION_STATES = ["running", "waiting for input", "ended"];
 const REMOTE_STATES = ["requested", "off"];
 
@@ -258,7 +259,7 @@ const plannerForm = (action, name, csrf, label, primary) =>
 // only what is shown (it refuses when the files changed since). Otherwise, and when the listing could not
 // compare in its time budget, the card gives the terminal command that lists everything and accepts it. It
 // restarts nothing. from: "home" returns to Needs you.
-export function acceptBlock(name, pending, ctx, from = "lifecycle") {
+export function acceptBlock(name, pending, ctx, from = "products") {
   const review = cmd(`studio product accept-check-files ${name}`, ctx, "Review and accept at a terminal");
   if (pending.unknown) return `<div class="lc-accept"><p class="small">The checks guard could not compare the check files in time. Run this to see what changed and accept it:</p>${review}</div>`;
   if (pending.more) return `<div class="lc-accept"><p class="small">Its check commands ask you first: it changed ${esc(String(pending.files.length + pending.more))} check files, more than this page can show. Review the whole list and accept it at a terminal:</p>${review}</div>`;
@@ -300,7 +301,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
     .map((s, i) => {
       const cls = at < 0 ? "todo" : i < at ? "done" : i === at ? "current" : "todo";
       const word = cls === "done" ? "finished" : cls === "current" ? "current stage" : "not reached yet";
-      return `<li class="lc-track__step is-${cls}"${cls === "current" ? ' aria-current="step"' : ""}><a href="#stage-${esc(s.id)}" data-stage-link="${esc(s.id)}">${cls === "done" ? icon("check") : `<span class="lc-track__num" aria-hidden="true">${i + 1}</span>`}<span>${esc(s.short ?? s.title)}</span><span class="ob-visually-hidden">, ${word}</span></a></li>`;
+      return `<li class="lc-track__step is-${cls}"${cls === "current" ? ' aria-current="step"' : ""}><a href="/lifecycle#stage-${esc(s.id)}">${cls === "done" ? icon("check") : `<span class="lc-track__num" aria-hidden="true">${i + 1}</span>`}<span>${esc(s.short ?? s.title)}</span><span class="ob-visually-hidden">, ${word}</span></a></li>`;
     })
     .join("");
   const w = waitingFor(p);
@@ -325,22 +326,33 @@ function productsSection(model, products, ctx, sessions, guards, remote) {
   } else if (!products || products.state !== "ok") {
     body = callout("warning", "Your products could not be read", products?.message ?? "The product list is not available right now.", {
       role: "status",
-      extra: `<p>The rest of this page does not depend on it. To see why, run:</p>${cmd("studio product list", ctx, "List products")}`,
+      extra: `<p>To see why, run:</p>${cmd("studio product list", ctx, "List products")}`,
     });
   } else if (products.products.length === 0) {
-    body = emptyState("No products yet", "Start your first product with New product: you write the brief in a form, and the studio prepares a separate working copy with it. Or use this command, then fill in the brief in that copy.", `<p><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a></p>${cmd("studio product new NAME", ctx, "Start a product")}`, "plus");
+    body = emptyState("No products yet", "Start your first product with New product: you write the brief in a form, and the studio prepares a separate working copy with it.", `<p><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a></p>${cmd("studio product new NAME", ctx, "Start a product")}`, "plus");
   } else {
     body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions, guards, remote)).join("\n")}</ul>`;
   }
   const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
   const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
-  const add = products?.state === "ok" && products.products.length ? `<a class="ob-button ob-button--primary ob-button--sm" href="${NEW_PRODUCT}">${icon("plus")}New product</a>` : "";
-  return `<section class="lc-products" id="products" aria-labelledby="products-h"><div class="lc-products__head"><h2 id="products-h">Your products</h2>${add}</div>${repo}${body}${skipped}</section>`;
+  return `<section class="lc-products" aria-label="Products">${repo}${body}${skipped}</section>`;
+}
+
+/**
+ * productsPage(model, products, ctx, sessions, guards, remote): the Director's products, one card each (its
+ * stage, who it waits for, the planner session with Start planning, Stop and Accept these changes), and the
+ * New product button. The explanation of the stages is on the Product lifecycle page, which the cards link to.
+ */
+export function productsPage(model, products, ctx = {}, sessions = null, guards = null, remote = null) {
+  const add = products?.state === "ok" && products.products.length ? `<a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a>` : "";
+  const head = titlebar("Products", add, "Where each product is, and what it waits for. How a product gets from idea to launch is on the Product lifecycle page.");
+  const body = `<div class="lc lc-page">\n${head}\n${productsSection(model, products, ctx, sessions, guards, remote)}\n</div>`;
+  return layout({ title: "Products", current: "products", body, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
 // ---------- the page ----------
 
-export function lifecyclePage(model, products, ctx = {}, sessions = null, guards = null, remote = null) {
+export function lifecyclePage(model, ctx = {}) {
   const stages = list(model.stages);
   const counts = { live: 0, partly: 0, planned: 0 };
   for (const s of stages) counts[lcStatus(s.status)]++;
@@ -359,7 +371,7 @@ export function lifecyclePage(model, products, ctx = {}, sessions = null, guards
   const body = `<div class="arch lc" data-lc data-lc-stages="${esc(stages.map((s) => s.id).join(" "))}">
 <header class="arch-hero">
 <div class="hero-text"><p class="eyebrow">Product lifecycle</p><h1>${esc(model.title)}</h1><p class="lede">${esc(model.intro)}</p></div>
-<div class="hero-side"><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a><a class="ob-button ob-button--secondary" href="#products">Where your products are</a>
+<div class="hero-side"><p><a class="ob-link" href="/products">Your products and what each one waits for are on the Products page.</a></p>
 <p class="muted small">${counts.live} live &middot; ${counts.partly} partly built &middot; ${counts.planned} planned</p></div>
 </header>
 <ul class="legend" aria-label="What the styles mean">${legend}<li class="lg"><span class="swatch lc-swatch-you" aria-hidden="true"></span><span><strong>You approve</strong> <span class="lg-text">the stage waits for your answer</span></span></li></ul>
@@ -374,7 +386,6 @@ export function lifecyclePage(model, products, ctx = {}, sessions = null, guards
 <details class="lc-roles"><summary>Who is who</summary><dl>${roles}</dl></details>
 ${stages.map((s, i) => stagePane(model, s, i, ctx)).join("\n")}
 </section>
-${productsSection(model, products, ctx, sessions, guards, remote)}
 <section class="lc-loops" id="loops" aria-labelledby="loops-h"><h2 id="loops-h">The two loops</h2>
 <div class="flow-grid">${list(model.loops).map(loopCard).join("\n")}</div></section>
 <section class="lc-channels" id="channels" aria-labelledby="channels-h"><h2 id="channels-h">Where you answer</h2>

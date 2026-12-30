@@ -10,15 +10,21 @@ export { esc, plural, fixParts, renderFix, catalogueEntry };
 
 export const APP = "Studio Console";
 
-// The Console's entry page ("Needs you", home-page.js) is the first menu item; then Health and its areas;
-// then these. Health's sub-entries come from the status board (data, not code).
+// The menu has two groups. "Work" is what is used every day, in this order: Needs you (the Console's entry
+// page, home-page.js), Products, Questions, Health (its sub-entries come from the status board: data, not
+// code). "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
 export const HOME = "/";
-const NAV = [
+const WORK_BEFORE_HEALTH = [
+  ["/products", "products", "Products", "copy"],
   ["/questions", "questions", "Questions", "info"],
-  ["/settings", "settings", "Settings", "menu"],
-  ["/architecture", "architecture", "Architecture", "monitor"],
+];
+// LESSONS SLOT: the Lessons page goes here, right after Health, as the last item of the Work group.
+const WORK_AFTER_HEALTH = [];
+const REFERENCE = [
   ["/lifecycle", "lifecycle", "Product lifecycle", "help"],
+  ["/architecture", "architecture", "Architecture", "monitor"],
   ["/design-system", "design-system", "Design system", "mark"],
+  ["/settings", "settings", "Settings", "menu"],
 ];
 
 // shellQuote: a path as one shell word (only when it needs quoting).
@@ -132,8 +138,16 @@ export function navMenu(current = "", view = DEFAULT_VIEW, needs = null) {
     ...(children.length ? { children } : {}),
   };
   const home = { href: HOME, label: "Needs you", icon: "user", current: current === "home" };
-  const rest = NAV.map(([href, key, label, ic]) => ({ href, label, icon: ic, current: current === key }));
-  return withCount(ds.nav({ label: "Console", heading: "Studio", items: [home, health, ...rest] }), needsCount(needs));
+  const work = [home, ...WORK_BEFORE_HEALTH.map(item), health, ...WORK_AFTER_HEALTH.map(item)];
+  // One <nav> with two lists: the design system renders the first; the Reference group (a label and a list,
+  // pushed to the bottom of the menu by console.css) closes it.
+  const top = ds.nav({ label: "Console", heading: "Work", items: work });
+  const reference = `<div class="studio-nav__ref"><p class="ob-nav__heading">Reference</p><ul class="ob-nav">${REFERENCE.map((r) => ds.navItem(item(r))).join("")}</ul></div>`;
+  return withCount(top.replace(/<\/nav>$/, `${reference}</nav>`), needsCount(needs));
+
+  function item([href, key, label, ic]) {
+    return { href, label, icon: ic, current: current === key };
+  }
 }
 
 // barCount: the "Needs you" count on the narrow top bar's Menu button, so it is seen without opening the menu

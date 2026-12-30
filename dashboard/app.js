@@ -571,7 +571,10 @@ function startArchitecture(m, data) {
 // Product lifecycle page: the logic lives in lifecycle-client.js (pure, tested); this only touches the DOM.
 // Without this script every stage's section is on the page and the diagram's links jump to it.
 const lcPage = document.querySelector("[data-lc][data-lc-stages]");
-if (lcPage) {
+if (lcPage && /^#(products$|planner-)/.test(location.hash)) {
+  // The products moved to the Products page: an old #products or #planner-<name> address goes there.
+  location.replace(`/products${location.hash === "#products" ? "" : location.hash}`);
+} else if (lcPage) {
   import("/lifecycle-client.js").then((m) => startLifecycle(m, lcPage));
 }
 

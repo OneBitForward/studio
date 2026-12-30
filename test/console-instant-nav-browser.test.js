@@ -137,9 +137,9 @@ process.exit(9);
     await click("/health");
     // Pages that are not listed are never speculated: hovering them asks the server for nothing.
     const quiet = seen.length;
-    for (const href of ["/", "/questions", "/settings", "/lifecycle"]) await hover(href).then(() => wait(700));
+    for (const href of ["/", "/products", "/questions", "/settings", "/lifecycle"]) await hover(href).then(() => wait(700));
     const stillAt = await value("location.pathname");
-    assert.deepEqual(seen.slice(quiet).filter((r) => r.dest === "document" || r.purpose), [], "hovering Needs you, Questions, Settings and Product lifecycle asks for no page");
+    assert.deepEqual(seen.slice(quiet).filter((r) => r.dest === "document" || r.purpose), [], "hovering Needs you, Products, Questions, Settings and Product lifecycle asks for no page");
     assert.equal(stillAt, "/health");
     const requests = seen.slice(before);
     const log = await vtLog();
@@ -158,7 +158,7 @@ process.exit(9);
     const speculative = requests.filter((r) => r.purpose);
     assert.ok(speculative.length >= 1, "the menu prefetched at least one page");
     for (const r of speculative) assert.ok(["/health", "/architecture", "/design-system"].includes(r.path), `speculated ${r.path}`);
-    assert.ok(!seen.some((r) => r.purpose && ["/", "/questions", "/settings", "/lifecycle", "/health/machine"].includes(r.path)));
+    assert.ok(!seen.some((r) => r.purpose && ["/", "/products", "/questions", "/settings", "/lifecycle", "/health/machine"].includes(r.path)));
     // No console error, exception or CSP violation on any of the pages.
     const bad = events.filter((e) => (e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level) && !/favicon/.test(e.params.entry.url ?? "")) || e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params.type === "error"));
     assert.deepEqual(bad.map((e) => e.params.entry?.text ?? e.params.exceptionDetails?.text), [], "nothing in the console log");
