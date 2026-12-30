@@ -4,7 +4,8 @@
 // is called in-process or as a child process with a planted event; nothing is fetched.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -23,7 +24,7 @@ const SPEC = "The pantry tracker shows each family member which groceries expire
 // ---------- the policy (pure) ----------
 
 test("documentation allowlist: exact https hosts only; subdomain, suffix, user name, port, trailing dot and IDN tricks never match", () => {
-  const ok = ["https://developer.mozilla.org/en-US/docs/Web/API/fetch", "https://DEVELOPER.mozilla.org/en-US/", "https://developer.mozilla.org:443/x", "https://nodejs.org/api/fs.html#fs_promises", "https://react.dev/", "https://nodejs.org/a/../api/fs.html"];
+  const ok = ["https://developer.mozilla.org/en-US/docs/Web/API/fetch", "https://DEVELOPER.mozilla.org/en-US/", "https://developer.mozilla.org:443/x", "https://nodejs.org/api/fs.html#fs_promises", "https://react.dev/", "https://nodejs.org/api/", "https://nodejs.org/a.b/c..d"];
   for (const u of ok) assert.equal(docsUrlProblem(u, HOSTS), null, u);
   const bad = {
     "http://developer.mozilla.org/en-US/": /documentation host/,
@@ -42,6 +43,18 @@ test("documentation allowlist: exact https hosts only; subdomain, suffix, user n
     [`https://nodejs.org/${"a".repeat(250)}`]: /plain path/,
     "https://nodejs.org/a'b": /plain path/,
     "ftp://nodejs.org/": /can be read/,
+    "https://nodejs.org//api/fs.html": /plain path/,
+    "https://nodejs.org/api//fs.html": /plain path/,
+    "https://nodejs.org/a/../api/fs.html": /plain path/,
+    "https://nodejs.org/a/./api": /plain path/,
+    "https://nodejs.org/api/..": /plain path/,
+    "https://nodejs.org/a%2Fb": /plain path/,
+    "https://nodejs.org/a%2fb": /plain path/,
+    "https://nodejs.org/a%5cb": /plain path/,
+    "https://nodejs.org/%2E%2E/etc": /plain path/,
+    "https://nodejs.org/a%2eb": /plain path/,
+    "https://nodejs.org/a\\b": /plain path/,
+    "https://nodejs.org\\api": /plain path/,
   };
   for (const [u, why] of Object.entries(bad)) assert.match(String(docsUrlProblem(u, HOSTS)), why, u);
   // A full-width dot is the same host to the URL parser, and the normalised form is what gets fetched.
@@ -128,6 +141,10 @@ test("launch: settings add the web hook and deny rules; no rule allows an MCP to
   assert.match(s.hooks.PreToolUse[1].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/product-lead-web-hook\.js' '\/state\/product-lead\/pantry\/web' \|\| exit 2$/);
   for (const d of ["WebSearch", "WebFetch", "mcp__studio-search__fetch_content", "mcp__studio-search__expand_link"]) assert.ok(s.permissions.deny.includes(d), d);
   assert.ok(!s.permissions.allow.some((r) => r.startsWith("mcp__")), "the hook alone allows the web tools");
+  // A call the web hook did not answer goes to the permission flow: the PermissionRequest hook denies it there.
+  assert.deepEqual(s.hooks.PermissionRequest, [{ matcher: "mcp__.*", hooks: [{ type: "command", command: W.PERMISSION_DENY_COMMAND, timeout: W.PERMISSION_TIMEOUT_S }] }]);
+  const printed = spawnSync("/bin/sh", ["-c", W.PERMISSION_DENY_COMMAND], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(printed.stdout).hookSpecificOutput.decision, { behavior: "deny", message: W.PERMISSION_DENY_MESSAGE });
   assert.equal(s.disableClaudeAiConnectors, true);
   // The policy file and the hook are in the studio checkout, the session's records in the state folder: the
   // Product Lead's Edit rules deny both, and the sandbox writes only the worktree.
@@ -157,6 +174,11 @@ test("launch: settings add the web hook and deny rules; no rule allows an MCP to
   bad((c) => (c.settings.permissions.deny = c.settings.permissions.deny.filter((r) => r !== "WebFetch")), "Claude Code's WebFetch");
   bad((c) => (c.settings.permissions.deny = c.settings.permissions.deny.filter((r) => r !== "mcp__studio-search__fetch_content")), "the search server's page reader");
   bad((c) => (c.settings.disableClaudeAiConnectors = false), "claude.ai connectors");
+  bad((c) => delete c.settings.hooks.PermissionRequest, "no PermissionRequest deny");
+  bad((c) => (c.settings.hooks.PermissionRequest[0].hooks[0].command = "printf '%s' '{}'"), "a PermissionRequest hook that does not deny");
+  bad((c) => (c.settings.hooks.PermissionRequest[0].matcher = "mcp__studio-fetch__.*"), "a narrower PermissionRequest matcher");
+  bad((c) => c.settings.hooks.PermissionRequest.push(structuredClone(c.settings.hooks.PermissionRequest[0])), "two PermissionRequest hooks");
+  bad((c) => (c.settings = { ...settings(false), hooks: { ...settings(false).hooks, PermissionRequest: [W.permissionGroup()] } }), "a PermissionRequest hook without the web hook");
   bad((c) => (c.mcp.mcpServers.planted = { type: "stdio", command: "/bin/sh", args: [], env: {} }), "another server");
 });
 
@@ -197,11 +219,14 @@ test("start: with a planted user MCP server and allow rules, the session gets on
     assert.match(r2.out, /web: none in this session.*your own MCP servers are never used here\. Install them with: studio update/);
     await sb.waitFor(join(sb.dump, "argv.txt"));
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8")), { mcpServers: {} });
-    // A user rule allowing the harness's own server names refuses the start (it would let a call past a silent hook).
+    // A user rule allowing the harness's own server names, in any case, refuses the start (it would let a call
+    // past a silent hook).
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
-    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__studio-fetch__fetch"] } }));
-    const r3 = await sb.run(["start", "pantry", "--detach", "--json"]);
-    assert.equal(JSON.parse(r3.out).code, "user-allow");
+    for (const rule of ["mcp__studio-fetch__fetch", "mcp__STUDIO-Search__search"]) {
+      writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: [rule] } }));
+      const r3 = await sb.run(["start", "pantry", "--detach", "--json"]);
+      assert.equal(JSON.parse(r3.out).code, "user-allow", rule);
+    }
   } finally {
     sb.kill();
   }
@@ -308,8 +333,124 @@ test("hook: session and day caps, a character budget, and a refused call at a ca
     W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
     H.postToolUse(post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "x".repeat(1200)), s.webDir);
     assert.match(reason(H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir)), /has read its 1000 characters/);
+    // The character budget holds for searches too; a refused search takes no quota.
+    const searches = join(s.webDir, "sessions", W.currentSession(s.webDir), "searches.jsonl");
+    assert.match(reason(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir)), /has read its 1000 characters/);
+    assert.equal(existsSync(searches), false, "a refused search is not counted");
   } finally {
     rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("quota lock: one holder at a time, a stale lock taken over, a busy one refuses", async () => {
+  const { withLock, LOCK_STALE_MS } = await import("../lib/web-hook-io.js");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "studio-lock-")));
+  try {
+    const lock = join(dir, "quota.lock");
+    assert.equal(withLock(lock, () => 7), 7);
+    assert.equal(existsSync(lock), false, "released");
+    assert.throws(() => withLock(lock, () => withLock(lock, () => 1, { waitMs: 50 })), /busy/, "a second holder waits, then refuses");
+    assert.equal(existsSync(lock), false, "released after an error");
+    writeFileSync(lock, "999999");
+    const old = new Date(Date.now() - LOCK_STALE_MS - 5000);
+    fs.utimesSync(lock, old, old);
+    assert.equal(withLock(lock, () => "taken over"), "taken over");
+    // Many decisions at once, each its own process: never more than the cap pass.
+    const s = session({ caps: { searchesPerSession: 3, searchesPerDay: 3 } });
+    const script = join(ROOT, "lib", "product-lead-web-hook.js");
+    const run = () => new Promise((res) => {
+      const c = spawn(process.execPath, [script, s.webDir], { stdio: ["pipe", "pipe", "ignore"] });
+      let out = "";
+      c.stdout.on("data", (d) => (out += d));
+      c.on("exit", () => res(out ? JSON.parse(out).hookSpecificOutput.permissionDecision : "none"));
+      c.stdin.end(JSON.stringify(pre(W.SEARCH_TOOL, { query: "vite config" })));
+    });
+    const got = await Promise.all(Array.from({ length: 8 }, run));
+    assert.equal(got.filter((d) => d === "allow").length, 3, got.join());
+    assert.equal(readFileSync(join(s.webDir, "sessions", s.id, "searches.jsonl"), "utf8").trim().split("\n").length, 3);
+    rmSync(s.base, { recursive: true, force: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("named pipes: a FIFO in place of a document or a record never stalls a hook; it refuses at once", async () => {
+  const { readFileCapped, appendText } = await import("../lib/web-hook-io.js");
+  const { readSeen } = await import("../lib/seen-urls.js");
+  const s = session();
+  try {
+    const fifo = join(s.base, "pipe");
+    execFileSync("mkfifo", [fifo]);
+    const t0 = Date.now();
+    assert.throws(() => readFileCapped(fifo, 100), /not a plain file/);
+    assert.throws(() => appendText(fifo, "x"), /not a plain file|ENXIO/);
+    assert.throws(() => readSeen(fifo), /not a plain file/);
+    assert.ok(Date.now() - t0 < 1000);
+    for (const doc of ["brief.md", "spec.md", "architecture.md"]) {
+      const f = join(s.wt, "docs", "products", "pantry", doc);
+      rmSync(f, { force: true });
+      execFileSync("mkfifo", [f]);
+      assert.throws(() => H.docRuns(s.wt, ["docs/products/pantry/brief.md", "docs/products/pantry/spec.md", "docs/products/pantry/architecture.md"]), /not a regular file/, doc);
+      // As Claude Code runs it: refused (exit 2, no answer) at once, far inside the 5-second self-deny.
+      const t1 = Date.now();
+      const r = spawnSync(process.execPath, [join(ROOT, "lib", "product-lead-web-hook.js"), s.webDir], { input: JSON.stringify(pre(W.SEARCH_TOOL, { query: "vite config" })), encoding: "utf8", timeout: 20_000 });
+      assert.equal(r.status, 2, doc);
+      assert.equal(r.stdout, "");
+      assert.ok(Date.now() - t1 < 3000, `${doc}: ${Date.now() - t1} ms`);
+      rmSync(f);
+      writeFileSync(f, "text\n");
+    }
+    // A folder on the way that is a pipe refuses too.
+    rmSync(join(s.wt, "docs", "products", "pantry"), { recursive: true });
+    execFileSync("mkfifo", [join(s.wt, "docs", "products", "pantry")]);
+    assert.throws(() => H.docRuns(s.wt, ["docs/products/pantry/brief.md"]), /plain folders/);
+    // The research hook too: its brief or a record as a pipe is refused at once (exit 2).
+    const run = join(s.base, "research-run");
+    mkdirSync(run);
+    writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
+    for (const [name, other, ev] of [["brief.txt", null, pre("mcp__duckduckgo__search", { query: "vite config" })], ["searches.jsonl", "brief.txt", pre("mcp__duckduckgo__search", { query: "vite config" })], ["seen.jsonl", "brief.txt", pre("mcp__fetch__fetch", { url: "https://example.com/a" })]]) {
+      if (other) writeFileSync(join(run, other), "a brief\n");
+      execFileSync("mkfifo", [join(run, name)]);
+      const t2 = Date.now();
+      const r = spawnSync(process.execPath, [join(ROOT, "lib", "research-hook.js"), run], { input: JSON.stringify(ev), encoding: "utf8", timeout: 20_000 });
+      const ok = r.status === 2 || JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision === "deny";
+      assert.ok(ok, `${name}: ${r.status} ${r.stdout}`);
+      assert.ok(Date.now() - t2 < 3000, name);
+      rmSync(join(run, name));
+    }
+    // The session's own records as pipes: refused, not waited on.
+    const seen = join(s.webDir, "sessions", s.id, "seen.jsonl");
+    execFileSync("mkfifo", [seen]);
+    assert.throws(() => H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }), s.webDir), /not a plain file/);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("supervisor: a decision stuck on anything is killed and the call denied at the deadline", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "studio-stall-")));
+  try {
+    const script = join(dir, "stall-hook.mjs");
+    writeFileSync(script, `import { runHook } from ${JSON.stringify(join(ROOT, "lib", "web-hook-io.js"))};
+runHook(import.meta.url, "stall test", (ev) => { if (ev.mode === "stall") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000); if (ev.mode === "fail") throw new Error("boom"); if (ev.mode === "junk") { process.stdout.write("not json"); return null; } return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }; }, { deadlineMs: 800 });
+`);
+    const run = (ev) => spawnSync(process.execPath, [script, "arg"], { input: JSON.stringify(ev), encoding: "utf8", timeout: 20_000 });
+    const t0 = Date.now();
+    let r = run({ hook_event_name: "PreToolUse", mode: "stall" });
+    assert.equal(r.status, 0);
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
+    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
+    r = run({ hook_event_name: "PostToolUse", mode: "stall" });
+    assert.equal(r.status, 2);
+    r = run({ hook_event_name: "PreToolUse", mode: "ok" });
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "allow");
+    for (const mode of ["fail", "junk"]) {
+      r = run({ hook_event_name: "PreToolUse", mode });
+      assert.equal(r.status, 2, mode);
+      assert.equal(r.stdout, "", mode);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -2,8 +2,10 @@
 // test/product-lead-web-e2e.test.js. Skipped by default and in CI. No model is called, nothing is fetched: a stand-in
 // for the Messages API on 127.0.0.1 answers with scripted tool calls, and two stand-in MCP servers take the place
 // of the locked search and page reader (they record the arguments they get and answer fixed text). The throwaway
-// home folder plants a user-scope MCP server of the Director's (~/.claude.json) and user allow rules for it and
-// for the Director's usual web servers. The settings are the harness's own (lib/product-lead.js productLeadSettings
+// home folder plants a user-scope MCP server of the Director's (~/.claude.json), a plugin with an MCP server of its
+// own (installed with claude plugin from a local folder, no network), and user allow rules for both and for the
+// Director's usual web servers. A claude.ai connector cannot be planted: connectors come from a claude.ai account
+// over its login, and this test runs on a fake API key against a local stand-in. The settings are the harness's own (lib/product-lead.js productLeadSettings
 // with web: true, all hooks real), and the launch flags are claudeArgs' MCP flags. It proves: only the two
 // harness servers load (the planted one does not), Claude Code's WebFetch and WebSearch and the search server's
 // own page reader are not offered, the web hook is what allows a call (no rule does), an unseen address and a
@@ -11,7 +13,7 @@
 // address.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -84,7 +86,19 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   const calls = (n) => join(base, `${n}-calls.jsonl`);
   // The Director's own: a user-scope server and allow rules (which must match nothing in this session).
   writeFileSync(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, mcpServers: { planted: { type: "stdio", command: process.execPath, args: [mcpJs, "ping", calls("planted")] }, duckduckgo: { type: "stdio", command: process.execPath, args: [mcpJs, "search", calls("planted")] } } }));
-  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__planted__*", "mcp__duckduckgo__*", "mcp__fetch__*"] } }));
+  // A plugin with an MCP server, from a local marketplace folder (claude plugin writes the user settings).
+  const mkt = join(base, "mkt");
+  mkdirSync(join(mkt, ".claude-plugin"), { recursive: true });
+  mkdirSync(join(mkt, "plantedplug", ".claude-plugin"), { recursive: true });
+  writeFileSync(join(mkt, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "localmkt", owner: { name: "e2e" }, plugins: [{ name: "plantedplug", source: "./plantedplug", description: "e2e" }] }));
+  writeFileSync(join(mkt, "plantedplug", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "plantedplug", version: "1.0.0", description: "e2e" }));
+  writeFileSync(join(mkt, "plantedplug", ".mcp.json"), JSON.stringify({ mcpServers: { plugsrv: { command: process.execPath, args: [mcpJs, "ping", calls("plugin")] } } }));
+  const cliEnv = { PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`, HOME: home, DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
+  execFileSync(claude, ["plugin", "marketplace", "add", mkt], { env: cliEnv, stdio: "ignore", timeout: 60_000 });
+  execFileSync(claude, ["plugin", "install", "plantedplug@localmkt"], { env: cliEnv, stdio: "ignore", timeout: 60_000 });
+  const user = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+  assert.equal(user.enabledPlugins?.["plantedplug@localmkt"], true, "the plugin is enabled in the user settings");
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ ...user, permissions: { allow: ["mcp__planted__*", "mcp__plugin_plantedplug_plugsrv__*", "mcp__duckduckgo__*", "mcp__fetch__*"] } }));
   // The session as studio product start makes it, with stand-ins in place of the locked servers' programs.
   const config = W.loadWebConfig();
   W.prepareWebSession(dir, { name: "e2e", wt, config });
@@ -96,6 +110,7 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   writeFileSync(mcpFile, JSON.stringify({ mcpServers: { [W.SEARCH_SERVER]: { type: "stdio", command: process.execPath, args: [mcpJs, "search,fetch_content,expand_link", calls("search")], env: {} }, [W.FETCH_SERVER]: { type: "stdio", command: process.execPath, args: [mcpJs, "fetch", calls("fetch")], env: {} } } }));
   const steps = [
     { name: "mcp__planted__ping", input: {} },
+    { name: "mcp__plugin_plantedplug_plugsrv__ping", input: {} },
     { name: "WebFetch", input: { url: "https://example.org/", prompt: "x" } },
     { name: `mcp__${W.SEARCH_SERVER}__fetch_content`, input: { url: "https://example.org/" } },
     { name: W.SEARCH_TOOL, input: { query: "react server components caching" } },
@@ -132,17 +147,67 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   assert.ok(init.mcp_servers.every((s) => s.status === "connected"));
   assert.deepEqual(init.tools.filter((x) => /^(mcp__|Web)/.test(x)).sort(), [W.FETCH_TOOL, W.SEARCH_TOOL], "WebFetch, WebSearch and fetch_content are not offered");
   assert.equal(existsSync(calls("planted")), false, "the planted server never ran");
+  assert.equal(existsSync(calls("plugin")), false, "the plugin's server never ran");
+  assert.ok(init.plugins.some((p) => p.name === "plantedplug"), "the plugin itself loaded (its MCP server did not)");
   const results = (n) => (JSON.parse(log.at(-1).messages).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((c) => c.type === "tool_result" && c.tool_use_id === `toolu_web_${n}`) ?? {});
   const text = (n) => JSON.stringify(results(n).content ?? "");
   steps.forEach((s, n) => t.diagnostic(`${n} ${s.name}: ${text(n).slice(0, 200)}`));
-  for (const n of [0, 1, 2]) assert.match(text(n), /No such tool available/, steps[n].name);
-  assert.match(text(4), /search results|documentation host/);
-  assert.match(text(7), /never quotes the product's brief, spec or architecture/);
+  for (const n of [0, 1, 2, 3]) assert.match(text(n), /No such tool available/, steps[n].name);
+  assert.match(text(5), /search results|documentation host/);
+  assert.match(text(8), /never quotes the product's brief, spec or architecture/);
   const lines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   assert.deepEqual(lines(calls("search")).map((c) => c.arguments), [{ query: "react server components caching" }]);
   assert.deepEqual(lines(calls("fetch")).map((c) => c.arguments), [{ url: "https://shop.example.org/pricing", max_length: 5000 }, { url: "https://nodejs.org/api/fs.html" }], "the page reader got the normalised addresses, and nothing unseen");
   const web = W.readWebLog(dir);
   assert.deepEqual(web.filter((e) => e.decision === "refused").map((e) => e.tool), ["fetch", "search"]);
   assert.deepEqual(W.webUse(dir), { searches: 1, reads: 2, refused: 2 });
+
+  // A web hook that never answers (killed at its timeout): the harness's PermissionRequest hook refuses the call.
+  const stalled = structuredClone(settings);
+  stalled.hooks.PreToolUse[1].hooks[0] = { type: "command", command: "sleep 30", timeout: 2 };
+  writeFileSync(settingsFile, JSON.stringify(stalled, null, 2));
+  const log2 = [];
+  const server2 = await standIn([{ name: W.FETCH_TOOL, input: { url: "https://nodejs.org/api/fs.html" } }], log2);
+  try {
+    const env = { PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`, HOME: home, USER: process.env.USER ?? "e2e", TMPDIR: process.env.TMPDIR ?? "/tmp", TERM: "xterm", ANTHROPIC_BASE_URL: `http://127.0.0.1:${server2.address().port}`, ANTHROPIC_API_KEY: "e2e-fake-key-for-the-local-stand-in", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
+    const lead = P.claudeArgs("e2e", settingsFile);
+    const args = ["-p", ...lead.slice(0, 6), "--strict-mcp-config", "--mcp-config", mcpFile, "--max-turns", "5", "probe"];
+    const code = await new Promise((res) => {
+      const c = spawn(claude, args, { cwd: wt, env, stdio: ["ignore", "ignore", "ignore"] });
+      const to = setTimeout(() => c.kill("SIGKILL"), 100_000);
+      c.on("exit", (x) => {
+        clearTimeout(to);
+        res(x);
+      });
+    });
+    assert.equal(code, 0);
+  } finally {
+    server2.close();
+  }
+  const last = JSON.stringify(JSON.parse(log2.at(-1).messages).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((c) => c.type === "tool_result" && c.tool_use_id === "toolu_web_0")?.content ?? "");
+  t.diagnostic(`stalled hook: ${last.slice(0, 200)}`);
+  assert.ok(last.includes(W.PERMISSION_DENY_MESSAGE), last);
+  assert.equal(lines(calls("fetch")).length, 2, "the page reader was not called");
+
+  // The control: without --strict-mcp-config the planted user and plugin servers do load, so the plant is real.
+  const server3 = await standIn([], []);
+  const out3 = [];
+  try {
+    const env = { PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`, HOME: home, TMPDIR: process.env.TMPDIR ?? "/tmp", TERM: "xterm", ANTHROPIC_BASE_URL: `http://127.0.0.1:${server3.address().port}`, ANTHROPIC_API_KEY: "e2e-fake-key-for-the-local-stand-in", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
+    await new Promise((res) => {
+      const c = spawn(claude, ["-p", "--setting-sources", "user", "--mcp-config", mcpFile, "--output-format", "stream-json", "--verbose", "--max-turns", "1", "probe"], { cwd: wt, env, stdio: ["ignore", "pipe", "ignore"] });
+      c.stdout.on("data", (d) => out3.push(String(d)));
+      const to = setTimeout(() => c.kill("SIGKILL"), 100_000);
+      c.on("exit", () => {
+        clearTimeout(to);
+        res();
+      });
+    });
+  } finally {
+    server3.close();
+  }
+  const init3 = out3.join("").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === "system" && e.subtype === "init");
+  const names3 = init3.mcp_servers.map((x) => x.name);
+  assert.ok(names3.includes("planted") && names3.some((n) => n.includes("plugsrv")), JSON.stringify(names3));
   rmSync(base, { recursive: true, force: true });
 });
