@@ -38,6 +38,8 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(none, /action="\/lifecycle\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
   assert.match(PRIVACY, /DuckDuckGo/);
+  assert.match(PRIVACY, /cannot recognise every name/, "no promise the harness cannot keep");
+  assert.doesNotMatch(PRIVACY, /No names/);
   assert.match(none, /studio product research pantry/);
   const running = researchBlock(P, { state: "running", startedAt: "2026-12-30T10:00:00.000Z" }, ctx);
   assert.match(running, /running since 2026-12-30 10:00 UTC/);
@@ -171,4 +173,25 @@ test("route: the research view needs a session, renders escaped, refuses a bad n
   assert.equal((await request("/lifecycle/research?name=pantry", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   const page = await request("/lifecycle");
   assert.match(page.body, /href="\/lifecycle\/research\?name=pantry">View research</);
+});
+
+test("stale: after a failed or running rerun, the stored document is marked as the previous research everywhere", async () => {
+  const st2 = mkdtempSync(join(tmpdir(), "studio-rv-stale-"));
+  writeStatus(st2, "pantry", { state: "failed", reason: "timeout", message: "took too long" });
+  assert.equal(readResearch(st2, ["pantry"]).get("pantry").hasDocument, false);
+  assert.doesNotMatch(researchBlock(P, readResearch(st2, ["pantry"]).get("pantry"), { csrf: "t" }), /View/);
+  writePrivate(join(st2, "research", "pantry", "validation.md"), "# pantry: validation research\n\n## Recommendation\ngo\n");
+  const s = readResearch(st2, ["pantry"]).get("pantry");
+  assert.equal(s.hasDocument, true);
+  assert.match(researchBlock(P, s, { csrf: "t" }), />View the previous research<\/a> \(not from the latest run\)/);
+  const page = researchView(st2, "pantry", {}).html;
+  assert.match(page, /Not from the latest run[^]*The latest run failed \(took too long\)\. This is the previous research/);
+  writeStatus(st2, "pantry", { state: "running", pid: process.pid, startedAt: "2026-12-30T10:00:00Z" });
+  assert.match(researchView(st2, "pantry", {}).html, /A new research run is under way\. This is the previous research/);
+  writeStatus(st2, "pantry", { state: "done", finishedAt: "2026-12-30T10:00:00Z" });
+  assert.doesNotMatch(researchView(st2, "pantry", {}).html, /Not from the latest run/);
+  const { show } = await import("../lib/research.js");
+  assert.match(show("pantry", { env: { STUDIO_STATE_DIR: st2 } }), /^# pantry/);
+  writeStatus(st2, "pantry", { state: "failed", message: "took too long" });
+  assert.match(show("pantry", { env: { STUDIO_STATE_DIR: st2 } }), /^NOTE FROM THE HARNESS: this is the previous research, not from the latest run \(failed: took too long\)\.[^]*\n\n# pantry/);
 });

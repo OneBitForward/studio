@@ -28,7 +28,8 @@ export function readResearch(stateDir, names) {
   for (const n of names) {
     if (!NAME_RE.test(n)) continue;
     try {
-      out.set(n, readStatus(stateDir, n));
+      const s = readStatus(stateDir, n);
+      out.set(n, s && s.state !== "done" ? { ...s, hasDocument: readDocument(stateDir, n) !== null } : s);
     } catch {
       out.set(n, { state: "failed", reason: "status-unreadable", message: "the research state cannot be read" });
     }
@@ -37,7 +38,7 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = "Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief text is not sent as it is, but the idea can be inferred from the queries. No names, emails or secrets are sent. At most 15 minutes, 20 searches and 30 pages; 3 runs a day.";
+export const PRIVACY = "Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; 3 runs a day.";
 
 /** researchBlock(p, status, ctx): the research part of a product card. status undefined: not known (no state folder). */
 export function researchBlock(p, status, ctx = {}) {
@@ -48,7 +49,8 @@ export function researchBlock(p, status, ctx = {}) {
   else if (status.state === "done") line = `done ${esc(when(status.finishedAt))}${RECS.includes(status.recommendation) ? `, recommendation <strong>${esc(status.recommendation)}</strong>` : ""}`;
   else line = `failed: ${esc(String(status.message ?? status.reason ?? "unknown").slice(0, 240))}`;
   const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
-  const view = status?.state === "done" ? ` <a class="ob-link" href="${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}">View research</a>` : "";
+  const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
+  const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
   const button = status?.state !== "running" && p.location === "kickoff"
     ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
     : "";
@@ -114,10 +116,14 @@ export function renderDocument(text) {
 /** researchPage(name, doc, status, ctx): the page that shows one product's stored research. */
 export function researchPage(name, doc, status, ctx = {}) {
   const head = `<p class="eyebrow">Validation research</p><h1><code>${esc(name)}</code></h1>`;
+  // The stored document is the last good one: say so when the latest run did not produce it.
+  const stale = doc !== null && status?.state !== "done"
+    ? callout("warning", "Not from the latest run", status?.state === "running" ? "A new research run is under way. This is the previous research: check its date and brief in the header." : `The latest run failed (${String(status?.message ?? status?.reason ?? "unknown").slice(0, 240)}). This is the previous research: check its date and brief in the header, and run it again for the current brief.`, { role: "status" })
+    : "";
   const note = callout("warning", "Untrusted research", "A model wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
   const body = doc === null
     ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Product lifecycle page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
-    : `${head}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
+    : `${head}${stale}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
   return layout({ title: `Research: ${name}`, current: "lifecycle", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/lifecycle#research-${esc(name)}">Back to Product lifecycle</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
