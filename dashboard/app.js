@@ -637,3 +637,166 @@ function startLifecycle(m, page) {
   });
   show(current, { focus: m.stageFromHash(ids, location.hash) !== null });
 }
+
+// ---------- Drafts: what is typed into a form with data-draft="<key>" is kept in this browser ----------
+// localStorage only, never sent anywhere; one versioned key per form (rules and shapes: console-client.js).
+// Listeners are on the document and registered once, so a form that appears later (a part of the page that is
+// replaced in place) is covered and nothing is added twice. Every storage access can fail (private mode, quota,
+// disabled): then the form simply works as it does without this. Without script nothing here exists.
+{
+  let M = null; // console-client.js, once loaded
+  const timers = new Map(); // form -> pending save
+  const ready = new WeakSet(); // forms already restored
+  const store = (fn) => {
+    try {
+      return fn(localStorage);
+    } catch {
+      return undefined;
+    }
+  };
+  const fieldsOf = (form) => [...form.elements].filter((el) => M.draftable({ name: el.name, type: el.type, skip: el.hasAttribute("data-draft-skip") || Boolean(el.closest("[data-draft-skip]")) }));
+  const sameAsDefault = (el) =>
+    el instanceof HTMLSelectElement ? [...el.options].every((o) => o.selected === o.defaultSelected)
+      : el.type === "checkbox" || el.type === "radio" ? el.checked === el.defaultChecked
+        : el.value === el.defaultValue;
+  // snapshot: { name: string } (text, select, radio) or { name: string[] } (checkboxes: the ticked values).
+  function snapshot(form) {
+    const out = {};
+    for (const el of fieldsOf(form)) {
+      if (el.type === "checkbox") (out[el.name] ??= []), el.checked && out[el.name].push(el.value);
+      else if (el.type === "radio") el.checked && (out[el.name] = el.value);
+      else out[el.name] = el.value;
+    }
+    return out;
+  }
+  function save(form) {
+    timers.delete(form);
+    if (!M || !form.isConnected) return;
+    const sk = M.draftStorageKey(form.dataset.draft);
+    if (!sk) return;
+    if (fieldsOf(form).every(sameAsDefault)) return void store((s) => s.removeItem(sk)); // nothing written: no draft
+    const text = M.encodeDraft(snapshot(form), Date.now());
+    if (text) store((s) => s.setItem(sk, text)); // too large: the last saved one stays
+  }
+  function later(form) {
+    clearTimeout(timers.get(form));
+    timers.set(form, setTimeout(() => save(form), M ? M.DRAFT_DEBOUNCE_MS : 400));
+  }
+  const flush = () => {
+    for (const form of document.querySelectorAll("form[data-draft]")) {
+      if (timers.has(form)) clearTimeout(timers.get(form));
+      save(form);
+    }
+  };
+  // restore: into the fields that still hold what the server rendered. Returns how many were filled.
+  function restore(form, fields) {
+    let n = 0;
+    const group = (name) => fieldsOf(form).filter((el) => el.name === name);
+    for (const [name, saved] of Object.entries(fields)) {
+      const els = group(name);
+      if (!els.length || !els.every(sameAsDefault)) continue; // unknown or renamed field, or already changed
+      const first = els[0];
+      if (first.type === "checkbox" && Array.isArray(saved)) {
+        const want = els.map((el) => saved.includes(el.value));
+        if (want.some((w, i) => w !== els[i].checked)) {
+          els.forEach((el, i) => (el.checked = want[i]));
+          n++;
+        }
+      } else if (typeof saved === "string") {
+        if (first.type === "radio") {
+          const hit = els.find((el) => el.value === saved);
+          if (hit && !hit.checked) (hit.checked = true), n++;
+        } else if (first instanceof HTMLSelectElement) {
+          const hit = [...first.options].find((o) => o.value === saved);
+          if (hit && !hit.selected) (hit.selected = true), n++;
+        } else if (first.value !== saved) {
+          first.value = saved;
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+  function showNote(form, sk, at) {
+    const note = document.createElement("p");
+    note.className = "ob-field__hint studio-draft";
+    note.setAttribute("role", "status");
+    note.tabIndex = -1;
+    const text = document.createElement("span");
+    text.textContent = `Restored what you had written (saved ${M.draftAge(at, Date.now())}).`;
+    const discard = document.createElement("button");
+    discard.type = "button";
+    discard.className = "ob-button ob-button--ghost ob-button--sm";
+    discard.textContent = "Discard draft";
+    discard.addEventListener("click", () => {
+      store((s) => s.removeItem(sk));
+      clearTimeout(timers.get(form));
+      timers.delete(form);
+      form.reset(); // back to what the server rendered
+      note.replaceChildren(document.createTextNode("Draft discarded."));
+      note.focus();
+    });
+    note.append(text, discard);
+    form.prepend(note);
+  }
+  function setup(form) {
+    if (ready.has(form)) return;
+    ready.add(form);
+    const sk = M.draftStorageKey(form.dataset.draft);
+    // A page the server rendered with the Director's values and the problems found: those values win.
+    if (!sk || form.hasAttribute("data-draft-server")) return;
+    const draft = store((s) => M.parseDraft(s.getItem(sk), Date.now()));
+    if (draft && restore(form, draft.fields) > 0) showNote(form, sk, draft.at);
+  }
+  function sweep() {
+    // Drafts older than 30 days or not ours go; on a page that lists every open question, so do the answers of
+    // questions that are no longer open.
+    const scopes = [...document.querySelectorAll("[data-draft-scope]")].map((el) => ({
+      prefix: el.dataset.draftScope,
+      keep: new Set([...document.querySelectorAll("form[data-draft]")].map((f) => f.dataset.draft)),
+    }));
+    store((s) => {
+      const entries = [];
+      for (let i = 0; i < s.length; i++) {
+        const k = s.key(i);
+        if (k && k.startsWith(M.DRAFT_PREFIX)) entries.push([k, s.getItem(k)]);
+      }
+      for (const k of M.staleDraftKeys(entries, Date.now(), scopes)) s.removeItem(k);
+    });
+  }
+  function init() {
+    if (!M) return;
+    for (const el of document.querySelectorAll("[data-draft-clear]")) {
+      const sk = M.draftStorageKey(el.dataset.draftClear);
+      if (sk) store((s) => s.removeItem(sk)); // the thing was created: its draft is done
+    }
+    for (const form of document.querySelectorAll("form[data-draft]")) setup(form);
+  }
+  const onTyping = (ev) => {
+    const form = ev.target instanceof Element && ev.target.closest("form[data-draft]");
+    if (form && M) later(form);
+  };
+  document.addEventListener("input", onTyping);
+  document.addEventListener("change", onTyping);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
+  addEventListener("pagehide", flush);
+  client.then((m) => {
+    M = m;
+    sweepOnce();
+    init();
+    // Parts of the page replaced in place can bring a form: set it up too (cheap check, once per change burst).
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => ((queued = false), init()));
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  // The whole-store sweep (old drafts) runs once per page load, not on every in-place change.
+  let swept = false;
+  function sweepOnce() {
+    if (swept) return;
+    swept = true;
+    sweep();
+  }
+}
