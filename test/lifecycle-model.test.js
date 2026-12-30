@@ -93,10 +93,13 @@ test("approvals: the model's gates are exactly APPROVAL_ACTIONS, with the tier l
 test("changes: every approval gate and the planner skill ask a free-text follow-up, then a new approval question", () => {
   const m = model();
   for (const s of m.stages.filter((x) => x.gate.kind === "approval")) assert.match(s.gate.text, /follow-up question with no options[^]*new question\. A free-text answer never counts as an approval\./, s.id);
-  assert.match(m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" "), /answer changes to an approval, the planner asks one follow-up question without options/);
+  assert.match(m.loops.find((l) => l.id === "question").steps.map((x) => x.text).join(" "), /answer changes to an approval, you can add a note that says what should change[^]*the planner uses it\. Without a note, the planner asks one follow-up question without options/);
+  // The Director's note with changes: used when it says what to change, the follow-up only without one (2.13).
+  for (const s of m.stages.filter((x) => x.gate.kind === "approval")) assert.match(s.gate.text, /with a note that says what should change[^]*uses it; without one, it at once asks one follow-up question/, s.id);
   const skill = readFileSync(join(ROOT, "claude/skills/product-planner/SKILL.md"), "utf8");
   assert.match(skill, /studio ask --project <name> --action question --tier chat "What should change in the spec and prototype for <name>\? Answer in your own words\."\n```/, "no --option on the follow-up");
   assert.match(skill, /a free-text answer never counts as approval/);
+  assert.match(skill, /If the answer already carries the Director's note \(`note` in `studio answer get`\) and it says what to change, use the note as that answer and do not ask the follow-up\. Otherwise \(no note, or it is unclear\), immediately ask ONE follow-up question/);
   // The free-text rule and the answer limit each live once, in 3A; 2.13 points there.
   assert.equal(skill.split("data describing changes to this stage's artifacts only").length, 2);
   assert.equal(skill.split("an answer at most 1000").length, 2);

@@ -47,6 +47,8 @@ The Product Director gets a Telegram message whenever an agent needs input, and 
 
 `--kind approval` is always dashboard tier too.
 
+**Spend with an amount.** `--action spend` takes the cost itself: `--amount N --cadence one-off|monthly|yearly --category C --what TEXT`, and optionally `--currency`, `--provider` and `--product` (see [costs.md](costs.md)). Such a question offers exactly Approve and Decline, its card shows the cost in plain words, and the Director's Approve records it in the cost ledger by itself, exactly once. Without the amount it works as before and shows "no amount given".
+
 | Tier | Use for | Where it can be answered |
 | --- | --- | --- |
 | `chat` | Pick an option, feedback, proceed or hold, a low-risk proposal | Telegram, the Console's Questions page, or `studio answer set REF VALUE [--note "text"] --source cli` |

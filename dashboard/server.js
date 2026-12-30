@@ -72,7 +72,10 @@ import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
-import { LessonError, addLesson, knownProductNames, listLessons, removeLesson } from "../lib/lessons.js";
+import { LessonError, addLesson, listLessons, removeLesson } from "../lib/lessons.js";
+import { knownProductNames } from "../lib/products-known.js";
+import { COSTS, COSTS_ADD, COSTS_EDIT, COSTS_END, costQuery, costsPage, parseCostFilter } from "./costs-page.js";
+import { CostError, addCost, costView, editCost, endCost, localDay, readLedger, syncApprovals } from "../lib/costs.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
@@ -241,6 +244,9 @@ const TOASTS = {
   confirmed: "Marked as checked. It now counts as confirmed by you until the confirmation expires.",
   "lesson-added": "Lesson recorded.",
   "lesson-removed": "Lesson removed.",
+  "cost-added": "Cost added.",
+  "cost-saved": "Cost saved as a new revision.",
+  "cost-ended": "Cost ended.",
 };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
 const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off", "remote-unavailable": "planner-remote", "remote-at-startup": "planner-remote" };
@@ -256,7 +262,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, LESSONS];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, LESSONS, COSTS];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -488,6 +494,8 @@ export function createServer({
   // rendering any other page, so the menu never starts a process. Only the settings define the list.
   let managedLoad = null;
   let managedFlight = null;
+  // The default currency of a new cost (STUDIO_CURRENCY), from the same settings read; "" until one succeeds.
+  let costCurrency = "";
   const applyRows = (rows) => {
     const row = rows.find((r) => r && r.key === "STUDIO_REPOS");
     board.setManaged(row && typeof row.value === "string" ? parseRepoList(row.value).repos : []);
@@ -496,6 +504,7 @@ export function createServer({
       const r = rows.find((x) => x && x.key === key);
       return r && typeof r.value === "string" ? r.value : "";
     };
+    costCurrency = minutes("STUDIO_CURRENCY");
     machineCheck.setInterval(intervalMinutes("machine", minutes("STUDIO_HEALTH_MACHINE_MINUTES")) * MINUTE);
     repoCheck.setInterval(intervalMinutes("repos", minutes("STUDIO_HEALTH_REPOS_MINUTES")) * MINUTE);
     applyFresh();
@@ -714,6 +723,10 @@ export function createServer({
         "/lessons": "GET", // LESSONS
         "/lessons/add": "POST", // LESSONS_ADD
         "/lessons/remove": "POST", // LESSONS_REMOVE
+        "/costs": "GET", // COSTS
+        "/costs/add": "POST", // COSTS_ADD
+        "/costs/edit": "POST", // COSTS_EDIT
+        "/costs/end": "POST", // COSTS_END
         "/repos/confirm": "POST",
         "/repos/confirm-group": "POST",
         "/design-system": "GET",
@@ -739,6 +752,7 @@ export function createServer({
         if (url.pathname === "/health") return html(200, overviewPage(ctx.status, ctx, { throttled: url.searchParams.get("notice") === "throttled", waiting: waitingKinds() }));
         if (url.pathname === "/questions") return questions(html, ctx);
         if (url.pathname === LESSONS) return lessonsView(html, ctx, { filter: parseLessonFilter((k) => url.searchParams.get(k)), added: url.searchParams.get("done") === "lesson-added" });
+        if (url.pathname === COSTS) return costsView(html, ctx, { filter: parseCostFilter((k) => url.searchParams.get(k)) });
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
         if (url.pathname === NEW_PRODUCT) return newProduct(html, ctx);
         if (url.pathname === CREATED) return html(200, createdPage(ctx, createdResult(url.searchParams.get("r"))));
@@ -760,6 +774,7 @@ export function createServer({
       if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form, remote);
       if (url.pathname === LESSONS_ADD) return await addLessonRoute(html, send, form, remote);
       if (url.pathname === LESSONS_REMOVE) return await removeLessonRoute(html, send, form, remote);
+      if (url.pathname === COSTS_ADD || url.pathname === COSTS_EDIT || url.pathname === COSTS_END) return await costRoute(url.pathname, html, send, form, remote);
       if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form, remote);
       if (url.pathname === "/repos/confirm-group") return await confirmGroup(html, send, form, remote);
       if (url.pathname === MACHINE_RECHECK) {
@@ -885,6 +900,7 @@ export function createServer({
     }
     if (path === "/architecture" && url.searchParams.get("tour") === "1") q.set("tour", "1");
     if (path === LESSONS) for (const [k, v] of new URLSearchParams(filterQuery(parseLessonFilter((k) => url.searchParams.get(k))))) q.set(k, v);
+    if (path === COSTS) for (const [k, v] of new URLSearchParams(costQuery(parseCostFilter((k) => url.searchParams.get(k))))) q.set(k, v);
     const query = q.toString();
     return `${path}${query ? `?${query}` : ""}`;
   }
@@ -1332,6 +1348,15 @@ export function createServer({
       throw e;
     }
     if (r.reason) return refuse(409, "Not accepted", `${ref}: ${r.reason}.`);
+    // An approved spend question with an amount becomes its cost entry now (exactly once; lib/costs.js). A failure
+    // here is not the answer's: the next Costs page or studio costs list writes it.
+    if (q.action === "spend") {
+      try {
+        syncApprovals(stateDir, { now: stamp() });
+      } catch (e) {
+        console.error(`cost entry for ${ref} not written yet: ${e instanceof CostError ? e.message : e?.code ?? "error"}`);
+      }
+    }
     return redirect(send, `${RETURN_TO[from]}?done=answered`);
   }
 
@@ -1431,6 +1456,68 @@ export function createServer({
       throw e;
     }
     return redirect(send, lessonsBack(filter, "lesson-removed"));
+  }
+
+  // ---------- Costs (costs-page.js, lib/costs.js) ----------
+  // The page reads the ledger in-process (after writing any approved spend question that has no entry yet); Add, Edit
+  // and End call the same lib functions as `studio costs`, with the Console as the source (console, or console-remote
+  // over Tailscale, like lessons). Products for the dropdowns: the same list as lessons (product list, planner records).
+  const costsBack = (filter, done, keys) => `${COSTS}?${[costQuery(filter, keys), `done=${done}`].filter(Boolean).join("&")}`;
+  const costsUnavailable = (html, ctx, status, message) => html(status, errorPage("Costs unavailable", message, ctx, { command: cliCommand(ctx, "costs list"), retry: COSTS, current: "costs" }));
+
+  async function costsView(html, ctx, { filter, values, error = "", errorFor = "", status = 200 } = {}) {
+    if (!stateDir) return costsUnavailable(html, ctx, 503, "This Console was started without its state folder. Start it with studio console.");
+    let ledger;
+    const questions = readQuestions();
+    try {
+      try {
+        syncApprovals(stateDir, { now: stamp() });
+      } catch {
+        // a busy lock or a write that failed: the page still shows what is recorded; the next view writes it
+      }
+      ledger = readLedger(stateDir, { questions: questions ?? [] });
+    } catch {
+      return costsUnavailable(html, ctx, 502, "Could not read the cost ledger.");
+    }
+    const view = costView(ledger.entries, { product: filter.product, category: filter.category, today: localDay(stamp()) });
+    const refs = { knownQuestion: (ref) => Boolean(questions && questions.some((q) => q && q.ref === ref)) };
+    return html(status, costsPage(view, ctx, { all: ledger.entries.length, filter, products: await lessonProducts(), currency: costCurrency, refs, values, error, errorFor, skipped: ledger.skipped, storeUnreadable: questions === null }));
+  }
+
+  const COST_FIELDS = ["product", "category", "what", "provider", "amount", "currency", "cadence", "starts", "renews", "ends", "approval", "note"];
+  // costRoute: Add, Edit (a new revision) or End, the Director's own, from the Console's forms. A refusal shows the
+  // page again with what was typed and the reason; the filters come back either way.
+  async function costRoute(path, html, send, form, remote) {
+    const ctx = await context();
+    const filter = parseCostFilter((k) => form.get(`f-${k}`));
+    if (!stateDir) return costsUnavailable(html, ctx, 503, "This Console was started without its state folder. Start it with studio console.");
+    const source = remote ? "console-remote" : "console";
+    const values = {};
+    for (const k of COST_FIELDS) values[k] = (form.get(k) ?? "").slice(0, 1024);
+    const id = form.get("id") ?? "";
+    const today = localDay(stamp());
+    const which = path === COSTS_ADD ? "add" : path === COSTS_EDIT ? "edit" : "end";
+    try {
+      if (which === "add") {
+        const known = values.product && values.product !== "studio" ? await lessonProducts() : [];
+        const row = addCost(stateDir, values, { source, known, defaultCurrency: costCurrency, now: stamp(), today });
+        return redirect(send, costsBack({ ...filter, entry: row.id }, "cost-added"));
+      }
+      if (!/^C-[1-9][0-9]{0,8}$/.test(id)) return html(400, statusPage("Not saved", "That is not a cost id.", ctx));
+      if (which === "edit") {
+        const known = values.product && values.product !== "studio" ? await lessonProducts() : [];
+        editCost(stateDir, id, values, { source, known, defaultCurrency: costCurrency, now: stamp(), today });
+        return redirect(send, costsBack({ ...filter, entry: id }, "cost-saved"));
+      }
+      endCost(stateDir, id, { on: form.get("on") ?? "", note: form.get("note") ?? "", source, now: stamp(), today });
+      return redirect(send, costsBack({ ...filter, entry: id }, "cost-ended"));
+    } catch (e) {
+      if (e instanceof CostError) {
+        if (e.code === 4) return html(404, statusPage("Not saved", e.message, ctx));
+        return costsView(html, ctx, { filter: which === "add" ? filter : { ...filter, entry: id }, values, error: e.message, errorFor: which, status: e.code === 1 ? 503 : 422 });
+      }
+      throw e;
+    }
   }
 
   // confirmCheck: the Director confirms a repository check by hand (POST repo, check, days 1-180, default

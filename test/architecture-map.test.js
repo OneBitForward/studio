@@ -77,7 +77,9 @@ test("wrap and textWidth", () => {
 test("rows split after six parts, and parts without columns spread evenly", () => {
   const m = clone(MODEL);
   for (const c of m.components) delete c.col;
-  m.components.push(...["a", "b", "c", "d"].map((id) => ({ id: `x-${id}`, layer: "planned", name: id, short: id, purpose: "p", description: "d", status: "planned", evidence: [] })));
+  // Enough extra planned parts that the layer has seven, one more than a row holds.
+  const extra = 7 - m.components.filter((c) => c.layer === "planned").length;
+  m.components.push(...Array.from({ length: extra }, (_, i) => String.fromCharCode(97 + i)).map((id) => ({ id: `x-${id}`, layer: "planned", name: id, short: id, purpose: "p", description: "d", status: "planned", evidence: [] })));
   const rows = mapRows(m);
   assert.equal(rows.filter((r) => r.layer.id === "planned").length, 2);
   const layout = layoutMap(m);
