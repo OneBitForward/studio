@@ -398,7 +398,7 @@ test("update warns about running Product Lead sessions (stop before, start after
   mkdirSync(home);
   const state = join(dir, "state");
   mkdirSync(state, { mode: 0o700 });
-  const env = { ...process.env, ...SANDBOX.env, HOME: home, STUDIO_TEST_HOME: home, PATH: `${fake}:${SANDBOX.env.PATH}`, STUDIO_STATE_DIR: state, STUDIO_BIN_DIRS: "", STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_CONFIG_FILE: join(dir, "no-such-machine.local.env") };
+  const env = { ...process.env, ...SANDBOX.env, HOME: home, STUDIO_TEST_HOME: home, PATH: `${fake}:${SANDBOX.env.PATH}`, STUDIO_STATE_DIR: state, XDG_CONFIG_HOME: join(home, ".config"), STUDIO_BIN_DIRS: "", STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_CONFIG_FILE: join(dir, "no-such-machine.local.env") };
   const update = () => spawnSync(studio, ["--dry-run", "update"], { env, encoding: "utf8" });
   let r = update();
   assert.match(r.stdout, /Product Lead sessions are running: pantry\n/);
