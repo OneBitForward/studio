@@ -7,6 +7,10 @@ brew "node"
 brew "bun"
 brew "tmux"
 brew "uv"
+# Python 3.12 or newer for the research session's two web MCP servers (studio product research): uv creates
+# their virtual environment with a Python already on the machine (--python-preference only-system), never a
+# downloaded one. On Linux and WSL2 any python3.12 or newer on PATH works as well.
+brew "python@3.15"
 brew "ollama"
 brew "shellcheck"
 brew "jq"

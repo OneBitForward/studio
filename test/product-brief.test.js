@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import {
@@ -124,6 +125,7 @@ test("input: JSON only, a non-empty brief, bounded stdin, never a terminal", asy
 
 test("new --brief-stdin: writes the brief from stdin, filled, with the template's sections; status says filled", async () => {
   const m = monorepo();
+  m.env.STUDIO_STATE_DIR = mkdtempSync(join(tmpdir(), "studio-state-"));
   const input = JSON.stringify({ what: "A pantry tracker.\r\n## Forged", who: "People at home.", constraints: "- Platforms: web" });
   const r = await run(m, ["new", "pantry", "--accent", "violet", "--brief-stdin"], { stdin: stdin(input) });
   assert.equal(r.code, 0, r.err);
@@ -133,7 +135,7 @@ test("new --brief-stdin: writes the brief from stdin, filled, with the template'
   assert.match(r.out, /create  docs\/products\/pantry\/brief\.md \(from stdin: 3 of 6 sections\)/);
   assert.match(r.out, /1\) The brief is written \(in the worktree\): docs\/products\/pantry\/brief\.md/);
   assert.match(r.out, /studio product start pantry/);
-  assert.match((await run(m, ["status", "pantry"])).out, /\nbrief   filled$/);
+  assert.match((await run(m, ["status", "pantry"])).out, /\nbrief   filled\nresearch not run yet$/);
   // The other documents are the template's as always.
   assert.match(readFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "utf8"), /\| Accent \| violet \|/);
 });

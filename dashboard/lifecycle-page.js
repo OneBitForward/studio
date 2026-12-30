@@ -12,6 +12,7 @@ import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
+import { researchBlock } from "./research-view.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -106,7 +107,7 @@ function loopCard(l) {
 
 const LOCATIONS = ["main", "kickoff"];
 const PRODUCT_STATUS = ["ok", "missing", "malformed"];
-const APPROVAL_STATES = ["approved", "changed", "not-approved"];
+const APPROVAL_STATES = ["approved", "changed", "not-approved", "stopped"];
 const Q_REF = /^Q-[1-9][0-9]{0,8}$/;
 
 // readApprovals: the product's gate approvals as `studio product list --json` gives them (lib/approvals.js
@@ -117,7 +118,9 @@ export function readApprovals(v) {
   for (const gate of GATES) {
     const g = Object.hasOwn(v, gate) ? v[gate] : null;
     if (!g || typeof g !== "object" || !APPROVAL_STATES.includes(g.state)) continue;
-    const approvedAt = typeof g.approvedAt === "string" && ISO.test(g.approvedAt) ? g.approvedAt : null;
+    // A stopped gate (Validation's no-go) carries the date of the stop instead of an approval.
+    const at = g.state === "stopped" ? g.stoppedAt : g.approvedAt;
+    const approvedAt = typeof at === "string" && ISO.test(at) ? at : null;
     if (g.state !== "not-approved" && !(Q_REF.test(g.ref ?? "") && approvedAt)) continue;
     // open: every open approval question of the gate, and whether its files changed since it was asked.
     const open = (Array.isArray(g.open) ? g.open : []).filter((o) => o && typeof o === "object" && Q_REF.test(o.ref ?? "") && typeof o.drifted === "boolean").slice(0, 10).map((o) => ({ ref: o.ref, drifted: o.drifted, ...(o.drifted ? { why: o.why === "commits" ? "commits" : "files" } : {}) }));
@@ -139,12 +142,13 @@ export function readDrifted(result) {
   return out;
 }
 
-// approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval" or "Not approved yet".
+// approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval", "Stopped <date>"
+// (with the gate's stop answer, Validation's no-go) or "Not approved yet".
 function approvalList(p) {
   if (!p.approvals) return "";
   const items = GATES.filter((g) => p.approvals[g]).map((g) => {
     const a = p.approvals[g];
-    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : `<span class="muted">Not approved yet</span>`;
+    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : a.state === "stopped" ? badge("fail", `Stopped ${a.date}${GATE_DEFS[g].stopWord ? ` (${GATE_DEFS[g].stopWord})` : ""}`) : `<span class="muted">Not approved yet</span>`;
     const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
     const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", o.why === "commits" ? `${o.ref} open, commits added since it was asked` : `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
     return `<li><span class="lc-approvals__gate">${esc(GATE_DEFS[g].stage)}:</span> ${what}${ref}${open}</li>`;
@@ -185,7 +189,7 @@ export function readProducts(result) {
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
 
-// stageIndex: where in the six stages a product is (launched means Maintain); -1 when unknown.
+// stageIndex: where in the stages a product is (launched means Maintain); -1 when unknown.
 export function stageIndex(p) {
   if (p.current === "launched") return STAGE_TITLES.length - 1;
   return p.current ? STAGE_TITLES.indexOf(p.current) : -1;
@@ -200,6 +204,9 @@ export function waitingFor(p) {
   if (p.current === "Maintain" && state === "in progress") return { you: false, text: "Launched. Maintenance work is in progress." };
   if ((p.current === "launched" || (p.current === "Maintain" && (state === "not started" || state === undefined)))) return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const t = p.current;
+  if (t === "Validation" && state === "stopped") return { you: false, text: "Stopped: you answered no-go at Validation. Nothing more happens for it unless you decide again." };
+  if (t === "Validation" && state === "waiting for Director") return { you: true, text: "you. Read the research and answer go, no-go or change direction on the Questions page." };
+  if (t === "Validation" && state === "in progress") return { you: false, text: "The Market Analyst is researching the market, or the Product Lead is summarising it for you." };
   if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." };
   if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
   if (state === "waiting for Director") return { you: true, text: `you. Answer the open question about ${t} on the Questions page.` };
@@ -363,6 +370,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
 ${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
+${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}
 ${plannerBlock(p, sessions, ctx, guards, remote)}
 </li>`;
 }
@@ -427,7 +435,7 @@ export function lifecyclePage(model, ctx = {}) {
 </header>
 <ul class="legend" aria-label="What the styles mean">${legend}<li class="lg"><span class="swatch lc-swatch-you" aria-hidden="true"></span><span><strong>You approve</strong> <span class="lg-text">the stage waits for your answer</span></span></li></ul>
 <section class="map lc-map" aria-labelledby="lc-map-h">
-<h2 id="lc-map-h" class="ob-visually-hidden">The six stages</h2>
+<h2 id="lc-map-h" class="ob-visually-hidden">The stages</h2>
 <p id="lc-map-desc" class="ob-visually-hidden">${esc(lifecycleDescription(model))}</p>
 <div class="map-frame"><div class="map-wide">${renderLifecycleSvg(model, layoutLifecycle(model))}</div><div class="map-narrow">${renderLifecycleStack(model)}</div></div>
 <p class="muted small lc-hint">Select a stage to see who does what, what you do, which files come out of it and what ends it.</p>

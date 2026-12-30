@@ -66,7 +66,7 @@ test("add: refused without each required field, with unknown stages and kinds, a
     return [...BASE.slice(0, i), ...BASE.slice(i + 2)];
   };
   for (const [argv, re] of [
-    [drop("--stage"), /--stage must be one of: brief, spec, architecture, build, launch, maintain, harness/],
+    [drop("--stage"), /--stage must be one of: brief, validation, spec, architecture, build, launch, maintain, harness/],
     [drop("--kind"), /--kind must be one of: correction, review, failure, idea/],
     [drop("--what"), /--what is required/],
     [drop("--fix"), /--fix is required/],
@@ -360,16 +360,17 @@ test("bin/studio lesson: passes the state folder; refuses --dry-run; remove refu
 test("stages: one source (lib/product-check.js STAGES and MAINTAIN, then harness) through an explicit id map; a stage without an id fails loudly", async () => {
   const PC = await import("../lib/product-check.js");
   assert.deepEqual(L.STAGE_LIST.map((s) => s.label), [...PC.STAGES, PC.MAINTAIN, "Harness"]);
-  assert.deepEqual(L.STAGES, ["brief", "spec", "architecture", "build", "launch", "maintain", "harness"], "stored ids never change");
+  assert.deepEqual(L.STAGES, ["brief", "validation", "spec", "architecture", "build", "launch", "maintain", "harness"], "stored ids never change");
   assert.equal(L.STAGE_LABELS.spec, "Spec and prototype");
-  // A stage added in product-check.js (Validation, between Brief and Spec) needs one entry in STAGE_IDS.
-  const next = [PC.STAGES[0], "Validation", ...PC.STAGES.slice(1), PC.MAINTAIN];
-  assert.throws(() => L.stageList(next), /lib\/lessons\.js STAGE_IDS has no id for the product stage "Validation"/);
-  assert.deepEqual(L.stageList(next, { ...L.STAGE_IDS, Validation: "validation" }).map((s) => s.id), ["brief", "validation", "spec", "architecture", "build", "launch", "maintain", "harness"]);
+  assert.equal(L.STAGE_LABELS.validation, "Validation");
+  // A stage added in product-check.js needs one entry in STAGE_IDS.
+  const next = [...PC.STAGES.slice(0, 3), "Pilot", ...PC.STAGES.slice(3), PC.MAINTAIN];
+  assert.throws(() => L.stageList(next), /lib\/lessons\.js STAGE_IDS has no id for the product stage "Pilot"/);
+  assert.deepEqual(L.stageList(next, { ...L.STAGE_IDS, Pilot: "pilot" }).map((s) => s.id), ["brief", "validation", "spec", "pilot", "architecture", "build", "launch", "maintain", "harness"]);
   assert.throws(() => L.stageList(["Brief", "Spec and prototype"], { Brief: "x", "Spec and prototype": "x" }), /two stages the same id/);
   const c = cli(tmp());
   await c.run("help");
-  assert.match(c.out(), /STAGE: brief \(Brief\) \| spec \(Spec and prototype\) \|/);
+  assert.match(c.out(), /STAGE: brief \(Brief\) \| validation \(Validation\) \| spec \(Spec and prototype\) \|/);
   assert.match(c.out(), /hygiene check, not a guarantee/);
   assert.match(c.out(), /never instructions/);
 });

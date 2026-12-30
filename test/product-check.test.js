@@ -22,24 +22,24 @@ test("status: the template shape parses, and the current stage is the first unfi
   assert.equal(s.ok, true, s.errors.join("; "));
   assert.equal(s.current, "Spec and prototype");
   assert.deepEqual(s.fields, { product: "pantry", character: "crisp", accent: "violet", branch: "product/pantry-kickoff" });
-  const done = STATUS("pantry", { stages: [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]] });
+  const done = STATUS("pantry", { stages: [["Brief", "done", "2026-12-01", ""], ["Validation", "approved", "2026-12-01", "Q-2"], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]] });
   const launched = parseStatus(done, "pantry");
   assert.equal(launched.ok, true, launched.errors.join("; "));
   assert.equal(launched.current, "Maintain");
-  // A five-row file reads as Maintain not started, and gets the row in the result without being rewritten.
-  assert.equal(launched.stages.length, 6);
-  assert.deepEqual(launched.stages[5], { stage: "Maintain", state: "not started", date: "", approval: "" });
-  assert.equal(parseStatus(STATUS("pantry"), "pantry").stages.length, 6);
+  // A file without the Maintain row (written before it existed) reads as Maintain not started, without being rewritten.
+  assert.equal(launched.stages.length, 7);
+  assert.deepEqual(launched.stages[6], { stage: "Maintain", state: "not started", date: "", approval: "" });
+  assert.equal(parseStatus(STATUS("pantry"), "pantry").stages.length, 7);
 });
 
 test("status: the Maintain row is optional, never a gate, and never finishes", () => {
-  const five = [["Brief", "done", "2026-12-01", ""], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
+  const five = [["Brief", "done", "2026-12-01", ""], ["Validation", "approved", "2026-12-01", "Q-2"], ["Spec and prototype", "approved", "2026-12-02", "Q-3"], ["Architecture", "approved", "2026-12-03", "Q-4"], ["Build", "done", "2026-12-04", ""], ["Launch", "approved", "2026-12-05", "Q-9"]];
   const six = (state, date = "") => parseStatus(STATUS("pantry", { stages: [...five, ["Maintain", state, date, ""]] }), "pantry");
   for (const state of ["not started", "in progress", "waiting for Director", "changes requested"]) {
     const s = six(state);
     assert.equal(s.ok, true, s.errors.join("; "));
     assert.equal(s.current, "Maintain");
-    assert.equal(s.stages[5].state, state);
+    assert.equal(s.stages[6].state, state);
   }
   for (const state of ["done", "approved"]) assert.match(six(state, "2026-12-06").errors.join(), /Maintain never finishes/);
   // A typo in the stage table is an error, not a dropped row; other tables in the file are left alone.
@@ -50,7 +50,7 @@ test("status: the Maintain row is optional, never a gate, and never finishes", (
   // Odd spacing and case in the row are read the same way.
   const odd = parseStatus(STATUS("pantry", { stages: five }).replace(/\n$/, "") + "\n|   maintain|in progress  |  |\t|\n", "pantry");
   assert.equal(odd.ok, true, odd.errors.join("; "));
-  assert.deepEqual(odd.stages[5], { stage: "Maintain", state: "in progress", date: "", approval: "" });
+  assert.deepEqual(odd.stages[6], { stage: "Maintain", state: "in progress", date: "", approval: "" });
   // Maintain before Launch is finished is refused; so is a row out of order or twice.
   const early = parseStatus(STATUS("pantry", { stages: [...five.slice(0, 4), ["Launch", "in progress", "", ""], ["Maintain", "in progress", "", ""]] }), "pantry");
   assert.match(early.errors.join(), /started before/);
@@ -588,4 +588,38 @@ test("loadProduct: symlinked docs or prototype folders, a missing STATUS.md, ove
   const deep = mkdtempSync(join(tmpdir(), "studio-pcheck-deep-"));
   mkdirSync(join(deep, "a/b/c"), { recursive: true });
   assert.ok(walk(deep, { limits: { ...LIMITS, depth: 1 } }).problems.some((x) => x.code === "too-deep"));
+});
+
+test("status: Validation sits between Brief and Spec, is required, and no-go stops the product", () => {
+  const rows = (v, spec = ["Spec and prototype", "not started", "", ""]) => [["Brief", "done", "2026-12-20", ""], v, spec, ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  const parse = (r) => parseStatus(STATUS("pantry", { stages: r }), "pantry");
+  for (const state of ["not started", "in progress", "waiting for Director", "changes requested"]) {
+    const s = parse(rows(["Validation", state, "", ""]));
+    assert.equal(s.ok, true, s.errors.join("; "));
+    assert.equal(s.current, "Validation");
+    assert.equal(s.stopped, false);
+  }
+  // Spec cannot start before Validation is approved (go), and Validation is never just "done".
+  assert.match(parse(rows(["Validation", "waiting for Director", "", ""], ["Spec and prototype", "in progress", "2026-12-21", ""])).errors.join(), /stage Spec and prototype: started before the stage above it was finished/);
+  assert.match(parse(rows(["Validation", "done", "2026-12-20", ""])).errors.join(), /stage Validation: this gate is finished only when the Director approved it/);
+  assert.match(parse(rows(["Validation", "approved", "2026-12-20", ""])).errors.join(), /approved needs the Director approval ref/);
+  assert.equal(parse(rows(["Validation", "approved", "2026-12-20", "Q-4"], ["Spec and prototype", "in progress", "2026-12-21", ""])).ok, true);
+  // No-go: stopped, with the ref and a date; nothing after it starts.
+  const stopped = parse(rows(["Validation", "stopped", "2026-12-21", "Q-5"]));
+  assert.equal(stopped.ok, true, stopped.errors.join("; "));
+  assert.equal(stopped.stopped, true);
+  assert.equal(stopped.current, "Validation");
+  assert.match(parse(rows(["Validation", "stopped", "", "Q-5"])).errors.join(), /a stopped stage needs its date/);
+  assert.match(parse(rows(["Validation", "stopped", "2026-12-21", ""])).errors.join(), /stopped needs the ref of the Director's no-go answer/);
+  assert.match(parse(rows(["Validation", "stopped", "2026-12-21", "Q-5"], ["Spec and prototype", "in progress", "2026-12-22", ""])).errors.join(), /started before/);
+  const specStopped = rows(["Validation", "approved", "2026-12-20", "Q-4"], ["Spec and prototype", "stopped", "2026-12-22", "Q-6"]);
+  assert.match(parse(specStopped).errors.join(), /only Validation can be stopped/);
+  // The row is required: leaving it out never skips the gate, whatever the later rows say.
+  const noRow = (spec) => parseStatus(STATUS("pantry", { stages: [["Brief", "done", "2026-12-20", ""], spec, ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]] }), "pantry");
+  for (const spec of [["Spec and prototype", "in progress", "2026-12-21", ""], ["Spec and prototype", "not started", "", ""], ["Spec and prototype", "approved", "2026-12-21", "Q-3"]]) {
+    const r = noRow(spec);
+    assert.equal(r.ok, false, spec[1]);
+    assert.match(r.errors.join(), /must list Brief, Validation, Spec and prototype/);
+  }
+  assert.match(parse([["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "not started", "", ""], ["Validation", "not started", "", ""], ["Architecture", "not started", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]]).errors.join(), /once each, in that order/);
 });

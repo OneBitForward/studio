@@ -4,6 +4,7 @@
   "roles": {
     "Product Director": "You. You decide what gets built and approve the gates that matter. You review designs and outcomes, not code.",
     "planner session": "A fresh Claude session that runs one product with the product-planner skill. It plans, asks you questions, hands work to implementers and reviews their results. It works inside a sandbox the computer itself enforces: no network (local ports for tests are off unless you switch them on with STUDIO_PLANNER_LOCAL_PORTS), no reading of your passwords or logins, and writes only inside the product's working copy and the test tooling's own temporary folders. It saves its work with studio product commit and installs packages with studio product install (the official npm registry only). It cannot run git commit or npm ci itself.",
+    "Market Analyst": "A locked-down Claude session that does the Validation market research (studio product research). It can only search the web and read pages, writes one research document into the studio state folder, and decides nothing.",
     "implementers": "Claude agents (Opus for hard work, Sonnet for routine work) that write the code, one small pull request at a time.",
     "security gate": "A read-only Claude agent that reviews every change for security problems. It never edits.",
     "architecture gate": "A read-only Claude agent that checks that a change respects the agreed structure and boundaries. It never edits.",
@@ -105,6 +106,100 @@
           "type": "route",
           "value": "/lifecycle"
         }
+      ]
+    },
+    {
+      "id": "validation",
+      "title": "Validation",
+      "short": "Validation",
+      "summary": "Before anything is designed, the Market Analyst, a separate research session, checks on the public web whether the product is worth building: who has the problem, the competitors and their prices, how it could stand out, a rough revenue and cost picture, feasibility, risks and the cheapest real test of demand. Then you decide: go, no-go or change direction.",
+      "who": [
+        "planner session",
+        "Market Analyst",
+        "Product Director"
+      ],
+      "whatYouDo": [
+        "Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The Product Lead may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.",
+        "Read the research on the product's card (View research) and the Product Lead's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.",
+        "Answer the Product Lead's question with go, no-go or change direction. On change direction, say in your own words what should change when the Product Lead asks."
+      ],
+      "inputs": [
+        {
+          "name": "The finished brief, as committed on the product's branch",
+          "path": "docs/products/<name>/brief.md",
+          "on": "repo"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "The research document (untrusted research, kept on this machine only, never in a repository)",
+          "path": "~/.local/state/studio/research/products/<name>/validation.md",
+          "on": "machine"
+        },
+        {
+          "name": "The stage tracker, with the reference of your go or no-go",
+          "path": "docs/products/<name>/STATUS.md",
+          "on": "repo"
+        }
+      ],
+      "gate": {
+        "kind": "approval",
+        "text": "The stage ends only when you answer go. The Product Lead asks with studio product approval request NAME validation, which offers go, no-go and change direction and records the fingerprint of what you decide on: the brief as committed and the research document in the state folder (its run and short digest, shown on the question and on the research page). Go approves Validation; studio product approval status says whether it still stands: a commit that changes the brief, or a new research run, makes it lapse, and you are asked again. No-go stops the product: nothing after it starts until you answer a newer validation request go or change direction (an open question does not lift it). No spec work starts before go. If you answer change direction, the Product Lead at once asks one follow-up question with no options: what should change in the direction. You answer in your own words; it updates the brief, has the research run again (any committed change to the brief needs a new run), and asks you again with a new question. A free-text answer never counts as an approval.",
+        "actions": [
+          "question"
+        ],
+        "tier": "chat",
+        "telegram": true,
+        "where": [
+          "In Telegram: reply with the reference and your answer, for example Q-12 go.",
+          "At the terminal: studio answer set Q-N go --source cli",
+          "In the Console: the answer buttons in Needs you or on the Questions page."
+        ]
+      },
+      "commands": [
+        "studio product research NAME",
+        "studio product research status NAME",
+        "studio product research show NAME",
+        "studio product research login",
+        "studio questions --open",
+        "studio product approval status NAME validation"
+      ],
+      "status": "partly",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "studio product research"
+        },
+        {
+          "type": "file",
+          "value": "lib/research.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/research-hook.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/web-policy.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/research-doc.js"
+        },
+        {
+          "type": "file",
+          "value": "config/research-mcp/requirements.txt"
+        },
+        {
+          "type": "file",
+          "value": "lib/approval-record.js"
+        }
+      ],
+      "wouldBe": [
+        "A first real run is recorded: the real DuckDuckGo search and fetch servers from the locked install, the research session's own subscription sign-in (studio product research login) and the configured model.",
+        "That run shows search results yield addresses the hook lets the session read, and the fetch server refuses private addresses and follows redirects safely.",
+        "The real model writes the ten-heading document with a go, no-go or change direction recommendation within 15 minutes, 20 searches and 30 pages.",
+        "The start-up event of a subscription session is checked (its apiKeySource value), and the Director's go or no-go on a real studio product approval request is recorded and verified by studio product approval status and studio product status."
       ]
     },
     {
@@ -577,6 +672,7 @@
       "where": "Between the planner and you, in every stage",
       "stages": [
         "brief",
+        "validation",
         "spec",
         "architecture",
         "build",

@@ -511,9 +511,16 @@ export function coverageBlock(q, drifted = false) {
   const sha = esc(b.commit.slice(0, 7));
   const n = `${b.count} file${b.count === 1 ? "" : "s"}`;
   const where = b.covers.map((c) => `<code>${esc(c)}</code>`).join(", ");
+  // A state-folder record (Validation: the research document): its run date and short digest, which the research
+  // page shows too, so the Director can match them.
+  const research = b.v !== 1 && b.state.length
+    ? ` and the research document${b.run ? ` of the run that finished ${esc(b.run.finishedAt.slice(0, 16).replace("T", " "))} UTC` : ""}, digest <code class="studio-coverage__fp">${esc(shortFingerprint(b.state[0].sha256))}</code> (<a class="ob-link" href="/products/research?name=${encodeURIComponent(String(q.project ?? ""))}">read it</a>; the research page shows the same digest)`
+    : "";
   const what = GATE_DEFS[b.gate].bindsCommit
     ? `deploying exactly commit <code>${sha}</code>, with its launch checklist (${where}). Before deploying, the planner checks that the commit it deploys is this one; anything else needs a new approval.`
-    : `${n} as committed at <code>${sha}</code>, in ${where}. If any of them changes afterwards, this approval lapses and the planner asks you again.`;
+    : research
+      ? `the brief (${where}) as committed at <code>${sha}</code>${research}. If either changes afterwards (a new research run included), this approval lapses and the Product Lead asks you again. No-go stops the product.`
+      : `${n} as committed at <code>${sha}</code>, in ${where}. If any of them changes afterwards, this approval lapses and the planner asks you again.`;
   const more = b.count - b.files.length;
   const list = b.files.length
     ? `<details class="studio-coverage__files"><summary>The files</summary><ul class="small">${b.files.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul>${more > 0 ? `<p class="small ob-text-secondary">and ${more} more</p>` : ""}</details>`

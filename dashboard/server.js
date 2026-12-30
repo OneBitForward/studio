@@ -47,6 +47,7 @@ import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_OLD, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
 import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
@@ -224,6 +225,13 @@ const TOASTS = {
   "planner-accepted": "Accepted the check files as they are now. The planner's check commands run without asking until they change again.",
   "planner-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
   "planner-accept-failed": "The check files were not accepted. Run studio product accept-check-files in a terminal to see why.",
+  "research-started": "The research started. It takes up to 15 minutes; you get a notice when it ends.",
+  "research-running": "The research is already running for this product.",
+  "research-daily-cap": "The research did not start: it already ran 3 times for this product in the last 24 hours.",
+  "research-login": "The research did not start: its session is not signed in yet. Run studio product research login in a terminal once.",
+  "research-mcp": "The research did not start: its web MCP servers are not installed. Run studio update in a terminal.",
+  "research-brief": "The research did not start: the brief is not committed on the product's branch yet, or it is still the template.",
+  "research-failed": "The research did not start. Run studio product research in a terminal to see why.",
   answered: "Answer recorded.",
   withdrawn: "Question withdrawn.",
   "withdrawn-unsent": "Question withdrawn, but its Telegram notice could not be queued. Run studio questions withdraw for it again in a terminal to finish.",
@@ -234,6 +242,8 @@ const TOASTS = {
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
 const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off", "remote-unavailable": "planner-remote", "remote-at-startup": "planner-remote" };
 const PLANNER_TIMEOUT_MS = 60_000;
+// The fixed toast for each refusal code of `studio product research <name> --json`; any other outcome is research-failed.
+const RESEARCH_TOASTS = { running: "research-running", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
 // A planner-sessions read is reused this long, so quick reloads do not start a process each time.
 const SESSIONS_CACHE_MS = 3_000;
 const QREF = /^Q-[1-9][0-9]{0,8}$/;
@@ -243,7 +253,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", LESSONS];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, LESSONS];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -677,6 +687,8 @@ export function createServer({
       // The old /lifecycle/planner/* names are the same routes (one code path, so the same checks).
       const plannerPath = Object.hasOwn(PLANNER_OLD, url.pathname) ? PLANNER_OLD[url.pathname] : url.pathname;
       if (plannerPath === PLANNER_START || plannerPath === PLANNER_STOP || plannerPath === PLANNER_ACCEPT) return plannerAction(req, res, { pathname: plannerPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
+      if (url.pathname === RESEARCH_VIEW) return researchPageRoute(req, url, html, text, page);
+      if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !fromConsole() : !navigationSite(req)) return await page(403, ...FORBIDDEN);
@@ -983,8 +995,45 @@ export function createServer({
     if (validateLifecycle(model).length > 0) return unavailable();
     if (which === "lifecycle") return html(200, lifecyclePage(model, { ...ctx, needs: needs() }));
     const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
+    const products = readProducts(list);
+    // Each product's research state, read from the state folder in-process (small files, no command).
+    const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
     // The menu's count after this read, not the one from before it.
-    return html(200, productsPage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, needs: needs(), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+  }
+
+  // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
+  async function researchPageRoute(req, url, html, text, page) {
+    if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const ctx = await context(url);
+    const r = researchView(stateDir, url.searchParams.get("name"), { ...ctx, needs: needs() });
+    if (r.code === 400) return await page(400, "Not a product", "That is not a product name.");
+    if (r.code !== 200) return await page(503, "Research unavailable", "This Console was started without its state folder. Start it with studio console.");
+    return html(200, r.html);
+  }
+
+  // researchAction: Run research on a product card. POST only, same origin, CSRF token, a product name of the
+  // strict form. It runs `studio product research <name> --json` (an argument list, never a shell) and answers 303
+  // back with a fixed toast. The Console is the Director's, so the research counts as started by the Director.
+  async function researchAction(req, res, url, { send, text, page, fromConsole, forbidden }) {
+    if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
+    if (!fromConsole()) return await page(403, ...forbidden);
+    const form = await readForm(req, res, send);
+    if (!form) return;
+    if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...forbidden);
+    const name = form.get("name") ?? "";
+    if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
+    const r = await studio(["product", "research", name, "--json"], PLANNER_TIMEOUT_MS);
+    let out = null;
+    try {
+      out = JSON.parse(r.stdout);
+    } catch {
+      out = null;
+    }
+    const done = r.code === 0 && out?.ok === true ? "research-started" : out && Object.hasOwn(RESEARCH_TOASTS, out.code) ? RESEARCH_TOASTS[out.code] : "research-failed";
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#research-${name}` });
   }
 
   // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),

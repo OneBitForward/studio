@@ -11,7 +11,8 @@ import {
   evidenceExists, documented, safeArtefactPath, tierOf, gateFacts, MODEL_PATH, DOCS_PATH, STAGE_IDS, STAGE_TITLES, ROLES,
 } from "../lib/lifecycle.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
-import { STAGES, DIRECTOR_GATES } from "../lib/product-check.js";
+import { STAGES, DIRECTOR_GATES, STOPPABLE } from "../lib/product-check.js";
+import { GATE_DEFS } from "../lib/approval-record.js";
 import { CHAT_ACTIONS, DASHBOARD_ACTIONS } from "../lib/director.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,7 +22,7 @@ const stage = (m, id) => m.stages.find((s) => s.id === id);
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "studio-lc-"));
-  for (const p of ["bin", "lib", "dashboard", "claude", "templates", ".github", "lifecycle", "docs"]) cpSync(join(ROOT, p), join(dir, p), { recursive: true });
+  for (const p of ["bin", "lib", "dashboard", "claude", "templates", ".github", "lifecycle", "docs", "config"]) cpSync(join(ROOT, p), join(dir, p), { recursive: true });
   return dir;
 }
 
@@ -34,14 +35,14 @@ test("docs/product-lifecycle.md is generated from the model and up to date", () 
   assert.equal(readFileSync(join(ROOT, DOCS_PATH), "utf8"), renderDocs(model()), "run: npm run lifecycle:docs");
 });
 
-test("stages: fixed ids and order; the first five are the STATUS.md stages", () => {
+test("stages: fixed ids and order; all but the last are the STATUS.md stages", () => {
   const m = model();
-  assert.deepEqual(m.stages.map((s) => s.id), ["brief", "spec", "architecture", "build", "launch", "maintain"]);
+  assert.deepEqual(m.stages.map((s) => s.id), ["brief", "validation", "spec", "architecture", "build", "launch", "maintain"]);
   assert.deepEqual(m.stages.map((s) => s.title), [...STAGES, "Maintain"]);
   assert.deepEqual(STAGE_TITLES, [...STAGES, "Maintain"]);
   const swapped = clone(m);
-  [swapped.stages[1], swapped.stages[2]] = [swapped.stages[2], swapped.stages[1]];
-  assert.match(validateModel(swapped).join("\n"), /the stages must be brief, spec, architecture, build, launch, maintain, once each, in that order/);
+  [swapped.stages[2], swapped.stages[3]] = [swapped.stages[3], swapped.stages[2]];
+  assert.match(validateModel(swapped).join("\n"), /the stages must be brief, validation, spec, architecture, build, launch, maintain, once each, in that order/);
   const dropped = clone(m);
   dropped.stages.pop();
   assert.match(validateModel(dropped).join("\n"), /in that order/);
@@ -123,7 +124,7 @@ test("channels: Telegram answers steer only the question they answer, and a laun
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
-  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "approval", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "sessions", "start", "status", "stop"]);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "approval", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "research", "sessions", "start", "status", "stop"]);
   const m = model();
   for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
   assert.equal(commandExists("studio product start NAME", inv), true);
@@ -200,7 +201,7 @@ test("evidence must exist; artefact paths must come from the kickoff docs or the
 
 test("status is honest: live has evidence only, partly has both, planned has no evidence", () => {
   const m = model();
-  assert.deepEqual(m.stages.map((s) => s.status), ["live", "live", "live", "live", "partly", "partly"]);
+  assert.deepEqual(m.stages.map((s) => s.status), ["live", "partly", "live", "live", "live", "partly", "partly"]);
   const cases = [
     [(x) => { stage(x, "spec").wouldBe = ["something missing"]; }, /stage spec: a live item has no wouldBe/],
     [(x) => { stage(x, "spec").evidence = []; }, /stage spec: a live item needs evidence/],
@@ -239,7 +240,7 @@ test("schema validation catches broken models", () => {
     [(m) => { m.stages[0].inputs = [{}]; }, /every inputs entry needs a name/],
     [(m) => { m.stages[0].inputs = [{ name: "a | b" }]; }, /inputs name must be one line/],
     [(m) => { m.stages[0].gate = {}; }, /stage brief: gate needs a kind/],
-    [(m) => { m.stages[1].gate.where = []; }, /stage spec: gate where must be a list/],
+    [(m) => { m.stages[2].gate.where = []; }, /stage spec: gate where must be a list/],
     [(m) => { m.stages[0].commands = []; }, /stage brief: commands must be a list of studio commands/],
     [(m) => { m.loops = [m.loops[1], m.loops[0]]; }, /the loops must be review, question, in that order/],
     [(m) => { m.loops[0] = 5; }, /loop \?: must be an object/],
@@ -268,8 +269,8 @@ test("schema validation catches broken models", () => {
   const broken = clone(model());
   broken.title = "";
   assert.deepEqual(checkModel(ROOT, broken), ["model needs a title"], "checkModel stops at schema errors");
-  assert.deepEqual(ROLES.length, 7);
-  assert.deepEqual(STAGE_IDS.length, 6);
+  assert.deepEqual(ROLES.length, 8);
+  assert.deepEqual(STAGE_IDS.length, 7);
 });
 
 test("generated docs: Mermaid flow, statuses, approvals, loops and planned work, with model text neutralised", () => {
@@ -279,7 +280,7 @@ test("generated docs: Mermaid flow, statuses, approvals, loops and planned work,
   assert.match(docs, /```mermaid\nflowchart LR\n {2}s_brief\["1\. Brief"\]/);
   assert.match(docs, /s_build -->\|"Review loop"\| s_build/);
   assert.match(docs, /s_launch -\.->\|"asks you to approve: Console or terminal"\| director/);
-  assert.match(docs, /class s_launch,s_maintain partly/);
+  assert.match(docs, /class s_validation,s_launch,s_maintain partly/);
   assert.match(docs, /High-stakes question \(dashboard tier\): only an answer you give in the Console \(with its extra Confirm\) or at the terminal counts\. A Telegram answer never counts\./);
   assert.match(docs, /### Why Telegram is not a chat with the planner/);
   const withPlanned = clone(model());
@@ -329,4 +330,9 @@ test("main: --check, --write-docs and usage", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the stages STATUS.md lets the Director stop are the gates with a stop answer", () => {
+  assert.deepEqual(STOPPABLE, new Set(Object.values(GATE_DEFS).filter((d) => d.stopWord).map((d) => d.stage)));
+  assert.ok(STOPPABLE.size > 0);
 });

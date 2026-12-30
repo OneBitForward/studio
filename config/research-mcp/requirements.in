@@ -1,0 +1,10 @@
+# The two web MCP servers of the research session (lib/research-mcp.js). Exact pins only; the hash-locked
+# requirements.txt next to this file is generated from it (see docs/product-kickoff.md "Market research").
+# Releases published on or after the cutoff are left out (uv --exclude-newer); it must be at least 14 days before
+# the day the lockfile changes, and the test suite checks the lockfile was compiled with it.
+# exclude-newer: 2026-12-16
+# Approved: the Product Director approved the 58 packages locked in requirements.txt (the two servers and their
+# transitive dependencies, cutoff 2026-12-16) as new dependencies of the research session on 2026-12-30. A change
+# to this file or the lockfile that adds or changes a package needs that approval again, in its pull request.
+duckduckgo-mcp-server==0.7.0
+mcp-server-fetch==2026.12.11

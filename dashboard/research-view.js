@@ -1,0 +1,152 @@
+// Studio Console: the Validation research of a product. The product card's research block (state, Run research,
+// the terminal command) and the page that shows the stored document. Node built-ins and the studio's own
+// modules only.
+//
+// The document is untrusted research written by a model from web pages (lib/research-doc.js already removed every
+// link, HTML and invisible character). It is rendered here from plain text with a small renderer that escapes
+// everything: headings, paragraphs, list items, the header's quote lines and **bold**; nothing else becomes markup.
+// Bare http and https addresses become links (rel="noopener noreferrer nofollow", a new tab) with the host shown
+// beside each, so a link text can never pretend to be another site; any other scheme stays text.
+import { layout } from "./pages.js";
+import { esc, codeBlock, callout, badge } from "./ui.js";
+import { createHash } from "node:crypto";
+import { readDocument, readStatus } from "../lib/research-state.js";
+import { NAME_RE } from "../lib/product-check.js";
+import { normaliseUrl } from "../lib/web-policy.js";
+
+export const RESEARCH_START = "/products/research/start";
+export const RESEARCH_VIEW = "/products/research";
+
+const cmd = (c, ctx, label) => codeBlock(String(c).replace(/^studio(?=\s|$)/, ctx.cli ?? "studio"), { label });
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{3})?)?Z$/;
+const when = (s) => (typeof s === "string" && ISO.test(s) ? s.slice(0, 16).replace("T", " ") + " UTC" : "unknown time");
+const RECS = ["go", "no-go", "change direction"];
+
+/** readResearch(stateDir, names) -> Map name -> the last run's status (or null), for the product cards. */
+export function readResearch(stateDir, names) {
+  const out = new Map();
+  if (typeof stateDir !== "string" || !stateDir.startsWith("/")) return out;
+  for (const n of names) {
+    if (!NAME_RE.test(n)) continue;
+    try {
+      const s = readStatus(stateDir, n);
+      out.set(n, s && s.state !== "done" ? { ...s, hasDocument: readDocument(stateDir, n) !== null } : s);
+    } catch {
+      out.set(n, { state: "failed", reason: "status-unreadable", message: "the research state cannot be read" });
+    }
+  }
+  return out;
+}
+
+// The privacy note next to every Run research button: what leaves the machine.
+export const PRIVACY = "Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; 3 runs a day.";
+
+/** researchBlock(p, status, ctx): the research part of a product card. status undefined: not known (no state folder). */
+export function researchBlock(p, status, ctx = {}) {
+  if (status === undefined) return "";
+  let line;
+  if (!status) line = "not run yet";
+  else if (status.state === "running") line = `running since ${esc(when(status.startedAt))}`;
+  else if (status.state === "done") line = `done ${esc(when(status.finishedAt))}${RECS.includes(status.recommendation) ? `, recommendation <strong>${esc(status.recommendation)}</strong>` : ""}`;
+  else line = `failed: ${esc(String(status.message ?? status.reason ?? "unknown").slice(0, 240))}`;
+  const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
+  const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
+  const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
+  const button = status?.state !== "running" && p.location === "kickoff"
+    ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-planner__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
+    : "";
+  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${button}</div>`;
+}
+
+// inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
+export function inline(text) {
+  const parts = [];
+  let last = 0;
+  for (const m of String(text).matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
+    let raw = m[0].replace(/[.,;:!?'"*_)\]]+$/, "");
+    const url = normaliseUrl(raw);
+    parts.push(plain(String(text).slice(last, m.index)));
+    if (url) {
+      const host = new URL(url).host;
+      parts.push(`<a class="ob-link" href="${esc(url)}" rel="noopener noreferrer nofollow" target="_blank">${esc(raw)}</a> <span class="muted small">(${esc(host)})</span>`);
+    } else parts.push(plain(raw));
+    last = m.index + raw.length;
+  }
+  parts.push(plain(String(text).slice(last)));
+  return parts.join("");
+}
+const plain = (s) => esc(s).replace(/\*\*([^*\n]{1,400})\*\*/g, "<strong>$1</strong>");
+
+/** renderDocument(text) -> HTML of the stored document: every character escaped, a few line shapes recognised. */
+export function renderDocument(text) {
+  const out = [];
+  let para = [];
+  let listItems = [];
+  let quote = [];
+  const flush = () => {
+    if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`);
+    if (listItems.length) out.push(`<ul>${listItems.map((l) => `<li>${inline(l)}</li>`).join("")}</ul>`);
+    if (quote.length) out.push(`<blockquote class="lc-research__header">${quote.filter((q) => q.trim()).map((q) => `<p>${inline(q)}</p>`).join("")}</blockquote>`);
+    para = [];
+    listItems = [];
+    quote = [];
+  };
+  for (const raw of String(text).split("\n").slice(0, 4000)) {
+    const line = raw.slice(0, 4000);
+    let m;
+    if (!line.trim()) flush();
+    else if ((m = /^(#{1,3}) (.*)$/.exec(line))) {
+      flush();
+      const level = Math.min(m[1].length + 1, 4);
+      out.push(`<h${level}>${inline(m[2])}</h${level}>`);
+    } else if ((m = /^> ?(.*)$/.exec(line))) {
+      if (para.length || listItems.length) flush();
+      quote.push(m[1]);
+    } else if ((m = /^\s*(?:[-*]|\d{1,3}\.) (.*)$/.exec(line))) {
+      if (para.length || quote.length) flush();
+      listItems.push(m[1]);
+    } else {
+      if (listItems.length || quote.length) flush();
+      para.push(line.trim());
+    }
+  }
+  flush();
+  return out.join("\n");
+}
+
+// digestLine: the document's short digest (sha256 of its bytes, 7 characters), the one a Validation question shows
+// under "What you approve", so the Director can match the two.
+function digestLine(doc, status) {
+  const d = createHash("sha256").update(doc, "utf8").digest("hex").slice(0, 7);
+  const run = status?.state === "done" ? `, from the run that finished ${esc(when(status.finishedAt))}` : "";
+  return `<p class="small">Document digest <code class="studio-coverage__fp">${d}</code>${run}. A Validation question names the same digest when it covers this document.</p>`;
+}
+
+/** researchPage(name, doc, status, ctx): the page that shows one product's stored research. */
+export function researchPage(name, doc, status, ctx = {}) {
+  const head = `<p class="eyebrow">Validation research</p><h1><code>${esc(name)}</code></h1>`;
+  // The stored document is the last good one: say so when the latest run did not produce it.
+  const stale = doc !== null && status?.state !== "done"
+    ? callout("warning", "Not from the latest run", status?.state === "running" ? "A new research run is under way. This is the previous research: check its date and brief in the header." : `The latest run failed (${String(status?.message ?? status?.reason ?? "unknown").slice(0, 240)}). This is the previous research: check its date and brief in the header, and run it again for the current brief.`, { role: "status" })
+    : "";
+  const note = callout("warning", "Untrusted research", "The Market Analyst, an AI model, wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
+  const body = doc === null
+    ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
+    : `${head}${stale}${digestLine(doc, status)}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
+  return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
+}
+
+/** researchView(stateDir, name, ctx) -> { code, html } for GET /lifecycle/research?name=. */
+export function researchView(stateDir, name, ctx) {
+  if (typeof name !== "string" || !NAME_RE.test(name) || name.includes("--")) return { code: 400, html: null };
+  if (typeof stateDir !== "string" || !stateDir.startsWith("/")) return { code: 503, html: null };
+  let doc = null;
+  let status = null;
+  try {
+    doc = readDocument(stateDir, name);
+    status = readStatus(stateDir, name);
+  } catch {
+    doc = null;
+  }
+  return { code: 200, html: researchPage(name, doc, status, ctx) };
+}

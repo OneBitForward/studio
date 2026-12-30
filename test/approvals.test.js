@@ -2,27 +2,30 @@
 // Temporary monorepo fixtures and a temporary state folder only: never the real state folder or the Console.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { loadProduct, shown } from "../lib/product-check.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { approvalProblems, main } from "../lib/product.js";
 import { coverageBlock, questionsPage } from "../dashboard/pages.js";
 import { main as directorMain } from "../lib/director-cli.js";
 import { ask, findQuestion, record, withdraw } from "../lib/director.js";
 import { approvalSummary, bindingOf, commitWarnings, coverage, diskEntries, fingerprintOf, gatePaths, gateStatus, loadApprovals, previewMatch, readRecords, shortFingerprint, withGitCache } from "../lib/approvals.js";
 import { approvalRecordFor, bindingProblem, recordPayload, recordProblem, sha256, viaOf } from "../lib/approval-record.js";
-import { STATUS, g, monorepo, productFiles, write } from "./product-fixtures.js";
+import { STATUS, approveValidation, g, monorepo, productFiles, write } from "./product-fixtures.js";
 
 const NAME = "pantry";
 const SPEC_FILE = `docs/products/${NAME}/spec.md`;
 const PROTO = `products/${NAME}/prototype`;
 
-function setup({ extra = {} } = {}) {
+// validated: Q-1 is the product's real Validation go (the default STATUS.md names it), for the commands that check
+// the whole tracker (preview, check); otherwise the store starts empty.
+function setup({ extra = {}, validated = false } = {}) {
   const m = monorepo({ extra: { ...productFiles(NAME), ...extra } });
   const state = join(m.root, "state");
   mkdirSync(state, { mode: 0o700 });
+  if (validated) approveValidation(state, m.dir, NAME);
   const env = { ...m.env, STUDIO_STATE_DIR: state };
   const run = async (args, more = {}, ctxMore = {}) => {
     const out = [];
@@ -280,7 +283,7 @@ test("approval is per product and per gate; a chat-tier Telegram approve counts 
   approve(ref, "approve", "telegram");
   assert.equal(JSON.parse(readFileSync(approvalsFile, "utf8")).via, "telegram");
   const s = await status();
-  assert.deepEqual(s.gates.map((x) => [x.gate, x.state]), [["spec", "approved"], ["architecture", "not-approved"], ["launch", "not-approved"]]);
+  assert.deepEqual(s.gates.map((x) => [x.gate, x.state]), [["validation", "not-approved"], ["spec", "approved"], ["architecture", "not-approved"], ["launch", "not-approved"]]);
   assert.equal(s.code, 0, "without a gate the command informs and exits 0");
 });
 
@@ -572,10 +575,10 @@ test("stored covers: a question is checked against the paths it covered, not tod
 });
 
 test("preview: a lapsed approval is a warning there, not a refusal (the changed files are shown to be approved again)", async () => {
-  const { m, request, approve, run } = setup();
+  const { m, request, approve, run } = setup({ validated: true });
   const ref = await request("spec");
   approve(ref);
-  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", ref], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", "Q-1"], ["Spec and prototype", "approved", "2026-12-21", ref], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
   write(m.dir, { [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }), [SPEC_FILE]: readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nOne more line.\n" });
   const out = join(m.root, "shots");
   const chromeRunner = async ({ shots }) => {
@@ -596,7 +599,7 @@ test("cost: one load keeps each gate's result per (root, gate, commit); git's sa
   const a = gateStatus({ root: m.dir, name: NAME, gate: "spec", loaded });
   assert.equal(gateStatus({ root: m.dir, name: NAME, gate: "spec", loaded }), a, "the same result object: not computed again");
   assert.equal(approvalSummary(m.dir, NAME, state, loaded).spec.state, "approved");
-  assert.equal(loaded.statusCache.size, 3, "one entry per gate, shared by status and the summary");
+  assert.equal(loaded.statusCache.size, 4, "one entry per gate, shared by status and the summary");
   assert.ok(!Object.keys(loaded).includes("statusCache"), "the cache is not part of the data");
   // withGitCache: the config read is shared inside it and dropped after it.
   const calls = [];
@@ -782,10 +785,10 @@ const shoot = async ({ shots }) => {
 };
 
 test("preview: opens while a newer spec request is open over an earlier approval STATUS.md names, says the earlier one no longer counts, and says it shows exactly what the open question covers (the fingerprint the Console shows, also in the screenshots index)", async () => {
-  const { m, state, request, approve, run, commit } = setup();
+  const { m, state, request, approve, run, commit } = setup({ validated: true });
   const first = await request("spec");
   approve(first);
-  const stages = [["Brief", "done", "2026-12-20", ""], ["Spec and prototype", "approved", "2026-12-21", first], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
+  const stages = [["Brief", "done", "2026-12-20", ""], ["Validation", "approved", "2026-12-20", "Q-1"], ["Spec and prototype", "approved", "2026-12-21", first], ["Architecture", "in progress", "", ""], ["Build", "not started", "", ""], ["Launch", "not started", "", ""]];
   commit({ [`docs/products/${NAME}/STATUS.md`]: STATUS(NAME, { stages }), [SPEC_FILE]: readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nRevised.\n" }, "revise the spec");
   const again = await request("spec");
   const out = join(m.root, "shots");
@@ -800,7 +803,7 @@ test("preview: opens while a newer spec request is open over an earlier approval
 });
 
 test("preview: a loud warning when what it serves is not what the open question covers, or (none open) not the last commit; it matches the commit otherwise", async () => {
-  const { m, request, run } = setup();
+  const { m, request, run } = setup({ validated: true });
   const index = join(m.dir, PROTO, "index.html");
   const original = readFileSync(index, "utf8");
   const preview = () => run(["preview", NAME, "--screenshots", join(m.root, "shots")], { STUDIO_CHROME: process.execPath }, { chromeRunner: shoot });
@@ -885,7 +888,7 @@ test("disk reads: a covered path whose parent folder is a symbolic link is speci
 });
 
 test("preview: when the open question's bound commit is gone from the working copy, it warns that the files cannot be compared", async () => {
-  const { m, request, run, commit } = setup();
+  const { m, request, run, commit } = setup({ validated: true });
   commit({ [SPEC_FILE]: readFileSync(join(m.dir, SPEC_FILE), "utf8") + "\nA line that will be dropped.\n" }, "to be dropped");
   const ref = await request("spec");
   g(m.dir, "reset", "--quiet", "--hard", "HEAD~1");
@@ -951,4 +954,299 @@ test("malformed bindings and approval records: every shape is invalid, none thro
   assert.deepEqual(commitWarnings({ root: m.dir, name: NAME, stateDir: state }), []);
   // A stored value that even String() cannot convert is shown as "?" (an answer text, a note).
   assert.deepEqual([shown({ toString: 1 }), shown(5), shown(null)], ["?", "5", "null"]);
+});
+
+// ---------- the Validation gate: the brief plus the research record outside git ----------
+
+// research(state, text, over): the research document in the state folder and its run's status (done by default).
+async function research(state, text = "# pantry: validation research\n\nFindings.\n", over = {}) {
+  const { ensureProductDir, productDir, writePrivate, writeStatus } = await import("../lib/research-state.js");
+  ensureProductDir(state, NAME);
+  if (text !== null) writePrivate(join(productDir(state, NAME), "validation.md"), text);
+  const finishedAt = new Date(Date.now() - 60_000).toISOString();
+  // The run analysed the brief committed at HEAD of the setup's checkout (unless over says otherwise).
+  const briefSha = sha256(execFileSync("git", ["-C", join(dirname(state), "checkouts", "platform"), "cat-file", "blob", `HEAD:docs/products/${NAME}/brief.md`], { encoding: "utf8" }));
+  writeStatus(state, NAME, { state: "done", runId: "aaaaaaaaaaaaaaaa", by: "director", startedAt: finishedAt, finishedAt, recommendation: "go", docSha: text === null ? "0".repeat(64) : sha256(text), briefSha, searches: 1, fetches: 1, ...over });
+  return join(productDir(state, NAME), "validation.md");
+}
+
+test("validation request: needs a done research run that finished before it, whose digest is the file's; the binding has both", async () => {
+  const { state, run } = setup();
+  const req = () => run(["approval", "request", NAME, "validation", "Validation for pantry: go?"]);
+  let r = await req();
+  assert.equal(r.code, 1);
+  assert.match(r.err, /research\/products\/pantry\/validation.md is not in the studio state folder.*run the research first: studio product research pantry/);
+  const file = await research(state, "# doc\n", { state: "running", pid: process.pid });
+  assert.match((await req()).err, /still running; wait until it is done/);
+  await research(state, "# doc\n", { state: "failed", reason: "timeout" });
+  assert.match((await req()).err, /not done \(timeout\); run it again/);
+  await research(state, "# doc\n", { finishedAt: new Date(Date.now() + 3_600_000).toISOString() });
+  assert.match((await req()).err, /no finish time before now/);
+  await research(state, "# doc\n", { docSha: "1".repeat(64) });
+  assert.match((await req()).err, /is not the one the latest run wrote/);
+  await research(state, "# doc\n", { runId: undefined });
+  assert.match((await req()).err, /has no run id/);
+  assert.equal(loadApprovals(state).questions.length, 0, "nothing was asked");
+  await research(state, "# doc\n");
+  r = await req();
+  assert.equal(r.code, 0, r.err);
+  const q = findQuestion(state, r.out.trim());
+  assert.deepEqual([q.action, q.tier, q.options], ["question", "chat", ["go", "no-go", "change direction"]]);
+  const b = q.approval;
+  assert.equal(b.v, 2);
+  assert.deepEqual(b.covers, [`docs/products/${NAME}/brief.md`]);
+  assert.deepEqual(b.state, [{ path: `research/products/${NAME}/validation.md`, sha256: sha256("# doc\n") }]);
+  assert.equal(b.run.id, "aaaaaaaaaaaaaaaa");
+  assert.ok(Date.parse(b.run.finishedAt) < Date.parse(q.ts));
+  assert.equal(bindingProblem(b), null);
+  assert.match(r.err, /and research\/products\/pantry\/validation.md in the state folder \(digest [0-9a-f]{7}\), from the run of /);
+  assert.ok(readFileSync(file, "utf8"));
+});
+
+test("validation: go approves; a new research run, a removed document or an edited brief lapses it", async () => {
+  const { m, state, request, approve, status, commit } = setup();
+  const file = await research(state);
+  const go = await request("validation");
+  approve(go, "go");
+  let s = (await status("validation")).gates[0];
+  assert.deepEqual([s.state, s.ref], ["approved", go]);
+  assert.equal(JSON.parse(readFileSync(join(state, "director", "approvals.jsonl"), "utf8").trim()).gate, "validation", "go writes the approval record");
+  // A new run writes another document: the approval lapses, with the state file named.
+  await research(state, "# pantry: validation research\n\nOther findings.\n");
+  s = (await status("validation")).gates[0];
+  assert.equal(s.state, "changed");
+  assert.ok(s.changed.includes(`research/products/${NAME}/validation.md`));
+  assert.match(s.note, /in the studio state folder is missing or not the approved one/);
+  await research(state);
+  assert.equal((await status("validation")).gates[0].state, "approved", "the approved bytes again");
+  rmSync(file);
+  assert.equal((await status("validation")).gates[0].state, "changed", "a missing document");
+  await research(state);
+  commit({ [`docs/products/${NAME}/brief.md`]: "# pantry: brief\n\nA new direction.\n" }, "new direction");
+  s = (await status("validation")).gates[0];
+  assert.equal(s.state, "changed");
+  assert.deepEqual(s.changed, [`docs/products/${NAME}/brief.md`]);
+  assert.ok(m);
+});
+
+test("validation request: the research must have analysed the brief the request covers (research on one brief, commit another)", async () => {
+  const { state, run, commit } = setup();
+  const req = () => run(["approval", "request", NAME, "validation", "Validation for pantry: go?"]);
+  await research(state);
+  commit({ [`docs/products/${NAME}/brief.md`]: "# pantry: brief\n\nA different product.\n" }, "brief B");
+  let r = await req();
+  assert.equal(r.code, 1);
+  assert.match(r.err, /the brief committed now is not the one the latest research run analysed; run it again: studio product research pantry, then ask/);
+  assert.equal(loadApprovals(state).questions.length, 0, "nothing was asked");
+  await research(state, undefined, { briefSha: undefined });
+  assert.match((await req()).err, /not the one the latest research run analysed/, "a run without a brief digest binds nothing");
+  await research(state); // a run on brief B
+  r = await req();
+  assert.equal(r.code, 0, r.err);
+});
+
+test("validation: a newer research run lapses a go as soon as it starts, and stays lapsed when it fails or finishes", async () => {
+  const { state, request, approve, status } = setup();
+  const text = "# pantry: validation research\n\nFindings.\n";
+  await research(state, text);
+  const go = await request("validation");
+  approve(go, "go");
+  assert.equal((await status("validation")).gates[0].state, "approved");
+  // The newer run has started: the document is still the approved one, but the go no longer holds.
+  await research(state, text, { state: "running", runId: "bbbbbbbbbbbbbbbb", pid: process.pid, finishedAt: undefined });
+  let s = (await status("validation")).gates[0];
+  assert.equal(s.state, "changed");
+  assert.match(s.note, /a newer research run started and is running after this approval/);
+  await research(state, text, { state: "failed", reason: "timeout", runId: "bbbbbbbbbbbbbbbb" });
+  s = (await status("validation")).gates[0];
+  assert.equal(s.state, "changed");
+  assert.match(s.note, /a newer research run ran and failed after this approval/);
+  await research(state, text, { runId: "bbbbbbbbbbbbbbbb" });
+  assert.match((await status("validation")).gates[0].note, /a newer research run ran after this approval/);
+  // A run record that is gone lapses it too.
+  const { productDir } = await import("../lib/research-state.js");
+  rmSync(join(productDir(state, NAME), "status.json"));
+  assert.match((await status("validation")).gates[0].note, /no longer recorded/);
+});
+
+test("validation: an open question drifts when a newer research run starts", async () => {
+  const { m, state, request } = setup();
+  const text = "# pantry: validation research\n\nFindings.\n";
+  await research(state, text);
+  const q = await request("validation");
+  const { openDrift } = await import("../lib/approvals.js");
+  const dir = m.dir;
+  const open = findQuestion(state, q);
+  assert.equal(openDrift({ root: dir, name: NAME, gate: "validation", q: open, stateDir: state }), null);
+  await research(state, text, { state: "running", runId: "cccccccccccccccc", pid: process.pid });
+  assert.equal(openDrift({ root: dir, name: NAME, gate: "validation", q: open, stateDir: state }), "files");
+});
+
+test("provenance: approvals.js without a registered provider (loaded without product.js) refuses validation, never approves it, and reports drift", async () => {
+  const { m, state, request, approve, status } = setup();
+  await research(state);
+  const go = await request("validation");
+  approve(go, "go");
+  assert.equal((await status("validation")).gates[0].state, "approved", "with the provider: approved");
+  const open = await request("validation");
+  // A fresh process that loads approvals.js alone: no provenance provider is registered there.
+  const code = `
+    import { requestApproval, verdict, openDrift, readRecords, loadApprovals } from ${JSON.stringify(new URL("../lib/approvals.js", import.meta.url).href)};
+    import { findQuestion } from ${JSON.stringify(new URL("../lib/director.js", import.meta.url).href)};
+    const [state, root, name, goRef, openRef] = process.argv.slice(1);
+    const out = {};
+    try { requestApproval({ stateDir: state, root, name, gate: "validation", summary: "again" }); out.request = "asked"; } catch (e) { out.request = e.code; out.message = e.message; }
+    const record = readRecords(state).records.find((r) => r.ref === goRef);
+    const q = findQuestion(state, goRef);
+    const v = verdict({ root, name, gate: "validation", record, binding: q.approval, stateDir: state });
+    out.verdict = v.state; out.note = v.note;
+    out.drift = openDrift({ root, name, gate: "validation", q: findQuestion(state, openRef), stateDir: state });
+    out.questions = loadApprovals(state).questions.length;
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code, state, m.dir, NAME, go, open], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: m.root, XDG_CONFIG_HOME: join(m.root, ".config") } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.request, "no-provenance");
+  assert.match(out.message, /nothing checks its research-run provenance/);
+  assert.equal(out.verdict, "changed", "the fingerprint matches, but nothing vouches for the run");
+  assert.match(out.note, /nothing here checks the research-run provenance this approval needs/);
+  assert.equal(out.drift, "files");
+  assert.equal(out.questions, loadApprovals(state).questions.length, "nothing was asked");
+});
+
+test("provenance providers: a provider needs bind and lapse", async () => {
+  const { registerProvenance } = await import("../lib/approvals.js");
+  assert.throws(() => registerProvenance("x", { bind() {} }), /bind and lapse/);
+  assert.throws(() => registerProvenance(1, { bind() {}, lapse() {} }), /bind and lapse/);
+});
+
+test("validation: no-go stops the product; asking again does not lift it; a newer go does; go then no-go stops", async () => {
+  const { state, request, approve, status } = setup();
+  await research(state);
+  const nogo = await request("validation");
+  approve(nogo, "no-go");
+  let s = (await status("validation")).gates[0];
+  assert.deepEqual([s.state, s.ref, s.decidedBy], ["stopped", nogo, nogo]);
+  assert.ok(s.stoppedAt);
+  assert.equal(readRecords(state).records.length, 0, "a stop writes no approval record");
+  // Asked again, still open: still stopped.
+  const again = await request("validation");
+  s = (await status("validation")).gates[0];
+  assert.equal(s.state, "stopped");
+  assert.match(s.note, new RegExp(`${again} asks again and is still open, and the product stays stopped until the Director answers it "go" or "change direction"`));
+  // The Director changes their mind: a newer go.
+  approve(again, "go");
+  s = (await status("validation")).gates[0];
+  assert.deepEqual([s.state, s.ref], ["approved", again]);
+  // And the other order: a newer no-go after the go stops it again.
+  const last = await request("validation");
+  approve(last, "no-go");
+  assert.deepEqual([(await status("validation")).gates[0].state, (await status("validation")).gates[0].ref], ["stopped", last]);
+  // change direction on a newer question after a stop: no longer stopped, and not approved.
+  const change = await request("validation");
+  approve(change, "change direction");
+  assert.equal((await status("validation")).gates[0].state, "not-approved");
+  const text = await (async () => {
+    const r = await setup().run(["approval", "status", NAME, "validation"]);
+    return r.out;
+  })();
+  assert.match(text, /validation {3}not approved yet/);
+});
+
+test("validation in STATUS.md: approved needs the standing go, stopped the standing no-go; the status line says stopped", async () => {
+  const { m, state, request, approve, run } = setup();
+  await research(state);
+  const go = await request("validation");
+  approve(go, "go");
+  const v = (ref, st) => [{ stage: "Validation", state: st, approval: ref }];
+  assert.deepEqual(approvalProblems(v(go, "approved"), NAME, state, m.dir), []);
+  assert.match(approvalProblems(v(go, "stopped"), NAME, state, m.dir)[0].message, /was answered "go", not no-go \(a stopped stage names the Director's stop\)/);
+  const nogo = await request("validation");
+  approve(nogo, "no-go");
+  assert.deepEqual(approvalProblems(v(nogo, "stopped"), NAME, state, m.dir), []);
+  assert.match(approvalProblems(v(nogo, "approved"), NAME, state, m.dir)[0].message, /answered "no-go", not go/);
+  assert.match(approvalProblems(v(go, "approved"), NAME, state, m.dir)[0].message, new RegExp(`no longer counts: ${nogo} was answered "no-go"`));
+  const back = await request("validation");
+  approve(back, "go");
+  assert.match(approvalProblems(v(nogo, "stopped"), NAME, state, m.dir)[0].message, new RegExp(`no longer stops the product: the newer question ${back} decides the gate \\(approved\\)`));
+  const plain = ask(state, { project: NAME, action: "question", summary: "Validation?", options: ["go", "no-go", "change direction"] }).question.ref;
+  record(state, { ref: plain, answer: "no-go", source: "cli", by: "test" });
+  assert.match(approvalProblems(v(plain, "stopped"), NAME, state, m.dir)[0].message, /asked without a fingerprint/);
+  const last = await request("validation");
+  approve(last, "no-go");
+  assert.match((await run(["approval", "status", NAME, "validation"])).out, new RegExp(`validation {3}STOPPED by the Director in ${last} on \\d{4}-\\d{2}-\\d{2}: nothing after Validation starts until the Director answers a newer validation request "go" or "change direction" \\(an open question does not lift it\\)`));
+  assert.equal((await run(["approval", "status", NAME, "validation"])).code, 1);
+  assert.deepEqual(approvalSummary(m.dir, NAME, state).validation.state, "stopped");
+});
+
+test("validation: no-go, then the Director answers a newer request change direction: the stop is lifted on purpose, and nothing is approved", async () => {
+  const { m, state, request, approve, status } = setup();
+  await research(state);
+  const nogo = await request("validation");
+  approve(nogo, "no-go");
+  const change = await request("validation");
+  assert.equal((await status("validation")).gates[0].state, "stopped", "an open question does not lift the stop");
+  approve(change, "change direction");
+  const s = (await status("validation")).gates[0];
+  assert.equal(s.state, "not-approved", "the Director's own newer answer lifts the stop, and change direction never approves");
+  assert.equal(s.decidedBy, change);
+  const v = (ref, st) => [{ stage: "Validation", state: st, approval: ref }];
+  assert.match(approvalProblems(v(nogo, "stopped"), NAME, state, m.dir)[0].message, new RegExp(`no longer stops the product: the newer question ${change} decides the gate`));
+  assert.match(approvalProblems(v(change, "approved"), NAME, state, m.dir)[0].message, /answered "change direction", not go/);
+  assert.equal(readRecords(state).records.length, 0, "no approval record");
+});
+
+test("bindings: version 1 still reads for the gates without a state record; version 2 is strict about state and run", async () => {
+  const { stateDigest, STATE_MAX } = await import("../lib/approvals.js");
+  const v1 = { v: 1, gate: "spec", commit: "a".repeat(40), fingerprint: "b".repeat(64), count: 1, covers: [SPEC_FILE], files: [SPEC_FILE] };
+  assert.equal(bindingProblem(v1), null, "an old spec binding reads");
+  assert.equal(bindingProblem({ ...v1, gate: "validation" }), "unknown version", "validation was never version 1");
+  assert.equal(bindingProblem({ ...v1, state: [] }), "unexpected fields");
+  const v2 = { ...v1, v: 2, state: [], run: null };
+  assert.equal(bindingProblem(v2), null);
+  assert.equal(bindingProblem({ ...v2, state: [{ path: "x", sha256: "c".repeat(64) }] }), "bad state", "spec covers no state file");
+  const val = { ...v2, gate: "validation", covers: [`docs/products/${NAME}/brief.md`], files: [], count: 0, state: [{ path: `research/products/${NAME}/validation.md`, sha256: "c".repeat(64) }], run: { id: "a".repeat(16), finishedAt: "2026-12-30T10:00:00.000Z" } };
+  assert.equal(bindingProblem(val), null);
+  for (const [bad, why] of [[{ ...val, state: [] }, "bad state"], [{ ...val, state: [{ path: "/abs", sha256: "c".repeat(64) }] }, "bad state"], [{ ...val, state: [{ path: "p", sha256: "short" }] }, "bad state"], [{ ...val, state: [{ path: "p", sha256: "c".repeat(64), x: 1 }] }, "bad state"], [{ ...val, run: null }, "bad run"], [{ ...val, run: { id: "x", finishedAt: "2026-12-30T10:00:00.000Z" } }, "bad run"], [{ ...val, run: { id: "a".repeat(16), finishedAt: "yesterday" } }, "bad run"], [{ ...v2, run: { id: "a".repeat(16), finishedAt: "2026-12-30T10:00:00.000Z" } }, "bad run"]]) {
+    assert.equal(bindingProblem(bad), why, JSON.stringify(bad).slice(0, 120));
+  }
+  // The version 1 payload is unchanged for a gate without state files.
+  const e = [{ key: SPEC_FILE, mode: "100644", oid: "1".repeat(40) }];
+  assert.equal(fingerprintOf(NAME, "spec", "c".repeat(40), e, []), fingerprintOf(NAME, "spec", "c".repeat(40), e));
+  const st = [{ path: "research/products/pantry/validation.md", sha256: "d".repeat(64) }];
+  assert.notEqual(fingerprintOf(NAME, "validation", "c".repeat(40), e, st), fingerprintOf(NAME, "validation", "c".repeat(40), e, [{ ...st[0], sha256: "e".repeat(64) }]), "the state digest is in the fingerprint");
+  // stateDigest: plain files only, never through a link, bounded.
+  const { state } = setup();
+  const file = await research(state, "# doc\n");
+  assert.equal(stateDigest(state, `research/products/${NAME}/validation.md`), sha256("# doc\n"));
+  rmSync(file);
+  symlinkSync(join(state, "director"), file);
+  assert.equal(stateDigest(state, `research/products/${NAME}/validation.md`), null, "a link is not read");
+  rmSync(file);
+  writeFileSync(file, "x".repeat(STATE_MAX + 1));
+  assert.equal(stateDigest(state, `research/products/${NAME}/validation.md`), null, "too large");
+  const products = join(state, "research", "products");
+  renameSync(products, `${products}-real`);
+  symlinkSync(`${products}-real`, products);
+  assert.equal(stateDigest(state, `research/products/${NAME}/validation.md`), null, "a linked folder on the way");
+  for (const bad of [null, "relative", ""]) assert.equal(stateDigest(bad, "x"), null);
+  assert.equal(stateDigest(state, "../etc/passwd"), null);
+});
+
+test("validation question: the Console and Telegram say what a go covers: the brief at its commit and the research document's run and digest", async () => {
+  const { coverageLine } = await import("../lib/notify.js");
+  const { state, request } = setup();
+  await research(state, "# doc\n");
+  const q = findQuestion(state, await request("validation"));
+  const d = sha256("# doc\n").slice(0, 7);
+  const html = coverageBlock(q);
+  assert.match(html, /What you approve \(Validation\):<\/strong> the brief \(<code>docs\/products\/pantry\/brief\.md<\/code>\) as committed at <code>[0-9a-f]{7}<\/code>/);
+  assert.match(html, new RegExp(`and the research document of the run that finished \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC, digest <code class="studio-coverage__fp">${d}</code> \\(<a class="ob-link" href="/products/research\\?name=pantry">read it</a>`));
+  assert.match(html, /No-go stops the product/);
+  assert.match(coverageLine(q), new RegExp(`the brief at [0-9a-f]{7} and the research document of \\d{4}-\\d{2}-\\d{2} \\(digest ${d}\\)$`));
+  // An old (version 1) spec binding still shows as before.
+  const old = { ...q, approval: { v: 1, gate: "spec", commit: "a".repeat(40), fingerprint: "b".repeat(64), count: 1, covers: [SPEC_FILE], files: [SPEC_FILE] } };
+  assert.match(coverageBlock(old), /1 file as committed at <code>aaaaaaa<\/code>/);
+  assert.match(coverageLine(old), /1 file at aaaaaaa in docs\/products\/pantry\/spec.md$/);
 });
