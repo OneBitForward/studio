@@ -10,8 +10,8 @@ Published as is, for whoever finds it useful. There is no support promise. The h
 
 ## What you get
 
-- **A workflow.** A product goes from brief to spec and clickable prototype, architecture, build, launch and maintenance, with a fresh planner session for each product. See [product lifecycle](docs/product-lifecycle.md) and [starting a product](docs/product-kickoff.md).
-- **Reviews and gates.** A second reviewer (Codex by default, or Claude) reviews every pull request, architecture and security gates review diffs, and reusable CI workflows hold product repositories to the same coverage, security and dependency rules. Production deploys, schema migrations, spending, public publishing and security exceptions always need the Director. See [second review](docs/second-review.md), [product repositories](docs/product-repos.md) and [repository health](docs/repo-health.md).
+- **A workflow.** A product goes from brief to spec and clickable prototype, architecture, build, launch and maintenance, with a fresh Product Lead session for each product. See [product lifecycle](docs/product-lifecycle.md) and [starting a product](docs/product-kickoff.md).
+- **Reviews and gates.** A Code Reviewer (Codex by default, or Claude) reviews every pull request, Architecture and Security Reviewers review diffs, and reusable CI workflows hold product repositories to the same coverage, security and dependency rules. Production deploys, schema migrations, spending, public publishing and security exceptions always need the Director. See [second review](docs/second-review.md), [product repositories](docs/product-repos.md) and [repository health](docs/repo-health.md).
 - **Studio Console.** A local web app on 127.0.0.1: what needs you, health of this machine and every managed repository, questions, settings, the architecture map, the product lifecycle and the design system gallery. See [doctor and Studio Console](docs/doctor-and-console.md).
 - **A Telegram channel.** Agents ask the Director through `studio ask`; routine questions can be answered from the chat, and high-stakes ones only in the Console or at the terminal. See [Director channel](docs/director-channel.md).
 - **Local models.** Ollama models for summaries, drafts, classification and embeddings, benchmarked with `studio bench`. Their output is always verified, and nothing is sent off the machine. See [local models](docs/local-models.md).
@@ -21,7 +21,7 @@ Published as is, for whoever finds it useful. There is no support promise. The h
 - macOS today. Linux and Windows through WSL2 are written for but not verified yet.
 - [Homebrew](https://brew.sh), which installs the rest from the `Brewfile`: git, gh, node (24 or later), tmux, jq, bun, uv, ollama and shellcheck, plus fonttools.
 - A Claude subscription and Claude Code (never an API key).
-- Optional: Codex (the default second reviewer; `STUDIO_REVIEWER=claude` uses Claude instead), Ollama models, a Telegram bot for the channel, Chrome for prototype screenshots, Tailscale. On macOS the `Brewfile` also installs 1Password with its CLI: the harness reads its one secret from it by default (an opinionated choice; `STUDIO_SECRETS=keychain` uses the OS store instead).
+- Optional: Codex (the default Code Reviewer; `STUDIO_REVIEWER=claude` uses Claude instead), Ollama models, a Telegram bot for the channel, Chrome for prototype screenshots, Tailscale. On macOS the `Brewfile` also installs 1Password with its CLI: the harness reads its one secret from it by default (an opinionated choice; `STUDIO_SECRETS=keychain` uses the OS store instead).
 
 ## Install and first run
 
@@ -43,11 +43,11 @@ bin/studio update    # pull the latest harness and re-apply every step
 
 ## Daily use
 
-Open Studio Console and fill in the new product form on the Product lifecycle page. Choose Start planning on the product's card, and the planner starts working. Then answer on the Needs you page, which is where the Console opens: questions, and planners waiting for you. The same flow works from the terminal:
+Open Studio Console and fill in the new product form on the Product lifecycle page. Choose Start planning on the product's card, and the Product Lead starts working. Then answer on the Needs you page, which is where the Console opens: questions, and Product Leads waiting for you. The same flow works from the terminal:
 
 ```sh
 studio product new <name>        # a worktree, the brief, the spec and the stage tracker
-studio product start <name>      # the planner session (then: attach, stop, sessions)
+studio product start <name>      # the Product Lead session (then: attach, stop, sessions)
 studio product check <name>      # the spec-to-prototype check
 studio product preview <name>    # the prototype on 127.0.0.1, with optional screenshots
 studio product list              # your products and their stages
@@ -65,7 +65,7 @@ This machine, and the processes that run on it as your user, are trusted. The ha
 
 - [How the studio is built](docs/architecture.md): every part, who talks to whom, and which decisions need the Director
 - [Product lifecycle](docs/product-lifecycle.md): the six stages, who does what, and where your answer counts
-- [Starting a product](docs/product-kickoff.md): kickoff, planner sessions, brief, spec and prototype
+- [Starting a product](docs/product-kickoff.md): kickoff, Product Lead sessions, brief, spec and prototype
 - [Product repositories](docs/product-repos.md): the CI gates and the dependency policy for every product repository
 - [Repository health](docs/repo-health.md): what Repositories health checks and how to confirm what GitHub hides
 - [GitHub repository setup](docs/github-setup.md): the admin checklist

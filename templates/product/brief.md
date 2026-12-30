@@ -1,6 +1,6 @@
 # {{title}}: brief
 
-Written by the Product Director, or dictated to the planner. Keep it short: a few lines per heading. The planner reads it, asks every clarifying question in one batch, and lists the assumptions it makes. It never adds requirements on its own.
+Written by the Product Director, or dictated to the Product Lead. Keep it short: a few lines per heading. The Product Lead reads it, asks every clarifying question in one batch, and lists the assumptions it makes. It never adds requirements on its own.
 
 Started {{date}}. Stages and approvals: [STATUS.md](STATUS.md).
 
@@ -28,6 +28,6 @@ Time, money (monthly spend limit), data that may or may not be collected, platfo
 
 Things the Director has not decided yet.
 
-## Assumptions (planner)
+## Assumptions (Product Lead)
 
-The planner fills this in after the question batch: each assumption it is making, so the Director can correct it.
+The Product Lead fills this in after the question batch: each assumption it is making, so the Director can correct it.

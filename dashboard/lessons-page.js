@@ -131,7 +131,7 @@ export function lessonsPage(all, ctx = {}, { filter = { product: "", stage: "", 
     : shown.length === 0
       ? emptyState("No lessons match", "No lesson has this product, stage and kind. Show all to see every lesson.", `<a class="ob-button ob-button--secondary" href="${LESSONS}">Show all</a>`)
       : `<ul class="studio-lessons">${shown.map((l) => lessonItem(l, ctx, filter, refs)).join("\n")}</ul>`;
-  const body = `${titlebar("Lessons", "", "What went wrong and what fixed it, recorded by planners, agents and you. Later the studio will use them to propose rule changes for your approval.")}
+  const body = `${titlebar("Lessons", "", "What went wrong and what fixed it, recorded by Product Leads, the Software Factory (engineers and reviewers) and you. Later the studio will use them to propose rule changes for your approval.")}
 ${addForm(ctx, filter, names, { values, error })}${added ? `<span data-draft-clear="${LESSONS_ADD}" hidden></span>` : ""}
 <section class="studio-section" aria-labelledby="lessons-h">
 <h2 id="lessons-h" class="ob-visually-hidden">Recorded lessons</h2>

@@ -1,4 +1,4 @@
-// studio product commit and install (lib/planner-tools.js): the planner's only way to commit and to install, run
+// studio product commit and install (lib/product-lead-tools.js): the Product Lead's only way to commit and to install, run
 // outside the sandbox, so each checks the kickoff worktree, the arguments and the lockfile itself. Real git in a
 // throwaway monorepo; npm is a stand-in that records what it was given.
 import { test } from "node:test";
@@ -7,9 +7,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../lib/product.js";
-import * as P from "../lib/planner.js";
-import * as T from "../lib/planner-tools.js";
-import { classify } from "../lib/planner-guard.js";
+import * as P from "../lib/product-lead.js";
+import * as T from "../lib/product-lead-tools.js";
+import { classify } from "../lib/product-lead-guard.js";
 import { g, monorepo, use, write } from "./product-fixtures.js";
 
 async function run(m, argv, extra = {}) {
@@ -256,7 +256,7 @@ test("install: a folder swapped for a symbolic link after the policy check is ca
   const elsewhere = join(m.root, "nm-late");
   mkdirSync(elsewhere);
   assert.throws(
-    () => T.installKickoff({ co: m.dir, name: "pantry", planner: P, env: npm.env, afterCheck: (w) => symlinkSync(elsewhere, join(w, "node_modules")) }),
+    () => T.installKickoff({ co: m.dir, name: "pantry", lead: P, env: npm.env, afterCheck: (w) => symlinkSync(elsewhere, join(w, "node_modules")) }),
     (e) => e.code === "install-policy" && /node_modules: is a symbolic link/.test(e.message),
   );
   assert.equal(existsSync(npm.log), false, "npm did not run");
@@ -270,7 +270,7 @@ test("install: a folder swapped for a symbolic link after the policy check is ca
   // The worktree itself replaced by a link between the check and npm: refused before npm.
   project(wt, { packages: leftPad, deps: { "left-pad": "1.3.0" } });
   const moved = `${wt}-moved`;
-  assert.throws(() => T.installKickoff({ co: m.dir, name: "pantry", planner: P, env: npm.env, afterCheck: (w) => {
+  assert.throws(() => T.installKickoff({ co: m.dir, name: "pantry", lead: P, env: npm.env, afterCheck: (w) => {
     renameSync(w, moved);
     symlinkSync(moved, w);
   } }), /changed into a symbolic link or went away; nothing was run/);
@@ -293,7 +293,7 @@ async function twoMonorepos() {
   return { ...k, dir2, wt2: join(dir2, ".claude", "worktrees", "product-pantry"), state, env };
 }
 
-test("commit and install: they act on the checkout the planner session was started for, never another with the same product", async () => {
+test("commit and install: they act on the checkout the Product Lead session was started for, never another with the same product", async () => {
   const x = await twoMonorepos();
   const agent = { ...x.env, STUDIO_AGENT: "1" };
   write(x.wt, { "one.txt": "1\n" });
@@ -302,7 +302,7 @@ test("commit and install: they act on the checkout the planner session was start
   // because two product monorepos are configured.
   const none = await run(x.m, ["commit", "pantry", "-m", "x"], { env: agent });
   assert.equal(none.code, 1);
-  assert.match(none.err, /no planner session was started for pantry.*STUDIO_AGENT/);
+  assert.match(none.err, /no Product Lead session was started for pantry.*STUDIO_AGENT/);
   const ambiguous = await run(x.m, ["commit", "pantry", "-m", "x"], { env: x.env });
   assert.equal(ambiguous.code, 1);
   assert.match(ambiguous.err, /several product monorepo checkouts/);
@@ -328,15 +328,15 @@ test("commit and install: they act on the checkout the planner session was start
     assert.equal(r.code, 1, text);
     assert.match(r.err, re, text);
   };
-  await bad("{", /not a planner session record/);
-  await bad(JSON.stringify({ repo: "acme/platform2", checkout: realpathSync(x.dir2), worktree: realpathSync(x.wt) }), /not a planner session record/);
+  await bad("{", /not a Product Lead session record/);
+  await bad(JSON.stringify({ repo: "acme/platform2", checkout: realpathSync(x.dir2), worktree: realpathSync(x.wt) }), /not a Product Lead session record/);
   await bad(JSON.stringify({ repo: "acme/platform", checkout: realpathSync(x.dir2), worktree: realpathSync(x.wt2) }), /is a checkout of acme\/platform2, not acme\/platform/);
   await bad(JSON.stringify({ repo: "evil/x", checkout: realpathSync(x.dir2), worktree: realpathSync(x.wt2) }), /not a managed repository/);
   rmSync(file);
   writeFileSync(join(x.state, "elsewhere.json"), JSON.stringify({ repo: "acme/platform2", checkout: realpathSync(x.dir2), worktree: realpathSync(x.wt2) }));
   symlinkSync(join(x.state, "elsewhere.json"), file);
   const linked = await run(x.m, ["commit", "pantry", "-m", "x"], { env: agent });
-  assert.match(linked.err, /not a planner session record/);
+  assert.match(linked.err, /not a Product Lead session record/);
   assert.throws(() => P.readTarget(x.state, "Bad"), /not a product name/);
   rmSync(x.state, { recursive: true, force: true });
 });

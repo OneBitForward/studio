@@ -74,7 +74,7 @@ test("fingerprint: entry order does not matter; path, mode and content do", () =
   assert.notEqual(fingerprintOf(NAME, "launch", "d".repeat(40), [a]), l, "launch is bound to the commit");
 });
 
-test("gate map: the paths the planner skill prescribes, and an unknown gate is refused", () => {
+test("gate map: the paths the Product Lead skill prescribes, and an unknown gate is refused", () => {
   assert.deepEqual(gatePaths(NAME, "spec").map((s) => s.path), [SPEC_FILE, `${PROTO}/`]);
   assert.deepEqual(gatePaths(NAME, "architecture").map((s) => [s.path, s.required]), [[`docs/products/${NAME}/architecture.md`, true], [`docs/products/${NAME}/adr/`, false]]);
   assert.deepEqual(gatePaths(NAME, "launch").map((s) => s.path), [`docs/products/${NAME}/launch.md`]);
@@ -372,7 +372,7 @@ test("drift: an open approval question whose covered files changed is flagged in
   s = await status("spec");
   assert.equal(s.gates[0].pending[0].drifted, true, "an uncommitted edit drifts");
   t = await run(["approval", "status", NAME, "spec"]);
-  assert.match(t.out, new RegExp(`WARNING {6}${ref} is open, and the files changed after this question was asked; what you see in a preview may not be what you approve. Ask the planner to request approval again`));
+  assert.match(t.out, new RegExp(`WARNING {6}${ref} is open, and the files changed after this question was asked; what you see in a preview may not be what you approve. Ask the Product Lead to request approval again`));
   commit({});
   const w = commitWarnings({ root: m.dir, name: NAME, stateDir: state });
   assert.equal(w.length, 1);

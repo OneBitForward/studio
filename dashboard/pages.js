@@ -101,12 +101,12 @@ function menuHref(href) {
   }
 }
 
-// needsCount: what the "Needs you" badge counts: open questions and planner sessions waiting for input,
+// needsCount: what the "Needs you" badge counts: open questions and Product Lead sessions waiting for input,
 // each a count the server already holds (null: not known, counted as nothing). Repository needs are not
 // counted: Health's status icons show them.
 export function needsCount(needs) {
   const n = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
-  return needs && typeof needs === "object" ? n(needs.questions) + n(needs.planners) : 0;
+  return needs && typeof needs === "object" ? n(needs.questions) + n(needs.productLeads) : 0;
 }
 
 // withCount: the design system's count (ob-count, which its stylesheet places at the end of a menu link)
@@ -575,18 +575,18 @@ export function coverageBlock(q, drifted = false) {
     ? ` and the research document${b.run ? ` of the run that finished ${esc(b.run.finishedAt.slice(0, 16).replace("T", " "))} UTC` : ""}, digest <code class="studio-coverage__fp">${esc(shortFingerprint(b.state[0].sha256))}</code> (<a class="ob-link" href="/products/research?name=${encodeURIComponent(String(q.project ?? ""))}">read it</a>; the research page shows the same digest)`
     : "";
   const what = GATE_DEFS[b.gate].bindsCommit
-    ? `deploying exactly commit <code>${sha}</code>, with its launch checklist (${where}). Before deploying, the planner checks that the commit it deploys is this one; anything else needs a new approval.`
+    ? `deploying exactly commit <code>${sha}</code>, with its launch checklist (${where}). Before deploying, the Product Lead checks that the commit it deploys is this one; anything else needs a new approval.`
     : research
       ? `the brief (${where}) as committed at <code>${sha}</code>${research}. If either changes afterwards (a new research run included), this approval lapses and the Product Lead asks you again. No-go stops the product.`
-      : `${n} as committed at <code>${sha}</code>, in ${where}. If any of them changes afterwards, this approval lapses and the planner asks you again.`;
+      : `${n} as committed at <code>${sha}</code>, in ${where}. If any of them changes afterwards, this approval lapses and the Product Lead asks you again.`;
   const more = b.count - b.files.length;
   const list = b.files.length
     ? `<details class="studio-coverage__files"><summary>The files</summary><ul class="small">${b.files.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul>${more > 0 ? `<p class="small ob-text-secondary">and ${more} more</p>` : ""}</details>`
     : "";
   const warn = drifted === "commits"
-    ? callout("warning", "Commits were added after this question was asked", `Approving covers commit ${b.commit}, not the latest. Ask the planner to request approval again if the latest is what should launch.`, { role: "status" })
+    ? callout("warning", "Commits were added after this question was asked", `Approving covers commit ${b.commit}, not the latest. Ask the Product Lead to request approval again if the latest is what should launch.`, { role: "status" })
     : drifted
-      ? callout("warning", "The files changed after this question was asked", "What you see in a preview may not be what you approve. Ask the planner to request approval again.", { role: "status" })
+      ? callout("warning", "The files changed after this question was asked", "What you see in a preview may not be what you approve. Ask the Product Lead to request approval again.", { role: "status" })
       : "";
   const fp = esc(shortFingerprint(b.fingerprint));
   const match = b.gate === "spec"

@@ -1,6 +1,6 @@
 ---
-name: architecture-gate
-description: Read-only architecture review of a diff. Use before merge to check domain boundaries, coupling, data model and long-term maintainability.
+name: architecture-reviewer
+description: Architecture Reviewer (Software Factory). Read-only architecture review of a diff. Use before merge to check domain boundaries, coupling, data model and long-term maintainability.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---

@@ -23,7 +23,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
   assert.match(html, /<h1>How a product goes from idea to live<\/h1>/);
-  assert.match(html, /4 live &middot; 3 partly built &middot; 0 planned/);
+  assert.match(html, /3 live &middot; 4 partly built &middot; 0 planned/);
   assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief validation spec architecture build launch maintain">/);
   assert.ok(!/data-arch[ >]/.test(html), "the Architecture script does not start here");
   assert.match(html, /<svg class="map-svg lc-svg" [^>]*role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">/);
@@ -45,7 +45,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   const spec = /<section class="lc-pane" id="stage-spec"[^]*?<\/section>/.exec(html)[0];
   assert.match(spec, /Does a Telegram answer count\?<\/dt><dd><span class="ob-badge ob-badge--success">[^]*?Yes<\/span>/);
   assert.match(spec, /<code>products\/&lt;name&gt;\/prototype\/<\/code>/);
-  assert.match(html, /Why Telegram is not a chat with the planner/);
+  assert.match(html, /Why Telegram is not a chat with the Product Lead/);
   const plannedModel = clone(MODEL);
   plannedModel.planned.push({ id: "product-frob", title: "Frob", stages: ["brief"], text: "A planned command.", commands: ["studio product frob NAME"] });
   const plannedHtml = lifecyclePage(plannedModel, { cli: "studio" });
@@ -143,7 +143,7 @@ test("products: what each product is waiting for, and where it is", () => {
   const p = (o) => ({ ...PRODUCT, ...o });
   assert.deepEqual(waitingFor(p({})), { you: true, text: "you. Answer the Spec and prototype approval question on the Questions page." });
   assert.match(waitingFor(p({ stages: stagesOf(["done", "changes requested"]) })).text, /making the changes you asked for in Spec and prototype/);
-  assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The planner is working on Spec and prototype/);
+  assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The Product Lead is working on Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "not started"]) })).text, /Spec and prototype is next/);
   assert.match(waitingFor(p({ current: "launched" })).text, /Launched\. It is in Maintain now/);
   assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })), { you: false, text: "Launched. Maintenance work is in progress." });
@@ -156,7 +156,7 @@ test("products: what each product is waiting for, and where it is", () => {
   }
   assert.match(waitingFor(p({ current: "Architecture", stages: stagesOf(["done", "approved", "waiting for Director"]) })).text, /Answer the Architecture approval question/);
   assert.match(waitingFor(p({ current: "Launch", stages: stagesOf(["done", "approved", "approved", "done", "waiting for Director"]) })).text, /Answer the Launch approval question/);
-  assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "you. Answer the planner's questions about the brief on the Questions page." });
+  assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "you. Answer the Product Lead's questions about the brief on the Questions page." });
   assert.ok(!/approval/.test(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })).text), "Brief has no approval gate");
   const unv = readProducts(ok([p({ location: "main", branch: "try-out", unverified: 1 }), p({ name: "odd", unverified: "9" }), p({ name: "many", unverified: 99 })])).products;
   assert.deepEqual(unv.map((x) => x.unverified), [1, 0, 7], "a count, bounded; anything else is 0");
@@ -235,7 +235,7 @@ test("diagram: layout, description, narrow stack and labels", () => {
   const stack = renderLifecycleStack(MODEL);
   assert.match(stack, /<ol class="lc-stack" aria-label="The stages, in order">/);
   assert.match(stack, /You approve: Console or terminal/);
-  assert.equal(gateLabel({ kind: "planner" }), "");
+  assert.equal(gateLabel({ kind: "product-lead" }), "");
   assert.match(lcBadge("weird"), /data-status="planned"/);
   // A model without loops or approvals still draws.
   const bare = clone(MODEL);
@@ -332,10 +332,10 @@ test("route: the Products page renders the products with the security headers; t
 });
 
 test("route: an old Product lifecycle address with a one-shot toast goes on to Products", async () => {
-  const r = await request("/lifecycle?done=planner-started");
+  const r = await request("/lifecycle?done=product-lead-started");
   assert.equal(r.status, 303);
-  assert.equal(r.headers.location, "/products?done=planner-started");
-  assert.equal((await request("/lifecycle?done=planner-started", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal(r.headers.location, "/products?done=product-lead-started");
+  assert.equal((await request("/lifecycle?done=product-lead-started", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
 });
 
 test("route: a hostile product list and a failing one still render the page", async () => {
@@ -429,4 +429,24 @@ test("approvals on a card: a stopped Validation shows its date and no-go; one wi
   assert.deepEqual(a.validation, { state: "stopped", ref: "Q-4", date: "2026-12-30" });
   assert.equal(readApprovals({ validation: { state: "stopped", ref: "Q-4" } }), null);
   assert.equal(readApprovals({ validation: { state: "halted", ref: "Q-4", stoppedAt: "2026-12-30T10:00:00.000Z" } }), null);
+});
+
+test("page: the Build stage is titled Build (Software Factory) and lists the factory's steps in order", () => {
+  const html = lifecyclePage(MODEL, { cli: "studio" });
+  assert.match(html, /<h3 id="stage-build-h"><span class="lc-step-num" aria-hidden="true">5<\/span><span class="ob-visually-hidden">Stage 5: <\/span>Build \(Software Factory\)<\/h3>/);
+  const block = /<section class="lc-factory" aria-labelledby="stage-build-factory-h">[^]*?<\/section>/.exec(html)?.[0];
+  assert.ok(block, "the factory block is there");
+  assert.match(block, /<h4 id="stage-build-factory-h">How the Software Factory works<\/h4>/);
+  const steps = [...block.matchAll(/<li>([^<:]+):/g)].map((m) => m[1]);
+  assert.deepEqual(steps, ["Plan a slice", "Implement", "Security and Architecture Reviewers", "Open the pull request", "Checks", "Code Reviewer", "Merge"]);
+  assert.match(block, /<span class="step-parts">Senior Engineer, Engineer, Product Lead<\/span>/);
+  // The steps with no working mechanism yet carry a Planned badge; the others none.
+  const items = [...block.matchAll(/<li>([^]*?)<\/li>/g)].map((x) => x[1]);
+  assert.deepEqual(items.map((x) => /data-status="planned"/.test(x)), [false, false, false, true, false, true, true]);
+  assert.equal((html.match(/class="lc-factory"/g) ?? []).length, 1, "only Build has one");
+  assert.match(html, /Next: Build \(Software Factory\)/, "the pager uses the same title");
+  // A hostile factory name is escaped.
+  const m = clone(MODEL);
+  m.stages.find((s) => s.id === "build").factory.name = '<img src=x onerror=alert(1)>';
+  assert.ok(!lifecyclePage(m, { cli: "studio" }).includes("<img src=x"));
 });

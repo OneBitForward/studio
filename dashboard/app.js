@@ -513,7 +513,7 @@ function startArchitecture(m, data) {
         else li.removeAttribute("aria-current");
       }
     }
-    pick.value = v.flow;
+    pick.value = v.pick;
     player.hidden = !v.flow;
     player.querySelector(".step-count").textContent = v.stepLabel;
     const play = player.querySelector('[data-player="play"]');
@@ -557,9 +557,10 @@ function startArchitecture(m, data) {
     else if (btn.dataset.player) dispatch({ type: "step", delta: btn.dataset.player === "next" ? 1 : -1 });
     else if (btn.dataset.goto) dispatch({ type: "goto", index: Number(btn.dataset.goto) });
     else if (btn.dataset.showFlow) dispatch({ type: "flow", id: btn.dataset.showFlow }, true);
+    else if (btn.dataset.showGroup) dispatch({ type: "group", id: btn.dataset.showGroup }, true);
     else if (btn.hasAttribute("data-clear")) dispatch({ type: "close" });
   });
-  pick.addEventListener("change", () => dispatch({ type: "flow", id: pick.value }));
+  pick.addEventListener("change", () => dispatch({ type: "pick", value: pick.value }));
   document.addEventListener("keydown", (ev) => {
     if (ev.target instanceof Element && ev.target.closest("select, input, textarea")) return;
     const action = m.keyAction(state, ev.key);
@@ -571,8 +572,10 @@ function startArchitecture(m, data) {
 // Product lifecycle page: the logic lives in lifecycle-client.js (pure, tested); this only touches the DOM.
 // Without this script every stage's section is on the page and the diagram's links jump to it.
 const lcPage = document.querySelector("[data-lc][data-lc-stages]");
-if (lcPage && /^#(products$|planner-)/.test(location.hash)) {
-  // The products moved to the Products page: an old #products or #planner-<name> address goes there.
+// A product card's address from before the planner was renamed the Product Lead (#planner-<name>) goes to its card.
+if (!lcPage && /^#planner-[a-z0-9-]{1,32}$/.test(location.hash)) location.replace(`#product-lead-${location.hash.slice("#planner-".length)}`);
+if (lcPage && /^#(products$|planner-|product-lead-)/.test(location.hash)) {
+  // The products moved to the Products page: an old #products, #planner-<name> or #product-lead-<name> address goes there.
   location.replace(`/products${location.hash === "#products" ? "" : location.hash}`);
 } else if (lcPage) {
   import("/lifecycle-client.js").then((m) => startLifecycle(m, lcPage));

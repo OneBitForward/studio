@@ -213,11 +213,11 @@ test("install, uninstall and stop are the Director's: refused in an agent or CI 
   assert.match(sb.calls(), /launchctl bootstrap/);
   assert.equal(sb.run({}, "console", "stop").status, 0);
   assert.match(sb.calls(), new RegExp(`launchctl bootout gui/${uid}/${LABEL}`));
-  // No deny rule and no planner allowlist entry was added for these commands.
+  // No deny rule and no Product Lead allowlist entry was added for these commands.
   const perms = readFileSync(join(REPO, "config", "claude-permissions.json"), "utf8");
   assert.doesNotMatch(perms, /console (install|uninstall|start|stop|restart|status|logs)/);
-  const planner = readFileSync(join(REPO, "lib", "planner-tools.js"), "utf8");
-  assert.doesNotMatch(planner, /console (install|uninstall|start|stop|restart|status|logs)/);
+  const lead = readFileSync(join(REPO, "lib", "product-lead-tools.js"), "utf8");
+  assert.doesNotMatch(lead, /console (install|uninstall|start|stop|restart|status|logs)/);
 });
 
 test("start and restart: refuse when not installed; start leaves a running service alone; restart kicks it", () => {

@@ -1,6 +1,6 @@
 ---
-name: implementer-sonnet
-description: Routine implementation. Use for well-scoped features, small fixes, tests, refactors and for addressing review comments.
+name: engineer
+description: Engineer (Software Factory). Routine implementation. Use for well-scoped features, small fixes, tests, refactors and for addressing review comments.
 model: sonnet
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---

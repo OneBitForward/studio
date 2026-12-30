@@ -50,7 +50,7 @@ const question = (over = {}) => ({ ref: "Q-9", project: "pantry", kind: "questio
 test("question page: an approval question says what it covers, in plain words, escaped", () => {
   const html = questionsPage([question()], { csrf: "t" });
   assert.match(html, /<p class="small">Fingerprint <code class="studio-coverage__fp">fffffff<\/code>. The prototype preview prints <q>This preview shows exactly what Q-9 asks you to approve \(fingerprint fffffff\)<\/q> when it shows exactly these files/);
-  assert.match(html, /<div class="studio-coverage"><p><strong>What you approve \(Spec and prototype\):<\/strong> 23 files as committed at <code>abcdef0<\/code>, in <code>docs\/products\/pantry\/spec.md<\/code>, <code>products\/pantry\/prototype\/<\/code>. If any of them changes afterwards, this approval lapses and the planner asks you again.<\/p>/);
+  assert.match(html, /<div class="studio-coverage"><p><strong>What you approve \(Spec and prototype\):<\/strong> 23 files as committed at <code>abcdef0<\/code>, in <code>docs\/products\/pantry\/spec.md<\/code>, <code>products\/pantry\/prototype\/<\/code>. If any of them changes afterwards, this approval lapses and the Product Lead asks you again.<\/p>/);
   assert.match(html, /<summary>The files<\/summary><ul class="small"><li><code>docs\/products\/pantry\/spec.md<\/code><\/li><li><code>products\/pantry\/prototype\/index.html<\/code><\/li><\/ul><p class="small ob-text-secondary">and 21 more<\/p>/);
   const launch = coverageBlock(question({ action: "deploy", tier: "dashboard", approval: binding({ gate: "launch", count: 1, covers: ["docs/products/pantry/launch.md"], files: ["docs/products/pantry/launch.md"] }) }));
   assert.match(launch, /What you approve \(Launch\):<\/strong> deploying exactly commit <code>abcdef0<\/code>, with its launch checklist/);
@@ -78,7 +78,7 @@ test("drift: an open approval question whose files changed carries the warning o
   assert.match(commits, /Commits were added after this question was asked[^]*Approving covers commit abcdef0123456789abcdef0123456789abcdef01, not the latest/);
   assert.match(productsPage(MODEL, readProducts(list), { cli: "studio" }), /Q-11 open, commits added since it was asked/);
   const q9 = question({ ref: "Q-9" });
-  const warn = /<div class="ob-callout ob-callout--warning" role="status">[^]*?The files changed after this question was asked[^]*?What you see in a preview may not be what you approve. Ask the planner to request approval again./;
+  const warn = /<div class="ob-callout ob-callout--warning" role="status">[^]*?The files changed after this question was asked[^]*?What you see in a preview may not be what you approve. Ask the Product Lead to request approval again./;
   assert.match(questionsPage([q9], { csrf: "t", drifted }), warn);
   assert.doesNotMatch(questionsPage([q9], { csrf: "t" }), warn);
   assert.doesNotMatch(questionsPage([question({ ref: "Q-8" })], { csrf: "t", drifted }), warn);

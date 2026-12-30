@@ -1,10 +1,10 @@
-// Fixtures for the planner session tests: a stub claude (never the real one), the real tmux on a private test
+// Fixtures for the Product Lead session tests: a stub claude (never the real one), the real tmux on a private test
 // socket per test (killed afterwards), and products with a kickoff worktree. Never the channel's "studio" socket,
 // the real state folder or the real ~/.claude.
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, rmSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { main } from "../lib/product.js";
 import { monorepo, use } from "./product-fixtures.js";
@@ -38,7 +38,7 @@ export const SUBSCRIPTION = { loggedIn: true, authMethod: "claude.ai", apiProvid
 /** sandbox(): { m, env, state, dump, socket, run(argv, extra), tmux(args), kill(), product(name, {brief}) } */
 export function sandbox({ max } = {}) {
   const m = monorepo();
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "studio-planner-")));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "studio-product-lead-")));
   const bin = join(base, "bin");
   const dump = join(base, "dump");
   const state = join(base, "state");
@@ -56,6 +56,9 @@ export function sandbox({ max } = {}) {
   }
   symlinkSync(process.execPath, join(bin, "node"));
   writeFileSync(join(dump, "auth.json"), JSON.stringify(SUBSCRIPTION));
+  // studio link has linked this checkout's product-lead skill into the fixture's Claude config folder.
+  mkdirSync(join(m.root, ".claude", "skills"), { recursive: true });
+  if (!existsSync(join(m.root, ".claude", "skills", "product-lead"))) symlinkSync(resolve(import.meta.dirname, "..", "claude", "skills", "product-lead"), join(m.root, ".claude", "skills", "product-lead"));
   const socket = `studio-products-test-${randomBytes(6).toString("hex")}`;
   const env = {
     ...m.env,
@@ -63,7 +66,7 @@ export function sandbox({ max } = {}) {
     STUDIO_BIN_DIRS: "",
     STUDIO_STATE_DIR: state,
     STUDIO_TEST: "1",
-    STUDIO_TEST_PLANNER_SOCKET: socket,
+    STUDIO_TEST_PRODUCT_LEAD_SOCKET: socket,
     // Claude Code's managed settings folder: an empty one of the test's own, never the machine's.
     STUDIO_TEST_MANAGED_SETTINGS_DIR: join(base, "managed"),
     USER: "tester",
@@ -71,7 +74,7 @@ export function sandbox({ max } = {}) {
     SHELL: "/bin/sh",
     TMPDIR: base,
     LANG: "en_US.UTF-8",
-    ...(max ? { STUDIO_PLANNER_MAX_SESSIONS: String(max) } : {}),
+    ...(max ? { STUDIO_PRODUCT_LEAD_MAX_SESSIONS: String(max) } : {}),
   };
   const tmuxEnv = { PATH: "/usr/bin:/bin", HOME: m.root };
   const tmux = (args, extraEnv = {}) => execFileSync(TMUX, ["-L", socket, ...args], { env: { ...tmuxEnv, ...extraEnv }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });

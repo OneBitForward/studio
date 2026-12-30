@@ -115,6 +115,14 @@ doctor_links() {
       fail "claude-link-$(slug "skills-$(basename "$f")")" agents "Claude skill not linked: $dest" "bin/studio link"
     fi
   done
+  # A link to an agent or skill under its name from before the roles were renamed (bin/studio STALE_LINKS).
+  local rel
+  for rel in $STALE_LINKS; do
+    if stale_link "$rel"; then
+      bad=1
+      warn "claude-link-stale-$(slug "$rel")" agents "Old Claude link left from before the roles were renamed: $CLAUDE_HOME/$rel" "bin/studio link"
+    fi
+  done
   dest="$CLAUDE_HOME/STUDIO.md"
   if [ ! -L "$dest" ] || [ "$(readlink "$dest")" != "$REPO/claude/STUDIO.md" ]; then
     bad=1
@@ -756,17 +764,17 @@ doctor_claude_deny_rules() {
   esac
 }
 
-# doctor_planner_sandbox: Claude Code's sandbox can start here (studio product start refuses otherwise), and the
-# Claude Code version is the one the planner's sandbox settings were verified with (information when not).
-# Read-only (lib/planner.js sandbox-doctor).
-doctor_planner_sandbox() {
+# doctor_product_lead_sandbox: Claude Code's sandbox can start here (studio product start refuses otherwise), and the
+# Claude Code version is the one the Product Lead's sandbox settings were verified with (information when not).
+# Read-only (lib/product-lead.js sandbox-doctor).
+doctor_product_lead_sandbox() {
   if ! have node; then
-    info planner-sandbox agents "planner sandbox not checked: node is not installed"
+    info product-lead-sandbox agents "Product Lead sandbox not checked: node is not installed"
     return 0
   fi
   local out status title fix detail
-  out="$(env -u NODE_OPTIONS node "$REPO/lib/planner.js" sandbox-doctor 2>/dev/null)" || {
-    warn planner-sandbox agents "planner sandbox could not be checked" "bin/studio doctor"
+  out="$(env -u NODE_OPTIONS node "$REPO/lib/product-lead.js" sandbox-doctor 2>/dev/null)" || {
+    warn product-lead-sandbox agents "Product Lead sandbox could not be checked" "bin/studio doctor"
     return 0
   }
   status="$(printf '%s\n' "$out" | sed -n 's/^status //p')"
@@ -774,10 +782,22 @@ doctor_planner_sandbox() {
   fix="$(printf '%s\n' "$out" | sed -n 's/^fix //p')"
   detail="$(printf '%s\n' "$out" | sed -n 's/^detail //p')"
   case "$status" in
-    pass) pass planner-sandbox agents "$title" "$detail" ;;
-    info) info planner-sandbox agents "$title" "$detail" "$fix" ;;
-    *) warn planner-sandbox agents "${title:-planner sandbox could not be checked}" "$fix" false "$detail" ;;
+    pass) pass product-lead-sandbox agents "$title" "$detail" ;;
+    info) info product-lead-sandbox agents "$title" "$detail" "$fix" ;;
+    *) warn product-lead-sandbox agents "${title:-Product Lead sandbox could not be checked}" "$fix" false "$detail" ;;
   esac
+}
+
+# doctor_product_lead_state: the Product Lead sessions' folder is <state>/product-lead, or <state>/planner while only
+# that one exists (lib/product-lead-hook.js leadRoot). With both, the new one wins, so a <state>/product-lead that
+# appeared on its own would silently start every session's checks guard baseline and audit afresh.
+doctor_product_lead_state() {
+  local st
+  st="$(state_dir)"
+  { [ -e "$st/planner" ] || [ -L "$st/planner" ]; } || return 0
+  { [ -e "$st/product-lead" ] || [ -L "$st/product-lead" ]; } || return 0
+  warn product-lead-state agents "Two Product Lead folders in the state folder: $st/planner (from before the rename) and $st/product-lead; only product-lead is used" \
+    "stop the Product Lead sessions, check that you made $st/product-lead, then keep one folder (move each session folder you keep from planner into product-lead)"
 }
 
 # doctor_fonttools: fonttools (pyftsubset) prepares the design system's fonts. Needed only on a machine that
@@ -904,11 +924,33 @@ doctor_studio_on_path() {
       "It points to a checkout that was moved or removed. studio link points it at this checkout."
   elif [ "$real" = "$REPO/bin/studio" ]; then
     pass studio-on-path machine "the studio command on PATH runs this checkout"
+  elif is_studio_script "$real" && repo_is_worktree; then
+    # A worktree holds unmerged work: the command should keep running the checkout it runs.
+    pass studio-on-path machine "the studio command on PATH runs $(dirname "$(dirname "$real")"), not this worktree (as it should)"
   elif is_studio_script "$real"; then
-    warn studio-on-path machine "the studio command on PATH runs another checkout ($(dirname "$(dirname "$real")"))" "bin/studio link" false \
-      "Typing studio runs that other checkout, not this one. Run bin/studio link here to point it at this checkout."
+    warn studio-on-path machine "the studio command on PATH runs another checkout ($(dirname "$(dirname "$real")"))" "bin/studio link --force-cli" false \
+      "Typing studio runs that other checkout, not this one. If this checkout is the machine's, run bin/studio link --force-cli here to point the command at it."
   else
     warn studio-on-path machine "the studio command on PATH ($p) is not OneBit Studio" "remove $p, then bin/studio link" false
+  fi
+}
+
+# doctor_studio_command_settings: the studio command on PATH must run the checkout that holds the machine settings
+# file (machine.local.env), or every studio typed at a terminal, and every service and hook that calls it, runs
+# without the machine's settings (a worktree has none).
+doctor_studio_command_settings() {
+  local p real co
+  p="$(studio_on_path)"
+  [ -n "$p" ] && real="$(resolve_link "$p")" && is_studio_script "$real" || return 0
+  co="$(dirname "$(dirname "$real")")"
+  if [ -f "$co/machine.local.env" ]; then
+    pass studio-command-settings machine "the studio command runs the checkout that holds the machine settings file"
+  elif [ -f "$REPO/machine.local.env" ] && [ "$co" != "$REPO" ]; then
+    warn studio-command-settings machine "the studio command runs $co, which has no machine settings file; this checkout ($REPO) holds it" "bin/studio link --force-cli" false \
+      "Typing studio runs that checkout without your settings. Run the fix from $REPO to point the command back here."
+  else
+    warn studio-command-settings machine "the studio command runs $co, which has no machine settings file (machine.local.env)" "studio link --force-cli, from the checkout that holds machine.local.env" false \
+      "Typing studio runs without the machine's settings."
   fi
 }
 
@@ -996,6 +1038,7 @@ doctor_collect() {
   info os machine "os: $(os_name)$(os_is_wsl && printf ' (WSL2)')"
   doctor_checkout
   doctor_studio_on_path
+  doctor_studio_command_settings
   doctor_harness_deps
   doctor_test_overrides
   doctor_timezone
@@ -1032,7 +1075,8 @@ doctor_collect() {
   doctor_links
   doctor_web_guidance
   doctor_claude_deny_rules
-  doctor_planner_sandbox
+  doctor_product_lead_sandbox
+  doctor_product_lead_state
   doctor_research
   if [ -f "$CONFIG_FILE" ]; then
     pass machine-local-env settings "machine.local.env present"

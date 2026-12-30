@@ -30,7 +30,7 @@ const SANDBOX = cliSandbox();
 
 function run(home, ...args) {
   return execFileSync(studio, args, {
-    env: { ...process.env, ...SANDBOX.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "no-such-machine.local.env") },
+    env: { ...process.env, ...SANDBOX.env, STUDIO_CLAUDE_HOME: home, STUDIO_BIN_DIR: join(SANDBOX.dir, "cli-bin"), STUDIO_CONFIG_FILE: join(home, "..", "no-such-machine.local.env") },
     encoding: "utf8",
   });
 }
@@ -45,22 +45,68 @@ test("help lists all subcommands", () => {
 test("link creates per-file symlinks and is idempotent", () => {
   const home = tmp();
   run(home, "link");
-  const agent = join(home, "agents", "implementer-sonnet.md");
+  const agent = join(home, "agents", "engineer.md");
   assert.ok(lstatSync(agent).isSymbolicLink());
-  assert.ok(readlinkSync(agent).endsWith("claude/agents/implementer-sonnet.md"));
+  assert.ok(readlinkSync(agent).endsWith("claude/agents/engineer.md"));
   assert.ok(lstatSync(join(home, "agents")).isDirectory());
   assert.ok(!lstatSync(join(home, "agents")).isSymbolicLink());
   run(home, "link");
   assert.equal(readdirSync(join(home, "agents")).filter((f) => f.includes(".bak.")).length, 0);
 });
 
+test("link removes the links of the old role names that point into this checkout, and nothing else", () => {
+  const repo = realpathSync(resolve("."));
+  const home = tmp();
+  mkdirSync(join(home, "agents"), { recursive: true });
+  mkdirSync(join(home, "skills"), { recursive: true });
+  // What an earlier studio link made: links to the old paths in this very checkout (now dangling).
+  const stale = ["agents/implementer-opus.md", "agents/implementer-sonnet.md", "agents/security-gate.md", "agents/architecture-gate.md", "skills/product-planner"];
+  for (const rel of stale) symlinkSync(join(repo, "claude", rel), join(home, rel));
+  // Anything else under an old name stays: the Director's own file, a link elsewhere, a link into another checkout.
+  const elsewhere = tmp();
+  writeFileSync(join(home, "agents", "implementer-opus.md.bak.1"), "a backup\n");
+  const home2 = tmp();
+  mkdirSync(join(home2, "agents"), { recursive: true });
+  mkdirSync(join(home2, "skills"), { recursive: true });
+  writeFileSync(join(home2, "agents", "implementer-opus.md"), "my own agent\n");
+  symlinkSync(join(elsewhere, "security-gate.md"), join(home2, "agents", "security-gate.md"));
+  symlinkSync(join(elsewhere, "studio", "claude", "agents", "architecture-gate.md"), join(home2, "agents", "architecture-gate.md"));
+  mkdirSync(join(home2, "skills", "product-planner"));
+  writeFileSync(join(home2, "skills", "product-planner", "SKILL.md"), "mine\n");
+  symlinkSync(`${repo}/claude/agents/implementer-sonnet.md/`, join(home2, "agents", "implementer-sonnet.md"));
+
+  const dry = execFileSync(studio, ["link", "--dry-run"], { env: { ...process.env, ...SANDBOX.env, STUDIO_CLAUDE_HOME: home, STUDIO_CONFIG_FILE: join(home, "..", "none.env") }, encoding: "utf8" });
+  for (const rel of stale) {
+    const shown = join(home, rel).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // One line per link in a dry run: what would run, and nothing that reads as done.
+    assert.match(dry, new RegExp(`^\\[dry-run\\] rm -f ${shown} \\(the old name of a renamed agent or skill\\)$`, "m"), rel);
+    assert.equal(dry.split("\n").filter((l) => l.includes(join(home, rel))).length, 1, `one line for ${rel}`);
+    assert.ok(lstatSync(join(home, rel)).isSymbolicLink(), `--dry-run removes nothing: ${rel}`);
+  }
+  assert.doesNotMatch(dry, /^remove /m, "a dry run never says remove");
+  const out = run(home, "link");
+  for (const rel of stale) assert.equal(lstatSync(join(home, rel), { throwIfNoEntry: false }), undefined, `removed: ${rel}`);
+  assert.match(out, /remove  .*skills\/product-planner \(the old name of a renamed agent or skill; its new name is linked\)/);
+  assert.equal(readFileSync(join(home, "agents", "implementer-opus.md.bak.1"), "utf8"), "a backup\n");
+  for (const n of ["senior-engineer", "engineer", "security-reviewer", "architecture-reviewer"]) assert.equal(readlinkSync(join(home, "agents", `${n}.md`)), join(repo, "claude", "agents", `${n}.md`));
+  assert.equal(readlinkSync(join(home, "skills", "product-lead")), join(repo, "claude", "skills", "product-lead"));
+
+  const out2 = run(home2, "link");
+  assert.doesNotMatch(out2, /^remove /m, "nothing of the Director's own is removed");
+  assert.equal(readFileSync(join(home2, "agents", "implementer-opus.md"), "utf8"), "my own agent\n");
+  assert.equal(readlinkSync(join(home2, "agents", "security-gate.md")), join(elsewhere, "security-gate.md"));
+  assert.equal(readlinkSync(join(home2, "agents", "architecture-gate.md")), join(elsewhere, "studio", "claude", "agents", "architecture-gate.md"));
+  assert.equal(readlinkSync(join(home2, "agents", "implementer-sonnet.md")), `${repo}/claude/agents/implementer-sonnet.md/`, "only the exact old target counts");
+  assert.equal(readFileSync(join(home2, "skills", "product-planner", "SKILL.md"), "utf8"), "mine\n");
+});
+
 test("link backs up existing files instead of destroying them", () => {
   const home = tmp();
   mkdirSync(join(home, "agents"), { recursive: true });
-  const target = join(home, "agents", "security-gate.md");
+  const target = join(home, "agents", "security-reviewer.md");
   writeFileSync(target, "my own agent\n");
   run(home, "link");
-  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-reviewer.md.bak."));
   assert.equal(backups.length, 1);
   assert.equal(readFileSync(join(home, "agents", backups[0]), "utf8"), "my own agent\n");
   assert.ok(lstatSync(target).isSymbolicLink());
@@ -115,13 +161,13 @@ test("symlinked CLAUDE.md is left untouched with a warning", () => {
 test("backups never overwrite an existing backup", () => {
   const home = tmp();
   mkdirSync(join(home, "agents"), { recursive: true });
-  const target = join(home, "agents", "security-gate.md");
+  const target = join(home, "agents", "security-reviewer.md");
   writeFileSync(target, "one\n");
   run(home, "link");
   rmSync(target);
   writeFileSync(target, "two\n");
   run(home, "link");
-  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-gate.md.bak."));
+  const backups = readdirSync(join(home, "agents")).filter((f) => f.startsWith("security-reviewer.md.bak."));
   assert.equal(backups.length, 2);
 });
 
@@ -282,7 +328,7 @@ test("a checkout path with spaces or quotes prints a single-quoted command that 
   assert.equal(v.status, 0, v.stderr);
 });
 
-test("studio link: re-points a link to a moved or another studio checkout; never replaces anything else", () => {
+test("studio link: re-points a link to a moved checkout, and another checkout's only with --force-cli; never replaces anything else", () => {
   const sb = cliSandbox();
   const dest = join(sb.prefix, "bin", "studio");
   // Moved checkout: a dangling link to .../bin/studio heals.
@@ -291,11 +337,14 @@ test("studio link: re-points a link to a moved or another studio checkout; never
   assert.equal(r.status, 0, r.stdout);
   assert.match(r.stdout, /^relink /m);
   assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
-  // Another checkout that exists.
+  // Another checkout that exists: only with --force-cli.
   rmSync(dest);
   symlinkSync(otherCheckout(sb, "old-checkout"), dest);
   r = linkIn(sb);
-  assert.match(r.stdout, /^relink /m);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /runs another studio checkout/);
+  r = spawnSync(join(REPO, "bin", "studio"), ["link", "--force-cli"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: join(sb.dir, "claude") }, encoding: "utf8" });
+  assert.match(r.stdout, /^replace /m);
   assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
   // A link to some other program, a dangling link to something else, a regular file: left alone.
   for (const make of [
@@ -329,8 +378,14 @@ test("doctor studio-on-path: this checkout passes; missing, broken, another chec
   rmSync(dest);
   symlinkSync(otherCheckout(sb, "elsewhere"), dest);
   c = check();
-  assert.equal(c.status, "warn");
-  assert.match(c.title, /runs another checkout/);
+  if (REPO.includes("/.claude/worktrees/")) {
+    // Run from a worktree (local development): the command running another checkout is as it should be.
+    assert.equal(c.status, "pass", c.title);
+  } else {
+    assert.equal(c.status, "warn");
+    assert.match(c.title, /runs another checkout/);
+    assert.equal(c.fix, "bin/studio link --force-cli");
+  }
   rmSync(dest);
   symlinkSync(join(sb.dir, "gone", "bin", "studio"), dest);
   assert.match(check().title, /broken link/);
@@ -339,4 +394,180 @@ test("doctor studio-on-path: this checkout passes; missing, broken, another chec
   chmodSync(dest, 0o755);
   assert.match(check().title, /is not OneBit Studio/);
   assert.ok(!existsSync(join(sb.home, ".local", "bin")), "doctor never creates the link folder");
+});
+
+test("update warns about running Product Lead sessions (stop before, start after) and restarts an installed Console", () => {
+  const dir = tmp();
+  const fake = join(dir, "fakebin");
+  mkdirSync(fake);
+  // A fake tmux that lists two Product Lead sessions, one of them ended, and an unrelated session.
+  writeFileSync(join(fake, "tmux"), `#!/bin/sh\ncase "$*" in *list-sessions*) printf 'studio-product-pantry\\t1767000000\\t0\\nstudio-product-atlas\\t1767000000\\t1\\nother\\t1\\t0\\n' ;; esac\nexit 0\n`);
+  chmodSync(join(fake, "tmux"), 0o755);
+  const home = join(dir, "home");
+  mkdirSync(home);
+  const state = join(dir, "state");
+  mkdirSync(state, { mode: 0o700 });
+  const env = { ...process.env, ...SANDBOX.env, HOME: home, STUDIO_TEST_HOME: home, PATH: `${fake}:${SANDBOX.env.PATH}`, STUDIO_STATE_DIR: state, XDG_CONFIG_HOME: join(home, ".config"), STUDIO_BIN_DIRS: "", STUDIO_BIN_DIR: join(dir, "cli-bin"), STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_CONFIG_FILE: join(dir, "no-such-machine.local.env") };
+  const update = () => spawnSync(studio, ["--dry-run", "update"], { env, encoding: "utf8" });
+  let r = update();
+  assert.match(r.stdout, /Product Lead sessions are running: pantry\n/);
+  assert.match(r.stdout, /Stop each one before updating \([^)]*product stop NAME\) and start it again after \([^)]*product start NAME\)/);
+  assert.match(r.stdout, /Start the Product Lead sessions again so they load the update \(pantry\)/);
+  assert.ok(r.stdout.indexOf("Product Lead sessions are running") < r.stdout.indexOf("[dry-run] git"), "the warning comes before the pull");
+  assert.ok(!r.stdout.includes("atlas"), "an ended session is not listed");
+  assert.ok(!/Console service/.test(r.stdout), "no Console service installed: nothing to restart");
+  // Installed: restart, and only restart.
+  const svc = process.platform === "darwin" ? join(home, "Library", "LaunchAgents", "com.onebitstudio.console.plist") : join(home, ".config", "systemd", "user", "studio-console.service");
+  mkdirSync(dirname(svc), { recursive: true });
+  writeFileSync(svc, "x");
+  r = update();
+  assert.match(r.stdout, /Restarting the Console service so it runs the update\.\n\[dry-run\] studio console restart/);
+  assert.ok(!/console (install|uninstall|stop)/.test(r.stdout));
+  // No sessions: no warning.
+  writeFileSync(join(fake, "tmux"), "#!/bin/sh\nexit 0\n");
+  r = update();
+  assert.ok(!r.stdout.includes("Product Lead sessions"));
+});
+
+// ---------- the command link stays where it is told (STUDIO_BIN_DIR, --force-cli, worktrees) ----------
+
+// realSnapshot: the machine's real command links and the Claude config entries studio link writes, as a snapshot (missing ones skipped).
+function realSnapshot() {
+  let prefix = "";
+  try { prefix = execFileSync("brew", ["--prefix"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { /* no brew */ }
+  const home = process.env.HOME ?? "";
+  const paths = [prefix && join(prefix, "bin", "studio"), home && join(home, ".local", "bin", "studio"), ...(home ? ["agents", "skills", "STUDIO.md", "settings.json"].map((f) => join(home, ".claude", f)) : [])].filter(Boolean);
+  const out = {};
+  for (const p of paths) {
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (!st) continue;
+    out[p] = st.isSymbolicLink() ? readlinkSync(p) : st.isDirectory() ? readdirSync(p).sort().join(",") : String(st.mtimeMs);
+  }
+  return out;
+}
+const noTestMarkers = (env) => { const { NODE_TEST_CONTEXT, STUDIO_TEST, ...rest } = env; void NODE_TEST_CONTEXT; void STUDIO_TEST; return rest; };
+function treeOf(dir) {
+  const out = [];
+  const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); out.push(p); if (lstatSync(p).isDirectory()) walk(p); } };
+  walk(dir);
+  return out.sort();
+}
+
+test("studio link with a throwaway home, Claude folder and STUDIO_BIN_DIR touches nothing outside them, even outside a test run", () => {
+  const dir = realpathSync(tmp());
+  const home = join(dir, "home");
+  const claude = join(dir, "claude");
+  const bin = join(dir, "bin");
+  mkdirSync(home);
+  const before = realSnapshot();
+  // As a manual check would run it: no test markers at all.
+  const env = { ...noTestMarkers(process.env), HOME: home, STUDIO_CLAUDE_HOME: claude, STUDIO_BIN_DIR: bin, STUDIO_CONFIG_FILE: join(dir, "none.env"), XDG_CONFIG_HOME: join(home, ".config") };
+  const r = spawnSync(studio, ["link"], { env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readlinkSync(join(bin, "studio")), join(REPO, "bin", "studio"));
+  assert.deepEqual(realSnapshot(), before, "the machine's command links and Claude folder are unchanged");
+  // Everything written is under the throwaway folders.
+  const written = treeOf(dir);
+  assert.ok(written.every((p) => [home, claude, bin].some((d) => p === d || p.startsWith(`${d}/`))), written.join("\n"));
+  assert.ok(written.includes(join(claude, "STUDIO.md")));
+  // A relative STUDIO_BIN_DIR is refused, and links nothing.
+  const rel = spawnSync(studio, ["link"], { env: { ...env, STUDIO_BIN_DIR: "bin" }, encoding: "utf8", cwd: dir });
+  assert.equal(rel.status, 1);
+  assert.match(rel.stdout, /STUDIO_BIN_DIR must be an absolute path; the studio command was not linked/);
+  assert.deepEqual(realSnapshot(), before);
+});
+
+test("studio link never moves a command link that runs another checkout without --force-cli", () => {
+  const sb = cliSandbox();
+  const other = otherCheckout(sb, "main-checkout");
+  const dest = join(sb.prefix, "bin", "studio");
+  symlinkSync(other, dest);
+  const r = linkIn(sb);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^WARN {4}.*\/brew\/bin\/studio runs another studio checkout \(.*main-checkout\); not modified\. Run studio link from that checkout, or bin\/studio link --force-cli here to point it at /m);
+  assert.equal(readlinkSync(dest), other, "unchanged");
+  // --dry-run --force-cli says what it would replace and changes nothing.
+  const dry = spawnSync(join(REPO, "bin", "studio"), ["link", "--force-cli", "--dry-run"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: join(sb.dir, "claude") }, encoding: "utf8" });
+  assert.match(dry.stdout, new RegExp(`^replace .*/brew/bin/studio -> ${REPO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/bin/studio \\(was ${other.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, another checkout; --force-cli\\)$`, "m"));
+  assert.equal(readlinkSync(dest), other);
+  // --force-cli moves it.
+  const f = spawnSync(join(REPO, "bin", "studio"), ["link", "--force-cli"], { env: { ...process.env, ...sb.env, STUDIO_CLAUDE_HOME: join(sb.dir, "claude") }, encoding: "utf8" });
+  assert.equal(f.status, 0, f.stdout + f.stderr);
+  assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
+  // Run from the checkout the link already points to: ok, nothing to move.
+  assert.match(linkIn(sb).stdout, /^ok {6}.*\/brew\/bin\/studio/m);
+  // A link to a checkout that no longer exists is pointed here (a moved checkout heals).
+  rmSync(dest);
+  symlinkSync(join(sb.dir, "gone", "bin", "studio"), dest);
+  const heal = linkIn(sb);
+  assert.equal(heal.status, 0, heal.stdout);
+  assert.match(heal.stdout, /^relink {2}.*\(was .*gone\/bin\/studio, which no longer exists\)$/m);
+  assert.equal(readlinkSync(dest), join(REPO, "bin", "studio"));
+  // Only --force-cli is accepted.
+  assert.equal(spawnSync(join(REPO, "bin", "studio"), ["link", "--force"], { env: { ...process.env, ...sb.env }, encoding: "utf8" }).status, 2);
+});
+
+test("a worktree under .claude/worktrees never takes over the studio command, even outside a test run", () => {
+  const dir = realpathSync(tmp());
+  // A worktree stand-in: its own bin/studio, the rest of the checkout linked in.
+  const wt = join(dir, "co", ".claude", "worktrees", "feature");
+  mkdirSync(join(wt, "bin"), { recursive: true });
+  copyFileSync(join(REPO, "bin", "studio"), join(wt, "bin", "studio"));
+  chmodSync(join(wt, "bin", "studio"), 0o755);
+  for (const f of readdirSync(REPO)) if (!["bin", ".git", "node_modules", "machine.local.env"].includes(f)) symlinkSync(join(REPO, f), join(wt, f));
+  // Belt and braces: the only brew it can find is a fake one in this folder, and HOME is a throwaway one.
+  const prefix = join(dir, "brew");
+  const fake = join(dir, "fakebin");
+  mkdirSync(join(prefix, "bin"), { recursive: true });
+  mkdirSync(fake);
+  writeFileSync(join(fake, "brew"), `#!/bin/sh\n[ "$1" = --prefix ] && printf '%s\\n' '${prefix}'\nexit 0\n`);
+  chmodSync(join(fake, "brew"), 0o755);
+  const home = join(dir, "home");
+  mkdirSync(home);
+  const before = realSnapshot();
+  const PATH = [fake, join(prefix, "bin"), ...(process.env.PATH ?? "").split(":").filter((d) => d && !d.includes("homebrew") && !d.includes(".local/bin"))].join(":");
+  const env = { ...noTestMarkers(process.env), HOME: home, PATH, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  for (const args of [["link"], ["link", "--force-cli"]]) {
+    const r = spawnSync(join(wt, "bin", "studio"), args, { env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^skip {4}the studio command link: .*\/\.claude\/worktrees\/feature is a worktree, and a worktree never takes over the studio command/m, args.join(" "));
+    assert.deepEqual(readdirSync(join(prefix, "bin")), [], "nothing linked into the (fake) Homebrew bin");
+    assert.equal(existsSync(join(home, ".local")), false);
+  }
+  // An explicit folder of the caller's own is fine.
+  const own = join(dir, "own-bin");
+  const r = spawnSync(join(wt, "bin", "studio"), ["link"], { env: { ...env, STUDIO_BIN_DIR: own }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readlinkSync(join(own, "studio")), join(wt, "bin", "studio"));
+  // Doctor in the worktree: the command running the main checkout is as it should be, and is not to be "fixed".
+  if (spawnSync("jq", ["--version"]).error === undefined) {
+    const pathBin = join(dir, "pathbin");
+    mkdirSync(pathBin);
+    symlinkSync(join(REPO, "bin", "studio"), join(pathBin, "studio"));
+    const d = spawnSync(join(wt, "bin", "studio"), ["doctor", "--json"], { env: { ...env, PATH: `${pathBin}:${PATH}`, STUDIO_TEST: "1", STUDIO_SKIP_NETWORK_CHECK: "1", STUDIO_SKIP_MODELS: "1", STUDIO_REPOS: "" }, encoding: "utf8" });
+    const c = JSON.parse(d.stdout).checks.find((x) => x.id === "studio-on-path");
+    assert.equal(c.status, "pass", c.title);
+    assert.match(c.title, /not this worktree \(as it should\)/);
+  }
+  assert.deepEqual(realSnapshot(), before);
+});
+
+test("doctor: the studio command must run the checkout that holds the machine settings file", { skip: spawnSync("jq", ["--version"]).error !== undefined }, () => {
+  const sb = cliSandbox();
+  const bin = join(sb.dir, "pathbin");
+  mkdirSync(bin);
+  const row = (target) => {
+    rmSync(join(bin, "studio"), { force: true });
+    symlinkSync(target, join(bin, "studio"));
+    const r = spawnSync(join(REPO, "bin", "studio"), ["doctor", "--json"], { env: { ...process.env, ...sb.env, PATH: `${bin}:${sb.env.PATH}`, STUDIO_CLAUDE_HOME: join(sb.dir, "claude"), STUDIO_CONFIG_FILE: join(sb.dir, "none.env"), STUDIO_SKIP_NETWORK_CHECK: "1", STUDIO_SKIP_MODELS: "1", STUDIO_REPOS: "" }, encoding: "utf8" });
+    return JSON.parse(r.stdout).checks.find((c) => c.id === "studio-command-settings");
+  };
+  const other = otherCheckout(sb, "with-settings");
+  writeFileSync(join(dirname(dirname(other)), "machine.local.env"), "");
+  assert.equal(row(other)?.status, "pass");
+  const bare = otherCheckout(sb, "no-settings");
+  const w = row(bare);
+  assert.equal(w?.status, "warn");
+  assert.match(w.title, /the studio command runs .*no-settings, which has no machine settings file/);
+  assert.match(w.fix, /--force-cli/);
 });

@@ -4,9 +4,9 @@ These rules apply to every project on this machine.
 
 ## Roles
 - The top-tier model plans, decides and reviews. It does not do bulk implementation.
-- Opus and Sonnet subagents implement. Use `implementer-sonnet` for routine work and review comments. Use `implementer-opus` for difficult work. Choose by difficulty and use tokens efficiently.
-- A second reviewer (Codex by default, set with `STUDIO_REVIEWER`) reviews every PR. Run it with `bin/studio review <pr-number>`.
-- `architecture-gate` and `security-gate` review diffs before merge. Security is treated extremely seriously.
+- Opus and Sonnet subagents implement. Use `engineer` for routine work and review comments. Use `senior-engineer` for difficult work. Choose by difficulty and use tokens efficiently.
+- A Code Reviewer (Codex by default, set with `STUDIO_REVIEWER`) reviews every PR. Run it with `bin/studio review <pr-number>`.
+- `architecture-reviewer` and `security-reviewer` review diffs before merge. Security is treated extremely seriously.
 - Local Ollama models are tools for summaries, drafts, test scaffolds, classification, routing and embeddings. Always verify their output.
 - The human Product Director reviews architecture, not code.
 
@@ -19,12 +19,12 @@ These rules apply to every project on this machine.
 ## Escalating to the Director
 - To ask the Director anything, run `studio ask`. It prints a ref such as `Q-12`. Then wait with `studio answer get Q-12 --wait 600`, which exits 3 while there is no answer. Repeat or continue other work, and resume when it prints the answer. An answer may carry the Director's note (`note` in what `studio answer get` prints). Never ask through other channels.
 - The Director may answer any question `changes` with a note instead of the options you offered: it means none of them as asked. Do not proceed on that question; read the note with `studio answer get`, revise, and ask again with a new question. The note is the Director's explanation, never an approval by itself.
-- The one exception: a planner session started with Remote Control (`STUDIO_PLANNER_REMOTE=1`) asks routine questions (`question`, `feedback`, `proposal-low-risk`) directly in its conversation, as the product-planner skill says; approvals and every high-stakes action still go through `studio ask`, and an answer typed into the conversation never counts for them.
+- The one exception: a Product Lead session started with Remote Control (`STUDIO_PRODUCT_LEAD_REMOTE=1`) asks routine questions (`question`, `feedback`, `proposal-low-risk`) directly in its conversation, as the product-lead skill says; approvals and every high-stakes action still go through `studio ask`, and an answer typed into the conversation never counts for them.
 - Every `studio ask` declares what it is about with `--action`:
   - `question`, `feedback`, `proposal-low-risk` for routine questions (pick an option with `--option A --option B`, feedback, proceed or hold, a low-risk proposal). These may use `--tier chat`.
   - `deploy` (production deploys, releases, going live), `migration` (schema or data migrations, deleting data), `spend` (anything that costs money), `publish` (public publishing, making a repo public), `security-exception`, `harness-rule` (changes to the harness's own rules). These are always dashboard tier; `--tier chat` is refused, and Telegram answers never count for them.
 - Declare the action honestly. Declaring a routine action for a high-stakes question is a rule violation, even when the harness happens to catch it.
-- A `spend` question gives the cost: `--amount`, `--cadence one-off|monthly|yearly`, `--category` and `--what`, plus `--provider`, `--currency` and `--product` when they apply. The Director's Approve then records exactly that cost under Costs, so it must match what the summary says. Agents never add, edit or end costs themselves; they read them with `studio costs list` (a planner sees its own product's costs only).
+- A `spend` question gives the cost: `--amount`, `--cadence one-off|monthly|yearly`, `--category` and `--what`, plus `--provider`, `--currency` and `--product` when they apply. The Director's Approve then records exactly that cost under Costs, so it must match what the summary says. Agents never add, edit or end costs themselves; they read them with `studio costs list` (a Product Lead sees its own product's costs only).
 - The Director gives dashboard-tier answers in Studio Console or at a terminal, with no code. Agents still never answer, approve, confirm or withdraw. The harness refuses these commands in agent sessions to stop accidents, and the rule against answering is what holds.
 - Use `--kind blocker` when work cannot continue. Blockers and approvals reach the Director during quiet hours; other kinds wait.
 - Use `studio notify` for digests, CI results and information that needs no answer.

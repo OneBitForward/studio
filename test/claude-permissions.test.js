@@ -49,7 +49,7 @@ test("config: the managed deny rules are Bash rules for every runner of the upst
   assert.deepEqual(Object.keys(cfg).sort(), ["approved", "deny", "description"], "deny rules only: no allow, hooks or other settings");
   assert.equal(MANAGED.length, 48);
   assert.equal(MWG.length + CONFIRM.length + WITHDRAW.length + ACCEPT.length + REMOTE.length + TAILSCALE.length, MANAGED.length, "every rule belongs to one of the six families");
-  assert.deepEqual(ACCEPT, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio product accept-check-files*)`), "accepting a planner's check files, nothing broader");
+  assert.deepEqual(ACCEPT, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio product accept-check-files*)`), "accepting a Product Lead's check files, nothing broader");
   for (const bad of ["Bash(studio product start *--accept*)", "Bash(studio product start*)", "Bash(studio product *)", "Bash(studio product accept*)", "Bash(sudo studio product accept-check-files*)"]) assert.equal(familyOf(bad), null, bad);
   assert.deepEqual(CONFIRM, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio confirm*)`), "one rule per spelling of studio confirm, nothing broader");
   assert.deepEqual(WITHDRAW, CONFIRM_SPELLINGS.map((p) => `Bash(${p}studio questions withdraw*)`), "the same spellings for studio questions withdraw, nothing broader");
@@ -159,7 +159,7 @@ test("no managed rule matches a harness command; each upstream runner form and e
     // remote access: agents may read Tailscale's state and run the Console, not change remote access
     "tailscale status --json", "tailscale version", "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json", "studio console --no-open",
     'git commit -m "studio console remote on"', 'grep -r "tailscale serve" docs', "node --test test/console-remote.test.js", "cat docs/console-remote.md",
-    // accepting a planner's check files is denied as a command; the product commands agents use are not
+    // accepting a Product Lead's check files is denied as a command; the product commands agents use are not
     "studio product status pantry", "studio product check pantry", "studio product list --json", "studio product sessions --json", "studio product preview pantry --screenshots docs/products/pantry/screenshots",
     'git commit -m "studio product accept-check-files"', 'grep -r "studio product accept-check-files" docs', "studio product start pantry --detach",
   ];
@@ -639,7 +639,9 @@ test("command line: usage, link, --dry-run, check and refusals with exit codes",
 test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-run, and HOME unset changes nothing", () => {
   const dir = home();
   const studio = resolve(ROOT, "bin", "studio");
-  const env = { PATH: testPath(), HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  const path = testPath();
+  // STUDIO_BIN_DIR: the command link goes to the fake Homebrew bin, named explicitly (no test markers in this env).
+  const env = { PATH: path, HOME: dir, STUDIO_CLAUDE_HOME: join(dir, ".claude"), STUDIO_CONFIG_FILE: join(dir, "none.env"), STUDIO_BIN_DIR: path.split(":")[0] };
   let r = spawnSync(studio, ["link", "--dry-run"], { env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes(`[dry-run] deny    ${MANAGED[0]} (would create ${join(dir, ".claude", "settings.json")})`));
@@ -656,7 +658,8 @@ test("studio link: merges into STUDIO_CLAUDE_HOME/settings.json, honours --dry-r
   assert.equal(readFileSync(join(dir, ".claude", "settings.json"), "utf8"), "{ // mine\n}\n");
   // HOME unset and no STUDIO_CLAUDE_HOME: studio stops before doing anything.
   const bare = home();
-  r = spawnSync(studio, ["link"], { env: { PATH: testPath(), STUDIO_CONFIG_FILE: join(bare, "none.env") }, cwd: bare, encoding: "utf8" });
+  const barePath = testPath();
+  r = spawnSync(studio, ["link"], { env: { PATH: barePath, STUDIO_CONFIG_FILE: join(bare, "none.env"), STUDIO_BIN_DIR: barePath.split(":")[0] }, cwd: bare, encoding: "utf8" });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /HOME/);
   assert.deepEqual(files(bare), []);
@@ -703,7 +706,8 @@ test("studio link and doctor use CLAUDE_CONFIG_DIR like Claude Code; STUDIO_CLAU
   const studio = resolve(ROOT, "bin", "studio");
   const cfg = join(dir, "claude-config");
   mkdirSync(cfg, { mode: 0o700 });
-  const base = { PATH: testPath(), HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env") };
+  const basePath = testPath();
+  const base = { PATH: basePath, HOME: dir, STUDIO_CONFIG_FILE: join(dir, "none.env"), STUDIO_BIN_DIR: basePath.split(":")[0] };
   let r = spawnSync(studio, ["link"], { env: { ...base, CLAUDE_CONFIG_DIR: `${cfg}/` }, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(cfg, "settings.json"), "utf8")), { permissions: { deny: MANAGED } });

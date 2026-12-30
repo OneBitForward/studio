@@ -415,8 +415,8 @@
     .ob-command--wrap .ob-command__pre, .ob-code--wrap .ob-code__pre { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
     /* Forms: the buttons of a form are full width and stacked with room between them (the confirming one is
        never a thumb's width from Cancel or Withdraw). */
-    .studio-answer__options, .studio-confirm__actions, .studio-brief__actions, .lc-planner__form, .lc-accept form { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--ob-space-3); }
-    .studio-answer__options > .ob-button, .studio-confirm__actions > .ob-button, .studio-brief__actions > .ob-button, .studio-withdraw__form .ob-button, .studio-setting__form .ob-button, .lc-planner__form .ob-button, .studio-main form[data-recheck] .ob-button { inline-size: 100%; }
+    .studio-answer__options, .studio-confirm__actions, .studio-brief__actions, .lc-product_lead__form, .lc-accept form { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--ob-space-3); }
+    .studio-answer__options > .ob-button, .studio-confirm__actions > .ob-button, .studio-brief__actions > .ob-button, .studio-withdraw__form .ob-button, .studio-setting__form .ob-button, .lc-product_lead__form .ob-button, .studio-main form[data-recheck] .ob-button { inline-size: 100%; }
     .studio-setting__row { flex-wrap: wrap; }
     .studio-setting__row > .ob-select, .studio-setting__row > .ob-input { flex: 1 1 100%; }
     .studio-brief, .studio-brief__card, .studio-brief__pair { grid-template-columns: minmax(0, 1fr); }

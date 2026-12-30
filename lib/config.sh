@@ -20,9 +20,34 @@ config_timezone_known() {
   node -e 'try { new Intl.DateTimeFormat("en-GB", { timeZone: process.argv[1] }); } catch { process.exit(1); }' "$1" 2>/dev/null
 }
 
-# config_effective KEY: environment value (after machine.local.env) or the default.
+# Keys renamed with the roles (the planner became the Product Lead), NEW=OLD. A settings file or environment may
+# still hold the old name: it is read as the new key when the new one is not set, studio config get and set take
+# the old name as a hidden alias of the new one, and a set writes the new name and drops the old line.
+CONFIG_ALIASES="STUDIO_PRODUCT_LEAD_MAX_SESSIONS=STUDIO_PLANNER_MAX_SESSIONS STUDIO_PRODUCT_LEAD_LOCAL_PORTS=STUDIO_PLANNER_LOCAL_PORTS STUDIO_PRODUCT_LEAD_REMOTE_CONTROL=STUDIO_PLANNER_REMOTE_CONTROL"
+
+# config_old_name KEY: the old name of a renamed KEY (nothing, return 1, when it has none).
+config_old_name() {
+  local p
+  for p in $CONFIG_ALIASES; do
+    if [ "${p%%=*}" = "$1" ]; then printf '%s' "${p#*=}"; return 0; fi
+  done
+  return 1
+}
+
+# config_canonical KEY: the current name of KEY (an old name becomes its new one; any other key is unchanged).
+config_canonical() {
+  local p
+  for p in $CONFIG_ALIASES; do
+    if [ "${p#*=}" = "$1" ]; then printf '%s' "${p%%=*}"; return 0; fi
+  done
+  printf '%s' "$1"
+}
+
+# config_effective KEY: environment value (after machine.local.env), else the value under KEY's old name, else
+# the default.
 config_effective() {
-  local v="${!1:-}"
+  local v="${!1:-}" old
+  if [ -z "$v" ] && old="$(config_old_name "$1")"; then v="${!old:-}"; fi
   [ -n "$v" ] || v="$(schema_field "$1" 3)"
   printf '%s' "$v"
 }
@@ -145,7 +170,8 @@ config_allowed_display() {
 
 # config_write KEY VALUE: replace or append KEY in CONFIG_FILE atomically.
 config_write() {
-  local key="$1" val="$2" dir tmp lit src nl=$'\n'
+  local key="$1" val="$2" dir tmp lit src old nl=$'\n'
+  old="$(config_old_name "$key")" || old=""
   # Defence in depth: a value that could break out of its single quotes is refused, not escaped.
   case "$val" in
     *"'"* | *"$nl"* | *$'\r'*) return 1 ;;
@@ -160,8 +186,10 @@ config_write() {
   tmp="$(mktemp "$dir/.machine.local.env.XXXXXX")" || return 1
   src="$CONFIG_FILE"
   [ -f "$src" ] || src=/dev/null
-  if ! KEY="$key" LIT="$lit" awk '
-    BEGIN { k = ENVIRON["KEY"]; l = ENVIRON["LIT"]; pat = "^[ \t]*(export[ \t]+)?" k "=" }
+  # The old name of a renamed key is dropped, so the file never holds both.
+  if ! KEY="$key" LIT="$lit" OLD="$old" awk '
+    BEGIN { k = ENVIRON["KEY"]; l = ENVIRON["LIT"]; o = ENVIRON["OLD"]; pat = "^[ \t]*(export[ \t]+)?" k "="; opat = "^[ \t]*(export[ \t]+)?" o "=" }
+    o != "" && $0 ~ opat { next }
     $0 ~ pat { print k "=" l; done = 1; next }
     { print }
     END { if (!done) print k "=" l }
@@ -249,13 +277,14 @@ cmd_config() {
     get)
       key="${rest[0]:-}"
       [ -n "$key" ] || { say "usage: studio config get KEY"; return 2; }
+      key="$(config_canonical "$key")"
       schema_has "$key" || { say "unknown key: $key"; return 2; }
       config_effective "$key"
       printf '\n'
       ;;
     set)
       if [ "${#rest[@]}" -ne 2 ]; then say "usage: studio config set KEY VALUE (use \"\" for an empty value)"; return 2; fi
-      key="${rest[0]}"
+      key="$(config_canonical "${rest[0]}")"
       val="${rest[1]}"
       schema_has "$key" || { say "unknown key: $key (see: studio config list)"; return 2; }
       # A cli-only key is the Director's, at a terminal: never from an agent or CI session (accident protection,
