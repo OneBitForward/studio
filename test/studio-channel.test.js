@@ -287,6 +287,21 @@ test("channel start/stop --dry-run use launchctl on macOS and systemctl --user o
   assert.match(lin.run({}, "channel", "stop", "--dry-run").stdout, /systemctl --user disable --now studio-channel.service/);
 });
 
+test("channel install with the service loaded: never calls launchd, says how to load a changed definition", () => {
+  const sb = sandbox({ stubs: { launchctl: `printf '%s\\n' "launchctl $*" >> "$HOME/calls.log"; [ "$1" = print ]` } });
+  const plist = join(sb.dir, "Library", "LaunchAgents", "com.onebitstudio.channel.plist");
+  assert.equal(sb.run({}, "channel", "install").status, 0);
+  const same = sb.run({}, "channel", "install");
+  assert.equal(same.status, 0, same.stdout + same.stderr);
+  assert.doesNotMatch(same.stdout, /old definition/, "an unchanged file needs nothing");
+  writeFileSync(plist, "older");
+  const changed = sb.run({}, "channel", "install");
+  assert.equal(changed.status, 0, changed.stdout + changed.stderr);
+  assert.match(changed.stdout, /The channel service is running with its old definition\. To load the new one: .*channel stop, then .*channel start/);
+  assert.doesNotMatch(sb.calls(), /launchctl (bootstrap|bootout|kickstart)/);
+  assert.doesNotMatch(changed.stdout + changed.stderr, /root/i);
+});
+
 test("channel _session: claude gets only the bot token by env, restricted flags, own config dir, no API key", () => {
   const map = join(tmpdir(), `studio-map-${process.pid}-${Date.now()}`);
   writeFileSync(map, "TELEGRAM_BOT_TOKEN=telegram-bot-token\nOTHER_SECRET=other-secret\n");

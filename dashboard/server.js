@@ -33,7 +33,7 @@
 // request whose Host is this machine's stored ts.net name comes through Tailscale Serve. Every such
 // request must carry the Director's Tailscale login and come from an allowlisted device (lib/console-remote.js
 // remoteIdentity), checked against the stored settings each time (re-read at most every second). Its
-// session is separate: minted only on GET / for that login and device, kept in a __Host- cookie, and
+// session is separate: minted on a top-level page load for that login and device, kept in a __Host- cookie, and
 // never accepted on the local address (nor a local one there). No key, ticket or identify challenge works
 // on the ts.net address. A POST there needs Origin https://<name>, Sec-Fetch-Site same-origin and the
 // CSRF token. A request with the 127.0.0.1 or localhost Host that carries any X-Forwarded-*, Forwarded or
@@ -54,7 +54,7 @@ import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { repoCheckRun, loadRepoCatalogue, RECHECK_GAP_MS, REPO_FAILURE } from "./repos-route.js";
-import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSignInPage } from "./pages.js";
+import { HISTORY_MAX, HOME, RETURN_TO, returnFrom, openQuestions, confirmAnswerPage, needsConfirmStep, questionNoticePage, settingsPage, questionsPage, errorPage, statusPage, unauthorizedPage, signedInPage, shellQuote, cliCommand, navMenu, designSystemPage, remoteRefusedPage, remoteSessionPage, remoteSignInPage } from "./pages.js";
 import { overviewPage, machinePage, machinePending, machineFailed, repoPage, repoPending, repoFailed, machineParts, repoParts, MACHINE_RECHECK, REPOS_RECHECK, THROTTLED_TITLE } from "./health-pages.js";
 import { parseFilter, REPO_FILTERS } from "./health-ui.js";
 import { createStatusBoard, repoHref } from "./health-status.js";
@@ -70,7 +70,7 @@ import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
-import { createRemoteReader, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
+import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -108,6 +108,11 @@ const LIVE_TIMEOUT_MS = 10_000;
 const SIGNED_IN = { home: HOME, health: "/health", settings: "/settings", questions: "/questions" };
 const HEALTH_CATALOGUE = join(REPO, "config", "health-checks.json");
 const MAX_SESSIONS = 50;
+// Remote sessions per device: any page load without the cookie starts one (a SameSite=Strict cookie is not
+// sent on a cross-site navigation), so one device's oldest sessions go first and never another device's.
+// Every listed device at its cap still fits under MAX_SESSIONS (16 x 3 = 48), so the total cap never removes
+// another device's valid session. A device's evicted tab simply starts a new session on its next page load.
+const MAX_DEVICE_SESSIONS = Math.floor(MAX_SESSIONS / MAX_DEVICES);
 
 const HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -227,6 +232,8 @@ const QREF = /^Q-[1-9][0-9]{0,8}$/;
 // Old addresses: answered with 308, so a POST stays a POST (and still needs its CSRF token there).
 const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/recheck": REPOS_RECHECK, "/design-system/": "/design-system" };
 const REPO_PAGE = "/health/repos/";
+// The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle"];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -295,6 +302,19 @@ export function createServer({
     } catch (e) {
       console.error(`could not save the Console sessions (a restart will sign you out): ${e.message}`);
     }
+  };
+  // mintRemote REMOTE: a remote session for REMOTE's login and device. First drops every remote session that can
+  // no longer sign anything in (expired, from an earlier `remote on`, another login, a device no longer listed),
+  // then this device's oldest beyond its cap. Only valid sessions of listed devices remain, at most
+  // MAX_DEVICE_SESSIONS each, so the store cannot be full; if it somehow is, nothing is minted (null).
+  const mintRemote = (remote) => {
+    const live = remoteSessions.filter((s) => current(s) && s.at === remote.at && s.login === remote.login && remote.ids.includes(s.id));
+    const mine = live.filter((s) => s.id === remote.device.id);
+    const drop = new Set(mine.slice(0, Math.max(0, mine.length - MAX_DEVICE_SESSIONS + 1)));
+    const kept = live.filter((s) => !drop.has(s));
+    if (kept.length >= MAX_SESSIONS) return null;
+    remoteSessions.splice(0, remoteSessions.length, ...kept);
+    return mint(remoteSessions, { login: remote.login, id: remote.device.id, at: remote.at });
   };
   const mint = (list, extra = {}) => {
     const sid = randomBytes(32).toString("hex");
@@ -556,7 +576,7 @@ export function createServer({
         if (!settings || settings.port !== port || !isRemoteHost(host, settings.name)) return text(421, "Misdirected request");
         const who = remoteIdentity(req.headers, settings, { allowed: liveAllowed(settings) });
         if (!who) return html(403, remoteRefusedPage());
-        remote = { name: settings.name, login: who.login, device: who.device, at: settings.at };
+        remote = { name: settings.name, login: who.login, device: who.device, at: settings.at, ids: settings.devices.map((d) => d.id) };
       }
       // The Origin a POST from this Console's own pages carries: the request's own address, nothing else.
       const ownOrigin = remote ? `https://${remote.name}` : `http://${host}`;
@@ -611,10 +631,22 @@ export function createServer({
       }
       if (remote) {
         if (!remoteAuthenticated(req, remote)) {
-          // mayMintRemote refuses a prefetch or prerender, so a speculative request never starts a session.
-          if (!mayMintRemote(req, url)) return html(401, remoteSignInPage());
-          const sid = mint(remoteSessions, { login: remote.login, id: remote.device.id, at: remote.at });
+          // The identity and device check above passed; only the session is missing (a restart onto a new
+          // store, 7 days, a reopened tab, a link from another app). Any top-level page load starts it
+          // (mayMintRemote: never a prefetch, a subresource or a POST).
+          if (managedLoad) await managedLoad; // repository pages are known pages once the list is read
+          const to = remotePage(url);
+          if (!mayMintRemote(req, to)) return html(401, remoteSignInPage());
+          const sid = mintRemote(remote);
+          if (!sid) return html(503, remoteSignInPage({ full: true }));
           mintedCookie = `${REMOTE_COOKIE}=${sid}; Secure; HttpOnly; SameSite=Strict; Path=/`;
+          // Typed, bookmarked or from this Console (Sec-Fetch-Site none, same-origin or missing) on a known page
+          // with only checked query keys: served at once, as before. Otherwise (cross-site or same-site, or not a known page) a hop page with
+          // no Console content moves on to the page rebuilt from validated parts: a SameSite=Strict cookie is
+          // not sent along a redirect chain a cross-site navigation started (a 303 would mint again and loop),
+          // but it is on the next navigation, which this origin's own page starts.
+          // Served at once only when the address asked for is exactly the rebuilt one (no dropped notice or key).
+          if (to === null || to !== url.pathname + url.search || !navigationSite(req)) return html(200, remoteSessionPage(to ?? HOME));
         }
       } else if (!authenticated(req)) return html(401, unauthorizedPage({ cli: cli() }));
       signedIn = true;
@@ -768,11 +800,39 @@ export function createServer({
     return req.headers.origin === origin;
   }
 
-  // mayMintRemote: a remote session starts only on a top-level GET / that is typed, bookmarked or from this
-  // Console (Sec-Fetch-Site none, same-origin or missing), never on a prefetch or prerender.
-  function mayMintRemote(req, url) {
-    if (req.method !== "GET" || url.pathname !== HOME || !navigationSite(req)) return false;
-    return req.headers["sec-purpose"] === undefined && req.headers.purpose === undefined;
+  // mayMintRemote REQ TO: a remote request that passed the identity and device check may start a session
+  // on a top-level page load (TO: remotePage of its URL, or null): a GET that is not a prefetch or prerender,
+  // with Sec-Fetch-Mode navigate and Sec-Fetch-Dest document. Any Sec-Fetch-Site, cross-site included: every GET
+  // handler only reads (the GETs that act, the key, ticket and identify, are refused on the ts.net address
+  // before this), a cross-site page can already make the browser load any Console address, and it cannot read
+  // the answer (no CORS; frame-ancestors keeps it out of other sites' frames). A browser that sends no fetch
+  // metadata (older Safari) starts one only on a known page asked for as HTML: never a static file, JSON or
+  // anything a page fetches.
+  function mayMintRemote(req, to) {
+    if (req.method !== "GET") return false;
+    if (req.headers["sec-purpose"] !== undefined || req.headers.purpose !== undefined) return false;
+    const mode = req.headers["sec-fetch-mode"];
+    const dest = req.headers["sec-fetch-dest"];
+    if (mode === undefined && dest === undefined) return to !== null && /(^|[\s,])text\/html(;|,|$)/.test(String(req.headers.accept ?? ""));
+    return mode === "navigate" && dest === "document";
+  }
+
+  // remotePage URL: the page URL asks for, rebuilt from validated parts, where a session started on the
+  // ts.net address goes on to: a known HTML page (a managed repository's page matched exactly) and only the
+  // query keys that page reads, with known values (status: the fixed filters; tour=1). One-shot notices
+  // (done, notice) and the created-product token are dropped. null when URL is not a known page.
+  function remotePage(url) {
+    const path = url.pathname;
+    const repo = path.startsWith(REPO_PAGE) ? path.slice(REPO_PAGE.length) : null;
+    if (repo !== null ? !board.isManaged(repo) : !REMOTE_PAGES.includes(path)) return null;
+    const q = new URLSearchParams();
+    if (repo !== null || path === "/health/machine") {
+      const filter = parseFilter(url.searchParams.get("status"), repo !== null ? REPO_FILTERS : undefined);
+      if (filter) q.set("status", filter);
+    }
+    if (path === "/architecture" && url.searchParams.get("tour") === "1") q.set("tour", "1");
+    const query = q.toString();
+    return `${path}${query ? `?${query}` : ""}`;
   }
 
   // ---------- New product (brief-form.js) ----------

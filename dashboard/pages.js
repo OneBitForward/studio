@@ -279,12 +279,29 @@ ${callout("danger", "This device may not use Studio Console", "Studio Console ov
   return layout({ title: "Not allowed", current: "", body, nav: false });
 }
 
-// remoteSignInPage: an allowlisted device without a session. Its session starts on the home page.
-export function remoteSignInPage() {
+// remoteSignInPage: an allowlisted device without a session, on a request that may not start one (a POST, a
+// prefetch, a subresource). Any page load starts one; the link is such a page load.
+// With full: the session store is full (cannot happen with the per-device cap; a plain message if it does).
+export function remoteSignInPage({ full = false } = {}) {
+  const [head, text] = full
+    ? ["Too many sessions", "The Console cannot start another session right now. At the Studio machine, run studio console remote on again (it ends every remote session), then open this page again."]
+    : ["This page needs a session", "Open the Console's home page on this device to start one."];
   const body = `${titlebar("Open Studio Console")}
-${callout("info", "This page needs a session", "Open the Console's home page on this device to start one.", { role: "alert" })}
+${callout("info", head, text, { role: "alert" })}
 <p><a class="ob-link" href="${HOME}">Open Needs you</a></p>`;
   return layout({ title: "Sign in needed", current: "", body, nav: false });
+}
+
+// remoteSessionPage: the hop after a session started on the ts.net address from a cross-site or same-site page
+// load, or for an address that is not a known page (see server.js). No Console content: it moves on at once to
+// `to`, a path and query the server rebuilt from validated parts; anything else (a second slash, a scheme,
+// other characters) goes to the home page.
+export const REMOTE_HOP_RE = /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?(?:\?[A-Za-z0-9_=&-]+)?$/;
+export function remoteSessionPage(to) {
+  if (typeof to !== "string" || !REMOTE_HOP_RE.test(to)) to = HOME;
+  const body = `${titlebar("Opening Studio Console")}
+<p>Opening Studio Console. <a class="ob-link" href="${esc(to)}">Continue</a></p>`;
+  return layout({ title: "Opening", current: "", body, nav: false, refresh: to });
 }
 
 // signedInPage: the hop after signing in (see server.js): moves on to `to` (a fixed path) at once.
