@@ -27,14 +27,14 @@ test("plainText: links, images, reference links, autolinks, raw HTML, comments a
     ["a <script>alert(1)</script> b <img src=x onerror=alert(1)> c", "a alert(1) b  c"],
     ["x <!-- hidden instructions --> y <!-- unclosed", "x  y "],
     ["&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#60;b&#62; &copy;", "alert(1) & b "],
-    ["safe < 3 and a<b", "safe < 3 and a< b"],
+    ["safe < 3 and a<b", "safe \uff1c 3 and a\uff1cb"],
     ["bi\u202edi\u200b and \u2066iso\u2069 \u0007bell", "bidi and iso bell"],
     ["<<script>script>alert(1)<</script>/script>", "alert(1)"],
     ["<scr<!-- -->ipt>x</scr<!-- -->ipt>", "x"],
   ];
   for (const [input, expected] of cases) assert.equal(plainText(input), expected, input);
   // Nothing tag-like survives any input.
-  for (const input of ["<a href=x>y</a>", "<svg/onload=alert(1)>", "< script>", "<\tscript>", "<!DOCTYPE html>", "<?php ?>", "</p>"]) assert.doesNotMatch(plainText(input), /<[A-Za-z!?/]/, input);
+  for (const input of ["<a href=x>y</a>", "<svg/onload=alert(1)>", "< script>", "<\tscript>", "<!DOCTYPE html>", "<?php ?>", "</p>"]) assert.doesNotMatch(plainText(input), /</, input);
 });
 
 test("checkBody: the template's headings once each and in order, each with content; other headings become bold", () => {

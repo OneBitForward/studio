@@ -16,7 +16,7 @@ const HOSTILE = '<script>alert("x")</script>';
 
 test("renderer: every character escaped; only headings, lists, quotes, paragraphs, bold and http(s) links", () => {
   const html = renderDocument(`# T ${HOSTILE}\n\n> UNTRUSTED RESEARCH. <b>x</b>\n>\n> Line two\n\n## Who has the problem\nFamilies **who cook** & more <img src=x onerror=alert(1)>\n- item https://shop.example.com/pricing.\n- javascript:alert(1) and [x](javascript:alert(1))\n1. numbered\n\nSee https://evil.example.com/" onmouseover="alert(1) now`);
-  assert.ok(!/<script|<img|<b>/.test(html), html);
+  assert.ok(!/<script|<img|<b>/i.test(html), html);
   assert.match(html, /<h2>T &lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;<\/h2>/);
   assert.match(html, /<blockquote class="lc-research__header"><p>UNTRUSTED RESEARCH\. &lt;b&gt;x&lt;\/b&gt;<\/p><p>Line two<\/p><\/blockquote>/);
   assert.match(html, /<h3>Who has the problem<\/h3>/);

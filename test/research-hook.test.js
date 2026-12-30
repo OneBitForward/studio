@@ -52,7 +52,7 @@ test("hook: a page is read only at an exact address from this run's results or p
   assert.equal(pre(dir, FETCH_TOOL, { url: "http://169.254.169.254/latest/meta-data/" }).permissionDecision, "deny");
   // A link on a page read in this run becomes readable.
   postToolUse({ tool_name: FETCH_TOOL, tool_input: { url: "https://shop.example.com/pricing" }, tool_response: [{ type: "text", text: "See https://partner.example.org/plans for more." }] }, dir);
-  assert.ok(readFileSync(join(dir, "opened.jsonl"), "utf8").includes("https://shop.example.com/pricing"));
+  assert.deepEqual(readFileSync(join(dir, "opened.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://shop.example.com/pricing"]);
   assert.equal(pre(dir, FETCH_TOOL, { url: "https://partner.example.org/plans" }).permissionDecision, "allow");
   assert.match(pre(dir, FETCH_TOOL, { url: "https://blog.example.com/post" }).permissionDecisionReason, /page limit of this run \(2\) is used up/);
   const deny = (input, re) => {
