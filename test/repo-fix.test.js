@@ -130,7 +130,8 @@ test("planFixes: the pin comes first; deps-npmrc waits while the pin is not curr
 const b64 = (t) => ({ type: "file", encoding: "base64", size: Buffer.byteLength(t), content: Buffer.from(t).toString("base64") });
 const ok = (data) => ({ ok: true, status: 200, kind: "ok", data });
 const nf = { ok: false, status: 404, kind: "notfound", data: null };
-const greenRuns = [{ name: "quality / test", status: "completed", conclusion: "success", app: { id: 15368 } }, { name: "security / codeql", status: "completed", conclusion: "success", app: { id: 15368 } }];
+const STARTED = "2026-12-30T08:00:00Z";
+const greenRuns = [{ id: 11, name: "quality / test", status: "completed", conclusion: "success", started_at: STARTED, app: { id: 15368 }, check_suite: { id: 501 } }, { id: 12, name: "security / codeql", status: "completed", conclusion: "success", started_at: STARTED, app: { id: 15368 }, check_suite: { id: 502 } }];
 
 // listShape / fullShape: what GitHub's pull request list and single pull request answers contain.
 const LIST_ONLY_DROP = ["changed_files", "additions", "deletions", "commits", "mergeable", "merged"];
@@ -377,7 +378,7 @@ test("mergeReady does not merge: wrong author, extra file, open thread, red or p
   await noMerge({ prs: [pr({ user: { login: "someone" } })] }, "skipped", /not opened by this machine/);
   await noMerge({ prs: [pr({ changed_files: 2, files: [{ filename: QWF, status: "modified" }, { filename: ".github/workflows/x.yml", status: "added" }] })], files: withHead({ [QWF]: bumped(), ".github/workflows/x.yml": "x" }) }, "skipped", /differ/);
   await noMerge({ threads: [{ isResolved: true }, { isResolved: false }] }, "blocked", /1 unresolved review thread/);
-  await noMerge({ runs: [...greenRuns, { name: "lint", status: "completed", conclusion: "failure" }] }, "blocked", /failed: lint/);
+  await noMerge({ runs: [...greenRuns, { name: "lint", status: "completed", conclusion: "failure", started_at: STARTED }] }, "blocked", /failed: lint/);
   await noMerge({ statuses: [{ context: "ci/legacy", state: "error" }] }, "blocked", /ci\/legacy/);
   await noMerge({ runs: [{ ...greenRuns[0], status: "in_progress", conclusion: null }, greenRuns[1]] }, "waiting", /quality \/ test/);
   await noMerge({ runs: [greenRuns[0]] }, "waiting", /security \/ codeql/);
@@ -389,7 +390,7 @@ test("mergeReady does not merge: wrong author, extra file, open thread, red or p
 });
 
 test("a stuck pull request: one notice per head with the link, a new head failing again asks, a failed send is retried", async () => {
-  const red = [...greenRuns, { name: "lint", status: "completed", conclusion: "failure" }];
+  const red = [...greenRuns, { name: "lint", status: "completed", conclusion: "failure", started_at: STARTED }];
   const w = world({ prs: [pr()], files: withHead({ [QWF]: bumped() }), runs: red });
   const first = await F.mergeReady(R, w.deps);
   assert.equal(first[0].told, "notified");
@@ -852,4 +853,34 @@ test("the record of a fix branch goes when the merged branch is deleted, and sta
   bad.deps.written.set(`${R}#studio-fix/workflows-current`, MAIN);
   assert.equal((await F.mergeReady(R, bad.deps))[0].action, "merged");
   assert.equal(bad.deps.written.get(`${R}#studio-fix/workflows-current`), MAIN);
+});
+
+test("latest run per check suite: a green job in one workflow never hides a failed same-named job in another; unfinished runs make it wait", async () => {
+  const head = withHead({ [QWF]: bumped() });
+  const job = { name: "quality / test", status: "completed", app: { id: 15368 } };
+  const codeql = greenRuns[1];
+  // two workflows (two suites), same job name: the later green one does not hide the earlier red one
+  const red = { ...job, id: 21, conclusion: "failure", started_at: "2026-12-30T10:00:00Z", check_suite: { id: 601 } };
+  const green = { ...job, id: 22, conclusion: "success", started_at: "2026-12-30T10:05:00Z", check_suite: { id: 602 } };
+  const two = world({ prs: [pr()], files: head, runs: [red, green, codeql] });
+  const [a] = await F.mergeReady(R, two.deps);
+  assert.equal(a.action, "blocked");
+  assert.match(a.reason, /failed: quality \/ test/);
+  // the same suite re-run green: green
+  const same = world({ prs: [pr()], files: head, runs: [red, { ...green, check_suite: { id: 601 } }, codeql] });
+  assert.equal((await F.mergeReady(R, same.deps))[0].action, "merged");
+  // a queued re-run after a failure: wait (not red, not green)
+  const queued = { ...job, id: 23, status: "queued", conclusion: null, started_at: null, check_suite: { id: 601 } };
+  const q1 = world({ prs: [pr()], files: head, runs: [red, queued, codeql] });
+  assert.equal((await F.mergeReady(R, q1.deps))[0].action, "waiting");
+  // a queued re-run after a green run: wait, even though the earlier run passed (and an older id, too)
+  const q2 = world({ prs: [pr()], files: head, runs: [{ ...green, check_suite: { id: 601 } }, { ...queued, id: 1 }, codeql] });
+  const [b] = await F.mergeReady(R, q2.deps);
+  assert.equal(b.action, "waiting");
+  assert.ok(!q2.sent.some((x) => x.method === "PUT"));
+  // in progress, and a completed run without a start time, wait too
+  const prog = world({ prs: [pr()], files: head, runs: [{ ...green, check_suite: { id: 601 } }, { ...queued, status: "in_progress", started_at: "2026-12-30T09:00:00Z" }, codeql] });
+  assert.equal((await F.mergeReady(R, prog.deps))[0].action, "waiting");
+  const nostart = world({ prs: [pr()], files: head, runs: [{ ...green, started_at: null }, codeql] });
+  assert.equal((await F.mergeReady(R, nostart.deps))[0].action, "waiting");
 });

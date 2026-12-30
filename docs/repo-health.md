@@ -130,8 +130,8 @@ Dependabot already has a pin update open, `workflows-current` uses that pull req
 Every decision reads the single pull request (`pulls/<n>`; the list leaves fields out), and every changed
 file must be plain added or modified with tree mode `100644` (no symbolic link, executable or submodule).
 It merges (squash) only when every required check of the default branch is green on the head commit (only
-the latest run of each check, by name and app across check suites, so a failure that was re-run green counts
-as green; for commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
+the latest run of each check, by name, app and check suite, so a failure that was re-run green counts as
+green, a same-named job in another workflow is judged on its own, and a run not finished yet makes it wait; for commit statuses, the latest one per context), no other check failed, no review thread is unresolved and no
 reviewer's latest review asks for changes. A full page of rules or reviews cannot be judged, so it waits.
 When the rules require an approving review or a code owner's review that is not there, it does not try;
 when GitHub refuses the merge (anything but "the head moved"), it does not retry silently. Either way the
