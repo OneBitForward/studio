@@ -71,7 +71,7 @@ import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
-import { LessonError, addLesson, listLessons, removeLesson } from "../lib/lessons.js";
+import { LessonError, addLesson, knownProductNames, listLessons, removeLesson } from "../lib/lessons.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
 
@@ -1304,9 +1304,10 @@ export function createServer({
   // Console as the source (console, or console-remote over Tailscale). Product names come from `studio product list`
   // (the shared single-flight read); a ref is a link only for a managed repository's pull request or a known question.
   const lessonSource = (remote) => (remote ? "console-remote" : "console");
+  // The same rule as studio lesson add (knownProductNames): the product list and the planner records.
   const lessonProducts = async () => {
     const r = readProducts(await productList());
-    return r.state === "ok" ? r.products.map((p) => p.name) : [];
+    return knownProductNames(r.state === "ok" ? r.products.map((p) => p.name) : [], stateDir);
   };
   const lessonsBack = (filter, done) => `${LESSONS}?${[filterQuery(filter), `done=${done}`].filter(Boolean).join("&")}`;
   const lessonsUnavailable = (html, ctx, status, message) => html(status, errorPage("Lessons unavailable", message, ctx, { command: cliCommand(ctx, "lesson list"), retry: LESSONS, current: "lessons" }));

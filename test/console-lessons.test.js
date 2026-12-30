@@ -324,3 +324,22 @@ test("held lock: Add and Remove show the refusal message (503), never a 500, and
     rmSync(p.lock, { recursive: true, force: true });
   }
 });
+
+test("known products: the Console uses the CLI's rule (the product list plus planner records): a product with only a planner record is offered and accepted", async () => {
+  const P = await import("../lib/planner.js");
+  const sd = P.sessionDir(stateDir, "orchard");
+  P.writeTarget(sd, { repo: "example-org/platform", checkout: join(dir, "co"), worktree: join(dir, "co", ".claude", "worktrees", "product-orchard") });
+  try {
+    assert.deepEqual(L.knownProductNames(PRODUCTS.products.map((p) => p.name), stateDir), ["notes", "orchard", "pantry"]);
+    const page = await request("/lessons");
+    assert.match(page.body, /<select id="la-product" name="product"><option value="" selected>None \(the studio itself\)<\/option><option value="notes">notes<\/option><option value="orchard">orchard<\/option><option value="pantry">pantry<\/option><\/select>/);
+    const r = await post("/lessons/add", { ...VALID, product: "orchard", title: "Planner-only product" });
+    assert.equal(r.status, 303, r.body);
+    assert.equal(L.listLessons(stateDir, { product: "orchard" })[0].title, "Planner-only product");
+    const bad = await post("/lessons/add", { ...VALID, product: "nowhere" });
+    assert.equal(bad.status, 422);
+    assert.match(bad.body, /unknown product nowhere; known products: notes, orchard, pantry/);
+  } finally {
+    rmSync(join(stateDir, "planner"), { recursive: true, force: true });
+  }
+});

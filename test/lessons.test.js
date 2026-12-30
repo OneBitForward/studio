@@ -405,32 +405,62 @@ test("held lock: add and remove give a lesson error (exit 1, a plain message), n
   assert.equal(L.listLessons(dir).length, 1, "nothing written");
 });
 
-test("store share: agent and product-lead sessions add at most LIMITS.agentDay a day per product and fill at most part of the store; the Director is never blocked", () => {
+test("store share: each agent or product-lead source adds at most LIMITS.agentDay a day across all products, and such sessions fill at most part of the store; the Director is never blocked", () => {
   const dir = tmp();
   const add = (source, product, now = T0) => L.addLesson(dir, { stage: "build", kind: "failure", title: "Loop", what: "w", fix: "f", product }, { source, known: ["notes", "pantry"], now });
-  for (let i = 0; i < L.LIMITS.agentDay; i++) add("agent", "notes");
-  assert.throws(() => add("agent", "notes"), (e) => e.code === 1 && /agent has recorded 20 lessons today for notes; that is the daily limit/.test(e.message));
-  add("agent", "pantry");
-  add("agent");
+  for (let i = 0; i < L.LIMITS.agentDay; i++) add("agent", i % 2 ? "notes" : undefined);
+  for (const product of ["notes", "pantry", undefined]) assert.throws(() => add("agent", product), (e) => e.code === 1 && e.message.startsWith("agent has recorded 20 lessons today; that is the daily limit"), "another --product does not evade the limit");
   add("product-lead", "notes");
   add("agent", "notes", new Date("2026-12-31T09:00:00Z"));
   add("console", "notes");
   add("director-terminal", "notes");
-  // Old planner lines count as product-lead.
-  appendFileSync(L.lessonPaths(dir).file, Array.from({ length: 19 }, (_, i) => JSON.stringify({ id: `L-${900 + i}`, ts: T0.toISOString(), stage: "build", kind: "idea", product: "pantry", title: "t", what: "w", fix: "f", source: "planner", commit: "unknown" })).join("\n") + "\n");
-  add("product-lead", "pantry");
-  assert.throws(() => add("product-lead", "pantry"), /product-lead has recorded 20 lessons today for pantry/);
-  // Share: agent lines over half the store refuse agents, not the Director.
-  const big = "x".repeat(1400);
-  const lines = [];
-  for (let i = 0, bytes = 0; bytes <= L.LIMITS.storeBytes * L.LIMITS.agentShare; i++) {
-    const line = JSON.stringify({ id: `L-${2000 + i}`, ts: "2026-01-01T00:00:00Z", stage: "build", kind: "idea", title: "t", what: big, fix: "f", source: "agent", commit: "unknown" });
-    lines.push(line);
-    bytes += line.length + 1;
+  // Old planner lines count as product-lead, whatever their product.
+  appendFileSync(L.lessonPaths(dir).file, Array.from({ length: 18 }, (_, i) => JSON.stringify({ id: `L-${900 + i}`, ts: T0.toISOString(), stage: "build", kind: "idea", product: "pantry", title: "t", what: "w", fix: "f", source: "planner", commit: "unknown" })).join("\n") + "\n");
+  add("product-lead");
+  assert.throws(() => add("product-lead", "notes"), /product-lead has recorded 20 lessons today/);
+});
+
+// The line addLesson writes for INPUT as id L-1 (the next id in a fresh store), with its newline.
+const INPUT = { stage: "build", kind: "failure", title: "Edge", what: "w", fix: "f" };
+const candidateBytes = (source) => Buffer.byteLength(`${JSON.stringify({ v: 1, id: "L-1", ts: T0.toISOString(), ...INPUT, source, commit: "unknown" })}\n`);
+
+test("store size at the boundary: the 4 MB check counts the lesson being added", () => {
+  for (const [extra, ok] of [[0, true], [1, false]]) {
+    const dir = tmp();
+    const p = L.lessonPaths(dir);
+    mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+    // Padding that is not a lesson: only its bytes count.
+    const pad = L.LIMITS.storeBytes - candidateBytes("console") + extra;
+    writeFileSync(p.file, `${"x".repeat(pad - 1)}\n`, { mode: 0o600 });
+    const add = () => L.addLesson(dir, INPUT, { source: "console", now: T0 });
+    if (ok) {
+      assert.equal(add().id, "L-1");
+      assert.equal(statSync(p.file).size, L.LIMITS.storeBytes, "exactly full");
+      assert.throws(() => L.addLesson(dir, INPUT, { source: "console", now: T0 }), /the lesson store is full/);
+    } else {
+      assert.throws(add, (e) => e.code === 1 && /the lesson store is full/.test(e.message));
+      assert.equal(statSync(p.file).size, pad);
+    }
   }
-  appendFileSync(L.lessonPaths(dir).file, `${lines.join("\n")}\n`);
-  assert.throws(() => add("agent", "pantry", new Date("2027-01-05T00:00:00Z")), (e) => e.code === 1 && /fill their share of the store \(50%\)/.test(e.message));
-  assert.match(add("console", "notes").id, /^L-\d+$/);
+});
+
+test("agent share at the boundary: the half-store check counts the lesson being added; the Director is not limited by it", () => {
+  const half = L.LIMITS.storeBytes * L.LIMITS.agentShare;
+  for (const [extra, ok] of [[0, true], [1, false]]) {
+    const dir = tmp();
+    const p = L.lessonPaths(dir);
+    mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+    // One old agent lesson (another day) sized so that it and the new lesson fill exactly half the store (+ extra).
+    const shell = (n) => JSON.stringify({ id: "L-999999", ts: "2026-01-01T00:00:00.000Z", stage: "build", kind: "idea", title: "t", what: "x".repeat(n), fix: "f", source: "agent", commit: "unknown" });
+    const n = half - candidateBytes("agent") + extra - (Buffer.byteLength(shell(0)) + 1);
+    writeFileSync(p.file, `${shell(n)}\n`, { mode: 0o600 });
+    const add = () => L.addLesson(dir, INPUT, { source: "agent", now: T0 });
+    if (ok) assert.equal(add().id, "L-1");
+    else {
+      assert.throws(add, (e) => e.code === 1 && /fill their share of the store \(50%\)/.test(e.message));
+      assert.equal(L.addLesson(dir, INPUT, { source: "director-terminal", now: T0 }).id, "L-1", "the Director still records");
+    }
+  }
 });
 
 test("bulk remove: the Director removes everything one agent source recorded since a day; agents and bad values refused", async () => {

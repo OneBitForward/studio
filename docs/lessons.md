@@ -18,7 +18,7 @@ Lessons never hold secrets, customer data or code. Text that looks like a token 
 ## Who records them
 
 - Agents and planners, with `studio lesson add`, when the Director corrects something they produced, when a review, gate or check sends their work back for a reason likely to recur, or when a tool or process failure cost real time. One lesson per cause, not per symptom; no routine review nits. The rule is in [claude/STUDIO.md](../claude/STUDIO.md) and the product-planner skill. A planner runs it from inside its sandbox like `studio ask` (the command runs outside it), with the text as arguments; its product is filled in, and another `--product` is refused.
-- Sessions that are not the Director's (`agent`, `product-lead`) add at most 20 lessons a day for one product (or for the studio), and together at most half of the store, so a session stuck in a loop cannot fill it and block the Director. The Director is never limited.
+- Sessions that are not the Director's (`agent`, `product-lead`) add at most 20 lessons a day each, whatever the product, and together at most half of the store, so a session stuck in a loop cannot fill it and block the Director. The Director is never limited.
 - The Director, at a terminal or with "Add a lesson" on the Console's Lessons page (what is typed there is kept as a draft in that browser until the lesson is recorded).
 
 Only the Director removes a lesson: `studio lesson remove L-7 [--reason "text"]` at their own terminal, or Remove in the Console. After a session that recorded too much, `studio lesson remove --from agent --since 2026-12-29` removes everything that source recorded from that day on. The command refuses in agent and CI sessions, and planner sessions deny it.
