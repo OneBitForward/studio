@@ -387,6 +387,32 @@ test("quota lock: one holder at a time, a stale lock taken over, a busy one refu
   }
 });
 
+test("web log: parallel hooks at the rotation size rotate it once and lose no record", async () => {
+  const s = session();
+  try {
+    const log = join(s.webDir, W.LOG_FILE);
+    const filler = `${JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", session: s.id, tool: "search", query: "old", decision: "allowed" })}\n`;
+    writeFileSync(log, filler.repeat(Math.ceil((W.LOG_ROTATE_BYTES + 10) / filler.length)), { mode: 0o600 });
+    const before = readFileSync(log, "utf8").split("\n").filter(Boolean).length;
+    const script = join(ROOT, "lib", "product-lead-web-hook.js");
+    const N = 8;
+    const run = (i) => new Promise((res) => {
+      const c = spawn(process.execPath, [script, s.webDir], { stdio: ["pipe", "ignore", "ignore"] });
+      c.on("exit", res);
+      // Refused at once (another MCP tool): each writes exactly one log line.
+      c.stdin.end(JSON.stringify(pre(`mcp__other__tool${i}`, {})));
+    });
+    await Promise.all(Array.from({ length: N }, (_, i) => run(i)));
+    const kept = readFileSync(`${log}.1`, "utf8").split("\n").filter(Boolean).length;
+    const now = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    assert.equal(kept, before, "the full log was kept once as .1, not replaced by a second rotation");
+    assert.equal(now.length, N, "every new record is in the current log");
+    assert.deepEqual(new Set(now.map((r) => r.name)).size, N);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
 test("named pipes: a FIFO in place of a document or a record never stalls a hook; it refuses at once", async () => {
   const { readFileCapped, appendText } = await import("../lib/web-hook-io.js");
   const { readSeen } = await import("../lib/seen-urls.js");
