@@ -443,6 +443,42 @@ test("research hook: links from responses at once never pass the run's link cap"
   }
 });
 
+test("user and managed allow rules that could match the harness's web servers refuse the start, naming rule and file", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "studio-rules-")));
+  try {
+    mkdirSync(join(home, ".claude"));
+    const user = join(home, ".claude", "settings.json");
+    const matching = ["mcp__*", "mcp__studio-*", "mcp__s*", "mcp__*__fetch", "mcp__*__search", "mcp__*fetch*", "mcp*", "mcp__studio-fetch", "mcp__studio-fetch__*", "mcp__studio-fetch__fetch", "mcp__studio-search__search*", "mcp__Studio-Fetch", "mcp__STUDIO_SEARCH__search", "mcp__studio_fetch", " mcp__studio-search ", "mcp__duck*__x"];
+    for (const rule of matching) {
+      assert.equal(P.webRuleMatch(rule), true, rule);
+      writeFileSync(user, JSON.stringify({ permissions: { allow: ["mcp__duckduckgo__*", rule] } }));
+      assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-allow" && e.message.includes(JSON.stringify(rule)) && e.message.includes(user) && /Remove that rule from permissions\.allow in /.test(e.message), rule);
+    }
+    // A bare "*" refuses as a rule beyond MCP tools (it would widen everything), naming it.
+    writeFileSync(user, JSON.stringify({ permissions: { allow: ["*"] } }));
+    assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-allow" && /beyond MCP tools \(\*\)/.test(e.message));
+    // Rules naming other servers exactly still start, as notes.
+    for (const rule of ["mcp__duckduckgo__*", "mcp__fetch__fetch", "mcp__studio", "mcp__studio-search_x__y", "mcp__studio-fetchx"]) {
+      assert.equal(P.webRuleMatch(rule), false, rule);
+      writeFileSync(user, JSON.stringify({ permissions: { allow: [rule] } }));
+      assert.match(P.userSettingsCheck({ HOME: home }).join(), /have no effect here/, rule);
+    }
+    for (const rule of ["Bash(ls *)", "Read(*)", 7, null]) assert.equal(P.webRuleMatch(rule), false, String(rule));
+    // Managed settings always load: a matching rule there refuses too, naming the file.
+    writeFileSync(user, "{}");
+    const sys = join(home, "managed");
+    mkdirSync(join(sys, "managed-settings.d"), { recursive: true });
+    const env = { HOME: home, STUDIO_TEST: "1", STUDIO_TEST_MANAGED_SETTINGS_DIR: sys };
+    writeFileSync(join(sys, "managed-settings.json"), JSON.stringify({ permissions: { allow: ["mcp__fetch__fetch"] } }));
+    P.hooksCheck(env);
+    const dropIn = join(sys, "managed-settings.d", "50-web.json");
+    writeFileSync(dropIn, JSON.stringify({ permissions: { allow: ["mcp__studio-*"] } }));
+    assert.throws(() => P.hooksCheck(env), (e) => e.code === "user-allow" && e.message.includes(`the managed settings file ${dropIn}`) && e.message.includes('"mcp__studio-*"'));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("quota lock: one holder at a time, a stale lock taken over, a busy one refuses", async () => {
   const { withLock, LOCK_STALE_MS } = await import("../lib/web-hook-io.js");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "studio-lock-")));
