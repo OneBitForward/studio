@@ -174,8 +174,11 @@ the token, delete the item; nothing else changes.
   passes it. (An agent that runs `studio repo check` gets the results, not the token.)
 - Requests with the token are `GET` only, to `https://api.github.com` only, for the five endpoint shapes in the
   table and only for repositories in `STUDIO_REPOS` (`ADMIN_PATHS` in `lib/github-admin-read.js`; anything else is
-  refused before it is sent). Redirects are never followed. `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS` and the proxy
-  switch are removed from the check's environment, and with TLS verification switched off the token is not sent.
+  refused before it is sent). Redirects are never followed. The repository read goes first as a probe; after a 401
+  no other request is sent. `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `NODE_USE_ENV_PROXY`,
+  `NODE_TLS_REJECT_UNAUTHORIZED`, `OPENSSL_CONF`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the proxy variables
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, also lowercase) are removed from the check's environment
+  (so `gh` in the check runs without a proxy too), and with TLS verification switched off the token is not sent.
 - Only a fine-grained token (`github_pat_...`) is used. A classic token (`ghp_...`), or any answer that reports
   OAuth scopes (only classic tokens have them), stops its use and `studio doctor` fails `github-admin-read`: a
   classic token with the `repo` scope can write everywhere. GitHub does not let a fine-grained token read its own
@@ -185,7 +188,10 @@ the token, delete the item; nothing else changes.
 - A check is replaced by the token's reading only while it is "needs you" for an admin-only reason, and only when
   the answer is conclusive: the same expected values as the hand confirmation (bypass list empty, otherwise a
   warning; workflow token `read` and approval off; secret scanning, push protection and Dependabot security
-  updates `enabled`, paused is a warning; Dependabot alerts 204). A failing value is a FAIL with the usual fix,
+  updates `enabled`, paused is a warning; Dependabot alerts exactly 204, any other success status is not
+  conclusive). An empty bypass list passes only when every ruleset answer also carries
+  `current_user_can_bypass: "never"`, so the same answer confirms that nobody, the caller included, can bypass;
+  without that field, or with any other value, the empty list is not trusted and the item stays "needs you". A failing value is a FAIL with the usual fix,
   which only an admin can make. A 404 for Dependabot alerts counts as off only when the token showed in the same
   check that it may read the repository's settings (the workflow settings or `security_and_analysis` answered);
   otherwise it is not conclusive.

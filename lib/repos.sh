@@ -78,6 +78,8 @@ cmd_repo() {
       # Node options that could load code into, or redirect, the process that holds it are removed.
       repo_admin_token | STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_REPO_CACHE="$(repo_cache_file)" STUDIO_STATE_DIR="$(state_dir)" \
         env -u NODE_OPTIONS -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY -u NODE_TLS_REJECT_UNAUTHORIZED \
+        -u OPENSSL_CONF -u SSL_CERT_FILE -u SSL_CERT_DIR -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY \
+        -u http_proxy -u https_proxy -u all_proxy -u no_proxy \
         node "$REPO/lib/repos.js" check --admin-token-stdin "$@"
       ;;
     *)

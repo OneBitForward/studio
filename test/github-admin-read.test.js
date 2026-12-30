@@ -33,7 +33,7 @@ const json = (status, body, headers = {}) => ({ status, body: body === undefined
 function goodApi(repo = PRODUCT, over = {}) {
   return {
     [`repos/${repo}`]: json(200, { id: REPO_ID, full_name: repo, security_and_analysis: { secret_scanning: { status: "enabled" }, secret_scanning_push_protection: { status: "enabled" }, dependabot_security_updates: { status: "enabled" } } }),
-    [`repos/${repo}/rulesets/1`]: json(200, { id: 1, name: "main rules", enforcement: "active", bypass_actors: [] }),
+    [`repos/${repo}/rulesets/1`]: json(200, { id: 1, name: "main rules", enforcement: "active", bypass_actors: [], current_user_can_bypass: "never" }),
     [`repos/${repo}/actions/permissions/workflow`]: json(200, { default_workflow_permissions: "read", can_approve_pull_request_reviews: false }),
     [`repos/${repo}/vulnerability-alerts`]: { status: 204, body: null, headers: {} },
     [`repos/${repo}/automated-security-fixes`]: json(200, { enabled: true, paused: false }),
@@ -214,7 +214,8 @@ test("a read the token is refused falls back to the hand confirmation with one r
     assert.deepEqual(note.fix.links, [{ label: "Fine-grained tokens on GitHub", url: "https://github.com/settings/personal-access-tokens" }]);
     assert.equal(res.checks.filter((x) => x.id === "admin-read-token").length, 1);
     noToken(c.name, JSON.stringify(res));
-    if (c.status === 401) assert.ok(f.calls.length <= 4, "after a 401 the token is not sent again (only reads already in flight)");
+    if (c.status === 401) assert.deepEqual(f.calls.map((x) => x.url), [`https://api.github.com/repos/${PRODUCT}`], "after the 401 probe nothing else is sent");
+    if (c.status === 500) assert.ok(f.calls.length > 1, "a non-401 probe failure still lets the other reads run");
   }
 });
 
@@ -409,4 +410,41 @@ test("the allowlist's repository rule agrees with isValidRepo", () => {
   for (const name of ["a/b", "Org-1/repo_name.x", "a/.hidden", "a/-x", "-a/b", "a_b/c", "a/..", "x".repeat(40) + "/r"]) {
     assert.equal(A.allowedAdminRequest("GET", `repos/${name}`, [name]), R.isValidRepo(name), name);
   }
+});
+
+test("review round: alerts pass only on 204, empty bypass lists need current_user_can_bypass never, used counts failures", async () => {
+  // a 200 from vulnerability-alerts is not the documented "enabled" answer
+  const a200 = await check(hiddenRoutes(), reader(fakeFetch(goodApi(PRODUCT, { [`repos/${PRODUCT}/vulnerability-alerts`]: json(200, {}) }))));
+  assert.equal(byId(a200, "dependabot-alerts").status, "manual");
+  assert.match(byId(a200, "admin-read-token").detail, /HTTP 200 instead of 204/);
+  assert.equal(byId(a200, "admin-read-token").status, "info");
+
+  // empty bypass list: without the marker, or with a marker that contradicts it, never a pass
+  for (const marker of [undefined, "always", "pull_requests_only", null]) {
+    const body = { id: 1, name: "main rules", bypass_actors: [] };
+    if (marker !== undefined) body.current_user_can_bypass = marker;
+    const res = await check(hiddenRoutes(), reader(fakeFetch(goodApi(PRODUCT, { [`repos/${PRODUCT}/rulesets/1`]: json(200, body) }))));
+    assert.equal(byId(res, "ruleset-bypass").status, "manual", String(marker));
+    assert.match(byId(res, "admin-read-token").detail, /empty list is not trusted/);
+  }
+  // two rulesets: both must say never
+  const two = hiddenRoutes(PRODUCT, {
+    [`repos/${PRODUCT}/rules/branches/main`]: ok([{ ruleset_id: 1, type: "deletion" }, { ruleset_id: 2, type: "non_fast_forward" }]),
+    [`repos/${PRODUCT}/rulesets/2`]: ok({ id: 2, name: "more", enforcement: "active" }),
+  });
+  const mixed = await check(two, reader(fakeFetch(goodApi(PRODUCT, { [`repos/${PRODUCT}/rulesets/2`]: json(200, { id: 2, bypass_actors: [] }) }))));
+  assert.equal(byId(mixed, "ruleset-bypass").status, "manual");
+  const both = await check(two, reader(fakeFetch(goodApi(PRODUCT, { [`repos/${PRODUCT}/rulesets/2`]: json(200, { id: 2, bypass_actors: [], current_user_can_bypass: "never" }) }))));
+  assert.equal(byId(both, "ruleset-bypass").status, "pass");
+  // a non-empty list is a warning whatever the marker says
+  const listed = await check(hiddenRoutes(), reader(fakeFetch(goodApi(PRODUCT, { [`repos/${PRODUCT}/rulesets/1`]: json(200, { id: 1, bypass_actors: [{ actor_type: "Team", bypass_mode: "always" }] }) }))));
+  assert.equal(byId(listed, "ruleset-bypass").status, "warn");
+
+  // every request fails at the network: the token was used and read nothing
+  const r = reader(async () => { throw new Error("down"); });
+  await check(hiddenRoutes(), r);
+  const st = r.state();
+  assert.equal(st.used, true);
+  assert.equal(st.ok, 0);
+  assert.match(A.tokenHealth(A.slimToken(st)).title, /could not read any setting/);
 });

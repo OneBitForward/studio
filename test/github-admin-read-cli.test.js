@@ -18,7 +18,7 @@ const which = (cmd) => {
 const INVALID = `studio-test-${"v".repeat(24)}-not-a-github-token`;
 const CLASSIC = `ghp_${"T3".repeat(18)}`;
 
-function sandbox({ store = {}, repos = "example-org/example-repo" } = {}) {
+function sandbox({ store = {}, repos = "example-org/example-repo", extraEnv = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "studio-adminread-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do case "$1" in -s) name="$2"; shift ;; -w) want=1 ;; esac; 
   const cfg = join(dir, "machine.local.env");
   writeFileSync(cfg, `STUDIO_SECRETS=keychain\n${repos ? `STUDIO_REPOS=${repos}\n` : ""}STUDIO_STATE_DIR=${join(dir, "state")}\n`);
   const base = { PATH: bin, HOME: dir, STUDIO_CONFIG_FILE: cfg, STUDIO_CLAUDE_HOME: join(dir, "claude"), STUDIO_OS: "macos", STUDIO_HARNESS_REPO: "example-org/studio-example", STUDIO_BIN_DIRS: "", STUDIO_SKIP_NETWORK_CHECK: "1" };
-  const run = (...args) => spawnSync(studio, args, { env: base, encoding: "utf8", timeout: 120_000 });
+  const run = (...args) => spawnSync(studio, args, { env: { ...base, ...extraEnv }, encoding: "utf8", timeout: 120_000 });
   const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : "");
   return { dir, run, read, calls: () => read("calls.log") };
 }
@@ -94,4 +94,16 @@ test("doctor: github-admin-read row from presence and the last check", { skip: !
   const d = classic.run("doctor");
   assert.deepEqual(leaks(classic, r, CLASSIC), []);
   assert.ok(!d.stdout.includes(CLASSIC) && !d.stderr.includes(CLASSIC));
+});
+
+test("repo check removes TLS, OpenSSL, proxy and Node switches from the process that holds the token", () => {
+  const names = ["NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "NODE_TLS_REJECT_UNAUTHORIZED", "OPENSSL_CONF", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"];
+  // NODE_OPTIONS must stay harmless if it were passed: an empty value is still a value to remove
+  const extraEnv = Object.fromEntries(names.map((n) => [n, n === "NODE_OPTIONS" ? "" : `marker-${n}`]));
+  const sb = sandbox({ store: { "studio-github-admin-read": INVALID }, extraEnv });
+  const r = sb.run("repo", "check", "--json");
+  assert.equal(JSON.parse(r.stdout).adminToken.shape, "invalid", r.stderr);
+  const ghEnv = sb.read("gh-env.log");
+  assert.match(ghEnv, /GH_PROMPT_DISABLED=1/);
+  for (const n of names) assert.ok(!new RegExp(`^${n}=`, "m").test(ghEnv), `${n} reached the check's children`);
 });
