@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { record } from "../lib/director.js";
 import { requestApproval } from "../lib/approvals.js";
+import "../lib/product.js"; // registers the gates' provenance providers
 import { ensureProductDir, productDir, writePrivate, writeStatus } from "../lib/research-state.js";
 import { dirname, join } from "node:path";
 
@@ -217,7 +218,9 @@ export function approveValidation(state, root, name = "pantry", { commitBrief = 
   ensureProductDir(state, name);
   writePrivate(join(productDir(state, name), "validation.md"), doc);
   const finishedAt = new Date(Date.now() - 60_000).toISOString();
-  writeStatus(state, name, { state: "done", runId: "0123456789abcdef", by: "director", startedAt: finishedAt, finishedAt, recommendation: "go", docSha: createHash("sha256").update(doc).digest("hex"), searches: 1, fetches: 1 });
+  // The run analysed the brief committed at HEAD (as the research reads it: the blob's text).
+  const brief = execFileSync("git", ["-C", root, "cat-file", "blob", `HEAD:docs/products/${name}/brief.md`], { encoding: "utf8", env: { ...GIT_ENV, GIT_CONFIG_GLOBAL: globalFor(root) } });
+  writeStatus(state, name, { state: "done", runId: "0123456789abcdef", by: "director", startedAt: finishedAt, finishedAt, recommendation: "go", docSha: createHash("sha256").update(doc).digest("hex"), briefSha: createHash("sha256").update(brief).digest("hex"), searches: 1, fetches: 1 });
   const r = requestApproval({ stateDir: state, root, name, gate: "validation", summary: `Validation for ${name}` });
   record(state, { ref: r.question.ref, answer: "go", source: "cli", by: "cli:test" });
   return r.question.ref;

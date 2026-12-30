@@ -27,12 +27,17 @@ step_research_mcp() {
     say "[dry-run] install the research MCP servers from config/research-mcp/requirements.txt"
     return 0
   fi
-  have node || { say "warn    node missing; cannot install the research MCP servers"; return 1; }
+  # A missing prerequisite (node, uv, Python) only warns: studio doctor carries the warning. Only a real install
+  # failure fails the update.
+  have node || { say "warn    node missing; cannot install the research MCP servers (studio doctor says what to do)"; return 0; }
   state_dir_safe || return 1
-  STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/research-mcp.js" install || {
-    say "warn    the research MCP servers could not be installed (offline?); studio product research needs them"
-    return 1
-  }
+  local rc=0
+  STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/lib/research-mcp.js" install || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) say "warn    the research MCP servers are not installed: a prerequisite is missing (above; studio doctor shows it too)"; return 0 ;;
+    *) say "warn    the research MCP servers could not be installed (offline?); studio product research needs them"; return 1 ;;
+  esac
 }
 
 # doctor_research: the research session's MCP servers match their lockfile, and its own Claude Code login is a

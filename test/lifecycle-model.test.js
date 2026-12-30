@@ -11,7 +11,8 @@ import {
   evidenceExists, documented, safeArtefactPath, tierOf, gateFacts, MODEL_PATH, DOCS_PATH, STAGE_IDS, STAGE_TITLES, ROLES,
 } from "../lib/lifecycle.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
-import { STAGES, DIRECTOR_GATES } from "../lib/product-check.js";
+import { STAGES, DIRECTOR_GATES, STOPPABLE } from "../lib/product-check.js";
+import { GATE_DEFS } from "../lib/approval-record.js";
 import { CHAT_ACTIONS, DASHBOARD_ACTIONS } from "../lib/director.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -268,7 +269,7 @@ test("schema validation catches broken models", () => {
   const broken = clone(model());
   broken.title = "";
   assert.deepEqual(checkModel(ROOT, broken), ["model needs a title"], "checkModel stops at schema errors");
-  assert.deepEqual(ROLES.length, 7);
+  assert.deepEqual(ROLES.length, 8);
   assert.deepEqual(STAGE_IDS.length, 7);
 });
 
@@ -329,4 +330,9 @@ test("main: --check, --write-docs and usage", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the stages STATUS.md lets the Director stop are the gates with a stop answer", () => {
+  assert.deepEqual(STOPPABLE, new Set(Object.values(GATE_DEFS).filter((d) => d.stopWord).map((d) => d.stage)));
+  assert.ok(STOPPABLE.size > 0);
 });

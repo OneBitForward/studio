@@ -100,7 +100,7 @@ test("buildDocument: the untrusted header first, the queries and the checked add
   const raw = body({ Sources: "Pricing page — https://shop.example.com/pricing\nBlog — https://blog.example.com/post\nForged — https://never.example.com/" });
   const d = buildDocument({
     raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), briefCommit: "b".repeat(40), searches: 3, fetches: 1, caps: { searches: 20, fetches: 30 },
-    queries: ['meal planning "app" pricing', "pantry\napp"], opened: new Set(["https://shop.example.com/pricing"]), seen: new Set(["https://shop.example.com/pricing", "https://blog.example.com/post"]), now: new Date("2026-12-30T10:00:00Z"),
+    queries: ['meal planning "app" pricing', "pantry\napp", "[click](https://evil.example.com) <img src=x> &amp; ![i](https://t.example.com/p.png)"], opened: new Set(["https://shop.example.com/pricing"]), seen: new Set(["https://shop.example.com/pricing", "https://blog.example.com/post"]), now: new Date("2026-12-30T10:00:00Z"),
   });
   const lines = d.text.split("\n");
   assert.equal(lines[0], "# pantry: validation research");
@@ -108,6 +108,7 @@ test("buildDocument: the untrusted header first, the queries and the checked add
   assert.match(d.text, /Written 2026-12-30T10:00:00.000Z\. Model opus\. Brief sha256 a{64} \(docs\/products\/pantry\/brief\.md at commit b{12}\)\. Searches 3 of 20, pages read 1 of 30\. Recommendation: go\./);
   assert.match(d.text, /^- "meal planning 'app' pricing"$/m);
   assert.match(d.text, /^- "pantry app"$/m, "one line per query");
+  assert.match(d.text, /^- "click — https:\/\/evil\.example\.com\/ & i — https:\/\/t\.example\.com\/p\.png"$/m, "a query is plain text: no link, image, tag or entity");
   assert.match(d.text, /^- https:\/\/shop\.example\.com\/pricing — read in this run$/m);
   assert.match(d.text, /^- https:\/\/blog\.example\.com\/post — in this run's search results, not read$/m);
   assert.match(d.text, /^- https:\/\/never\.example\.com\/ — not seen in this run: unverified$/m);

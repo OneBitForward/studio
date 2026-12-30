@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { loadProduct, shown } from "../lib/product-check.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { approvalProblems, main } from "../lib/product.js";
 import { coverageBlock, questionsPage } from "../dashboard/pages.js";
 import { main as directorMain } from "../lib/director-cli.js";
@@ -964,7 +964,9 @@ async function research(state, text = "# pantry: validation research\n\nFindings
   ensureProductDir(state, NAME);
   if (text !== null) writePrivate(join(productDir(state, NAME), "validation.md"), text);
   const finishedAt = new Date(Date.now() - 60_000).toISOString();
-  writeStatus(state, NAME, { state: "done", runId: "aaaaaaaaaaaaaaaa", by: "director", startedAt: finishedAt, finishedAt, recommendation: "go", docSha: text === null ? "0".repeat(64) : sha256(text), searches: 1, fetches: 1, ...over });
+  // The run analysed the brief committed at HEAD of the setup's checkout (unless over says otherwise).
+  const briefSha = sha256(execFileSync("git", ["-C", join(dirname(state), "checkouts", "platform"), "cat-file", "blob", `HEAD:docs/products/${NAME}/brief.md`], { encoding: "utf8" }));
+  writeStatus(state, NAME, { state: "done", runId: "aaaaaaaaaaaaaaaa", by: "director", startedAt: finishedAt, finishedAt, recommendation: "go", docSha: text === null ? "0".repeat(64) : sha256(text), briefSha, searches: 1, fetches: 1, ...over });
   return join(productDir(state, NAME), "validation.md");
 }
 
@@ -997,7 +999,7 @@ test("validation request: needs a done research run that finished before it, who
   assert.equal(b.run.id, "aaaaaaaaaaaaaaaa");
   assert.ok(Date.parse(b.run.finishedAt) < Date.parse(q.ts));
   assert.equal(bindingProblem(b), null);
-  assert.match(r.err, /and research\/products\/pantry\/validation.md in the state folder \(digest [0-9a-f]{7}\), from the research run of /);
+  assert.match(r.err, /and research\/products\/pantry\/validation.md in the state folder \(digest [0-9a-f]{7}\), from the run of /);
   assert.ok(readFileSync(file, "utf8"));
 });
 
@@ -1025,6 +1027,65 @@ test("validation: go approves; a new research run, a removed document or an edit
   assert.equal(s.state, "changed");
   assert.deepEqual(s.changed, [`docs/products/${NAME}/brief.md`]);
   assert.ok(m);
+});
+
+test("validation request: the research must have analysed the brief the request covers (research on one brief, commit another)", async () => {
+  const { state, run, commit } = setup();
+  const req = () => run(["approval", "request", NAME, "validation", "Validation for pantry: go?"]);
+  await research(state);
+  commit({ [`docs/products/${NAME}/brief.md`]: "# pantry: brief\n\nA different product.\n" }, "brief B");
+  let r = await req();
+  assert.equal(r.code, 1);
+  assert.match(r.err, /the brief committed now is not the one the latest research run analysed; run it again: studio product research pantry, then ask/);
+  assert.equal(loadApprovals(state).questions.length, 0, "nothing was asked");
+  await research(state, undefined, { briefSha: undefined });
+  assert.match((await req()).err, /not the one the latest research run analysed/, "a run without a brief digest binds nothing");
+  await research(state); // a run on brief B
+  r = await req();
+  assert.equal(r.code, 0, r.err);
+});
+
+test("validation: a newer research run lapses a go as soon as it starts, and stays lapsed when it fails or finishes", async () => {
+  const { state, request, approve, status } = setup();
+  const text = "# pantry: validation research\n\nFindings.\n";
+  await research(state, text);
+  const go = await request("validation");
+  approve(go, "go");
+  assert.equal((await status("validation")).gates[0].state, "approved");
+  // The newer run has started: the document is still the approved one, but the go no longer holds.
+  await research(state, text, { state: "running", runId: "bbbbbbbbbbbbbbbb", pid: process.pid, finishedAt: undefined });
+  let s = (await status("validation")).gates[0];
+  assert.equal(s.state, "changed");
+  assert.match(s.note, /a newer research run started and is running after this approval/);
+  await research(state, text, { state: "failed", reason: "timeout", runId: "bbbbbbbbbbbbbbbb" });
+  s = (await status("validation")).gates[0];
+  assert.equal(s.state, "changed");
+  assert.match(s.note, /a newer research run ran and failed after this approval/);
+  await research(state, text, { runId: "bbbbbbbbbbbbbbbb" });
+  assert.match((await status("validation")).gates[0].note, /a newer research run ran after this approval/);
+  // A run record that is gone lapses it too.
+  const { productDir } = await import("../lib/research-state.js");
+  rmSync(join(productDir(state, NAME), "status.json"));
+  assert.match((await status("validation")).gates[0].note, /no longer recorded/);
+});
+
+test("validation: an open question drifts when a newer research run starts", async () => {
+  const { m, state, request } = setup();
+  const text = "# pantry: validation research\n\nFindings.\n";
+  await research(state, text);
+  const q = await request("validation");
+  const { openDrift } = await import("../lib/approvals.js");
+  const dir = m.dir;
+  const open = findQuestion(state, q);
+  assert.equal(openDrift({ root: dir, name: NAME, gate: "validation", q: open, stateDir: state }), null);
+  await research(state, text, { state: "running", runId: "cccccccccccccccc", pid: process.pid });
+  assert.equal(openDrift({ root: dir, name: NAME, gate: "validation", q: open, stateDir: state }), "files");
+});
+
+test("provenance providers: a provider needs bind and lapse", async () => {
+  const { registerProvenance } = await import("../lib/approvals.js");
+  assert.throws(() => registerProvenance("x", { bind() {} }), /bind and lapse/);
+  assert.throws(() => registerProvenance(1, { bind() {}, lapse() {} }), /bind and lapse/);
 });
 
 test("validation: no-go stops the product; asking again does not lift it; a newer go does; go then no-go stops", async () => {

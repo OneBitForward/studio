@@ -58,7 +58,7 @@ test("mcp: install creates the venv in a new folder with hashes required and whe
   const calls = [];
   // A run that fails leaves nothing behind and says why.
   assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", python: "/usr/bin/python3.12", run: () => { throw Object.assign(new Error("x"), { stderr: "no matching distribution" }); } }), /could not be installed: no matching distribution/);
-  assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", python: null, env: { PATH: "/nonexistent" }, run: () => assert.fail("never runs") }), /no Python 3\.12 or newer is installed[^]*brew install python@3\.15/);
+  assert.throws(() => install(st, { uv: "/opt/homebrew/bin/uv", python: null, env: { PATH: "/nonexistent" }, run: () => assert.fail("never runs") }), /no Python 3\.12 or newer is installed[^]*(brew install python@3\.15|sudo apt install python3\.12)/);
   assert.equal(existsSync(join(st, "research", "venv")), false);
   assert.throws(() => install(st, { uv: null }), /uv is not installed/);
   const run2 = (cmd, args, opts) => {
@@ -74,7 +74,7 @@ test("mcp: install creates the venv in a new folder with hashes required and whe
   };
   assert.deepEqual(install(st, { uv: "/opt/homebrew/bin/uv", python: "/usr/bin/python3.12", run: run2, env: { PATH: "/usr/bin", HOME: "/h", UV_INDEX_URL: "https://evil.example/", PIP_INDEX_URL: "x", HTTPS_PROXY: "http://p" } }), { changed: true });
   const [venvCall, pipCall] = calls.slice(-2);
-  assert.deepEqual(venvCall[1].slice(0, 6), ["venv", "--no-config", "--python-preference", "only-system", "--python", ">=3.12"]);
+  assert.deepEqual(venvCall[1].slice(0, 6), ["venv", "--no-config", "--python-preference", "only-system", "--python", "/usr/bin/python3.12"], "uv gets the Python findPython found, by path");
   assert.ok(pipCall[1].includes("--require-hashes") && pipCall[1].includes("--no-deps") && pipCall[1].includes("--no-build"));
   assert.equal(pipCall[1][pipCall[1].indexOf("--index-url") + 1], "https://pypi.org/simple");
   assert.deepEqual(Object.keys(pipCall[2]).sort(), ["HOME", "PATH", "UV_NO_CONFIG", "UV_PYTHON_DOWNLOADS"], "no UV_, PIP_ or proxy settings of the caller");
@@ -387,7 +387,7 @@ test("doctor: MCP servers, claude and the research login, read-only", () => {
   assert.equal(R.doctor({}).status, "warn");
   const st = tmp();
   assert.match(R.doctor({ STUDIO_STATE_DIR: st }, { mcp: { uv: "/u", python: "/p" } }).title, /research MCP servers: not installed/);
-  const missing = R.doctor({ STUDIO_STATE_DIR: st }, { mcp: { uv: null, python: null } });
+  const missing = R.doctor({ STUDIO_STATE_DIR: st }, { mcp: { uv: null, python: null, platform: "darwin" } });
   assert.equal(missing.title, "research MCP servers: uv and Python 3.12 or newer missing, so they cannot be installed");
   assert.equal(missing.fix, "brew install uv && brew install python@3.15 && bin/studio update");
   fakeVenv(st);
@@ -440,7 +440,9 @@ test("mcp prerequisites: Python 3.12+ found by name on PATH or in Homebrew's fol
   assert.equal(findPython({ PATH: "relative:/nowhere" }, (p) => have.has(p)), "/opt/homebrew/bin/python3.15");
   assert.equal(findPython({ PATH: "/usr/bin" }, (p) => p === "/usr/bin/python3.11"), null, "3.11 is too old");
   assert.deepEqual(prerequisites({}, { uv: "/u", python: "/p" }), []);
-  assert.deepEqual(prerequisites({}, { uv: "/u", python: null }), [{ missing: "Python 3.12 or newer", fix: "brew install python@3.15" }]);
+  assert.deepEqual(prerequisites({}, { uv: "/u", python: null, platform: "darwin" }), [{ missing: "Python 3.12 or newer", fix: "brew install python@3.15" }]);
+  assert.deepEqual(prerequisites({}, { uv: "/u", python: null, platform: "linux", brew: "/home/linuxbrew/.linuxbrew/bin/brew" }), [{ missing: "Python 3.12 or newer", fix: "brew install python@3.15" }], "Linux with Homebrew");
+  assert.deepEqual(prerequisites({}, { uv: "/u", python: null, platform: "linux", brew: null }), [{ missing: "Python 3.12 or newer", fix: "sudo apt install python3.12 (or any python3.12 or newer from your distribution)" }], "Linux without Homebrew");
   const st = tmp();
   assert.match(doctorLine(st, {}, { uv: null, python: "/p" }).title, /^research MCP servers: uv missing/);
   fakeVenv(st);

@@ -143,12 +143,12 @@ export function readDrifted(result) {
 }
 
 // approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval", "Stopped <date>"
-// (Validation's no-go) or "Not approved yet".
+// (with the gate's stop answer, Validation's no-go) or "Not approved yet".
 function approvalList(p) {
   if (!p.approvals) return "";
   const items = GATES.filter((g) => p.approvals[g]).map((g) => {
     const a = p.approvals[g];
-    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : a.state === "stopped" ? badge("fail", `Stopped ${a.date} (no-go)`) : `<span class="muted">Not approved yet</span>`;
+    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : a.state === "stopped" ? badge("fail", `Stopped ${a.date}${GATE_DEFS[g].stopWord ? ` (${GATE_DEFS[g].stopWord})` : ""}`) : `<span class="muted">Not approved yet</span>`;
     const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
     const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", o.why === "commits" ? `${o.ref} open, commits added since it was asked` : `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
     return `<li><span class="lc-approvals__gate">${esc(GATE_DEFS[g].stage)}:</span> ${what}${ref}${open}</li>`;
