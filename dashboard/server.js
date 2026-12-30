@@ -1019,7 +1019,7 @@ export function createServer({
     // Each product's research state, read from the state folder in-process (small files, no command).
     const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
     // What each product costs: a read of the ledger only (no approval sync, nothing written on a GET).
-    const costs = stateDir && products.state === "ok" ? readProductCosts(stateDir, readQuestions() ?? [], localDay(stamp())) : null;
+    const costs = stateDir && products.state === "ok" ? readProductCosts(stateDir, readQuestions(), localDay(stamp())) : null;
     // The menu's count after this read, not the one from before it.
     return html(200, productsPage(model, products, { ...ctx, needs: needs(), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }

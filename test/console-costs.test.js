@@ -374,7 +374,7 @@ test("Products page: a product with no costs says so, and links to its filtered 
   reset();
   const r = await request("/products");
   assert.equal(r.status, 200);
-  assert.match(cardOf(r.body, "tally"), /<p class="lc-cost"><a class="ob-link" href="\/costs\?product=tally">No costs recorded<\/a><\/p>/);
+  assert.match(cardOf(r.body, "tally"), /<p class="lc-cost"><a class="ob-link" href="\/costs\?product=tally">No costs recorded<svg[^>]*>.*?<\/svg><\/a><\/p>/);
 });
 
 test("Products page: one figure per currency joined with +, the monthly run-rate (yearly / 12), no renewal line when none is near", async () => {
@@ -384,7 +384,7 @@ test("Products page: one figure per currency joined with +, the monthly run-rate
   add({ what: "Domain", category: "domain", amount: "24", cadence: "yearly" });
   let r = await request("/products");
   let card = cardOf(r.body, "tally");
-  assert.match(card, />Costs: €14\.50 a month<\/a>/);
+  assert.match(card, />Costs: €14\.50 a month<svg/);
   assert.doesNotMatch(card, /Renews/);
   assert.match(cardOf(r.body, "notes"), /No costs recorded/);
   add({ what: "Tool", category: "tools", amount: "9", currency: "USD" });
@@ -392,7 +392,7 @@ test("Products page: one figure per currency joined with +, the monthly run-rate
   add({ what: "One", amount: "50", cadence: "one-off", starts: "2026-02-01" });
   r = await request("/products");
   card = cardOf(r.body, "tally");
-  assert.match(card, />Costs: €14\.50 a month \+ \$9\.00 a month<\/a>/);
+  assert.match(card, />Costs: €14\.50 a month \+ \$9\.00 a month<svg/);
 });
 
 test("Products page: a renewal within 14 days is named; a farther or a passed one is not", async () => {
@@ -430,7 +430,7 @@ test("Products page: viewing it writes nothing (no approval sync); an approved s
   const before = treeOf(stateDir);
   const ledgerBefore = readFileSync(C.costPaths(stateDir).file, "utf8");
   const r = await request("/products");
-  assert.match(cardOf(r.body, "tally"), />Costs: €12\.00 a month<\/a>/, "the approval without an entry is not counted yet");
+  assert.match(cardOf(r.body, "tally"), />Costs: €12\.00 a month<svg/, "the approval without an entry is not counted yet");
   assert.equal(readFileSync(C.costPaths(stateDir).file, "utf8"), ledgerBefore);
   assert.deepEqual(treeOf(stateDir).filter((x) => x.includes("cost")), before.filter((x) => x.includes("cost")));
 });
@@ -444,4 +444,29 @@ test("Products page: ledger text is escaped on the card", async () => {
   const card = cardOf(r.body, "tally");
   assert.ok(!card.includes(HOSTILE));
   assert.match(card, /Renews 2027-01-05: &lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);
+});
+
+test("Products page: only one-off costs say No recurring costs, still linking to the product's costs", async () => {
+  reset();
+  C.addCost(stateDir, { ...VALID, what: "Setup", cadence: "one-off", starts: "2026-02-01", renews: "" }, { source: "console", known: ["tally"], now: new Date(T0), today: TODAY });
+  const r = await request("/products");
+  assert.match(cardOf(r.body, "tally"), /href="\/costs\?product=tally">No recurring costs<svg[^>]*>.*?<\/svg><\/a>/);
+  assert.match(cardOf(r.body, "notes"), /No costs recorded/);
+});
+
+test("Products page: an unreadable question store shows Costs unavailable, not a lower figure", async () => {
+  reset();
+  const now = new Date(T0);
+  C.addCost(stateDir, { ...VALID, renews: "" }, { source: "console", known: ["tally"], now, today: TODAY });
+  const { paths } = await import("../lib/director.js");
+  const qfile = paths(stateDir).questions;
+  mkdirSync(qfile, { recursive: true });
+  try {
+    const r = await request("/products");
+    assert.equal(r.status, 200);
+    assert.match(cardOf(r.body, "tally"), /Costs unavailable/);
+    assert.doesNotMatch(cardOf(r.body, "tally"), /a month/);
+  } finally {
+    rmSync(qfile, { recursive: true, force: true });
+  }
 });
