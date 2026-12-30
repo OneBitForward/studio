@@ -617,7 +617,7 @@ test("sessions: the guard's record shows in studio product sessions; a wait righ
     writeFileSync(join(dir, "wait.json"), JSON.stringify({ event: "waiting", ts: now + 6000 }));
     s = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
     assert.deepEqual(s.guard, { files: ["package.json#scripts"], at: new Date(now).toISOString(), waiting: true });
-    assert.match((await sb.run(["sessions"])).out, /\twaiting for input\tchecks ask: it changed package\.json scripts$/);
+    assert.match((await sb.run(["sessions"])).out, /\twaiting for input\tremote control: off\tchecks ask: it changed package\.json scripts$/);
     writeFileSync(join(dir, "wait.json"), JSON.stringify({ event: "waiting", ts: now + 120_000 }));
     assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].guard.waiting, false, "a later idle wait is not the guard's");
     // A record from before this session is not shown (a new start writes its own when the files still differ).

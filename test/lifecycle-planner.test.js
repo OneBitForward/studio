@@ -97,6 +97,11 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     [{ ok: false, code: "user-settings", message: "x" }, "planner-user-settings", /could not be read/],
     [{ ok: false, code: "hooks-off", message: "x" }, "planner-hooks-off", /hooks are switched off in your settings or by policy/],
     [{ ok: false, code: "agent", message: "x" }, "planner-failed", /did not succeed/],
+    // Remote Control: the start follows the setting (no flag from the Console); the toast says what was requested.
+    [{ ok: true, session: "studio-product-pantry", remoteControl: "requested" }, "planner-started-remote", /started with Remote Control requested: look for it in the Claude app as &lt;product&gt; planner\. Its conversation is stored on Anthropic&#39;s servers while it is connected/],
+    [{ ok: true, session: "studio-product-pantry", remoteControl: "off" }, "planner-started", /The planner started\. Attach/],
+    [{ ok: false, code: "remote-unavailable", message: "x" }, "planner-remote", /Remote Control was requested but your Claude Code settings would switch it off/],
+    [{ ok: false, code: "remote-at-startup", message: "x" }, "planner-remote", /Run studio product start in a terminal to see which setting/],
   ];
   for (const [out, done, text] of cases) {
     writeFileSync(join(dir, "start.json"), JSON.stringify(out));
