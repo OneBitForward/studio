@@ -67,8 +67,8 @@ import { codeBlock } from "./ui.js";
 import { createStudioCommand } from "./studio-command.js";
 import { DirectorError, LIMITS, WITHDRAWN, cleanReason, findQuestion, record, state as questionState, withdraw } from "../lib/director.js";
 import { queueWithdrawNotice } from "../lib/notify.js";
-import { ConfirmError } from "../lib/confirmations.js";
-import { confirmRepoCheck, parseDays } from "../lib/confirm-cli.js";
+import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
+import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
 import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
 import { autoOpen, checkIdentity, foregroundConsole, createTicketCheck, identifyProof, isNonce, loadSessions, pidAlive, pruneLaunchFiles, readBootstrap, removeBootstrap, removeLaunchFile, saveSessions, sessionHash, SESSION_MS, shouldAutoOpen, stateDirOf, TICKET_MS, writeBootstrap } from "./console-session.js";
@@ -271,6 +271,8 @@ export function createServer({
   now = Date.now,
   // confirmRepoCheck from lib/confirm-cli.js; replaceable only so tests can give it a fake GitHub.
   repoConfirm = confirmRepoCheck,
+  // The same for a whole settings page at once (confirmRepoChecks).
+  repoConfirmMany = confirmRepoChecks,
   // How long one planner-sessions read is reused by the home and Product lifecycle pages.
   sessionsCacheMs = SESSIONS_CACHE_MS,
   // Remote access: how long the stored settings are reused (at most 2 s; tests use 0), and the read-only
@@ -678,6 +680,7 @@ export function createServer({
         "/questions/answer": "POST",
         "/questions/withdraw": "POST",
         "/repos/confirm": "POST",
+        "/repos/confirm-group": "POST",
         "/design-system": "GET",
         "/design-system/gallery": "GET",
         "/products/new": "GET, POST",
@@ -718,6 +721,7 @@ export function createServer({
       if (url.pathname === "/questions/answer") return await answerQuestion(html, send, form, remote);
       if (url.pathname === "/questions/withdraw") return await withdrawQuestion(html, send, form, remote);
       if (url.pathname === "/repos/confirm") return await confirmCheck(html, send, form, remote);
+      if (url.pathname === "/repos/confirm-group") return await confirmGroup(html, send, form, remote);
       if (url.pathname === MACHINE_RECHECK) {
         const filter = parseFilter(form.get("status"));
         const [snap] = await Promise.all([machineCheck.refresh({ manual: true }), board.known() ? null : refreshManaged()]);
@@ -1275,6 +1279,38 @@ export function createServer({
     // A confirmed check leaves every filter but "Confirmed", so only then does its row still exist to scroll to.
     const row = (!filter || filter === "confirmed") && /^[a-z0-9][a-z0-9-]{0,39}$/.test(rec.checkId) ? `#check-${rec.checkId}` : "";
     return redirect(send, `${repoHref(repo)}?done=confirmed${filter ? `&status=${filter}` : ""}${row}`);
+  }
+
+  // confirmGroup: "Mark all N as checked" on a settings-page group. One POST names the repository, the page
+  // (its catalogue settings path) and the check ids; every id must be in the catalogue with that page, and
+  // live "needs you", confirmable and not confirmed (or expiring). All or nothing; each is recorded and
+  // audited on its own, as a single confirm would be.
+  async function confirmGroup(html, send, form, remote) {
+    const ctx = await context();
+    const refuse = (status, message) => html(status, statusPage("Not confirmed", message, ctx));
+    if (!stateDir) return refuse(503, "This Console was started without its state folder. Start it with studio console.");
+    const repo = form.get("repo") ?? "";
+    if (!board.isManaged(repo)) return refuse(400, "That repository is not managed.");
+    const page = form.get("page") ?? "";
+    const ids = form.getAll("check");
+    const catalogue = loadRepoCatalogue();
+    const inPage = (id) => Object.hasOwn(catalogue, id) && catalogue[id].settings === page && typeof catalogue[id].page === "string";
+    if (ids.length < 2 || ids.length > 24 || new Set(ids).size !== ids.length || !ids.every(inPage)) return refuse(400, "Those checks are not all on one settings page.");
+    let recs;
+    try {
+      const only = (c) => {
+        if (c.confirmation && daysLeft(c.confirmation.expiresAt, now()) > EXPIRY_NOTICE_DAYS) throw new ConfirmError(`${c.id} is already confirmed.`, 3);
+      };
+      recs = (await repoConfirmMany({ repo, checkIds: ids, days: parseDays(form.get("days") || undefined), stateDir, managed: [repo], via: remote ? "console-remote" : "console", ...(remote ? { device: remote.device.name } : {}), env: process.env, now, only })).map((x) => x.rec);
+    } catch (e) {
+      if (e instanceof ConfirmError) return refuse(e.code === 3 ? 409 : 400, e.message);
+      throw e;
+    }
+    verify.reset();
+    for (const rec of recs) repoCheck.patch((report) => withConfirmation(report, rec));
+    studio(["notify", "--project", "studio", "--kind", "info", `${repo}: ${recs.length} checks confirmed by the Director in the Console${remote ? ` (remote, from ${remote.device.name})` : ""}: ${recs.map((r) => r.checkId).join(", ")}`], CONFIG_TIMEOUT_MS);
+    const filter = parseFilter(form.get("status"), REPO_FILTERS);
+    return redirect(send, `${repoHref(repo)}?done=confirmed${filter ? `&status=${filter}` : ""}`);
   }
 
   // withConfirmation REPORT REC: the kept repository report with REC applied to its check (same repository

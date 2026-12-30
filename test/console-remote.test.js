@@ -16,7 +16,7 @@ import { removeRemote, writeRemote } from "../lib/console-remote.js";
 import { makeTicket } from "../dashboard/console-session.js";
 import { remoteSessionPage } from "../dashboard/pages.js";
 import { checkAll } from "../lib/repos.js";
-import { confirmRepoCheck } from "../lib/confirm-cli.js";
+import { confirmRepoCheck, confirmRepoChecks } from "../lib/confirm-cli.js";
 import * as C from "../lib/confirmations.js";
 import { rules, catalogue, fakeGh, healthyRoutes, ok, PRODUCT, HARNESS } from "./repo-fixtures.js";
 import { LOGIN, NAME, PHONE, SERVER, TABLET, peer, status } from "./console-remote-fixtures.js";
@@ -71,7 +71,7 @@ function request(path, { method = "GET", headers = {}, body } = {}) {
 const remote = (path, { headers = {}, ...o } = {}) =>
   request(path, { ...o, headers: { Host: NAME, "Tailscale-User-Login": LOGIN, "X-Forwarded-For": PHONE.ips[0], "Sec-Fetch-Site": "same-origin", Cookie: remoteCookie, ...headers } });
 const local = (path, { headers = {}, ...o } = {}) => request(path, { ...o, headers: { Host: `127.0.0.1:${port}`, Cookie: localCookie, ...headers } });
-const form = (fields) => new URLSearchParams({ csrf, ...fields }).toString();
+const form = (fields) => new URLSearchParams(Object.entries({ csrf, ...fields }).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]]))).toString();
 function remotePost(path, fields, headers = {}) {
   const body = form(fields);
   return remote(path, { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), Origin: ORIGIN, ...headers } });
@@ -96,6 +96,7 @@ before(async () => {
     studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS, stateDir, now: () => T0,
     remoteCacheMs: 0, liveStatus: async () => liveJson,
     repoConfirm: (args) => confirmRepoCheck({ ...args, gh: fakeGh(healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info() })), rules, catalogue, harness: HARNESS }),
+    repoConfirmMany: (args) => confirmRepoChecks({ ...args, gh: fakeGh(healthyRoutes(PRODUCT, "product", { [`repos/${PRODUCT}`]: info() })), rules, catalogue, harness: HARNESS }),
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
@@ -600,6 +601,17 @@ test("audit: answers, withdrawals and confirmations over the ts.net Host record 
   assert.equal(c.status, 303, c.body);
   const audit = JSON.parse(readFileSync(C.confirmationPaths(stateDir).audit, "utf8").trim().split("\n").at(-1));
   assert.deepEqual([audit.action, audit.via, audit.device], ["confirm", "console-remote", "phone"]);
+  // Mark all on a settings-page group: each check is audited on its own with the phone as the device.
+  const before = readFileSync(C.confirmationPaths(stateDir).audit, "utf8").trim().split("\n").length;
+  const g = await remotePost("/repos/confirm-group", { repo: PRODUCT, page: "/settings/security_analysis", check: ["push-protection", "secret-scanning"] });
+  assert.equal(g.status, 409, "secret-scanning was just confirmed for 90 days: the whole request is refused");
+  assert.equal(readFileSync(C.confirmationPaths(stateDir).audit, "utf8").trim().split("\n").length, before, "nothing written");
+  C.clearRecord(stateDir, C.loadValid(stateDir, T0)[0].id, T0);
+  const g2 = await remotePost("/repos/confirm-group", { repo: PRODUCT, page: "/settings/security_analysis", check: ["push-protection", "secret-scanning"] });
+  assert.equal(g2.status, 303, g2.body);
+  const lines = readFileSync(C.confirmationPaths(stateDir).audit, "utf8").trim().split("\n").map((l) => JSON.parse(l)).slice(-2);
+  assert.deepEqual(lines.map((a) => [a.action, a.via, a.device]), [["confirm", "console-remote", "phone"], ["confirm", "console-remote", "phone"]]);
+  assert.deepEqual(lines.map((a) => a.checkId).sort(), ["push-protection", "secret-scanning"]);
 });
 
 test("planner Start, Stop and Accept from a listed device record console-remote and the device name; on this machine console", async () => {
