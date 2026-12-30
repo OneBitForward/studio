@@ -118,9 +118,9 @@ Comes out:
 - The map that links each requirement to its screens: `products/<name>/prototype/map.json`
 - Screenshots in light and dark, desktop and phone width (in the kickoff working copy): `docs/products/<name>/screenshots/index.md`
 
-What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the planner asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
-- Asked with --action question or --action proposal-low-risk.
+- Asked with --action question.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
@@ -130,6 +130,7 @@ Commands:
 
 - `studio product preview NAME`
 - `studio product check NAME`
+- `studio product approval status NAME`
 - `studio questions --open`
 
 In the studio now:
@@ -139,10 +140,8 @@ In the studio now:
 - File `lib/product-check.js`
 - File `lib/product-preview.js`
 - File `claude/skills/product-planner/prototype.md`
-
-Planned for this stage:
-
-- **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
+- Command `studio product approval`
+- File `lib/approvals.js`
 
 ### 3. Architecture
 
@@ -164,9 +163,9 @@ Comes out:
 
 - The architecture: parts, data, security and the plan of small pull requests: `docs/products/<name>/architecture.md`
 
-What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the planner asked; if they change afterwards, the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
-- Asked with --action question or --action proposal-low-risk.
+- Asked with --action question.
 - Routine question (chat tier): a Telegram answer counts. If the wording looks high-stakes, the studio raises it, and then only the Console or the terminal counts.
 - In Telegram: reply with the reference and approve, for example Q-12 approve.
 - At the terminal: studio answer set Q-N approve --source cli
@@ -175,6 +174,7 @@ What ends it: The stage ends only when you answer approve, after the gates have 
 Commands:
 
 - `studio product status NAME`
+- `studio product approval status NAME`
 - `studio questions --open`
 
 In the studio now:
@@ -183,10 +183,8 @@ In the studio now:
 - File `claude/agents/security-gate.md`
 - File `claude/agents/architecture-gate.md`
 - Command `studio product status`
-
-Planned for this stage:
-
-- **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
+- Command `studio product approval`
+- File `lib/approvals.js`
 
 ### 4. Build
 
@@ -245,9 +243,10 @@ Goes in:
 
 Comes out:
 
+- The launch checklist the deploy approval covers: `docs/products/<name>/launch.md`
 - The stage tracker, with the reference of your deploy approval: `docs/products/<name>/STATUS.md`
 
-What ends it: Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
+What ends it: Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist. Before deploying, the planner checks with studio product approval status NAME launch --commit SHA (the commit's full id) that the commit it deploys is the approved one; anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.
 
 - Asked with --action deploy.
 - High-stakes question (dashboard tier): only an answer you give in the Console (with its extra Confirm) or at the terminal counts. A Telegram answer never counts.
@@ -257,6 +256,7 @@ What ends it: Launch is approved when you approve the production deploy. It is a
 Commands:
 
 - `studio questions --open`
+- `studio product approval status NAME launch --commit SHA`
 - `studio answer set Q-N approve --source cli`
 
 In the studio now:
@@ -264,14 +264,13 @@ In the studio now:
 - Command `studio answer`
 - File `lib/director.js`
 - File `lib/product.js`
+- Command `studio product approval`
+- File `lib/approvals.js`
 
 Not built yet:
 
 - The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.
-
-Planned for this stage:
-
-- **Approvals tied to the exact files.** An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.
+- No harness step enforces the deploy approval yet: a deploy command or workflow that refuses any commit but the approved one (studio product approval status NAME launch --commit SHA) is not built; today the planner runs that check before deploying.
 
 ### 6. Maintain
 
@@ -348,7 +347,3 @@ Between the planner and you, in every stage. The planner never guesses about som
 ### Why Telegram is not a chat with the planner
 
 Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending, publishing or security exceptions. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief. If you turn on Remote Control for planners (off by default), the Claude app on your phone is a chat with the planner session itself: it asks routine questions there, while approvals and high-stakes actions still come as numbered questions you answer in the Console or at the terminal (docs/product-kickoff.md, Talking to a planner from your phone).
-
-## Agreed, not built yet
-
-- **Approvals tied to the exact files** (Spec and prototype, Architecture, Launch). An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again.

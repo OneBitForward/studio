@@ -151,10 +151,9 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered question for this product. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "The stage ends only when you answer approve. The planner asks one question with the options approve and changes. studio product status checks that the approval is a real, answered, fingerprinted approval question for this product. The approval covers exactly the spec and the prototype as they were committed when the planner asked: the studio records a fingerprint of those files with your approve, and if they change afterwards the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the spec and prototype. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
-          "question",
-          "proposal-low-risk"
+          "question"
         ],
         "tier": "chat",
         "telegram": true,
@@ -167,6 +166,7 @@
       "commands": [
         "studio product preview NAME",
         "studio product check NAME",
+        "studio product approval status NAME",
         "studio questions --open"
       ],
       "status": "live",
@@ -190,6 +190,14 @@
         {
           "type": "file",
           "value": "claude/skills/product-planner/prototype.md"
+        },
+        {
+          "type": "command",
+          "value": "studio product approval"
+        },
+        {
+          "type": "file",
+          "value": "lib/approvals.js"
         }
       ]
     },
@@ -229,10 +237,9 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "The stage ends only when you answer approve, after the gates have reviewed the design. The planner asks one question with the options approve and changes. The approval covers exactly the architecture document and its decision records as committed when the planner asked; if they change afterwards, the approval lapses and the planner has to ask you again. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the architecture. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
-          "question",
-          "proposal-low-risk"
+          "question"
         ],
         "tier": "chat",
         "telegram": true,
@@ -244,6 +251,7 @@
       },
       "commands": [
         "studio product status NAME",
+        "studio product approval status NAME",
         "studio questions --open"
       ],
       "status": "live",
@@ -263,6 +271,14 @@
         {
           "type": "command",
           "value": "studio product status"
+        },
+        {
+          "type": "command",
+          "value": "studio product approval"
+        },
+        {
+          "type": "file",
+          "value": "lib/approvals.js"
         }
       ]
     },
@@ -369,6 +385,11 @@
       ],
       "outputs": [
         {
+          "name": "The launch checklist the deploy approval covers",
+          "path": "docs/products/<name>/launch.md",
+          "on": "repo"
+        },
+        {
           "name": "The stage tracker, with the reference of your deploy approval",
           "path": "docs/products/<name>/STATUS.md",
           "on": "repo"
@@ -376,7 +397,7 @@
       ],
       "gate": {
         "kind": "approval",
-        "text": "Launch is approved when you approve the production deploy. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
+        "text": "Launch is approved when you approve the production deploy. The approval covers deploying exactly one commit, with its launch checklist. Before deploying, the planner checks with studio product approval status NAME launch --commit SHA (the commit's full id) that the commit it deploys is the approved one; anything else needs a new approval. It is always a high-stakes question: the studio refuses a Telegram answer for it, and only your answer in the Console or at the terminal counts. If you answer changes, the planner at once asks one follow-up question with no options: what should change in the launch plan. You answer in your own words; it makes the changes and then asks for approval again with a new question. A free-text answer never counts as an approval.",
         "actions": [
           "deploy"
         ],
@@ -389,6 +410,7 @@
       },
       "commands": [
         "studio questions --open",
+        "studio product approval status NAME launch --commit SHA",
         "studio answer set Q-N approve --source cli"
       ],
       "status": "partly",
@@ -404,10 +426,19 @@
         {
           "type": "file",
           "value": "lib/product.js"
+        },
+        {
+          "type": "command",
+          "value": "studio product approval"
+        },
+        {
+          "type": "file",
+          "value": "lib/approvals.js"
         }
       ],
       "wouldBe": [
-        "The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture."
+        "The studio has no deploy command or deploy workflow for products yet. How a product is deployed is decided in its architecture.",
+        "No harness step enforces the deploy approval yet: a deploy command or workflow that refuses any commit but the approved one (studio product approval status NAME launch --commit SHA) is not built; today the planner runs that check before deploying."
       ]
     },
     {
@@ -661,16 +692,5 @@
     ],
     "whyNotChat": "Telegram is not a chat with the planner. What you write in Telegram is recorded only as the answer to a numbered question the planner asked. On its own it cannot start work, run commands or reach an agent: the front desk that reads your messages can do nothing else. An answer does steer what the planner then does for that one question, whether it is an option or your own words (for example which changes it makes to the spec after you answered changes). Spec and architecture approvals count from Telegram; a production launch never does, and neither do migrations, spending, publishing or security exceptions. So a lost phone or a forged message could answer a routine question or approve a spec, but never a launch. To steer a product, answer the planner's questions, or change the brief. If you turn on Remote Control for planners (off by default), the Claude app on your phone is a chat with the planner session itself: it asks routine questions there, while approvals and high-stakes actions still come as numbered questions you answer in the Console or at the terminal (docs/product-kickoff.md, Talking to a planner from your phone)."
   },
-  "planned": [
-    {
-      "id": "approval-fingerprint",
-      "title": "Approvals tied to the exact files",
-      "stages": [
-        "spec",
-        "architecture",
-        "launch"
-      ],
-      "text": "An approval records a fingerprint of exactly what you approved. If those files change afterwards, the approval lapses and the planner has to ask you again."
-    }
-  ]
+  "planned": []
 }

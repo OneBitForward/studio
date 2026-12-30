@@ -87,6 +87,8 @@
   .lc-track .is-done .ob-icon { color: var(--arch-live); }
   .lc-track .is-current a { border: 2px solid var(--ob-color-accent); background: var(--arch-tint); color: var(--ob-color-text); font-weight: var(--ob-font-weight-semibold); }
   .lc-track__num { font-variant-numeric: tabular-nums; font-weight: var(--ob-font-weight-bold); }
+  .lc-approvals { display: grid; gap: var(--ob-space-1); margin: 0; padding: 0; list-style: none; }
+  .lc-approvals__gate { color: var(--ob-color-text-secondary); }
   .lc-waiting.is-you { padding: var(--ob-space-2) var(--ob-space-3); border-inline-start: 3px solid var(--ob-color-accent); background: var(--arch-tint); }
 
   /* Loops, channels and planned work */

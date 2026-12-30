@@ -109,9 +109,10 @@ test("answer by option (chat tier): one click; labels with a capital first lette
   assert.deepEqual(a, { ref, ts: new Date(T0).toISOString(), source: "console", answer: "approve", by: "console", confirm: { method: "console", at: new Date(T0).toISOString() } });
   assert.equal(findQuestion(stateDir, ref).answer.answer, "approve");
   assert.match((await request("/questions?done=answered")).body, /Answer recorded\./);
-  // The approval counts for the product, exactly like a terminal or Telegram one.
+  // A plain approve (no fingerprint from studio product approval request) never satisfies a gate, wherever it was
+  // answered (test/approvals.test.js covers a fingerprinted approval answered in the Console).
   const stages = [{ stage: "Spec and prototype", approval: ref }];
-  assert.deepEqual(approvalProblems(stages, "reminders", stateDir), []);
+  assert.match(approvalProblems(stages, "reminders", stateDir)[0].message, /asked without a fingerprint of what it approves/);
 });
 
 test("answer refusals: an option not offered, empty or too long text, answered, withdrawn, unknown and bad refs; nothing is written", async () => {
@@ -178,8 +179,9 @@ test("high-stakes: the first POST only shows the confirm page; the second record
   const q = findQuestion(stateDir, ref);
   assert.equal(q.answer.source, "console");
   assert.equal(q.answer.answer, "approve");
-  // Launch approval from the Console satisfies the product check.
-  assert.deepEqual(approvalProblems([{ stage: "Launch", approval: ref }], "reminders", stateDir), []);
+  // A plain deploy approve from the Console passes every question check but carries no fingerprint, so the gate
+  // is not satisfied (test/approvals.test.js covers a fingerprinted launch approval from the Console).
+  assert.match(approvalProblems([{ stage: "Launch", approval: ref }], "reminders", stateDir)[0].message, /asked without a fingerprint of what it approves/);
   // A free-text high-stakes answer is shown in full on the confirm page, escaped.
   const spend = askOne({ action: "spend", summary: "Budget for the beta?" });
   const s = await post("/questions/answer", { ref: spend, answer: `Up to 50 EUR ${HOSTILE}` });

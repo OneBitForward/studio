@@ -46,7 +46,7 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, productsPage, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_OLD, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_OLD, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
 import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
@@ -950,6 +950,14 @@ export function createServer({
       productsFlight = null;
     }));
 
+  // drifted LIST: Map of the open approval questions that drifted after they were asked -> why ("files",
+  // "commits"; read from `studio product list --json`, which recomputes it), so the question cards can warn. It runs
+  // only when an open question carries an approval binding; otherwise an empty map without running anything.
+  async function drifted(list) {
+    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return new Map();
+    return readDrifted(await productList());
+  }
+
   // lifecycle: the read-only Product lifecycle page (which = "lifecycle": explanation, diagram, stages) and the
   // Products page (which = "products": the products from `studio product list --json`, read-only; git runs
   // inside it, never a shell), both rendered from the model file on every request. If the product list cannot
@@ -1019,7 +1027,7 @@ export function createServer({
     const status = board.view();
     const waiting = waitingKinds();
     const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, planners: plannersWaiting } };
-    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, page));
+    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, drifted: await drifted(list) }));
   }
 
   // plannerAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
@@ -1211,7 +1219,7 @@ export function createServer({
       // stays null
     }
     if (!list) return html(502, errorPage("Questions unavailable", "Could not read the Director questions.", ctx, { command: cliCommand(ctx, "questions"), retry: "/questions", current: "questions" }));
-    return html(200, questionsPage(list, ctx));
+    return html(200, questionsPage(list, { ...ctx, drifted: await drifted(list) }));
   }
 
   const redirect = (send, location) => send(303, "text/plain; charset=utf-8", "", { Location: location });
@@ -1251,7 +1259,7 @@ export function createServer({
     } else if (answer.length > LIMITS.answer) {
       return refuse(400, "Not recorded", `The answer is longer than ${LIMITS.answer} characters.`);
     }
-    if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, ctx, from));
+    if (needsConfirmStep(q) && form.get("step") !== "confirm") return html(200, confirmAnswerPage(q, answer, { ...ctx, drifted: await drifted([q]) }, from));
     let r;
     try {
       r = record(stateDir, { ref, answer, source: "console", by: consoleBy(remote), confirm: consoleProvenance(remote) }, stamp());
