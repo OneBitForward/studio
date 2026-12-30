@@ -105,6 +105,7 @@ export const MACHINE_GROUPS = [
   ["channel", "Channel"],
   ["github", "GitHub"],
   ["settings", "Settings"],
+  ["costs", "Costs"],
 ];
 export const REPO_GROUPS = [
   ["access", "Access"],

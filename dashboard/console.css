@@ -340,6 +340,49 @@
     .studio-lesson-add__row, .studio-lesson-filter { grid-template-columns: minmax(0, 1fr); }
     .studio-lesson-filter__actions { flex-direction: column; align-items: stretch; }
     .studio-lesson-filter__actions > .ob-button, .studio-lesson-add__form .ob-button { inline-size: 100%; }
+    .studio-cost-filter { grid-template-columns: minmax(0, 1fr); }
+    .studio-cost-filter__actions { flex-direction: column; align-items: stretch; }
+    .studio-cost-filter__actions > .ob-button { inline-size: 100%; }
+  }
+
+  /* Costs (costs-page.js): the sums per currency, the filters, renewals, the entries table and one entry. */
+  .studio-cost-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--ob-space-3); margin: 0; padding: 0; list-style: none; }
+  .studio-cost-total { display: grid; gap: var(--ob-space-2); align-content: start; }
+  .studio-cost-total__cur { margin: 0; font-size: var(--ob-font-size-sm); color: var(--ob-color-text-secondary); }
+  .studio-cost-total__list { display: grid; gap: var(--ob-space-2); margin: 0; }
+  .studio-cost-total__list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--ob-space-1) var(--ob-space-4); }
+  .studio-cost-total__list dt { color: var(--ob-color-text-secondary); }
+  .studio-cost-total__list dd { margin: 0; font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
+  .studio-cost-total__list > div:first-child dd { font-size: var(--ob-font-size-xl); }
+  .studio-cost-total__note { margin: 0; font-size: var(--ob-font-size-xs); }
+  .studio-cost-filter { display: grid; grid-template-columns: minmax(0, 16rem) auto; gap: var(--ob-space-3); align-items: end; justify-content: start; margin: 0; }
+  .studio-cost-filter__actions { display: flex; flex-wrap: wrap; gap: var(--ob-space-2); }
+  .studio-cost-renewals { display: grid; gap: var(--ob-space-2); margin: 0; padding: 0; list-style: none; }
+  .studio-cost-renewal { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-1) var(--ob-space-2); overflow-wrap: anywhere; }
+  .studio-cost-renewal > time, .studio-cost-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .studio-cost-renewal__amount { font-weight: var(--ob-font-weight-semibold); }
+  .studio-cost-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--ob-space-3); align-items: start; }
+  .studio-cost-fields { display: grid; gap: var(--ob-space-3); margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+  .studio-cost-fields > legend { padding: 0; margin-block-end: var(--ob-space-2); }
+  .studio-cost-table tbody tr[aria-current="true"] > * { background: var(--ob-color-surface-raised); }
+  .studio-cost-table td, .studio-cost-history td { vertical-align: top; }
+  .studio-spend { display: grid; gap: var(--ob-space-1); margin: 0; padding: var(--ob-space-3); border: 1px solid var(--ob-color-border-strong); border-radius: var(--ob-radius-control); background: var(--ob-color-surface-raised); overflow-wrap: anywhere; }
+  .studio-spend > p { margin: 0; }
+  .studio-spend__label { font-weight: var(--ob-font-weight-semibold); }
+  .studio-spend__cost { font-size: var(--ob-font-size-lg); font-weight: var(--ob-font-weight-semibold); font-variant-numeric: tabular-nums; }
+  /* The tables scroll in their own box (ob-table-scroll); in a narrow box each row becomes a small card with the
+     column names beside the values, so a phone never scrolls sideways (the page keeps its one vertical scrollbar). */
+  .studio-cost-wrap { container-type: inline-size; min-inline-size: 0; }
+  @container (width < 40rem) {
+    .studio-cost-wrap :is(table, thead, tbody, tr, th, td) { display: block; }
+    .studio-cost-wrap thead { display: none; }
+    .studio-cost-wrap tbody tr { padding-block: var(--ob-space-2); border-block-end: 1px solid var(--ob-color-border); }
+    .studio-cost-wrap tbody th { border: 0; padding-block: var(--ob-space-1); }
+    /* The entry's id is the card's only link: a full touch target. */
+    .studio-cost-wrap tbody th > a { display: inline-flex; align-items: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; }
+    .studio-cost-wrap tbody td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--ob-space-2); border: 0; padding-block: var(--ob-space-1); white-space: normal; }
+    .studio-cost-wrap tbody td::before { content: attr(data-label); color: var(--ob-color-text-secondary); }
+    .studio-cost-cell { min-inline-size: 0; justify-self: start; }
   }
 
   /* Loading skeleton (shown by app.js while a slow page is on its way) */
