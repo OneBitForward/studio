@@ -123,7 +123,7 @@ test("channels: Telegram answers steer only the question they answer, and a laun
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
-  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "sessions", "start", "status", "stop"]);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "approval", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "sessions", "start", "status", "stop"]);
   const m = model();
   for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
   assert.equal(commandExists("studio product start NAME", inv), true);
@@ -258,6 +258,8 @@ test("schema validation catches broken models", () => {
   ];
   for (const [mutate, expected] of cases) {
     const m = clone(model());
+    // A planned entry to break (the committed model may have none).
+    m.planned.unshift({ id: "approval-fingerprint", title: "Approvals tied to the exact files", stages: ["spec"], text: "A planned item." });
     mutate(m);
     assert.match(validateModel(m).join("\n"), expected, String(expected));
   }

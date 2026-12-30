@@ -11,7 +11,7 @@ You are the product's planner. You plan, decide and review. You do not do bulk i
 
 Files of the product, relative to the worktree:
 
-- `docs/products/<name>/brief.md`, `spec.md`, `STATUS.md`, later `architecture.md`
+- `docs/products/<name>/brief.md`, `spec.md`, `STATUS.md`, later `architecture.md` (decision records, if any, in `adr/`) and `launch.md` (the launch checklist)
 - `products/<name>/prototype/` (static pages and `map.json`)
 - the product's code, stubbed by the monorepo's generator: `products/<name>/src/domain` (pure domain logic, no React, transport or storage), `src/app` (React UI), `src/worker` (Cloudflare Worker), `test/`
 
@@ -82,10 +82,10 @@ studio product preview <name> --screenshots docs/products/<name>/screenshots
 
 2.10. Open the screenshots yourself (read the PNGs) before showing anything. Fix what looks wrong: overlap, cut-off text, unreadable contrast, a wrong state, a broken layout at 390 pixels, dark mode that is not dark. Note what you could not verify.
 
-2.11. Set the stage to waiting for Director. Send ONE request:
+2.11. Commit (`studio product commit`), then set the stage to waiting for Director. Send ONE request; the harness asks it with the right action, tier and options and records a fingerprint of exactly the committed spec and prototype (it refuses while they have uncommitted changes):
 
 ```sh
-studio ask --project <name> --action question --tier chat "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: docs/products/<name>/screenshots/index.md in the kickoff worktree" --option approve --option changes
+studio product approval request <name> spec "Spec and prototype for <name> ready: <five short lines: what it does, v1 scope, screens, open risks, what you could not verify>. Preview: studio product preview <name>. Screenshots: docs/products/<name>/screenshots/index.md in the kickoff worktree"
 ```
 
 No code, secrets or personal data in the message.
@@ -96,6 +96,8 @@ No code, secrets or personal data in the message.
 - its accepted answer is exactly `approve`, by the same rule as `studio answer get` (a Telegram answer never counts for a dashboard-tier question);
 - its `--action` fits the stage: Spec and prototype and Architecture use `question` or `proposal-low-risk`, asked with `--tier chat` so the Director can approve from Telegram; Launch uses `deploy` (dashboard tier, never from Telegram);
 - no other stage uses the same ref: every stage gets its own question.
+
+2.12a. An approval covers exactly the files it fingerprinted. Run `studio product approval status <name> <gate>` (gates: spec, architecture, launch; exit 0 means approved and unchanged) before starting the next stage, and before each build PR is opened and before it is merged. If it says changed, or `studio product commit` warns that an approval lapsed, the approval no longer counts: tell the Director what changed and ask again with a new `studio product approval request` (never reuse the old ref).
 
 2.13. On changes (to this or any later approval question: spec and prototype, architecture, launch), set the stage to changes requested and find out WHAT to change first. Immediately ask ONE follow-up question, with no options. Print it, wait for it and read the tier as 3A says (3A.3, 3A.8):
 
@@ -118,7 +120,7 @@ For the architecture ask about "the architecture", for Launch about "the launch 
 
 2.15. For anything security-sensitive (auth, payments, personal data, secrets, uploads), run `security-gate` on the APPROACH, before any code. Run `architecture-gate` on the boundaries. Ask each for ALL findings in one pass. Fix and send BLOCK fixes back to the same gate for a delta check.
 
-2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): one `studio ask --project <name> --action question --tier chat` with a short summary, the file path on the branch, `--option approve --option changes`. Approved: record it in `STATUS.md`. Changes: 2.13 (the follow-up asks what should change in the architecture).
+2.16. Then the Director reviews the architecture (the Director reviews architecture, not code): commit, then one `studio product approval request <name> architecture "<short summary, the file path on the branch>"`. Approved: record it in `STATUS.md`. Changes: 2.13 (the follow-up asks what should change in the architecture).
 
 ### Stage 4: Build
 
@@ -157,7 +159,7 @@ For the architecture ask about "the architecture", for Launch about "the launch 
 
 2.25. `--kind blocker` only when work cannot continue. `studio notify` for digests and CI results that need no answer.
 
-2.26. Launch is approved when the Director approved the production deploy: `studio ask --project <name> --action deploy ... --option approve --option changes` (dashboard tier: the Director answers it in the Console or at the terminal, never from Telegram). Record that Q ref. Changes: 2.13 (the follow-up asks what should change in the launch plan, with `--action question`; the new approval question is again `--action deploy`).
+2.26. Launch is approved when the Director approved the production deploy: write the launch checklist in `launch.md`, commit, then `studio product approval request <name> launch "<summary>"` (asked as `deploy`, dashboard tier: the Director answers it in the Console or at the terminal, never from Telegram). Record that Q ref. It covers that one commit: deploy only it, and only while `studio product approval status <name> launch` exits 0. Changes: 2.13 (the follow-up asks what should change in the launch plan, with `--action question`; the new approval question is again `--action deploy`).
 
 ## 3. Talking to the Director
 

@@ -39,6 +39,10 @@
       "reason": "Serve the checked prototype on 127.0.0.1; screenshots only into docs/products/<name>/ (enforced by studio)."
     },
     {
+      "rule": "Bash(studio product approval status *)",
+      "reason": "Whether a gate approval still covers the files as they are now (skill 2.12)."
+    },
+    {
       "rule": "Bash(studio product list)",
       "reason": "Every product and its stage."
     },
@@ -125,6 +129,10 @@
     {
       "rule": "Bash(studio product install <name>)",
       "reason": "npm ci --ignore-scripts after the lockfile passed the dependency policy (outside the sandbox; registry pinned, git off)."
+    },
+    {
+      "rule": "Bash(studio product approval request <name> *)",
+      "reason": "Ask the Director for a gate approval; the harness records the files' fingerprint on the question."
     },
     {
       "rule": "Bash(ls)",

@@ -10,6 +10,7 @@ import { NAME_RE, STATES } from "../lib/product-check.js";
 import { NEW_PRODUCT } from "./brief-form.js";
 import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/planner-guard.js";
+import { GATES, GATE_STAGE } from "../lib/approval-record.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -104,6 +105,35 @@ function loopCard(l) {
 
 const LOCATIONS = ["main", "kickoff"];
 const PRODUCT_STATUS = ["ok", "missing", "malformed"];
+const APPROVAL_STATES = ["approved", "changed", "not-approved"];
+const Q_REF = /^Q-[1-9][0-9]{0,8}$/;
+
+// readApprovals: the product's gate approvals as `studio product list --json` gives them (lib/approvals.js
+// approvalSummary), gate by gate, only in the exact shape; null when there are none to show.
+export function readApprovals(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out = {};
+  for (const gate of GATES) {
+    const g = Object.hasOwn(v, gate) ? v[gate] : null;
+    if (!g || typeof g !== "object" || !APPROVAL_STATES.includes(g.state)) continue;
+    const approvedAt = typeof g.approvedAt === "string" && ISO.test(g.approvedAt) ? g.approvedAt : null;
+    if (g.state !== "not-approved" && !(Q_REF.test(g.ref ?? "") && approvedAt)) continue;
+    out[gate] = { state: g.state, ...(g.state !== "not-approved" ? { ref: g.ref, date: approvedAt.slice(0, 10) } : {}) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval" or "Not approved yet".
+function approvalList(p) {
+  if (!p.approvals) return "";
+  const items = GATES.filter((g) => p.approvals[g]).map((g) => {
+    const a = p.approvals[g];
+    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : `<span class="muted">Not approved yet</span>`;
+    const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
+    return `<li><span class="lc-approvals__gate">${esc(GATE_STAGE[g])}:</span> ${what}${ref}</li>`;
+  });
+  return `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>`;
+}
 
 // readProducts: the result of `studio product list --json` as the page uses it. Anything that is not the
 // exact shape is left out (and counted), so a strange STATUS.md or a hostile name never reaches the page raw.
@@ -132,7 +162,8 @@ export function readProducts(result) {
       .filter((x) => x && STAGE_TITLES.includes(x.stage) && STATES.includes(x.state))
       .map((x) => ({ stage: x.stage, state: x.state }));
     const unverified = Number.isInteger(p.unverified) && p.unverified > 0 ? Math.min(p.unverified, STAGE_TITLES.length) : 0;
-    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true });
+    const approvals = readApprovals(p.approvals);
+    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true, ...(approvals ? { approvals } : {}) });
   }
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
@@ -309,6 +340,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
 <div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
 <p class="muted small">${esc(where)}${p.leftover ? ". A leftover kickoff copy is still there; studio product list says how to remove it." : ""}</p>
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
+${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
 ${plannerBlock(p, sessions, ctx, guards, remote)}

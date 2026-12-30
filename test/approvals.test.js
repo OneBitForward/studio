@@ -1,0 +1,461 @@
+// Gate approvals tied to the exact files (lib/approvals.js, lib/approval-record.js, lib/director.js record()).
+// Temporary monorepo fixtures and a temporary state folder only: never the real state folder or the Console.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { main } from "../lib/product.js";
+import { main as directorMain } from "../lib/director-cli.js";
+import { ask, findQuestion, record } from "../lib/director.js";
+import { approvalSummary, commitWarnings, coverage, fingerprintOf, gatePaths, gateStatus, loadApprovals, readRecords } from "../lib/approvals.js";
+import { approvalRecordFor, bindingProblem, recordPayload, recordProblem, sha256, viaOf } from "../lib/approval-record.js";
+import { g, monorepo, productFiles, write } from "./product-fixtures.js";
+
+const NAME = "pantry";
+const SPEC_FILE = `docs/products/${NAME}/spec.md`;
+const PROTO = `products/${NAME}/prototype`;
+
+function setup({ extra = {} } = {}) {
+  const m = monorepo({ extra: { ...productFiles(NAME), ...extra } });
+  const state = join(m.root, "state");
+  mkdirSync(state, { mode: 0o700 });
+  const env = { ...m.env, STUDIO_STATE_DIR: state };
+  const run = async (args, more = {}) => {
+    const out = [];
+    const err = [];
+    const code = await main(args, { env: { ...env, ...more }, cwd: m.dir, out: (s) => out.push(s), err: (s) => err.push(s) });
+    return { code, out: out.join("\n"), err: err.join("\n") };
+  };
+  const commit = (files, message = "change") => {
+    write(m.dir, files);
+    g(m.dir, "add", "-A");
+    g(m.dir, "commit", "--quiet", "-m", message);
+    return g(m.dir, "rev-parse", "HEAD");
+  };
+  const request = async (gate, summary = `${gate} for pantry ready`) => {
+    const r = await run(["approval", "request", NAME, gate, summary]);
+    assert.equal(r.code, 0, r.err);
+    return r.out.trim();
+  };
+  const approve = (ref, answer = "approve", source = "cli") => {
+    const q = findQuestion(state, ref);
+    const confirm = q.tier === "dashboard" ? { method: source === "console" ? "console" : "cli", at: new Date().toISOString(), pid: 1, uid: 1 } : undefined;
+    return record(state, { ref, answer, source, by: "test", confirm });
+  };
+  const status = async (gate) => {
+    const r = await run(["approval", "status", NAME, ...(gate ? [gate] : []), "--json"]);
+    return { code: r.code, ...JSON.parse(r.out) };
+  };
+  const approvalsFile = join(state, "director", "approvals.jsonl");
+  return { m, state, env, run, commit, request, approve, status, approvalsFile };
+}
+
+// ---------- fingerprint ----------
+
+test("fingerprint: entry order does not matter; path, mode and content do", () => {
+  const a = { key: "a.html", mode: "100644", oid: "1".repeat(40) };
+  const b = { key: "b.html", mode: "100644", oid: "2".repeat(40) };
+  const fp = fingerprintOf(NAME, "spec", "c".repeat(40), [a, b]);
+  assert.equal(fingerprintOf(NAME, "spec", "c".repeat(40), [b, a]), fp, "sorted before hashing");
+  assert.equal(fingerprintOf(NAME, "spec", "d".repeat(40), [a, b]), fp, "spec ignores which commit, only content");
+  assert.notEqual(fingerprintOf(NAME, "spec", "c".repeat(40), [a, { ...b, key: "c.html" }]), fp, "a rename changes it");
+  assert.notEqual(fingerprintOf(NAME, "spec", "c".repeat(40), [a, { ...b, mode: "100755" }]), fp, "a mode change changes it");
+  assert.notEqual(fingerprintOf(NAME, "spec", "c".repeat(40), [a]), fp, "a removed file changes it");
+  assert.notEqual(fingerprintOf("other", "spec", "c".repeat(40), [a, b]), fp, "bound to the product");
+  assert.notEqual(fingerprintOf(NAME, "architecture", "c".repeat(40), [a, b]), fp, "bound to the gate");
+  const l = fingerprintOf(NAME, "launch", "c".repeat(40), [a]);
+  assert.notEqual(fingerprintOf(NAME, "launch", "d".repeat(40), [a]), l, "launch is bound to the commit");
+});
+
+test("gate map: the paths the planner skill prescribes, and an unknown gate is refused", () => {
+  assert.deepEqual(gatePaths(NAME, "spec").map((s) => s.path), [SPEC_FILE, `${PROTO}/`]);
+  assert.deepEqual(gatePaths(NAME, "architecture").map((s) => [s.path, s.required]), [[`docs/products/${NAME}/architecture.md`, true], [`docs/products/${NAME}/adr/`, false]]);
+  assert.deepEqual(gatePaths(NAME, "launch").map((s) => s.path), [`docs/products/${NAME}/launch.md`]);
+  assert.throws(() => gatePaths(NAME, "design"), /unknown gate/);
+});
+
+test("coverage: committed files only; unrelated commits keep the spec fingerprint; edits to covered files change it", () => {
+  const { m, commit } = setup();
+  const c0 = coverage(m.dir, NAME, "spec");
+  assert.equal(c0.entries.length, 7, "spec.md and six prototype files");
+  assert.deepEqual(c0.missing, []);
+  assert.deepEqual(c0.dirty, []);
+  assert.ok(c0.entries.every((e) => e.key === SPEC_FILE || e.key.startsWith(`${PROTO}/`)), "nothing else, not STATUS.md");
+  commit({ [`docs/products/${NAME}/STATUS.md`]: "# changed\n", "README.md": "x\n" }, "unrelated");
+  assert.equal(coverage(m.dir, NAME, "spec").fingerprint, c0.fingerprint, "unrelated files do not count");
+  const spec = readFileSync(join(m.dir, SPEC_FILE), "utf8");
+  commit({ [SPEC_FILE]: spec.replace(/\n/g, "\r\n") }, "crlf");
+  const crlf = coverage(m.dir, NAME, "spec").fingerprint;
+  assert.notEqual(crlf, c0.fingerprint, "line endings are content: exact committed bytes");
+  commit({ [SPEC_FILE]: spec }, "back to lf");
+  assert.equal(coverage(m.dir, NAME, "spec").fingerprint, c0.fingerprint, "the same content gives the same fingerprint again");
+  commit({ [`${PROTO}/extra.html`]: "<p>x</p>\n" }, "added");
+  const added = coverage(m.dir, NAME, "spec").fingerprint;
+  assert.notEqual(added, c0.fingerprint, "a file added to the covered folder");
+  g(m.dir, "mv", `${PROTO}/extra.html`, `${PROTO}/renamed.html`);
+  g(m.dir, "commit", "--quiet", "-m", "rename");
+  assert.notEqual(coverage(m.dir, NAME, "spec").fingerprint, added, "a rename");
+  g(m.dir, "rm", "--quiet", `${PROTO}/renamed.html`);
+  g(m.dir, "commit", "--quiet", "-m", "delete");
+  assert.equal(coverage(m.dir, NAME, "spec").fingerprint, c0.fingerprint, "deleting it again restores the fingerprint");
+  chmodSync(join(m.dir, PROTO, "index.html"), 0o755);
+  g(m.dir, "add", "-A");
+  g(m.dir, "commit", "--quiet", "-m", "mode");
+  assert.notEqual(coverage(m.dir, NAME, "spec").fingerprint, c0.fingerprint, "a mode change");
+});
+
+// ---------- request ----------
+
+test("request: refuses uncommitted changes, untracked files and missing files; asks nothing then", async () => {
+  const { m, run, state } = setup();
+  writeFileSync(join(m.dir, SPEC_FILE), "# edited, not committed\n");
+  let r = await run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /refused: commit first: a covered file has uncommitted changes \(docs\/products\/pantry\/spec.md\)/);
+  assert.match(r.err, /studio product commit pantry -m/);
+  g(m.dir, "checkout", "--quiet", "--", SPEC_FILE);
+  writeFileSync(join(m.dir, PROTO, "new.html"), "<p>new</p>\n");
+  r = await run(["approval", "request", NAME, "spec", "Spec ready"]);
+  assert.match(r.err, /commit first: .*prototype\/new.html/, "an untracked file in a covered folder");
+  unlinkSync(join(m.dir, PROTO, "new.html"));
+  r = await run(["approval", "request", NAME, "architecture", "Architecture ready"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /nothing to approve yet: docs\/products\/pantry\/architecture.md is not committed/);
+  r = await run(["approval", "request", NAME, "launch", "Launch ready"]);
+  assert.match(r.err, /nothing to approve yet: docs\/products\/pantry\/launch.md/);
+  assert.throws(() => readFileSync(join(state, "director", "questions.jsonl")), /ENOENT/, "no question was asked");
+});
+
+test("request: usage, unknown gate and product, and no state folder", async () => {
+  const { run } = setup();
+  assert.equal((await run(["approval", "request", NAME, "design", "x"])).code, 2, "unknown gate");
+  assert.equal((await run(["approval", "request", NAME, "spec"])).code, 2, "summary missing");
+  assert.equal((await run(["approval", "request", "Bad_Name", "spec", "x"])).code, 2);
+  assert.equal((await run(["approval", "frob"])).code, 2);
+  const other = await run(["approval", "request", "other", "spec", "x"]);
+  assert.equal(other.code, 1);
+  assert.match(other.err, /no product other/);
+  const r = await run(["approval", "request", NAME, "spec", "x"], { STUDIO_STATE_DIR: "" });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /STUDIO_STATE_DIR/);
+});
+
+test("request: the harness's binding goes on the question; spec at chat tier, launch as deploy at dashboard tier", async () => {
+  const { m, state, request, commit, run } = setup();
+  const ref = await request("spec");
+  assert.match(ref, /^Q-1$/);
+  const q = findQuestion(state, ref);
+  assert.equal(q.project, NAME);
+  assert.equal(q.action, "question");
+  assert.equal(q.tier, "chat");
+  assert.deepEqual(q.options, ["approve", "changes"]);
+  assert.equal(bindingProblem(q.approval), null);
+  assert.equal(q.approval.gate, "spec");
+  assert.equal(q.approval.commit, g(m.dir, "rev-parse", "HEAD"));
+  assert.equal(q.approval.fingerprint, coverage(m.dir, NAME, "spec").fingerprint);
+  assert.equal(q.approval.count, 7);
+  assert.deepEqual(q.approval.covers, [SPEC_FILE, `${PROTO}/`]);
+  commit({ [`docs/products/${NAME}/launch.md`]: "# Launch checklist\n" });
+  const r = await run(["approval", "request", NAME, "launch", "Launch of pantry"]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /dashboard tier/);
+  const l = findQuestion(state, r.out.trim());
+  assert.equal(l.action, "deploy");
+  assert.equal(l.tier, "dashboard");
+  assert.match(r.err, /and the commit itself/);
+});
+
+test("ask: a binding must be well formed, offer exactly approve and changes and use the gate's action", () => {
+  const { m, state } = setup();
+  const cov = coverage(m.dir, NAME, "spec");
+  const binding = { v: 1, gate: "spec", commit: cov.commit, fingerprint: cov.fingerprint, count: 7, covers: [SPEC_FILE, `${PROTO}/`], files: [SPEC_FILE] };
+  const base = { project: NAME, action: "question", tier: "chat", summary: "Spec", options: ["approve", "changes"] };
+  assert.throws(() => ask(state, { ...base, options: ["yes", "no"], approval: binding }), /offers exactly approve and changes/);
+  assert.throws(() => ask(state, { ...base, action: "deploy", tier: undefined, approval: binding }), /asked with --action question/);
+  assert.throws(() => ask(state, { ...base, approval: { ...binding, extra: 1 } }), /not a valid approval binding/);
+  assert.throws(() => ask(state, { ...base, approval: { ...binding, files: ["/etc/passwd"] } }), /not a valid approval binding/);
+  assert.throws(() => ask(state, { ...base, approval: { ...binding, files: ["a\u202eb"] } }), /not a valid approval binding/);
+  assert.throws(() => ask(state, { ...base, approval: { ...binding, commit: "HEAD" } }), /not a valid approval binding/);
+  assert.equal(ask(state, { ...base, approval: binding }).question.approval.gate, "spec");
+});
+
+// ---------- approve, lapse, re-approve ----------
+
+test("approve -> unchanged -> edit -> lapsed (changed paths listed) -> re-approve", async () => {
+  const { m, state, request, approve, status, commit, approvalsFile } = setup();
+  let s = await status("spec");
+  assert.equal(s.code, 1);
+  assert.equal(s.gates[0].state, "not-approved");
+  const ref = await request("spec");
+  s = await status("spec");
+  assert.equal(s.gates[0].state, "not-approved", "an open question is no approval");
+  const r = approve(ref);
+  assert.equal(r.reason, null);
+  assert.equal(r.approval.gate, "spec");
+  const lines = readFileSync(approvalsFile, "utf8").trim().split("\n");
+  assert.equal(lines.length, 1);
+  const rec = JSON.parse(lines[0]);
+  assert.deepEqual(Object.keys(rec), ["v", "product", "gate", "ref", "commit", "fingerprint", "approvedAt", "via", "digest"]);
+  assert.equal(rec.via, "cli");
+  s = await status("spec");
+  assert.equal(s.code, 0);
+  assert.equal(s.ok, true);
+  assert.equal(s.gates[0].state, "approved");
+  assert.equal(s.gates[0].ref, ref);
+  commit({ "README.md": "unrelated\n" });
+  assert.equal((await status("spec")).gates[0].state, "approved", "an unrelated commit keeps it");
+  commit({ [`${PROTO}/s-01.html`]: "<p>changed</p>\n", [`${PROTO}/added.html`]: "<p>new</p>\n" }, "edit prototype");
+  s = await status("spec");
+  assert.equal(s.code, 1);
+  assert.equal(s.gates[0].state, "changed");
+  assert.deepEqual(s.gates[0].changed, [`${PROTO}/added.html`, `${PROTO}/s-01.html`]);
+  assert.equal(s.gates[0].more, 0);
+  writeFileSync(join(m.dir, SPEC_FILE), "# uncommitted\n");
+  s = await status("spec");
+  assert.deepEqual(s.gates[0].uncommitted, [SPEC_FILE]);
+  g(m.dir, "checkout", "--quiet", "--", SPEC_FILE);
+  const text = await (async () => {
+    const out = [];
+    await main(["approval", "status", NAME], { env: { ...m.env, STUDIO_STATE_DIR: state }, cwd: m.dir, out: (x) => out.push(x), err: () => {} });
+    return out.join("\n");
+  })();
+  assert.match(text, /spec {9}CHANGED since the approval: it has lapsed/);
+  assert.match(text, /changed {6}products\/pantry\/prototype\/added.html/);
+  assert.match(text, /ask again: {3}studio product approval request pantry spec/);
+  assert.match(text, /architecture not approved yet/);
+  const ref2 = await request("spec", "Spec changed, please approve again");
+  approve(ref2);
+  s = await status("spec");
+  assert.equal(s.gates[0].state, "approved");
+  assert.equal(s.gates[0].ref, ref2);
+});
+
+test("a later approval question of the gate answered changes withdraws the approval", async () => {
+  const { request, approve, status } = setup();
+  approve(await request("spec"));
+  assert.equal((await status("spec")).gates[0].state, "approved");
+  const later = await request("spec");
+  assert.equal((await status("spec")).gates[0].state, "approved", "still open: nothing changes");
+  approve(later, "changes");
+  const s = await status("spec");
+  assert.equal(s.gates[0].state, "not-approved");
+  assert.match(s.gates[0].note, /was answered "changes"/);
+});
+
+test("approval is per product and per gate; a chat-tier Telegram approve counts and is recorded as telegram", async () => {
+  const { request, approve, status, approvalsFile } = setup();
+  const ref = await request("spec");
+  approve(ref, "approve", "telegram");
+  assert.equal(JSON.parse(readFileSync(approvalsFile, "utf8")).via, "telegram");
+  const s = await status();
+  assert.deepEqual(s.gates.map((x) => [x.gate, x.state]), [["spec", "approved"], ["architecture", "not-approved"], ["launch", "not-approved"]]);
+  assert.equal(s.code, 0, "without a gate the command informs and exits 0");
+});
+
+test("an answer that does not count (free text, a rejected answer, a second answer) writes no approval record", async () => {
+  const { state, request, approve, approvalsFile, m } = setup();
+  const ref = await request("spec");
+  assert.match(approve(ref, "approve", "telegram").reason ?? "", /^$/);
+  approve(ref, "approve", "cli");
+  assert.equal(readFileSync(approvalsFile, "utf8").trim().split("\n").length, 1, "the second answer does not count");
+  // An ordinary question answered approve: no binding, no record.
+  const plain = ask(state, { project: NAME, action: "question", tier: "chat", summary: "Plain", options: ["approve", "changes"] }).question;
+  record(state, { ref: plain.ref, answer: "approve", source: "cli", by: "t" });
+  assert.equal(readFileSync(approvalsFile, "utf8").trim().split("\n").length, 1);
+  // A launch question answered from Telegram: rejected by the tier rule, so no record.
+  write(m.dir, { [`docs/products/${NAME}/launch.md`]: "# Launch\n" });
+  g(m.dir, "add", "-A");
+  g(m.dir, "commit", "--quiet", "-m", "launch");
+  const launch = await (async () => {
+    const out = [];
+    await main(["approval", "request", NAME, "launch", "Launch"], { env: { ...m.env, STUDIO_STATE_DIR: state }, cwd: m.dir, out: (x) => out.push(x), err: () => {} });
+    return out[0];
+  })();
+  const r = record(state, { ref: launch, answer: "approve", source: "telegram", by: "t" });
+  assert.match(r.reason, /Telegram/);
+  assert.equal(r.approval, undefined);
+  assert.equal(readFileSync(approvalsFile, "utf8").trim().split("\n").length, 1);
+});
+
+// ---------- launch ----------
+
+test("launch: approved for one commit only; any later commit lapses it, and a Console approval records its source", async () => {
+  const { commit, request, approve, status } = setup();
+  const c1 = commit({ [`docs/products/${NAME}/launch.md`]: "# Launch checklist\n- [x] backups\n" });
+  const ref = await request("launch");
+  approve(ref, "approve", "console");
+  let s = await status("launch");
+  assert.equal(s.gates[0].state, "approved");
+  assert.equal(s.gates[0].via, "console");
+  assert.equal(s.gates[0].approvedCommit, c1);
+  commit({ "packages/x.js": "export const x = 1;\n" }, "unrelated to the checklist");
+  s = await status("launch");
+  assert.equal(s.code, 1);
+  assert.equal(s.gates[0].state, "changed", "a different commit is a different launch");
+  assert.deepEqual(s.gates[0].changed, ["packages/x.js"]);
+});
+
+// ---------- agents and tampering ----------
+
+test("agents: studio answer set on a gate approval question is refused in an agent session, so no record", async () => {
+  const { state, request, approvalsFile } = setup();
+  const ref = await request("spec");
+  const err = [];
+  const env = { STUDIO_STATE_DIR: state, CLAUDECODE: "1" };
+  const code = await directorMain(["answer", "set", ref, "approve", "--source", "cli"], { env, stdout: () => {}, stderr: (s) => err.push(s) });
+  assert.equal(code, 2);
+  assert.match(err.join(""), /a gate approval\) refused: this looks like an agent or CI session/);
+  assert.equal(findQuestion(state, ref).status, "open");
+  assert.throws(() => readFileSync(approvalsFile), /ENOENT/);
+  // The Director at a terminal (no agent markers) records it.
+  const ok = await directorMain(["answer", "set", ref, "approve", "--source", "cli"], { env: { STUDIO_STATE_DIR: state }, stdout: () => {}, stderr: () => {} });
+  assert.equal(ok, 0);
+  assert.equal(readRecords(state).records.length, 1);
+  // An ordinary chat-tier question is not affected.
+  const plain = ask(state, { project: NAME, action: "question", tier: "chat", summary: "Which colour?" }).question;
+  assert.equal(await directorMain(["answer", "set", plain.ref, "blue", "--source", "cli"], { env, stdout: () => {}, stderr: () => {} }), 0);
+});
+
+test("tampering: an edited, forged, mismatched or deleted record is ignored and reported", async () => {
+  const { state, request, approve, status, approvalsFile } = setup();
+  const ref = await request("spec");
+  approve(ref);
+  const good = readFileSync(approvalsFile, "utf8");
+  const rec = JSON.parse(good);
+
+  writeFileSync(approvalsFile, `${JSON.stringify({ ...rec, fingerprint: "0".repeat(64) })}\n`);
+  let s = await status("spec");
+  assert.equal(s.gates[0].state, "not-approved");
+  assert.match(s.problems[0], /line 1 is ignored: digest does not match/);
+  assert.match(s.gates[0].problems[0], /answered approve, but its approval record is missing or damaged/);
+
+  // Re-signed by hand with another fingerprint: the digest is intact, the question store disagrees.
+  const forged = { ...rec, fingerprint: "1".repeat(64) };
+  forged.digest = sha256(recordPayload(forged));
+  writeFileSync(approvalsFile, `${JSON.stringify(forged)}\n`);
+  s = await status("spec");
+  assert.equal(s.gates[0].state, "not-approved");
+  assert.match(s.gates[0].problems.join("\n"), /does not match what its question covers/);
+
+  const otherTime = { ...rec, approvedAt: "2020-01-01T00:00:00.000Z" };
+  otherTime.digest = sha256(recordPayload(otherTime));
+  writeFileSync(approvalsFile, `${JSON.stringify(otherTime)}\n`);
+  assert.match((await status("spec")).gates[0].problems.join("\n"), /does not match the time of the accepted answer/);
+
+  const ghost = { ...rec, ref: "Q-99" };
+  ghost.digest = sha256(recordPayload(ghost));
+  writeFileSync(approvalsFile, `${JSON.stringify(ghost)}\nnot json\n`);
+  s = await status("spec");
+  assert.match(s.gates[0].problems.join("\n"), /Q-99 names a question that is not in the question store/);
+  assert.match(s.problems.join("\n"), /line 2 is ignored: not a JSON object/);
+
+  // A record of another product's question, re-labelled for this one.
+  const other = ask(state, { project: "other", action: "question", tier: "chat", summary: "x", options: ["approve", "changes"] }).question;
+  const relabel = { ...rec, ref: other.ref };
+  relabel.digest = sha256(recordPayload(relabel));
+  writeFileSync(approvalsFile, `${JSON.stringify(relabel)}\n`);
+  assert.match((await status("spec")).gates[0].problems.join("\n"), /another project/);
+
+  unlinkSync(approvalsFile);
+  symlinkSync("/dev/null", approvalsFile);
+  s = await status("spec");
+  assert.match(s.problems[0], /not a regular file/);
+  unlinkSync(approvalsFile);
+  writeFileSync(approvalsFile, good);
+  assert.equal((await status("spec")).gates[0].state, "approved", "the intact record counts again");
+});
+
+test("record and binding validators: strict shape", () => {
+  const r = { v: 1, product: NAME, gate: "spec", ref: "Q-1", commit: "a".repeat(40), fingerprint: "b".repeat(64), approvedAt: "2026-12-30T10:00:00.000Z", via: "cli" };
+  const rec = { ...r, digest: sha256(recordPayload(r)) };
+  assert.equal(recordProblem(rec), null);
+  assert.match(recordProblem({ ...rec, extra: 1 }), /unexpected fields/);
+  assert.match(recordProblem({ ...rec, v: 2 }), /unknown version/);
+  assert.match(recordProblem({ ...rec, via: "agent" }), /bad source/);
+  assert.match(recordProblem({ ...rec, approvedAt: "yesterday" }), /bad date/);
+  assert.match(recordProblem([]), /not a JSON object/);
+  for (const [k, v] of [["product", "X"], ["gate", "build"], ["ref", "Q-0"], ["commit", "abc"], ["fingerprint", "x"]]) assert.ok(recordProblem({ ...rec, [k]: v }), k);
+  assert.equal(viaOf({ source: "console", confirm: { method: "console-remote" } }), "console-remote");
+  assert.equal(viaOf({ source: "dashboard" }), null);
+  const q = { ref: "Q-1", project: NAME, action: "question", approval: { v: 1, gate: "spec", commit: "a".repeat(40), fingerprint: "b".repeat(64), count: 1, covers: ["x/"], files: ["x/a"] } };
+  assert.equal(approvalRecordFor(q, { ref: "Q-1", answer: "changes", source: "cli", ts: r.approvedAt }), null);
+  assert.equal(approvalRecordFor({ ...q, action: "deploy" }, { ref: "Q-1", answer: "approve", source: "cli", ts: r.approvedAt }), null);
+  assert.equal(approvalRecordFor(q, { ref: "Q-2", answer: "approve", source: "cli", ts: r.approvedAt }), null);
+  assert.equal(approvalRecordFor(q, { ref: "Q-1", answer: "approve", source: "dashboard", ts: r.approvedAt }), null);
+  assert.equal(approvalRecordFor(q, { ref: "Q-1", answer: "approve", source: "cli", ts: r.approvedAt }).via, "cli");
+  assert.match(bindingProblem({ ...q.approval, files: ["x/a", "x/b"] }), /bad files/, "more shown files than the count");
+  assert.match(bindingProblem({ ...q.approval, covers: [] }), /bad covers/);
+  assert.match(bindingProblem({ ...q.approval, count: -1 }), /bad count/);
+  assert.match(bindingProblem(null), /not an object/);
+});
+
+// ---------- the rest of the command and its callers ----------
+
+test("status: JSON refusals, unknown gate, and no state folder", async () => {
+  const { run } = setup();
+  assert.equal((await run(["approval", "status", NAME, "design"])).code, 2);
+  assert.equal((await run(["approval", "status"])).code, 2);
+  const r = await run(["approval", "status", NAME, "--json"], { STUDIO_STATE_DIR: "" });
+  assert.equal(r.code, 1);
+  assert.deepEqual(Object.keys(JSON.parse(r.out)).sort(), ["code", "message", "ok"]);
+  assert.equal(JSON.parse(r.out).code, "no-state");
+  const plain = await run(["approval", "status", NAME], { STUDIO_STATE_DIR: "" });
+  assert.equal(plain.code, 1);
+  assert.match(plain.err, /refused: the question store/);
+  const none = await run(["approval", "status", "other", "--json"]);
+  assert.equal(JSON.parse(none.out).ok, false);
+});
+
+test("the approved commit missing from the working copy: changed, with a note instead of a list", async () => {
+  const { m, state, request, approve, commit } = setup();
+  const ref = await request("spec");
+  approve(ref);
+  const loaded = loadApprovals(state);
+  const rec = loaded.records[0];
+  // Pretend the approval was of a commit this working copy does not have.
+  const q = loaded.questions.find((x) => x.ref === ref);
+  const fake = "e".repeat(40);
+  q.approval = { ...q.approval, commit: fake };
+  const r2 = { ...rec, commit: fake };
+  r2.digest = sha256(recordPayload(r2));
+  commit({ [SPEC_FILE]: "# new spec\n" });
+  const s = gateStatus({ root: m.dir, name: NAME, gate: "spec", loaded: { ...loaded, records: [r2] } });
+  assert.equal(s.state, "changed");
+  assert.deepEqual(s.changed, []);
+  assert.match(s.note, /is not in this working copy/);
+});
+
+test("studio product commit path: commitWarnings names the lapsed approval; status and list show the gates", async () => {
+  const { m, state, request, approve, commit, run } = setup();
+  approve(await request("spec"));
+  assert.deepEqual(commitWarnings({ root: m.dir, name: NAME, stateDir: state }), []);
+  commit({ "README.md": "unrelated\n" });
+  assert.deepEqual(commitWarnings({ root: m.dir, name: NAME, stateDir: state }), [], "an unrelated commit warns about nothing");
+  commit({ [SPEC_FILE]: "# changed spec\n" });
+  const w = commitWarnings({ root: m.dir, name: NAME, stateDir: state });
+  assert.equal(w.length, 1);
+  assert.match(w[0], /this commit changed what the Director approved for Spec and prototype in Q-1 \(docs\/products\/pantry\/spec.md\): that approval has lapsed/);
+  assert.deepEqual(commitWarnings({ root: m.dir, name: NAME, stateDir: "" }), [], "never throws");
+  const st = await run(["status", NAME]);
+  assert.match(st.out, /approval spec: changed since Q-1, so it has lapsed \(studio product approval status pantry spec\)/);
+  const list = JSON.parse((await run(["list", "--json"])).out);
+  const p = list.products.find((x) => x.name === NAME);
+  assert.deepEqual(p.approvals.spec, { state: "changed", ref: "Q-1", approvedAt: p.approvals.spec.approvedAt, changed: 1 });
+  assert.deepEqual(p.approvals.architecture, { state: "not-approved" });
+  const noState = JSON.parse((await run(["list", "--json"], { STUDIO_STATE_DIR: "" })).out);
+  assert.equal(noState.products.find((x) => x.name === NAME).approvals, undefined, "no approvals without the question store");
+  assert.equal(approvalSummary(m.dir, NAME, ""), null);
+});
+
+test("an approval record that cannot be written: the answer is not recorded either (audit before effect)", async () => {
+  const { state, request, approve, approvalsFile } = setup();
+  const ref = await request("spec");
+  mkdirSync(approvalsFile);
+  assert.throws(() => approve(ref), /EISDIR|EEXIST|illegal operation/i, "the record is written first, so nothing is recorded when it cannot be");
+  assert.equal(findQuestion(state, ref).status, "open", "no answer without its approval record");
+  rmSync(approvalsFile, { recursive: true });
+  approve(ref);
+  assert.equal(findQuestion(state, ref).status, "answered");
+  renameSync(approvalsFile, `${approvalsFile}.gone`);
+  assert.deepEqual(readRecords(state), { records: [], problems: [] });
+});

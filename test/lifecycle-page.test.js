@@ -98,7 +98,7 @@ test("page: hostile model text is escaped everywhere", () => {
   m.loops[0].steps[0].text = HOSTILE;
   m.channels.whyNotChat = HOSTILE;
   m.channels.list[0].name = HOSTILE;
-  m.planned[0].title = HOSTILE;
+  m.planned.push({ id: "hostile-t", title: HOSTILE, stages: ["spec"], text: "x" });
   m.planned.push({ id: "hostile-x", title: "X", stages: ["brief"], text: "x", commands: [HOSTILE] });
   m.stages[2].commands = [HOSTILE];
   const html = lifecyclePage(m, readProducts(ok([PRODUCT])));

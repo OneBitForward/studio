@@ -5,6 +5,7 @@ import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 import { effectiveTier } from "../lib/director.js";
+import { GATE_STAGE, bindingProblem } from "../lib/approval-record.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
 
@@ -473,6 +474,24 @@ function withdrawForm(ref, ctx, from) {
 </details>`;
 }
 
+// coverageBlock: for a gate approval question (it carries the harness's binding, lib/approval-record.js), what an
+// approve covers, in plain words: the files and the commit. Nothing for any other question or a malformed binding.
+export function coverageBlock(q) {
+  if (!q || q.approval === undefined || bindingProblem(q.approval)) return "";
+  const b = q.approval;
+  const sha = esc(b.commit.slice(0, 7));
+  const n = `${b.count} file${b.count === 1 ? "" : "s"}`;
+  const where = b.covers.map((c) => `<code>${esc(c)}</code>`).join(", ");
+  const what = b.gate === "launch"
+    ? `the launch of commit <code>${sha}</code> as a whole, with its launch checklist (${where}). If anything else is launched, or the checklist changes, this approval does not cover it and the planner asks you again.`
+    : `${n} as committed at <code>${sha}</code>, in ${where}. If any of them changes afterwards, this approval lapses and the planner asks you again.`;
+  const more = b.count - b.files.length;
+  const list = b.files.length
+    ? `<details class="studio-coverage__files"><summary>The files</summary><ul class="small">${b.files.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul>${more > 0 ? `<p class="small ob-text-secondary">and ${more} more</p>` : ""}</details>`
+    : "";
+  return `<div class="studio-coverage"><p><strong>What you approve (${esc(GATE_STAGE[b.gate])}):</strong> ${what}</p>${list}</div>`;
+}
+
 function questionItem(q, ctx, from) {
   const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
   const dashboardTier = needsConfirmStep(q);
@@ -486,6 +505,7 @@ function questionItem(q, ctx, from) {
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
+${coverageBlock(q)}
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
 ${ref ? withdrawForm(ref, ctx, from) : ""}
@@ -503,6 +523,7 @@ export function confirmAnswerPage(q, answer, ctx = {}, from = "questions") {
 <header class="ob-card__header studio-question__head">${badge("warn", "High-stakes")}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
 <dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
+${coverageBlock(q)}
 <form method="post" action="/questions/answer" class="studio-confirm__actions">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
 <button type="submit" class="ob-button ob-button--primary">${Array.isArray(q.options) && q.options.length ? `Confirm ${esc(cap(answer))}` : "Confirm answer"}</button>
 <a class="ob-button ob-button--ghost" href="${back}">Cancel</a>
