@@ -249,8 +249,8 @@ test("doctor: remote on needs exactly the Console's handler, Tailscale running a
   const on = { stored: { settings: settings() }, port: PORT, bin: "/x/tailscale", status: st, serve: ours() };
   let f = doctorFindings(on);
   assert.deepEqual(find(f, "main").map((x) => [x.status, x.title]), [["pass", `remote access is on: https://${NAME}/ for phone`]]);
-  assert.deepEqual(find(f, "unlisted").map((x) => [x.status, x.name]), [["warn", "tablet"], ["warn", "build-server"]], "each untagged device of the Director that is not listed; tagged and other users' nodes are not");
-  assert.equal(find(f, "unlisted")[0].fix, "tag servers so they carry no user identity, or leave as is: they get 403");
+  assert.deepEqual(find(f, "unlisted").map((x) => [x.status, x.title]), [["info", "2 other devices of yours are not allowed to use the Console (this is the safe default): tablet, build-server. To allow one, run studio console remote on again."]], "one combined information line for the untagged devices of the Director that are not listed; tagged and other users' nodes are not");
+  assert.doesNotMatch(find(f, "unlisted")[0].title, /tag servers/);
   assert.deepEqual(find(f, "stale"), []);
   f = doctorFindings({ ...on, serve: { ...ours(), AllowFunnel: { [`${NAME}:443`]: true } } });
   assert.equal(find(f, "main")[0].status, "fail");
@@ -692,10 +692,11 @@ test("remote status and doctor: read-only, the state and the findings", async ()
   const code = await w.run(["status"], { env: { CLAUDECODE: "1" } });
   assert.equal(code, 0, w.out() + w.err());
   assert.match(w.out(), new RegExp(`Remote access: on\\nAddress: https://${reEscape(NAME)}/\\nTailscale login: ${reEscape(LOGIN)}\\nAllowed devices: phone`));
-  assert.match(w.out(), /WARN {2}your device tablet is not on the Console's device list {2}-> tag servers/);
+  assert.match(w.out(), /INFO {2}2 other devices of yours are not allowed to use the Console \(this is the safe default\): tablet, build-server/);
+  assert.doesNotMatch(w.out(), /WARN {2}your device/);
   assert.equal(await w.run(["doctor"]), 0);
   const lines = w.out().split("\n").filter((l) => l.includes(SEP)).map((l) => l.split(SEP));
-  assert.deepEqual(lines.map((l) => [l[0], l[1], l[2]]), [["main", "pass", ""], ["unlisted", "warn", "tablet"], ["unlisted", "warn", "build-server"]]);
+  assert.deepEqual(lines.map((l) => [l[0], l[1], l[2]]), [["main", "pass", ""], ["unlisted", "info", ""]]);
   assert.equal(writes(w.calls()).length, calls, "status and doctor change nothing");
   writeFileSync(join(w.dir, "ts.json"), JSON.stringify({ ...w.ts(), serve: { ...w.ts().serve, AllowFunnel: { [`${NAME}:443`]: true } } }));
   assert.equal(await w.run(["status"]), 1, "a failing check fails status");
@@ -779,14 +780,13 @@ test("studio doctor: the console-remote records, from a stub tailscale on PATH (
   const on = doctor();
   assert.deepEqual(on.map((c) => [c.id, c.status, c.manual]), [
     ["console-remote", "pass", false],
-    ["console-remote-unlisted-tablet", "warn", true],
-    ["console-remote-unlisted-build-server", "warn", true],
+    ["console-remote-unlisted", "info", false],
   ]);
-  assert.equal(on[1].fix, "tag servers so they carry no user identity, or leave as is: they get 403");
-  assert.match(on[1].detail, /The Console refuses it \(403\)/);
+  assert.equal(on[1].title, "2 other devices of yours are not allowed to use the Console (this is the safe default): tablet, build-server. To allow one, run studio console remote on again.");
+  assert.equal(on[1].fix, "");
   writeFileSync(join(d, "ts.json"), JSON.stringify({ status: status({ peers: [peer(TABLET)] }), serve: { ...ours(), Services: { "svc:x": {} } } }));
   const broken = doctor();
-  assert.deepEqual(broken.map((c) => [c.id, c.status]), [["console-remote", "fail"], ["console-remote-unlisted-tablet", "warn"], ["console-remote-stale-phone", "warn"]]);
+  assert.deepEqual(broken.map((c) => [c.id, c.status]), [["console-remote", "fail"], ["console-remote-unlisted", "info"], ["console-remote-stale-phone", "warn"]]);
   assert.match(broken[0].title, /Tailscale Services are configured/);
   assert.deepEqual(readFileSync(join(d, "ts-calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => !(c[0] === "status" || (c[0] === "serve" && c[1] === "status"))), [], "doctor only reads");
 });
