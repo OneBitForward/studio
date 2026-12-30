@@ -362,12 +362,8 @@
   }
 }
 
-/* Cross-document view transitions: progressive enhancement. Browsers without them navigate as before. Not
-   in a layer (an at-rule of its own); off for people who ask for less motion. */
-@view-transition { navigation: auto; }
-@media (prefers-reduced-motion: reduce) {
-  @view-transition { navigation: none; }
-}
+/* The cross-document view transition opt-in (@view-transition) is in view-transitions.css, the first
+   stylesheet on every page: see there why it is not in this file. */
 
 /* hidden="until-found" (the Product lifecycle page's unselected stages) must stay findable: the browser
    hides it with content-visibility, and Find in page or a link reveals it. The design system's reset

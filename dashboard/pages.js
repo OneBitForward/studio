@@ -199,6 +199,7 @@ ${themeControl()}
 <meta name="color-scheme" content="light dark">
 ${refresh ? `<meta http-equiv="refresh" content="0;url=${esc(refresh)}">\n` : ""}<title>${esc(title)} - ${APP}</title>
 <link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/view-transitions.css">
 <script src="${VENDOR}/theme-init.js"></script>
 <link rel="preload" href="${VENDOR}/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${VENDOR}/fonts-inter.css">

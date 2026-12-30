@@ -409,9 +409,10 @@ test("rule (b): a FIFO or a symbolic link at models_cache.json is refused at onc
   const cache = join(d, "models_cache.json");
   execFileSync("mkfifo", [cache]);
   // In a child process, so a regression (a blocking open) fails on the timeout instead of hanging the suite.
-  const probe = `import("${new URL("../dashboard/settings-controls.js", import.meta.url).href}").then((m) => { console.log(JSON.stringify([m.codexModels(${JSON.stringify(d)}), m.readBounded(${JSON.stringify(cache)}, 10)])); })`;
+  // The module URL and paths go in as arguments, never spliced into the code string.
+  const probe = `import(process.argv[1]).then((m) => { console.log(JSON.stringify([m.codexModels(process.argv[2]), m.readBounded(process.argv[3], 10)])); })`;
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, ["-e", probe], { encoding: "utf8", timeout: 1000 });
+  const r = spawnSync(process.execPath, ["-e", probe, new URL("../dashboard/settings-controls.js", import.meta.url).href, d, cache], { encoding: "utf8", timeout: 1000 });
   assert.equal(r.status, 0, `FIFO read did not return within 1 s (${r.signal || r.stderr})`);
   assert.deepEqual(JSON.parse(r.stdout), [null, null]);
   assert.ok(Date.now() - t0 < 1000);

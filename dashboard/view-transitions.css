@@ -1,0 +1,16 @@
+/* Cross-document view transitions: progressive enhancement. Browsers without them navigate as before. Off
+   for people who ask for less motion. How the pages move is in console.css (the named menu and heading, the
+   150 ms fade); this file holds only the opt-in.
+   Why a file of its own, linked as the first stylesheet in <head>: Chrome reads the opt-in again while the
+   arriving page's stylesheets load, before the page is shown. When the rule sat in console.css (the last
+   stylesheet) and the stylesheets arrived at different times (the pages are no-store, so each one is fetched
+   again on every navigation; a busy machine spreads them out), Chrome read the opt-in as off and abandoned
+   the transition: the page arrived without it, and Chrome logged "Uncaught (in promise) InvalidStateError:
+   Transition was aborted because of invalid state. ViewTransition opt-in disabled" from a promise no page
+   script can reach. Measured with random delays on every stylesheet: with the rule in console.css nearly
+   every navigation lost its transition, with this file first none did, with this file last most still did.
+   So it stays first. */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+}
