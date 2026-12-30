@@ -720,3 +720,21 @@ test("cli: answer set --note; answer get returns it in its JSON; questions shows
   await c.run("questions", "--json");
   assert.equal(JSON.parse(c.out()).find((q) => q.ref === "Q-1").answer.note, "Shorter onboarding.\n\tDrop step 3.");
 });
+
+test("cli: --note is the Director's text: refused in an agent or CI session even on a chat-tier question; without it the routine answer still works there", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("ask", "--project", "p", "--action", "question", "Pick a name", "--option", "approve", "--option", "changes");
+  for (const marker of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "AI_AGENT", "STUDIO_AGENT", "CI", "GITHUB_ACTIONS"]) {
+    const agent = cli(dir, { [marker]: "" });
+    assert.equal(await agent.run("answer", "set", "Q-1", "changes", "--note", "approve", "--source", "cli"), 2, marker);
+    assert.match(agent.err(), /Adding a note to the answer to Q-1/);
+    assert.match(agent.err(), new RegExp(`agent or CI session \\(${marker} set\\)`));
+    assert.equal(await agent.run("answer", "set", "Q-1", "changes", "--note", "", "--source", "cli"), 2, `${marker}: even an empty --note`);
+  }
+  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  assert.deepEqual(readLines(paths(dir).answers), [], "nothing written");
+  // The chat-tier answer without a note is unchanged for an agent session (as before this feature).
+  assert.equal(await cli(dir, { CLAUDECODE: "1" }).run("answer", "set", "Q-1", "changes", "--source", "cli"), 0);
+  assert.ok(!("note" in findQuestion(dir, "Q-1").answer));
+});

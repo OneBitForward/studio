@@ -163,6 +163,22 @@ process.exit(9);
     await until("the draft is cleared", (k) => localStorage.getItem(k) === null, SK);
     assert.deepEqual([findQuestion(stateDir, spec).answer.answer, findQuestion(stateDir, spec).answer.note], ["changes", "Swap the order of the first two screens."]);
 
+    // ---- a note typed on the card, an option chosen, Cancel on the second page: the note is still in the card ----
+    // (the dashboard-tier spend question: its confirm page shows the note; leaving it unchanged keeps the draft)
+    const PK = await keyOf(spend);
+    await fill(`#note-${spend}`, "Only if it renews under 20 EUR.");
+    await until("the spend note is saved", (k) => (localStorage.getItem(k) || "").includes("under 20 EUR"), PK);
+    await click(`form[aria-labelledby="q-${spend}-h"] button`, "Approve");
+    await loaded("the confirm page", "/questions/answer");
+    assert.equal(await call(() => document.getElementById("note-confirm").value), "Only if it renews under 20 EUR.");
+    await click(".studio-confirm__actions a", "Cancel");
+    await loaded("back on Questions", "/questions");
+    await until("the note is still in the card", (r) => document.getElementById(`note-${r}`)?.value === "Only if it renews under 20 EUR.", spend);
+    assert.ok((await stored(PK) || "").includes("under 20 EUR"), "the draft was kept");
+    assert.equal(findQuestion(stateDir, spend).status, "open", "Cancel records nothing");
+    await call((r) => { [...document.querySelectorAll(".studio-draft button")].find((b) => b.closest("form").querySelector(`#note-${r}`)).click(); return true; }, spend);
+    await until("draft discarded for the next steps", (k) => localStorage.getItem(k) === null, PK);
+
     // ---- change direction without a note: the note page asks what should change, on the same draft ----
     const VK = await keyOf(validation);
     await click(`form[aria-labelledby="q-${validation}-h"] button`, "Change direction");
