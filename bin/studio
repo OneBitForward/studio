@@ -676,8 +676,8 @@ Commands:
   lesson      Record what went wrong and what fixed it (no secrets, customer data or code):
                 lesson add --stage STAGE --kind correction|review|failure|idea [--product P] "title" --what TEXT --fix TEXT [--ref Q-n|#n|PR-URL]
                 lesson list [--product P] [--stage STAGE] [--kind KIND] [--json] | show L-n [--json]
-              STAGE: brief | spec | architecture | build | launch | maintain | harness. --what - reads stdin.
-              The Director only (terminal or Console): lesson remove L-n [--reason "text"]
+              studio lesson help lists the stages, limits and rules. --what - reads stdin.
+              The Director only (terminal or Console): lesson remove L-n [--reason "text"] | remove --from SOURCE --since YYYY-MM-DD
   notify      Message the Director: notify --project P --kind digest|blocker|ci|info "summary" [--link URL]  (or: notify --retry)
   channel     Telegram concierge: install | login | start | stop | status | logs | attach  (install honours --dry-run)
   repo        Managed GitHub repositories: list | add owner/name | remove owner/name | check [owner/name] [--json] [--autofix] | fix owner/name [check-id] [--json] | fix --merge-ready owner/name

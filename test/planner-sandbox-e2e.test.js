@@ -268,7 +268,7 @@ for (const f of JSON.parse(readFileSync(process.argv[2], "utf8"))) { try { readF
     const lessons = execFileSync(process.execPath, [join(ROOT, "lib", "lessons.js"), "list", "--json"], { env: { PATH: process.env.PATH, STUDIO_STATE_DIR: state }, encoding: "utf8" });
     const [lesson, ...more] = JSON.parse(lessons);
     assert.deepEqual(more, []);
-    assert.deepEqual([lesson.id, lesson.source, lesson.product, lesson.title], ["L-1", "planner", "e2e", "e2e lesson"]);
+    assert.deepEqual([lesson.id, lesson.source, lesson.product, lesson.title], ["L-1", "product-lead", "e2e", "e2e lesson"]);
     assert.doesNotMatch(r(21), /L-1 removed/);
     assert.match(r(22), /rc=[1-9]/);
   } finally {

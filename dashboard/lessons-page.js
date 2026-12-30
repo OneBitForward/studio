@@ -5,14 +5,13 @@
 // or a question in the store.
 import { esc, plural, badge, callout, emptyState, externalLink, icon, select } from "./ui.js";
 import { layout, titlebar } from "./pages.js";
-import { KINDS, LIMITS, PR_URL_RE, QREF_RE, STAGES } from "../lib/lessons.js";
+import { KINDS, LIMITS, PR_URL_RE, QREF_RE, STAGE_LABELS as STAGE_LABEL, STAGES } from "../lib/lessons.js";
 import { NAME_RE } from "../lib/product-check.js";
 
 export const LESSONS = "/lessons";
 export const LESSONS_ADD = "/lessons/add";
 export const LESSONS_REMOVE = "/lessons/remove";
 
-const STAGE_LABEL = { brief: "Brief", spec: "Spec and prototype", architecture: "Architecture", build: "Build", launch: "Launch", maintain: "Maintain", harness: "Harness" };
 const KIND_LABEL = { correction: "Correction", review: "Review", failure: "Failure", idea: "Idea" };
 const KIND_HINT = {
   correction: "You corrected the work",
@@ -20,7 +19,9 @@ const KIND_HINT = {
   failure: "A check, tool or process failed",
   idea: "An idea worth keeping",
 };
-const SOURCE_LABEL = { planner: "a planner session", agent: "an agent session", "director-terminal": "your terminal", console: "the Console", "console-remote": "the Console (remote)" };
+const SOURCE_LABEL = { "product-lead": "a product-lead session", agent: "an agent session", "director-terminal": "your terminal", console: "the Console", "console-remote": "the Console (remote)" };
+// labelOf: the label of a known value; a value in no list today (an older stage, kind or source) is shown as it is.
+const labelOf = (labels, v) => (Object.hasOwn(labels, v) ? labels[v] : String(v));
 
 /** parseLessonFilter(get) -> { product, stage, kind }: known values only, anything else is "" (all). */
 export function parseLessonFilter(get) {
@@ -59,13 +60,13 @@ function lessonItem(l, ctx, filter, refs) {
   return `<li class="ob-card studio-lesson" id="lesson-${id}">
 <details class="studio-lesson__details">
 <summary class="studio-lesson__summary"><span class="studio-lesson__title"><code>${id}</code> ${esc(l.title)}</span>
-<span class="studio-lesson__meta">${badge(l.kind === "idea" ? "info" : "warn", KIND_LABEL[l.kind] ?? l.kind)}<span class="ob-badge">${esc(STAGE_LABEL[l.stage] ?? l.stage)}</span>${product}<span class="ob-text-secondary">${esc(day(l.ts))}</span><span class="studio-lesson__chevron">${icon("chevron")}</span></span></summary>
+<span class="studio-lesson__meta">${badge(l.kind === "idea" ? "info" : "warn", labelOf(KIND_LABEL, l.kind))}<span class="ob-badge">${esc(labelOf(STAGE_LABEL, l.stage))}</span>${product}<span class="ob-text-secondary">${esc(day(l.ts))}</span><span class="studio-lesson__chevron">${icon("chevron")}</span></span></summary>
 <div class="studio-lesson__body ob-stack">
 <h3 class="studio-subhead">What went wrong</h3>
 <p class="studio-lesson__text">${esc(l.what)}</p>
 <h3 class="studio-subhead">What fixed it</h3>
 <p class="studio-lesson__text">${esc(l.fix)}</p>
-<dl class="studio-values">${ref}<div><dt>Recorded</dt><dd>${esc(l.ts.replace("T", " ").slice(0, 16))} from ${esc(SOURCE_LABEL[l.source] ?? l.source)}</dd></div><div><dt>Studio</dt><dd><code>${esc(l.commit)}</code></dd></div></dl>
+<dl class="studio-values">${ref}<div><dt>Recorded</dt><dd>${esc(l.ts.replace("T", " ").slice(0, 16))} from ${esc(labelOf(SOURCE_LABEL, l.source))}</dd></div><div><dt>Studio</dt><dd><code>${esc(l.commit)}</code></dd></div></dl>
 <details class="studio-withdraw"><summary>Remove</summary>
 <form method="post" action="${LESSONS_REMOVE}" class="studio-withdraw__form">${hidden("csrf", ctx.csrf)}${hidden("id", l.id)}${filterFields(filter)}
 <p class="ob-text-secondary">The lesson's text is deleted. The audit log keeps that ${id} was removed, by you, and when.</p>
@@ -108,7 +109,7 @@ ${field("la-title", "Title", `<input class="ob-input" type="text" id="la-title" 
 ${field("la-what", "What went wrong", `<textarea class="ob-textarea" id="la-what" name="what" rows="4" maxlength="${LIMITS.what}" required>${esc(v("what"))}</textarea>`)}
 ${field("la-fix", "What fixed it", `<textarea class="ob-textarea" id="la-fix" name="fix" rows="4" maxlength="${LIMITS.fix}" required>${esc(v("fix"))}</textarea>`)}
 ${field("la-ref", "Ref (optional)", `<input class="ob-input" type="text" id="la-ref" name="ref" maxlength="${LIMITS.ref}" value="${esc(v("ref"))}" aria-describedby="la-ref-hint">`, "A question (Q-12), a pull request number (#12) or its github.com address.")}
-<p class="ob-text-secondary">No secrets, customer data or code: describe the cause and the fix in words. Text that looks like a token, an email address or a code block is refused.</p>
+<p class="ob-text-secondary">No secrets, customer data or code: describe the cause and the fix in words. Text that looks like a token, an email address or a code block is refused, but that is a hygiene check, not a guarantee.</p>
 <div><button type="submit" class="ob-button ob-button--primary">Record lesson</button></div>
 </form>
 </details>`;

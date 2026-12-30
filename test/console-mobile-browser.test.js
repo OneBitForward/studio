@@ -69,7 +69,7 @@ test("headless Chrome at phone widths: no sideways scroll, one vertical scroller
   chmodSync(stateDir, 0o700);
   ask(stateDir, { project: "example-project", action: "question", summary: "Which database should the first product use, and why?", options: ["SQLite", "Postgres"], tier: "chat" }, new Date());
   // Two lessons, one with a long unbroken title, so the Lessons page is checked with real cards.
-  addLesson(stateDir, { stage: "build", kind: "review", title: "A gate sent the page back: a value was printed without escaping", what: "The title was printed raw.\nThe gate caught it.", fix: "Every value goes through esc().", ref: "#12" }, { source: "planner" });
+  addLesson(stateDir, { stage: "build", kind: "review", title: "A gate sent the page back: a value was printed without escaping", what: "The title was printed raw.\nThe gate caught it.", fix: "Every value goes through esc().", ref: "#12" }, { source: "product-lead" });
   addLesson(stateDir, { stage: "harness", kind: "failure", title: `Lock-timeout-in-a-very-long-unbroken-word-${"x".repeat(40)}`, what: "w", fix: "f" }, { source: "agent" });
   writeFileSync(stub, `#!/usr/bin/env node
 const a = process.argv.slice(2);

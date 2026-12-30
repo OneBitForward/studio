@@ -291,6 +291,8 @@ export function createServer({
   // The Console service keeps its signed-in sessions and CSRF token in the state folder, so a restart does
   // not sign anyone out (console-session.js saveSessions: cookie hashes only, absolute expiry). Off: memory only.
   keepSessions = false,
+  // Lessons: how long an Add or Remove waits for the store's lock (undefined: the director default; tests shorten it).
+  lessonLockMs,
 } = {}) {
   const stored = keepSessions && stateDir ? loadSessions(stateDir) : null;
   // The stored token is reused only while a stored session is still live (open pages of that session can
@@ -1322,7 +1324,7 @@ export function createServer({
     if (!stateDir) return lessonsUnavailable(html, ctx, 503, "This Console was started without its state folder. Start it with studio console.");
     try {
       const known = values.product ? await lessonProducts() : [];
-      addLesson(stateDir, { ...values, product: values.product || undefined, ref: values.ref || undefined }, { source: lessonSource(remote), commit: ctx.harness?.commit ?? "unknown", known, now: stamp() });
+      addLesson(stateDir, { ...values, product: values.product || undefined, ref: values.ref || undefined }, { source: lessonSource(remote), commit: ctx.harness?.commit ?? "unknown", known, now: stamp(), lockMs: lessonLockMs });
     } catch (e) {
       if (e instanceof LessonError) return lessonsView(html, ctx, { filter, values, error: e.message, status: e.code === 1 ? 503 : 422 });
       throw e;
@@ -1339,9 +1341,9 @@ export function createServer({
     const id = form.get("id") ?? "";
     if (!/^L-[1-9][0-9]{0,8}$/.test(id)) return refuse(400, "That is not a lesson id.");
     try {
-      removeLesson(stateDir, id, { source: lessonSource(remote), now: stamp() });
+      removeLesson(stateDir, id, { source: lessonSource(remote), now: stamp(), lockMs: lessonLockMs });
     } catch (e) {
-      if (e instanceof LessonError) return refuse(e.code === 4 ? 404 : 400, e.message);
+      if (e instanceof LessonError) return refuse(e.code === 4 ? 404 : e.code === 1 ? 503 : 400, e.message);
       throw e;
     }
     return redirect(send, lessonsBack(filter, "lesson-removed"));

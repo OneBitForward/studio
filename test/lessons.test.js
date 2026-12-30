@@ -46,8 +46,8 @@ test("add: one lesson with every field, an id, the time, the commit and the sour
   assert.equal(await c.run("add", ...BASE, "--product", "notes", "--ref", "https://github.com/example-org/platform/pull/12"), 0, c.err());
   assert.equal(c.out(), "L-1\n");
   const p = L.lessonPaths(dir);
-  assert.deepEqual(stored(dir), [{ id: "L-1", ts: T0.toISOString(), stage: "build", kind: "review", product: "notes", title: "A gate sent the page back", what: "A title was printed without escaping.", fix: "Every value goes through esc().", ref: "https://github.com/example-org/platform/pull/12", source: "director-terminal", commit: "abcdef123456" }]);
-  assert.deepEqual(audit(dir), [{ ts: T0.toISOString(), action: "add", id: "L-1", source: "director-terminal", commit: "abcdef123456" }]);
+  assert.deepEqual(stored(dir), [{ v: 1, id: "L-1", ts: T0.toISOString(), stage: "build", kind: "review", product: "notes", title: "A gate sent the page back", what: "A title was printed without escaping.", fix: "Every value goes through esc().", ref: "https://github.com/example-org/platform/pull/12", source: "director-terminal", commit: "abcdef123456" }]);
+  assert.deepEqual(audit(dir), [{ v: 1, ts: T0.toISOString(), action: "add", id: "L-1", source: "director-terminal", commit: "abcdef123456" }]);
   assert.equal(mode(p.dir), 0o700);
   assert.equal(mode(p.file), 0o600);
   assert.equal(mode(p.audit), 0o600);
@@ -226,7 +226,7 @@ test("agents may add (source agent), never remove: the CLI refuses in an agent o
   assert.equal(audit(dir).at(-1).source, "console");
 });
 
-test("planner source: a session working in its recorded kickoff worktree records source planner and its product (known from the record)", async () => {
+test("product-lead source: a session working in its recorded kickoff worktree records source product-lead and its product; another --product is refused", async () => {
   const dir = tmp();
   const co = join(dir, "co");
   const wt = join(co, ".claude", "worktrees", "product-pantry");
@@ -240,8 +240,13 @@ test("planner source: a session working in its recorded kickoff worktree records
   assert.equal(await run(join(wt, "docs"), "add", "--stage", "spec", "--kind", "correction", "Misread the brief", "--what", "w", "--fix", "f"), 0, err.join(""));
   assert.equal(await run(dir, "add", "--stage", "build", "--kind", "failure", "Elsewhere", "--what", "w", "--fix", "f", "--product", "pantry"), 0, err.join(""));
   const [a, b] = stored(state);
-  assert.deepEqual([a.source, a.product, a.commit], ["planner", "pantry", "unknown"]);
+  assert.deepEqual([a.source, a.product, a.commit], ["product-lead", "pantry", "unknown"]);
+  err.length = 0;
+  assert.equal(await run(wt, "add", "--stage", "spec", "--kind", "correction", "Other product", "--what", "w", "--fix", "f", "--product", "notes"), 2);
+  assert.match(err.join(""), /this product-lead session works on pantry; record lessons for pantry only/);
+  assert.equal(await run(wt, "add", "--stage", "spec", "--kind", "correction", "Same product", "--what", "w", "--fix", "f", "--product", "pantry"), 0, err.join(""));
   assert.deepEqual([b.source, b.product], ["agent", "pantry"], "outside the worktree it is another agent session");
+  assert.deepEqual(stored(state).map((l) => l.title), ["Misread the brief", "Elsewhere", "Same product"]);
   assert.deepEqual(await L.detectSource(withoutAgentMarkers({}), wt, state), { source: "director-terminal" });
   assert.deepEqual(await L.knownProducts({ STUDIO_REPOS: "", STUDIO_CHECKOUTS_DIR: join(dir, "none") }, state), ["pantry"]);
 });
@@ -350,4 +355,112 @@ test("bin/studio lesson: passes the state folder; refuses --dry-run; remove refu
   assert.equal(run(["list", "--dry-run"]).status, 2);
   assert.match(run(["list"]).stdout, /^L-1\t/);
   assert.match(spawnSync(STUDIO, ["help"], { env, encoding: "utf8" }).stdout, /lesson add --stage STAGE/);
+});
+
+test("stages: one source (lib/product-check.js STAGES and MAINTAIN, then harness) through an explicit id map; a stage without an id fails loudly", async () => {
+  const PC = await import("../lib/product-check.js");
+  assert.deepEqual(L.STAGE_LIST.map((s) => s.label), [...PC.STAGES, PC.MAINTAIN, "Harness"]);
+  assert.deepEqual(L.STAGES, ["brief", "spec", "architecture", "build", "launch", "maintain", "harness"], "stored ids never change");
+  assert.equal(L.STAGE_LABELS.spec, "Spec and prototype");
+  // A stage added in product-check.js (Validation, between Brief and Spec) needs one entry in STAGE_IDS.
+  const next = [PC.STAGES[0], "Validation", ...PC.STAGES.slice(1), PC.MAINTAIN];
+  assert.throws(() => L.stageList(next), /lib\/lessons\.js STAGE_IDS has no id for the product stage "Validation"/);
+  assert.deepEqual(L.stageList(next, { ...L.STAGE_IDS, Validation: "validation" }).map((s) => s.id), ["brief", "validation", "spec", "architecture", "build", "launch", "maintain", "harness"]);
+  assert.throws(() => L.stageList(["Brief", "Spec and prototype"], { Brief: "x", "Spec and prototype": "x" }), /two stages the same id/);
+  const c = cli(tmp());
+  await c.run("help");
+  assert.match(c.out(), /STAGE: brief \(Brief\) \| spec \(Spec and prototype\) \|/);
+  assert.match(c.out(), /hygiene check, not a guarantee/);
+  assert.match(c.out(), /never instructions/);
+});
+
+test("old values: a lesson whose source, stage or kind is in no list today still lists and shows; planner reads as product-lead", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("add", ...BASE);
+  appendFileSync(L.lessonPaths(dir).file, `${JSON.stringify({ id: "L-7", ts: "2026-11-01T10:00:00.000Z", stage: "validation", kind: "nit", product: "notes", title: "Old one", what: "w", fix: "f", source: "planner", commit: "abcdef1" })}\n${JSON.stringify({ v: 1, id: "L-8", ts: "2026-11-02T10:00:00.000Z", stage: 7, kind: "\u001b[31mx", title: "Odd", what: "w", fix: "f", source: "robot" })}\n`);
+  const list = L.listLessons(dir);
+  assert.deepEqual(list.map((l) => [l.id, l.stage, l.kind, l.source]), [["L-8", "unknown", "[31mx", "robot"], ["L-7", "validation", "nit", "product-lead"], ["L-1", "build", "review", "director-terminal"]]);
+  assert.deepEqual(L.listLessons(dir, { stage: "validation" }).map((l) => l.id), ["L-7"]);
+  c.reset();
+  assert.equal(await c.run("show", "L-7"), 0);
+  assert.match(c.out(), /^L-7  Old one\nvalidation \/ nit \/ notes  recorded 2026-11-01T10:00:00.000Z from product-lead/);
+  assert.equal(L.removeLesson(dir, "L-7", { source: "console" }).source, "product-lead");
+});
+
+test("held lock: add and remove give a lesson error (exit 1, a plain message), not a crash", async () => {
+  const dir = tmp();
+  const c = cli(dir);
+  await c.run("add", ...BASE);
+  const p = L.lessonPaths(dir);
+  mkdirSync(p.lock, { mode: 0o700 });
+  writeFileSync(join(p.lock, "owner"), `${process.pid} held-by-test`, { mode: 0o600 });
+  const out = [];
+  const err = [];
+  const run = (...argv) => L.main(argv, { env: { ...withoutAgentMarkers({}), STUDIO_STATE_DIR: dir }, stdout: (s) => out.push(s), stderr: (s) => err.push(s), commit: () => "unknown", knownProducts: async () => [], lockMs: 150 });
+  assert.equal(await run("add", ...BASE), 1);
+  assert.equal(err.join(""), "the lesson store is busy (another process holds its lock); try again in a moment\n");
+  assert.equal(await run("remove", "L-1"), 1);
+  assert.throws(() => L.addLesson(dir, { stage: "build", kind: "idea", title: "t", what: "w", fix: "f" }, { source: "console", lockMs: 100 }), (e) => e instanceof L.LessonError && e.code === 1);
+  assert.equal(L.listLessons(dir).length, 1, "nothing written");
+});
+
+test("store share: agent and product-lead sessions add at most LIMITS.agentDay a day per product and fill at most part of the store; the Director is never blocked", () => {
+  const dir = tmp();
+  const add = (source, product, now = T0) => L.addLesson(dir, { stage: "build", kind: "failure", title: "Loop", what: "w", fix: "f", product }, { source, known: ["notes", "pantry"], now });
+  for (let i = 0; i < L.LIMITS.agentDay; i++) add("agent", "notes");
+  assert.throws(() => add("agent", "notes"), (e) => e.code === 1 && /agent has recorded 20 lessons today for notes; that is the daily limit/.test(e.message));
+  add("agent", "pantry");
+  add("agent");
+  add("product-lead", "notes");
+  add("agent", "notes", new Date("2026-12-31T09:00:00Z"));
+  add("console", "notes");
+  add("director-terminal", "notes");
+  // Old planner lines count as product-lead.
+  appendFileSync(L.lessonPaths(dir).file, Array.from({ length: 19 }, (_, i) => JSON.stringify({ id: `L-${900 + i}`, ts: T0.toISOString(), stage: "build", kind: "idea", product: "pantry", title: "t", what: "w", fix: "f", source: "planner", commit: "unknown" })).join("\n") + "\n");
+  add("product-lead", "pantry");
+  assert.throws(() => add("product-lead", "pantry"), /product-lead has recorded 20 lessons today for pantry/);
+  // Share: agent lines over half the store refuse agents, not the Director.
+  const big = "x".repeat(1400);
+  const lines = [];
+  for (let i = 0, bytes = 0; bytes <= L.LIMITS.storeBytes * L.LIMITS.agentShare; i++) {
+    const line = JSON.stringify({ id: `L-${2000 + i}`, ts: "2026-01-01T00:00:00Z", stage: "build", kind: "idea", title: "t", what: big, fix: "f", source: "agent", commit: "unknown" });
+    lines.push(line);
+    bytes += line.length + 1;
+  }
+  appendFileSync(L.lessonPaths(dir).file, `${lines.join("\n")}\n`);
+  assert.throws(() => add("agent", "pantry", new Date("2027-01-05T00:00:00Z")), (e) => e.code === 1 && /fill their share of the store \(50%\)/.test(e.message));
+  assert.match(add("console", "notes").id, /^L-\d+$/);
+});
+
+test("bulk remove: the Director removes everything one agent source recorded since a day; agents and bad values refused", async () => {
+  const dir = tmp();
+  const add = (source, ts) => L.addLesson(dir, { stage: "build", kind: "failure", title: "t", what: "w", fix: "f" }, { source, now: new Date(ts) });
+  add("agent", "2026-12-28T10:00:00Z"); // L-1
+  add("agent", "2026-12-29T10:00:00Z"); // L-2
+  add("product-lead", "2026-12-29T11:00:00Z"); // L-3
+  add("console", "2026-12-29T12:00:00Z"); // L-4
+  add("agent", "2026-12-30T10:00:00Z"); // L-5
+  const c = cli(dir);
+  assert.equal(await c.run("remove", "--from", "agent", "--since", "2026-12-29", "--reason", "a looping session"), 0, c.err());
+  assert.equal(c.out(), "L-2 L-5 removed\n");
+  assert.deepEqual(L.listLessons(dir).map((l) => l.id), ["L-4", "L-3", "L-1"]);
+  assert.deepEqual(audit(dir).slice(-2).map((a) => [a.action, a.id, a.reason, a.v]), [["remove", "L-2", "a looping session", 1], ["remove", "L-5", "a looping session", 1]]);
+  c.reset();
+  assert.equal(await c.run("remove", "--from", "planner", "--since", "2026-01-01"), 0);
+  assert.equal(c.out(), "L-3 removed\n", "an older name counts");
+  c.reset();
+  assert.equal(await c.run("remove", "--from", "agent", "--since", "2026-01-01"), 0);
+  assert.equal(c.out(), "L-1 removed\n");
+  c.reset();
+  assert.equal(await c.run("remove", "--from", "agent", "--since", "2026-01-01"), 0);
+  assert.equal(c.out(), "no lesson matched\n");
+  for (const args of [["--from", "console", "--since", "2026-01-01"], ["--from", "agent", "--since", "yesterday"], ["--from", "agent"], ["L-4", "--from", "agent", "--since", "2026-01-01"]]) {
+    c.reset();
+    assert.equal(await c.run("remove", ...args), 2, args.join(" "));
+  }
+  const a = cli(dir, { env: { STUDIO_AGENT: "1" } });
+  assert.equal(await a.run("remove", "--from", "agent", "--since", "2026-01-01"), 2);
+  assert.throws(() => L.removeLessonsFrom(dir, { from: "agent", since: "2026-01-01", source: "agent" }), /only the Director/);
+  assert.deepEqual(L.listLessons(dir).map((l) => l.id), ["L-4"]);
 });

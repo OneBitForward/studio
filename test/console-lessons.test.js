@@ -76,7 +76,7 @@ before(async () => {
   chmodSync(dir, 0o700);
   stateDir = join(dir, "state");
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS, stateDir, now: () => T0, remoteCacheMs: 0, liveStatus: async () => null });
+  server = createServer({ studioCommand: UNLINKED, studioBin: writeStub(), codexHome: join(dir, "no-codex"), harnessStatus: async () => HARNESS, stateDir, now: () => T0, remoteCacheMs: 0, liveStatus: async () => null, lessonLockMs: 150 });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   port = server.address().port;
   cookie = cookieOf(await request(`/?k=${server.launchKey}`, { headers: { Cookie: undefined } }));
@@ -282,4 +282,41 @@ test("without a state folder the page and its actions say so instead of failing"
   }
   // The renderer on its own: an empty list and no products.
   assert.match(lessonsPage([], { csrf: "x" }), /No lessons yet/);
+});
+
+test("old values: a lesson stored with a stage, kind or source no list has today still renders, as it is and escaped; planner reads as a product-lead session", async () => {
+  const { appendFileSync } = await import("node:fs");
+  add({ title: "Seed" });
+  appendFileSync(L.lessonPaths(stateDir).file, `${JSON.stringify({ id: "L-500", ts: "2026-11-01T10:00:00.000Z", stage: "validation", kind: "toString", product: "notes", title: "Old planner lesson", what: "old what", fix: "old fix", source: "planner", commit: "abcdef1" })}\n${JSON.stringify({ id: "L-501", ts: "2026-11-01T11:00:00.000Z", stage: "<b>x</b>", kind: "constructor", title: "Odd values", what: "w", fix: "f", source: "__proto__", commit: "abcdef1" })}\n`);
+  const r = await request("/lessons");
+  assert.equal(r.status, 200);
+  const card = (id) => r.body.slice(r.body.indexOf(`id="lesson-${id}"`), r.body.indexOf("</li>", r.body.indexOf(`id="lesson-${id}"`)));
+  assert.match(card("L-500"), /Old planner lesson/);
+  assert.match(card("L-500"), /<span class="ob-badge">validation<\/span>/);
+  assert.match(card("L-500"), />toString</);
+  assert.match(card("L-500"), /from a product-lead session/);
+  assert.match(card("L-501"), /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.match(card("L-501"), />constructor</);
+  assert.match(card("L-501"), /from __proto__/);
+  assert.doesNotMatch(r.body, /function |\[native code\]|<b>x<\/b>/);
+});
+
+test("held lock: Add and Remove show the refusal message (503), never a 500, and write nothing", async () => {
+  const id = add({ title: "Locked one" });
+  const p = L.lessonPaths(stateDir);
+  mkdirSync(p.lock, { mode: 0o700 });
+  writeFileSync(join(p.lock, "owner"), `${process.pid} held-by-test`, { mode: 0o600 });
+  try {
+    const before = L.listLessons(stateDir).length;
+    const a = await post("/lessons/add", VALID);
+    assert.equal(a.status, 503);
+    assert.match(a.body, /Not recorded[\s\S]*the lesson store is busy \(another process holds its lock\); try again in a moment/);
+    assert.match(a.body, /value="Misread the brief"/, "what was typed comes back");
+    const r = await post("/lessons/remove", { id });
+    assert.equal(r.status, 503);
+    assert.match(r.body, /Not removed[\s\S]*the lesson store is busy/);
+    assert.equal(L.listLessons(stateDir).length, before);
+  } finally {
+    rmSync(p.lock, { recursive: true, force: true });
+  }
 });
