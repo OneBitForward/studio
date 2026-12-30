@@ -165,6 +165,7 @@ export const PLANNER_START = "/lifecycle/planner/start";
 export const PLANNER_STOP = "/lifecycle/planner/stop";
 export const PLANNER_ACCEPT = "/lifecycle/planner/accept";
 const SESSION_STATES = ["running", "waiting for input", "ended"];
+const REMOTE_STATES = ["requested", "off"];
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
@@ -172,7 +173,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 // well-formed entries only (since: when a waiting planner started waiting, ms, or null; guard: {files, at,
 // waiting} when the checks guard asked in that session, files being labels from the guarded list, checked
 // again here; pending: {files, more, digest} the check files that differ from the baseline now, read live by
-// studio product sessions, with the digest Accept these changes must name). null when the sessions cannot be read.
+// studio product sessions, with the digest Accept these changes must name; remoteControl: "requested" or "off",
+// what the start asked for, never whether it connected). null when the sessions cannot be read.
 export function readSessionList(result) {
   if (!result || result.timedOut || result.code !== 0) return null;
   let data = null;
@@ -188,7 +190,8 @@ export function readSessionList(result) {
     const since = x.state === "waiting for input" && typeof x.since === "string" && ISO.test(x.since) ? Date.parse(x.since) : NaN;
     const guard = readGuard(x.guard);
     const pending = readPending(x.pending);
-    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}) });
+    const remote = REMOTE_STATES.includes(x.remoteControl) ? { remoteControl: x.remoteControl } : {};
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote });
   }
   return out;
 }
@@ -224,6 +227,20 @@ export function guardLine(guard) {
   return `${t[0].toUpperCase()}${t.slice(1)}.`;
 }
 
+// readRemoteControl: name -> "requested" | "off" (Remote Control as asked for at start), for the sessions that say.
+export function readRemoteControl(result) {
+  const list = readSessionList(result) ?? [];
+  return new Map(list.filter((x) => x.remoteControl).map((x) => [x.name, x.remoteControl]));
+}
+
+// remoteLine: the card's Remote Control line. "requested" is what the start asked for; whether the session is
+// connected is only visible in the Claude app.
+export function remoteLine(r) {
+  if (r === "requested") return `<p class="small"><strong>Remote control:</strong> requested at start. Look for it in the Claude app; its conversation is stored on Anthropic's servers while it is connected.</p>`;
+  if (r === "off") return `<p class="small muted"><strong>Remote control:</strong> off.</p>`;
+  return "";
+}
+
 // readSessions: the same as name -> state, as the Lifecycle page uses it. null when the sessions cannot be
 // read (the card then offers no actions).
 export function readSessions(result) {
@@ -253,7 +270,7 @@ export function acceptBlock(name, pending, ctx, from = "lifecycle") {
 
 // plannerBlock: the planner session of one product: its state, the attach command to copy, Start planning
 // (a kickoff working copy only; studio product start runs there) and Stop.
-function plannerBlock(p, sessions, ctx, guards) {
+function plannerBlock(p, sessions, ctx, guards, remote) {
   if (!sessions) return `<p class="muted small lc-planner">Planner session: unknown (the session list could not be read).</p>`;
   const state = sessions.get(p.name) ?? "none";
   const g = state !== "none" ? guards?.get(p.name) : null;
@@ -272,11 +289,12 @@ function plannerBlock(p, sessions, ctx, guards) {
   // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
   // card, with the button.
   if (pending) detail += acceptBlock(p.name, pending, ctx);
+  if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail;
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-planner" id="planner-${esc(p.name)}"><p><strong>Planner session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }
 
-function productCard(p, model, ctx, sessions, guards) {
+function productCard(p, model, ctx, sessions, guards, remote) {
   const at = stageIndex(p);
   const track = list(model.stages)
     .map((s, i) => {
@@ -293,11 +311,11 @@ function productCard(p, model, ctx, sessions, guards) {
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
-${plannerBlock(p, sessions, ctx, guards)}
+${plannerBlock(p, sessions, ctx, guards, remote)}
 </li>`;
 }
 
-function productsSection(model, products, ctx, sessions, guards) {
+function productsSection(model, products, ctx, sessions, guards, remote) {
   let body;
   if (products?.state === "several-repos") {
     body = callout("info", "More than one product repository is managed", "This page lists products of one repository at a time. To see the products of one of them, run:", {
@@ -312,7 +330,7 @@ function productsSection(model, products, ctx, sessions, guards) {
   } else if (products.products.length === 0) {
     body = emptyState("No products yet", "Start your first product with New product: you write the brief in a form, and the studio prepares a separate working copy with it. Or use this command, then fill in the brief in that copy.", `<p><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a></p>${cmd("studio product new NAME", ctx, "Start a product")}`, "plus");
   } else {
-    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions, guards)).join("\n")}</ul>`;
+    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions, guards, remote)).join("\n")}</ul>`;
   }
   const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
   const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
@@ -322,7 +340,7 @@ function productsSection(model, products, ctx, sessions, guards) {
 
 // ---------- the page ----------
 
-export function lifecyclePage(model, products, ctx = {}, sessions = null, guards = null) {
+export function lifecyclePage(model, products, ctx = {}, sessions = null, guards = null, remote = null) {
   const stages = list(model.stages);
   const counts = { live: 0, partly: 0, planned: 0 };
   for (const s of stages) counts[lcStatus(s.status)]++;
@@ -356,7 +374,7 @@ export function lifecyclePage(model, products, ctx = {}, sessions = null, guards
 <details class="lc-roles"><summary>Who is who</summary><dl>${roles}</dl></details>
 ${stages.map((s, i) => stagePane(model, s, i, ctx)).join("\n")}
 </section>
-${productsSection(model, products, ctx, sessions, guards)}
+${productsSection(model, products, ctx, sessions, guards, remote)}
 <section class="lc-loops" id="loops" aria-labelledby="loops-h"><h2 id="loops-h">The two loops</h2>
 <div class="flow-grid">${list(model.loops).map(loopCard).join("\n")}</div></section>
 <section class="lc-channels" id="channels" aria-labelledby="channels-h"><h2 id="channels-h">Where you answer</h2>
