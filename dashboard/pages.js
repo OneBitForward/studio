@@ -12,14 +12,15 @@ export const APP = "Studio Console";
 
 // The menu has two groups. "Work" is what is used every day, in this order: Needs you (the Console's entry
 // page, home-page.js), Products, Questions, Health (its sub-entries come from the status board: data, not
-// code). "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
+// code), Lessons. "Reference" is used now and then and sits at the bottom of the menu, above the theme switch.
 export const HOME = "/";
 const WORK_BEFORE_HEALTH = [
   ["/products", "products", "Products", "info"],
   ["/questions", "questions", "Questions", "info"],
 ];
-// LESSONS SLOT: the Lessons page goes here, right after Health, as the last item of the Work group.
-const WORK_AFTER_HEALTH = [];
+// Lessons: right after Health, the last item of the Work group (search: a record to look things up in; no other
+// menu entry uses it).
+const WORK_AFTER_HEALTH = [["/lessons", "lessons", "Lessons", "search"]];
 const REFERENCE = [
   ["/lifecycle", "lifecycle", "Product lifecycle", "help"],
   ["/architecture", "architecture", "Architecture", "monitor"],
