@@ -17,6 +17,7 @@ const PAGES = [
   ["health", "/health"],
   ["machine", "/health/machine"],
   ["repository", "/health/repos/example-org/example-repo-with-a-very-long-name-that-must-wrap-on-a-phone"],
+  ["products", "/products"],
   ["questions", "/questions"],
   ["settings", "/settings"],
   ["architecture", "/architecture"],
@@ -212,7 +213,10 @@ process.exit(9);
       const sheet = await value(`(() => { const m = document.getElementById("studio-menu"); const r = m.getBoundingClientRect(); const links = [...m.querySelectorAll("a.ob-nav__link")]; return { w: r.width, h: r.height, labels: links.map((a) => a.textContent.trim()), visible: links.every((a) => { const b = a.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.right <= innerWidth + 0.5 && b.left >= -0.5; }), current: m.querySelectorAll('[aria-current="page"]').length, theme: m.querySelectorAll(".ob-theme-switch input").length, footer: !!m.querySelector(".ob-sidebar__footer") && m.querySelector(".ob-sidebar__footer").getBoundingClientRect().width > 0, count: m.querySelector("[data-needs-count]")?.textContent, overscroll: getComputedStyle(m).overscrollBehaviorY, noX: m.scrollWidth <= m.clientWidth }; })()`);
       assert.equal(sheet.w, w, "the sheet is full width");
       assert.equal(sheet.h, h, "the sheet is full height (dvh)");
-      for (const label of ["Needs you", "Health", "This machine", "example-repo", "Questions", "Settings", "Architecture", "Product lifecycle", "Design system"]) assert.ok(sheet.labels.some((l) => l.startsWith(label)), `the menu lists ${label}: ${JSON.stringify(sheet.labels)}`);
+      for (const label of ["Needs you", "Products", "Health", "This machine", "example-repo", "Questions", "Settings", "Architecture", "Product lifecycle", "Design system"]) assert.ok(sheet.labels.some((l) => l.startsWith(label)), `the menu lists ${label}: ${JSON.stringify(sheet.labels)}`);
+      const order = ["Needs you", "Products", "Questions", "Health", "Product lifecycle", "Architecture", "Design system", "Settings"].map((l) => sheet.labels.findIndex((x) => x.startsWith(l)));
+      assert.deepEqual(order, [...order].sort((a, b) => a - b), `the sheet lists Work, then Reference, in order: ${JSON.stringify(sheet.labels)}`);
+      assert.ok(order.every((i) => i >= 0));
       assert.equal(sheet.visible, true, "every entry is inside the screen");
       assert.equal(sheet.current, 1, "aria-current on the current page only");
       assert.equal(sheet.theme, 3, "light, dark and system");

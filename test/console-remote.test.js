@@ -157,7 +157,7 @@ const SERVED = [200, 502];
 
 test("the remote session starts on any top-level page load: typed or from this Console, served at once with the __Host- cookie", async () => {
   for (const site of ["none", "same-origin"]) {
-    for (const path of ["/", "/settings", "/questions", "/health", "/health/machine?status=fail", `/health/repos/${PRODUCT}`, "/design-system", "/lifecycle", "/architecture?tour=1"]) {
+    for (const path of ["/", "/settings", "/questions", "/health", "/health/machine?status=fail", `/health/repos/${PRODUCT}`, "/design-system", "/lifecycle", "/products", "/architecture?tour=1"]) {
       const r = await remote(path, { headers: { ...fresh, ...NAV, "Sec-Fetch-Site": site } });
       assert.ok(SERVED.includes(r.status), `${path} ${site}: ${r.status}`);
       assert.match(cookieOf(r), COOKIE_RE, "no Domain, Secure, HttpOnly, Strict");
@@ -419,7 +419,7 @@ test("POST on the ts.net Host needs Origin exactly https://<name>, Sec-Fetch-Sit
   assert.equal((await remotePost("/settings", { key: "STUDIO_CHANNEL", value: "none" }, { Origin: `http://${NAME}` })).status, 403);
   assert.equal((await remotePost("/health/machine/recheck", {}, { "Sec-Fetch-Site": undefined })).status, 403);
   assert.equal((await remotePost("/repos/recheck", {}, { Origin: `http://${NAME}` })).status, 403, "an old address too");
-  assert.equal((await remotePost("/lifecycle/planner/start", { name: "x" }, { Origin: `http://${NAME}` })).status, 403, "planner actions too");
+  assert.equal((await remotePost("/products/planner/start", { name: "x" }, { Origin: `http://${NAME}` })).status, 403, "planner actions too");
   const okRes = await remotePost("/questions/answer", { ref: r, answer: "yes", from: "home" });
   assert.equal(okRes.status, 303);
   assert.equal(okRes.headers.location, "/?done=answered");
@@ -531,7 +531,7 @@ test("instant navigation over the ts.net Host: identity first, rules header only
     const ok = await remote("/design-system", { headers: spec });
     assert.equal(ok.status, 200, JSON.stringify(spec));
     assert.ok(!ok.headers["set-cookie"]);
-    for (const path of ["/", "/settings", "/questions", "/design-system?x=1", "/lifecycle"]) {
+    for (const path of ["/", "/settings", "/questions", "/design-system?x=1", "/lifecycle", "/products"]) {
       const r = await remote(path, { headers: spec });
       assert.equal(r.status, 503, `${path} ${JSON.stringify(spec)}`);
       assert.ok(!r.headers["set-cookie"], path);
@@ -619,9 +619,9 @@ test("planner Start, Stop and Accept from a listed device record console-remote 
   const lastProduct = () => calls().filter((c) => c[0] === "product").at(-1);
   const expect = `sha256:${"0".repeat(64)}`;
   const cases = [
-    ["/lifecycle/planner/start", {}, ["product", "start", "pantry", "--detach", "--json"]],
-    ["/lifecycle/planner/stop", {}, ["product", "stop", "pantry"]],
-    ["/lifecycle/planner/accept", { expect }, ["product", "accept-check-files", "pantry", "--json"]],
+    ["/products/planner/start", {}, ["product", "start", "pantry", "--detach", "--json"]],
+    ["/products/planner/stop", {}, ["product", "stop", "pantry"]],
+    ["/products/planner/accept", { expect }, ["product", "accept-check-files", "pantry", "--json"]],
   ];
   for (const [path, extra, head] of cases) {
     assert.equal((await remotePost(path, { name: "pantry", ...extra })).status, 303, path);
@@ -635,8 +635,8 @@ test("planner Start, Stop and Accept from a listed device record console-remote 
   }
   // A refused request runs nothing.
   const before = calls().length;
-  assert.equal((await remotePost("/lifecycle/planner/stop", { name: "pantry" }, { "X-Forwarded-For": SERVER.ips[0] })).status, 403);
-  assert.equal((await remotePost("/lifecycle/planner/stop", { name: "pantry" }, { Origin: `http://${NAME}` })).status, 403);
+  assert.equal((await remotePost("/products/planner/stop", { name: "pantry" }, { "X-Forwarded-For": SERVER.ips[0] })).status, 403);
+  assert.equal((await remotePost("/products/planner/stop", { name: "pantry" }, { Origin: `http://${NAME}` })).status, 403);
   assert.equal(calls().length, before);
 });
 

@@ -291,8 +291,8 @@ test("create: runs studio product new with an argument list and the brief on std
   assert.equal(page.status, 200);
   assert.match(page.body, /pantry is ready for the planner/);
   assert.match(page.body, /data-ob-copy-source>[^<]*studio product start pantry<\/code>/);
-  assert.match(page.body, /action="\/lifecycle\/planner\/start"[^]*name="csrf" value="[0-9a-f]{64}"[^]*Start planning/);
-  assert.equal((page.body.match(/<form/g) ?? []).length, 1, "one form: Start planning (POST with the CSRF token, to the lifecycle planner route)");
+  assert.match(page.body, /action="\/products\/planner\/start"[^]*name="csrf" value="[0-9a-f]{64}"[^]*Start planning/);
+  assert.equal((page.body.match(/<form/g) ?? []).length, 1, "one form: Start planning (POST with the CSRF token, to the Products planner route)");
   const gone = await request(c, `/products/created?r=${"0".repeat(32)}`);
   assert.match(gone.body, /This result is no longer here/);
   assert.match((await request(c, "/products/created?r=<script>")).body, /no longer here/);
@@ -357,13 +357,18 @@ test("create: a timeout stops studio, says so, shows the status command, and sta
   assert.equal((await post(c, GOOD, { csrf })).status, 429);
 });
 
-test("lifecycle page: New product is the primary action, in the hero and the product list", async () => {
+test("Products page: New product is the primary action, in the heading and the empty list; breadcrumbs lead to Products", async () => {
   setScenario({});
   const c = await console_();
-  const r = await request(c, "/lifecycle");
+  const r = await request(c, "/products");
   assert.equal(r.status, 200);
-  assert.match(r.body, /<div class="hero-side"><a class="ob-button ob-button--primary" href="\/products\/new">.*New product<\/a>/);
   assert.match(r.body, /No products yet[\s\S]*<a class="ob-button ob-button--primary" href="\/products\/new">/);
+  const form = await request(c, "/products/new");
+  assert.match(form.body, /<li class="ob-breadcrumb__item"><a href="\/products">Products<\/a><\/li>/);
+  assert.match(form.body, /<a class="ob-nav__link" href="\/products" aria-current="page">/);
+  assert.match(form.body, /<a class="ob-button ob-button--secondary" href="\/products">Cancel<\/a>/);
+  const lc = await request(c, "/lifecycle");
+  assert.ok(!lc.body.includes('href="/products/new"'), "the lifecycle page has no New product button any more");
 });
 
 // ---------- the module ----------
@@ -392,7 +397,7 @@ test("brief-form helpers: looks, constraints, created path, failure text and the
   assert.equal(plannerCommand(ctx, { name: "pantry", worktree: WT }), "studio product start pantry");
   assert.equal(plannerCommand({ cli: "~/s/bin/studio" }, { name: "pantry", worktree: WT }), "~/s/bin/studio product start pantry");
   const created = createdPage({ ...ctx, csrf: "c0ffee" }, { name: "pantry", worktree: WT });
-  assert.match(created, /<form method="post" action="\/lifecycle\/planner\/start"><input type="hidden" name="csrf" value="c0ffee"><input type="hidden" name="name" value="pantry"><button type="submit" class="ob-button ob-button--primary">Start planning<\/button><\/form>/);
+  assert.match(created, /<form method="post" action="\/products\/planner\/start"><input type="hidden" name="csrf" value="c0ffee"><input type="hidden" name="name" value="pantry"><button type="submit" class="ob-button ob-button--primary">Start planning<\/button><\/form>/);
   assert.doesNotMatch(created, /product-planner/);
   assert.deepEqual(newArgs({ name: "x1", character: "soft" }), ["product", "new", "x1", "--character", "soft", "--brief-stdin"]);
   assert.equal(failureCommands(ctx, { name: "x1" }, false).length, 1);

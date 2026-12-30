@@ -45,6 +45,13 @@
       overscroll-behavior: contain;
     }
   }
+  @container (width >= 760px) {
+    /* The menu fills the column: the Reference group (Settings and the other pages used now and then) is
+       pinned to its bottom, above the theme switch and version; the space between the groups flexes. When
+       the window is too short the sidebar itself scrolls, so the page never gets a second scrollbar. */
+    .studio-shell .ob-sidebar nav[aria-label="Console"] { display: flex; flex-direction: column; flex: 1 0 auto; gap: var(--ob-space-4); }
+    .studio-nav__ref { margin-block-start: auto; }
+  }
   /* Narrow screens (the design system's 760px shell breakpoint): the sidebar becomes a compact sticky top
      bar (brand, current page, Menu button with the "Needs you" count) and the menu, theme switch and version
      are a full-height sheet: a popover opened by the button (no script to open it; app.js adds the inert
@@ -104,6 +111,7 @@
     /* Every entry, with its sub-items and status marks, as a vertical list of full-size touch targets. */
     .studio-menu .ob-nav { display: grid; overflow: visible; gap: var(--ob-space-1); }
     .studio-menu .ob-nav__heading { display: block; }
+    .studio-menu .studio-nav__ref { margin-block-start: var(--ob-space-4); padding-block-start: var(--ob-space-3); border-block-start: var(--ob-size-border) solid var(--ob-color-border); }
     .studio-menu .ob-nav__item { display: grid; }
     .studio-menu .ob-nav__sub, .studio-menu .ob-nav__item:has([aria-current="page"]) > .ob-nav__sub { display: grid; }
     .studio-menu .ob-nav__sub > li:first-child { padding-inline-start: 0; border-inline-start: 0; }

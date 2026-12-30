@@ -109,9 +109,9 @@ process.exit(9);
     await click("/health");
     // Pages that are not listed are never speculated: hovering them asks the server for nothing.
     const quiet = seen.length;
-    for (const href of ["/", "/questions", "/settings", "/lifecycle"]) await hover(href).then(() => wait(700));
+    for (const href of ["/", "/products", "/questions", "/settings", "/lifecycle"]) await hover(href).then(() => wait(700));
     const stillAt = await value("location.pathname");
-    assert.deepEqual(seen.slice(quiet).filter((r) => r.dest === "document" || r.purpose), [], "hovering Needs you, Questions, Settings and Product lifecycle asks for no page");
+    assert.deepEqual(seen.slice(quiet).filter((r) => r.dest === "document" || r.purpose), [], "hovering Needs you, Products, Questions, Settings and Product lifecycle asks for no page");
     assert.equal(stillAt, "/health");
     const requests = seen.slice(before);
     const log = await vtLog();
@@ -130,7 +130,7 @@ process.exit(9);
     const speculative = requests.filter((r) => r.purpose);
     assert.ok(speculative.length >= 1, "the menu prefetched at least one page");
     for (const r of speculative) assert.ok(["/health", "/architecture", "/design-system"].includes(r.path), `speculated ${r.path}`);
-    assert.ok(!seen.some((r) => r.purpose && ["/", "/questions", "/settings", "/lifecycle", "/health/machine"].includes(r.path)));
+    assert.ok(!seen.some((r) => r.purpose && ["/", "/products", "/questions", "/settings", "/lifecycle", "/health/machine"].includes(r.path)));
     // A page whose stylesheets arrive late and out of order (the product stylesheets held for a moment, as on
     // a busy machine) still arrives with its transition: the opt-in is the first stylesheet, so Chrome never
     // reads it as off (view-transitions.css). Before that fix this step lost the transition every time.

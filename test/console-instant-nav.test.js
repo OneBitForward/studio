@@ -72,7 +72,7 @@ test("CSS: cross-document view transitions on, off for reduced motion, menu and 
 });
 
 test("every page waits for its main content before the transition starts, and names no element twice", async () => {
-  for (const p of ["/health", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/", "/health/machine"]) {
+  for (const p of ["/health", "/questions", "/settings", "/architecture", "/lifecycle", "/products", "/design-system", "/", "/health/machine"]) {
     const { body } = await request(p);
     // The opt-in is the first stylesheet: a page whose other stylesheets arrive first would otherwise read as
     // not opted in and lose its transition (view-transitions.css says why).
@@ -101,12 +101,12 @@ test("speculation rules: a public same-origin JSON file, prefetch only, moderate
   assert.deepEqual(rule.where.and[1].href_matches, LISTED);
   assert.equal(rule.where.and.length, 2);
   assert.ok(!r.body.includes("/console") && !/[?]/.test(r.body), "no sign-in, no query");
-  for (const left of ["/", "/questions", "/settings", "/lifecycle", "/health/machine", "/health/repos", "/products/new", "/health/status"]) assert.ok(!r.body.includes(`"${left}"`), left);
+  for (const left of ["/", "/questions", "/settings", "/lifecycle", "/products", "/health/machine", "/health/repos", "/products/new", "/health/status"]) assert.ok(!r.body.includes(`"${left}"`), left);
   assert.equal((await request("/speculation-rules.json", { method: "POST", cookie: false })).status, 401, "GET only: a POST is handled like any unsigned request");
 });
 
 test("speculation header: every signed-in page names the rules file; nothing else does", async () => {
-  for (const p of ["/", "/health", "/questions", "/settings", "/architecture", "/lifecycle", "/design-system", "/health/machine", "/nope"]) {
+  for (const p of ["/", "/health", "/questions", "/settings", "/architecture", "/lifecycle", "/products", "/design-system", "/health/machine", "/nope"]) {
     assert.equal((await request(p)).headers["speculation-rules"], '"/speculation-rules.json"', p);
   }
   for (const r of [await request("/health", { cookie: false }), await request("/design-system/gallery"), await request("/app.js", { cookie: false }), await request("/speculation-rules.json", { cookie: false }), await request("/console/signed-in", { cookie: false })]) {
@@ -134,7 +134,7 @@ test("a speculative request (Sec-Purpose or Purpose) gets the listed pages and n
       const r = await request(p, { headers: { "Sec-Fetch-Site": "same-origin", ...h } });
       assert.equal(r.status, 200, `${p} ${JSON.stringify(h)}`);
     }
-    for (const p of ["/", "/questions", "/lifecycle", "/settings", "/health/machine", "/health/repos/example-org/example-repo", "/health/status", "/products/new", "/products/created", "/design-system/gallery", "/health?notice=throttled", "/questions?done=checked", "/repos", "/design-system/"]) {
+    for (const p of ["/", "/questions", "/lifecycle", "/products", "/settings", "/health/machine", "/health/repos/example-org/example-repo", "/health/status", "/products/new", "/products/created", "/design-system/gallery", "/health?notice=throttled", "/questions?done=checked", "/repos", "/design-system/"]) {
       const r = await request(p, { headers: { "Sec-Fetch-Site": "same-origin", ...h } });
       assert.equal(r.status, 503, `${p} ${JSON.stringify(h)}`);
       assert.equal(r.headers["set-cookie"], undefined);
