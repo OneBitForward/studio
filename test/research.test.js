@@ -270,32 +270,72 @@ test("start: the committed brief only, one run at a time, at most three a day, t
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "daily-cap" && /3 times in the last 24 hours/.test(e.message));
 });
 
-test("start: a worker that cannot be launched is marked failed and uses up none of the three daily runs", () => {
+// A done run whose Validation go is bound to it (the run id), as the approval records it.
+const DONE_RUN = "0123456789abcdef";
+function doneRun(st) {
+  writeStatus(st, "pantry", { state: "done", token: "t", runId: DONE_RUN, by: "director", pid: 1, startedAt: "2026-12-30T10:00:00.000Z", finishedAt: "2026-12-30T10:10:00.000Z", recommendation: "go", docSha: "d".repeat(64), briefSha: "b".repeat(64) });
+  return readFileSync(join(st, "research", "products", "pantry", "status.json"), "utf8");
+}
+const goHolds = (st) => R_state.researchProvenance.lapse({ stateDir: st, name: "pantry", binding: { run: { id: DONE_RUN } } });
+
+test("start: a worker that cannot be launched leaves the status as it was, reports the failure, and uses up none of the three daily runs", () => {
   const co = checkout();
   for (const spawnWorker of [() => undefined, () => { throw new Error("spawn EAGAIN"); }]) {
     const { st, ctx, notes } = startCtx({ spawnWorker });
     for (let i = 0; i < 4; i++) {
       assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "launch-failed" && /does not count against today's runs/.test(e.message));
-      const s = readStatus(st, "pantry");
-      assert.equal(s.state, "failed");
-      assert.equal(s.reason, "launch-failed");
+      assert.equal(readStatus(st, "pantry"), null, "no run started, so there is still no status");
+      const s = R.status("pantry", ctx);
+      assert.equal(s.lastAttempt.reason, "launch-failed");
+      assert.equal(s.lastAttempt.state, "failed");
     }
     assert.equal(runsToday(st, "pantry"), 0, "no run was counted");
     assert.equal(notes.length, 0, "no started notice for a run that never started");
     assert.equal(existsSync(join(st, "research", "products", "pantry", "start.lock")), false, "the lock is released");
-    // Once the worker launches, the run counts.
+    // Once the worker launches, the run counts, and the failed attempt is no longer listed.
     ctx.spawnWorker = () => process.pid;
     assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).status.state, "running");
     assert.equal(runsToday(st, "pantry"), 1);
+    assert.equal(R.status("pantry", ctx).lastAttempt, undefined);
+    assert.equal(existsSync(join(st, "research", "products", "pantry", "last-attempt.json")), false);
   }
 });
 
-test("start: the run is reserved before the worker is spawned; a failed launch takes the reservation back", () => {
+test("start: done run with its Validation go, then a launch failure: status and approval unchanged, the run not counted", () => {
+  const co = checkout();
+  const { st, ctx, notes } = startCtx({ spawnWorker: () => undefined });
+  const before = doneRun(st);
+  assert.equal(goHolds(st), null, "the go holds before");
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "launch-failed");
+  assert.equal(readFileSync(join(st, "research", "products", "pantry", "status.json"), "utf8"), before, "status.json is byte for byte as it was");
+  assert.equal(goHolds(st), null, "the go still holds");
+  assert.equal(runsToday(st, "pantry"), 0, "the attempt is not counted");
+  assert.equal(notes.length, 0);
+  const s = R.status("pantry", ctx);
+  assert.equal(s.status.state, "done");
+  assert.equal(s.lastAttempt.reason, "launch-failed");
+});
+
+test("start: done run with its Validation go, then a run that cannot be recorded: nothing spawned, status and approval unchanged", () => {
+  const co = checkout();
+  let spawned = 0;
+  const { st, ctx, notes } = startCtx({ spawnWorker: () => { spawned++; return process.pid; }, recordStart: () => { throw new Error("EROFS"); } });
+  const before = doneRun(st);
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed" && /nothing was started and this attempt does not count/.test(e.message));
+  assert.equal(spawned, 0, "nothing was spawned");
+  assert.equal(readFileSync(join(st, "research", "products", "pantry", "status.json"), "utf8"), before, "status.json is byte for byte as it was");
+  assert.equal(goHolds(st), null, "the go still holds");
+  assert.equal(runsToday(st, "pantry"), 0);
+  assert.equal(notes.length, 0);
+  assert.equal(R.status("pantry", ctx).lastAttempt.reason, "record-failed");
+});
+
+test("start: the run is counted before the worker is spawned; a failed launch takes back only its own record", () => {
   const co = checkout();
   const order = [];
   const { st, ctx } = startCtx({
     spawnWorker: () => {
-      // At spawn time the run is already reserved: the status says running and the run is counted.
+      // At spawn time the run is counted and the worker's status (its token) is written.
       order.push(["spawn", readStatus(st, "pantry").state, runsToday(st, "pantry")]);
       return undefined;
     },
@@ -305,18 +345,16 @@ test("start: the run is reserved before the worker is spawned; a failed launch t
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "launch-failed");
   assert.deepEqual(order, [["spawn", "running", 2]]);
   assert.equal(runsToday(st, "pantry"), 1, "the failed launch is not counted; the earlier run still is");
-  assert.equal(readStatus(st, "pantry").reason, "launch-failed");
+  assert.equal(readStatus(st, "pantry"), null, "the running status of the attempt is taken back");
 });
 
-test("start: when the run cannot be recorded nothing is spawned, the status says failed, and nothing is counted", () => {
+test("start: when the run cannot be recorded nothing is spawned or written to the status, and nothing is counted", () => {
   const co = checkout();
   let spawned = 0;
   const { st, ctx, notes } = startCtx({ spawnWorker: () => { spawned++; return process.pid; }, recordStart: () => { throw new Error("EROFS"); } });
-  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed" && /nothing was started and this attempt does not count/.test(e.message));
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed");
   assert.equal(spawned, 0, "nothing was spawned");
-  const s = readStatus(st, "pantry");
-  assert.equal(s.state, "failed");
-  assert.equal(s.reason, "record-failed");
+  assert.equal(readStatus(st, "pantry"), null);
   assert.equal(runsToday(st, "pantry"), 0);
   assert.equal(notes.length, 0);
   assert.equal(existsSync(join(st, "research", "products", "pantry", "start.lock")), false, "the lock is released");
@@ -327,9 +365,31 @@ test("start: when the run cannot be recorded nothing is spawned, the status says
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed");
   assert.equal(spawned, 0);
   rmSync(runs, { recursive: true });
+  // The worker's job or status cannot be written (status.json is a folder): the count is taken back.
+  const status = join(st, "research", "products", "pantry", "status.json");
+  mkdirSync(status);
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "record-failed");
+  assert.equal(spawned, 0);
+  assert.equal(runsToday(st, "pantry"), 0);
+  rmSync(status, { recursive: true });
   assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).status.state, "running");
   assert.equal(spawned, 1);
   assert.equal(runsToday(st, "pantry"), 1);
+});
+
+test("state: a damaged or foreign last-attempt record is ignored", () => {
+  const st = mkdtempSync(join(tmpdir(), "studio-attempt-"));
+  try {
+    assert.equal(R_state.readAttempt(st, "pantry"), null);
+    R_state.writeAttempt(st, "pantry", { state: "failed", reason: "launch-failed", at: "2026-12-30T10:00:00.000Z" });
+    assert.equal(R_state.readAttempt(st, "pantry").reason, "launch-failed");
+    for (const text of ["{", "null", JSON.stringify({ state: "done", reason: "x", at: "y" }), JSON.stringify({ state: "failed", reason: 1, at: "y" })]) {
+      writeFileSync(join(st, "research", "products", "pantry", "last-attempt.json"), text);
+      assert.equal(R_state.readAttempt(st, "pantry"), null, text);
+    }
+  } finally {
+    rmSync(st, { recursive: true, force: true });
+  }
 });
 
 test("state: unrecordStart takes back exactly one run by its id", () => {
