@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/repos.js";
+import { LOADED_FILES } from "../lib/workflow-pins-loader.js";
 import { SUITE_Q, SUITE_S, refOf, rules, catalogue, ok, err, ruleSet, fakeGh, healthyRoutes, file, callerText, LOOSE_OTHER, PINNED_OTHER, SHA_A, SHA_B, HEAD, HARNESS, PRODUCT, ACTIONS, SCANNING, runsPath, runsOf, crOf, jobsOf, treeRoutes } from "./repo-fixtures.js";
 
 const run = (repo, routes, harness = HARNESS) => R.checkRepo(repo, { gh: fakeGh(routes), rules, catalogue, harness });
@@ -1122,14 +1123,16 @@ test("pin currency judges the shared paths only", async () => {
 });
 
 test("shared path list covers everything the reusable workflows load from the studio checkout", () => {
-  const root = join(fileURLToPath(new URL("..", import.meta.url)));
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const seen = new Set();
-  const queue = [];
+  const queue = ["package.json"];
   for (const wf of ["reusable-quality.yml", "reusable-security.yml"]) {
     const text = readFileSync(join(root, ".github/workflows", wf), "utf8");
     assert.ok(R.isSharedPath(`.github/workflows/${wf}`), wf);
     for (const m of text.matchAll(/\.studio-ci\/([A-Za-z0-9_./-]+)/g)) queue.push(m[1].replace(/[.]+$/, ""));
   }
+  // modules the scripts load by a built path are declared by the loader, not guessed from the text
+  for (const f of LOADED_FILES) queue.push(f);
   assert.ok(queue.length > 5);
   while (queue.length) {
     const p = queue.pop();
@@ -1139,6 +1142,10 @@ test("shared path list covers everything the reusable workflows load from the st
     assert.ok(R.isSharedPath(p), `${p} is loaded by a reusable workflow but is not in the shared path list`);
     if (!/\.(m?js)$/.test(p)) continue;
     const src = readFileSync(join(root, p), "utf8");
+    // any import() whose argument is not a string literal must be the loader's declared one
+    const dyn = [...src.matchAll(/\bimport\(\s*(?!["'])/g)].length;
+    assert.equal(dyn, p === "lib/workflow-pins-loader.js" ? 1 : 0, `${p} loads a module by a built path that the guard cannot follow`);
+    if (p !== "lib/workflow-pins-loader.js") assert.ok(!/\b(createRequire|require)\(/.test(src), `${p} loads a module through require`);
     const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
     for (const m of src.matchAll(/(?:from\s+|import\s*\(\s*|new URL\()["'](\.{1,2}\/[^"']+)["']/g)) {
       const parts = (dir ? `${dir}/${m[1]}` : m[1]).split("/");
@@ -1147,72 +1154,5 @@ test("shared path list covers everything the reusable workflows load from the st
       queue.push(out.join("/"));
     }
   }
-  assert.ok(seen.has("lib/text.js"));
-});
-
-test("pin currency judges the shared paths only", async () => {
-  const f = (filename, extra = {}) => ({ filename, ...extra });
-  const base = { status: "ahead", ahead_by: 13, behind_by: 0, merge_base_commit: { sha: SHA_A, commit: { committer: { date: "2026-12-01T00:00:00Z" } } } };
-  const calls = [];
-  const cur = async (cmp, extra = {}) => byId(await R.checkRepo(PRODUCT, { gh: fakeGh(healthyRoutes(PRODUCT, "product", { [cmpPath()]: ok(cmp), ...extra }), calls), rules, catalogue, harness: HARNESS }), "workflows-current");
-  const same = await cur({ ...base, files: [f("dashboard/server.js"), f("docs/x.md")] });
-  assert.equal(same.status, "pass");
-  assert.match(same.detail, /^The shared checks are unchanged since the pinned commit \(.{7}, 13 commits behind main overall\)/);
-  assert.equal(same.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
-  // changed: a warning that counts commits (not the pin itself) and lists at most 5 files
-  const C1 = "1".repeat(40), C2 = "2".repeat(40);
-  const names = [".github/scripts/a.mjs", ".github/scripts/b.mjs", "lib/text.js", "config/dependencies.json", "package-lock.json", ".github/workflows/reusable-security.yml", "docs/x.md"];
-  const listing = (n) => `repos/${HARNESS}/commits?path=${encodeURIComponent(n)}&sha=main&since=${encodeURIComponent("2026-12-01T00:00:00Z")}&per_page=100`;
-  const routes = {};
-  names.slice(0, 6).forEach((n, i) => { routes[listing(n)] = ok([{ sha: i % 2 ? C1 : C2 }, { sha: SHA_A }]); });
-  const changed = await cur({ ...base, files: names.map((n) => f(n)) }, routes);
-  assert.equal(changed.status, "warn");
-  assert.match(changed.detail, /2 commits changed the shared checks since/);
-  assert.match(changed.detail, /\.github\/scripts\/a\.mjs, \.github\/scripts\/b\.mjs, lib\/text\.js, config\/dependencies\.json, package-lock\.json, and 1 more/);
-  assert.ok(!/docs\/x\.md/.test(changed.detail));
-  assert.equal(changed.fix.links[0].url, `https://github.com/${HARNESS}/compare/${SHA_A}...main`);
-  // the real case: the policy script changed (it allows update-notifier now), the workflows did not
-  const policy = await cur({ ...base, files: [f("lib/product-deps.js"), f("dashboard/server.js")] });
-  assert.equal(policy.status, "warn");
-  assert.match(policy.detail, /changed since.*Changed: lib\/product-deps\.js/);
-  // a rename away from a shared path counts; a failed listing still warns, without a count
-  const renamed = await cur({ ...base, files: [f("old/x.js", { previous_filename: "lib/text.js" })] });
-  assert.equal(renamed.status, "warn");
-  assert.match(renamed.detail, /the shared checks changed since/);
-  // truncated compare: cannot rule out
-  const big = await cur({ ...base, files: Array.from({ length: 300 }, (_, i) => f(`docs/${i}.md`)) });
-  assert.equal(big.status, "warn");
-  assert.match(big.detail, /at most 300 changed files/);
-  // not an ancestor, unknown commit, API failure: as before
-  assert.equal((await cur({ ...base, status: "diverged", files: [] })).status, "fail");
-  assert.equal((await cur({ ...base, merge_base_commit: { sha: SHA_B }, files: [] })).status, "fail");
-});
-
-test("shared path list covers everything the reusable workflows load from the studio checkout", () => {
-  const root = join(fileURLToPath(new URL("..", import.meta.url)));
-  const seen = new Set();
-  const queue = [];
-  for (const wf of ["reusable-quality.yml", "reusable-security.yml"]) {
-    const text = readFileSync(join(root, ".github/workflows", wf), "utf8");
-    assert.ok(R.isSharedPath(`.github/workflows/${wf}`), wf);
-    for (const m of text.matchAll(/\.studio-ci\/([A-Za-z0-9_./-]+)/g)) queue.push(m[1].replace(/[.]+$/, ""));
-  }
-  assert.ok(queue.length > 5);
-  while (queue.length) {
-    const p = queue.pop();
-    if (seen.has(p) || p === "node_modules" || p === "") continue;
-    seen.add(p);
-    if (/\/$/.test(p)) continue;
-    assert.ok(R.isSharedPath(p), `${p} is loaded by a reusable workflow but is not in the shared path list`);
-    if (!/\.(m?js)$/.test(p)) continue;
-    const src = readFileSync(join(root, p), "utf8");
-    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
-    for (const m of src.matchAll(/(?:from\s+|import\s*\(\s*|new URL\()["'](\.{1,2}\/[^"']+)["']/g)) {
-      const parts = (dir ? `${dir}/${m[1]}` : m[1]).split("/");
-      const out = [];
-      for (const x of parts) { if (x === "..") out.pop(); else if (x !== ".") out.push(x); }
-      queue.push(out.join("/"));
-    }
-  }
-  assert.ok(seen.has("lib/text.js"));
+  for (const f of ["lib/text.js", "lib/workflow-pins.js", "package.json"]) assert.ok(seen.has(f), f);
 });
