@@ -4,6 +4,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as P from "../lib/planner.js";
 import { main as hookMain, recordEvent, readWait, isWaiting, validDir, waitingText, sendNotice, NOTIFY_EVERY_MS } from "../lib/planner-hook.js";
 import { sandbox, hasTmux, SUBSCRIPTION } from "./planner-fixtures.js";
@@ -448,8 +449,9 @@ test("lock: a start killed while holding the lock does not block the next one", 
   const dir = mkdtempSync(join(tmpdir(), "studio-lock-"));
   const file = join(dir, "start.lock");
   // A child takes the lock through withLock and is killed inside it, before it can release the lock.
-  const code = `import(${JSON.stringify(join(ROOT, "lib/planner.js"))}).then((P) => P.withLock(${JSON.stringify(file)}, () => { process.stdout.write("held\\n"); return new Promise(() => {}); }))`;
-  const child = spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+  // The paths go in through the environment (planner.js inspects argv[1] to detect being run directly), never spliced into the code string.
+  const code = `import(process.env.LOCK_MODULE).then((P) => P.withLock(process.env.LOCK_FILE, () => { process.stdout.write("held\\n"); return new Promise(() => {}); }))`;
+  const child = spawn(process.execPath, ["-e", code], { env: { ...process.env, LOCK_MODULE: pathToFileURL(join(ROOT, "lib/planner.js")).href, LOCK_FILE: file }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((done) => child.stdout.once("data", done));
   assert.equal(P.lockHolder(readFileSync(file, "utf8")).pid, child.pid);
   child.kill("SIGKILL");
