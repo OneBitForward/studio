@@ -114,9 +114,12 @@ Dependabot already has a pin update open, `workflows-current` uses that pull req
 
 - a `studio-fix/<check-id>` pull request opened by this machine's `gh` account, whose files, read again from
   the API, are exactly what that fixer produces for the current default branch. For the pin fixers the
-  studio commit is the one the changed lines introduce. It must be on studio `main` and the same as or newer
-  than every pin already on the default branch, so a pushed older commit is never merged; the next run puts
-  the branch back with a commit on top;
+  studio commit is the one the changed lines introduce. It must be on studio `main`, the same as or newer
+  than every pin already on the default branch, and the same as or newer than the studio commit the harness
+  used when it wrote the branch (kept in `repo-fix/written.json` in the state folder; without that record only the current
+  studio `main` counts). So a pushed older commit is never merged, also when the base pins a branch or has
+  no caller yet, and the next run puts the branch back with a commit on top. A pull request the harness
+  wrote stays mergeable while studio moves on, so it cannot be chased forever;
 - a Dependabot pull request (login, numeric id and type checked) whose only changed lines are studio pin
   lines, all moved to one commit that is on studio `main` and newer than each old pin.
 
@@ -128,7 +131,9 @@ reviewer's latest review asks for changes. A full page of rules or reviews canno
 if it moved. Branch rules still apply. The only branch it deletes is its own merged `studio-fix/*`. A red
 check or an open thread sends you one notice (`studio notify`, with the link) per pull request head. A head
 is remembered only once the notice went out (`repo-fix/escalations.json` in the state folder), so a failed send is tried again. If a new head fails
-again, the harness asks you (`studio ask --action question`).
+again, the harness asks you (`studio ask --action question`). A fix pull request that is refused for a reason
+a rewrite does not repair (a file turned into a symbolic link, a read that keeps failing) gets the same one
+notice per head once it was refused on two runs in a row.
 
 **When it runs.** The Console's background repository check runs `studio repo check --json --autofix`. With
 the setting `STUDIO_REPO_AUTOFIX` on (the default; `off` only reports), that runs the merge step and then the

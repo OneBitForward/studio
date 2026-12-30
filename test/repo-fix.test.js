@@ -216,6 +216,8 @@ function world(over = {}) {
   const mem = new Map();
   const deps = {
     gh, send, me: ME, harness: H, templates: TEMPLATES, summarise, scanUses,
+    written: F.jsonMap("", "written"),
+    refusals: F.jsonMap("", "refusals"),
     store: { seen: (k, h) => ((mem.get(k) || []).includes(h) ? "known" : (mem.get(k) || []).length ? "again" : "new"), remember: (k, h) => mem.set(k, [...(mem.get(k) || []), h]) },
     tell: async (...a) => {
       told.push(a);
@@ -289,15 +291,16 @@ test("applyFix stops when a person closed the last one, the branch is someone el
 
 // ---------- guards ----------
 
-const guard = (w, p) => (w.w.prs = [p]) && F.checkFixPr({ gh: w.gh, repo: R, branch: "main", baseSha: BASE, pr: p, me: ME, harness: H, studio: { branch: "main" }, templates: TEMPLATES, scanUses });
+const guard = (w, p, recorded = "") => (w.w.prs = [p]) && F.checkFixPr({ gh: w.gh, repo: R, branch: "main", baseSha: BASE, pr: p, me: ME, harness: H, studio: { branch: "main", sha: MAIN }, templates: TEMPLATES, scanUses, recorded });
 
 test("the diff-equality guard: our branch, our account, exactly the fixer's output for the current base", async () => {
   const good = world({ files: withHead({ [QWF]: bumped() }) });
   assert.equal((await guard(good, pr())).id, "workflows-current");
   // an older studio commit that is on main is still exactly the fixer's output for that commit
   const older = world({ files: withHead({ [QWF]: caller(OTHER, "reusable-quality.yml", `# ${LABEL}`) }) });
-  const g = await guard(older, pr());
-  assert.equal(g.id, "workflows-current");
+  const g = await guard(older, pr(), OTHER);
+  assert.equal(g.id, "workflows-current", "the commit the harness recorded when it wrote the branch");
+  await assert.rejects(guard(older, pr()), /not the current studio main and the harness has no record/);
   const cases = [
     [pr({ user: { login: "someone" } }), {}, /not opened by this machine/],
     [pr({ head: { ref: "feature/x", sha: HEAD, repo: { full_name: R } } }), {}, /not a studio-fix branch/],
@@ -636,4 +639,91 @@ test("lows: a full rules page, a reviewer asking for changes, a symbolic link or
   const dep = pr({ user: { ...F.DEPENDABOT }, head: { ref: "dependabot/github_actions/x", sha: HEAD, repo: { full_name: R } } });
   const link = world({ prs: [dep], files: withHead({ [QWF]: caller(MAIN, "reusable-quality.yml", "# v2") }), modes: { [QWF]: "120000" } });
   assert.match((await F.mergeReady(R, link.deps))[0].reason, /not a plain file/);
+});
+
+test("rollback with no SHA pin on the base (branch pin or missing caller): refused unless recorded or current, then rewritten", async () => {
+  const OLDMAIN = OTHER;
+  const pinned = pr({ head: { ref: "studio-fix/workflows-pinned", sha: HEAD, repo: { full_name: R } } });
+  const base = { [QWF]: caller("main"), "package.json": "{}" };
+  const pushedOld = { [BASE]: base, [HEAD]: { [QWF]: caller(OLDMAIN, "reusable-quality.yml", `# ${LABEL}`) } };
+  // no record of writing it: only the current studio main counts
+  const a = world({ prs: [pinned], files: pushedOld });
+  const [r] = await F.mergeReady(R, a.deps);
+  assert.equal(r.action, "skipped");
+  assert.match(r.reason, /not the current studio main and the harness has no record/);
+  assert.ok(!a.sent.some((x) => x.method === "PUT"));
+  // the harness wrote MAIN; an older main commit pushed on top is refused and the branch is rewritten
+  const b = world({ prs: [pinned], files: pushedOld, order: { [`${MAIN}...${OLDMAIN}`]: "behind" }, branch: { sha: HEAD, author: "attacker" } });
+  b.deps.written.set(`${R}#studio-fix/workflows-pinned`, MAIN);
+  assert.match((await F.mergeReady(R, b.deps))[0].reason, /older than ddddddd, which the harness wrote to this branch/);
+  const fixed = await F.applyFix(R, "workflows-pinned", b.deps);
+  assert.equal(fixed.action, "updated", fixed.reason);
+  assert.equal(b.sent.find((x) => x.path.endsWith("/git/trees")).body.tree[0].content, caller(MAIN, "reusable-quality.yml", `# ${LABEL}`));
+  assert.equal(b.deps.written.get(`${R}#studio-fix/workflows-pinned`), MAIN, "the rewrite is recorded");
+  // no stall: the harness wrote OLDMAIN, studio main moved on since; the pull request still merges
+  const c = world({ prs: [pinned], files: pushedOld });
+  c.deps.written.set(`${R}#studio-fix/workflows-pinned`, OLDMAIN);
+  assert.equal((await F.mergeReady(R, c.deps))[0].action, "merged");
+  // a missing caller: the same rule
+  const present = pr({ changed_files: 2, head: { ref: "studio-fix/workflows-present", sha: HEAD, repo: { full_name: R } }, files: [{ filename: QWF, status: "added" }, { filename: SWF, status: "added" }] });
+  const render = (sha) => Object.fromEntries(TEMPLATES.map((t) => [t.path, F.renderTemplate(t.text, sha, LABEL)]));
+  const d = world({ prs: [present], files: { [BASE]: { "package.json": "{}" }, [HEAD]: render(OLDMAIN) } });
+  assert.match((await F.mergeReady(R, d.deps))[0].reason, /no record/);
+  const e = world({ prs: [present], files: { [BASE]: { "package.json": "{}" }, [HEAD]: render(OLDMAIN) }, branch: { sha: HEAD, author: ME } });
+  const re = await F.applyFix(R, "workflows-present", e.deps);
+  assert.equal(re.action, "updated", re.reason);
+  const g = world({ prs: [present], files: { [BASE]: { "package.json": "{}" }, [HEAD]: render(MAIN) } });
+  assert.equal((await F.mergeReady(R, g.deps))[0].action, "merged", "the current main needs no record");
+});
+
+test("applyFix records the studio commit it wrote; deps-npmrc records nothing", async () => {
+  const w = world();
+  await F.applyFix(R, "workflows-current", w.deps);
+  assert.equal(w.deps.written.get(`${R}#studio-fix/workflows-current`), MAIN);
+  const n = world({ files: { [BASE]: { ".npmrc": "ignore-scripts=true\n", "package.json": "{}" } } });
+  assert.equal((await F.applyFix(R, "deps-npmrc", n.deps)).action, "opened");
+  assert.equal(n.deps.written.get(`${R}#studio-fix/deps-npmrc`), undefined);
+});
+
+test("a fix pull request refused for something a rewrite will not fix: one notice after two runs on the same head", async () => {
+  const w = world({ prs: [pr()], files: withHead({ [QWF]: bumped() }), modes: { [QWF]: "120000" } });
+  const first = (await F.mergeReady(R, w.deps))[0];
+  assert.equal(first.action, "skipped");
+  assert.equal(first.told, undefined, "once can be a passing glitch");
+  assert.equal(w.told.length, 0);
+  const second = (await F.mergeReady(R, w.deps))[0];
+  assert.equal(second.told, "notified");
+  assert.match(w.told[0][3], /the harness refuses to merge it: .*not a plain file/);
+  assert.equal(w.told[0][2].url, `https://github.com/${R}/pull/7`);
+  assert.equal((await F.mergeReady(R, w.deps))[0].told, "already", "once per head");
+  assert.equal(w.told.length, 1);
+  // a passing run resets the count; a content mismatch never notifies (the fix run rewrites it)
+  w.w.modes = {};
+  assert.equal((await F.mergeReady(R, w.deps))[0].action, "merged");
+  assert.equal(w.deps.refusals.get(`${R}#7`), undefined);
+  const m = world({ prs: [pr()], files: withHead({ [QWF]: bumped().replace("contents: read", "contents: write") }) });
+  await F.mergeReady(R, m.deps);
+  await F.mergeReady(R, m.deps);
+  assert.equal(m.told.length, 0);
+  // Dependabot pull requests are not ours to chase
+  const dep = pr({ user: { ...F.DEPENDABOT }, head: { ref: "dependabot/github_actions/x", sha: HEAD, repo: { full_name: R } } });
+  const d = world({ prs: [dep], files: withHead({ [QWF]: caller(MAIN, "reusable-quality.yml", "# v2") }), modes: { [QWF]: "120000" } });
+  await F.mergeReady(R, d.deps);
+  await F.mergeReady(R, d.deps);
+  assert.equal(d.told.length, 0);
+});
+
+test("jsonMap keeps a private file in the state folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rf-map-"));
+  try {
+    const m = F.jsonMap(dir, "written");
+    m.set("a", OLD);
+    assert.equal(F.jsonMap(dir, "written").get("a"), OLD);
+    assert.equal(statSync(join(dir, "repo-fix", "written.json")).mode & 0o777, 0o600);
+    m.del("a");
+    m.del("missing");
+    assert.equal(m.get("a"), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
