@@ -220,6 +220,19 @@ config_invalid() {
   done
 }
 
+# config_agent_markers: the agent or CI marker variables set in this environment, space separated (empty when
+# none). Keep in step with AGENT_MARKERS and AGENT_MARKER_PREFIXES in lib/agent-markers.js (a test compares them).
+CONFIG_AGENT_MARKERS="CLAUDECODE CLAUDE_CODE_ENTRYPOINT AI_AGENT STUDIO_AGENT CI GITHUB_ACTIONS"
+CONFIG_AGENT_PREFIXES="CODEX_ CLAUDE_CODE_"
+config_agent_markers() {
+  local n m p found=""
+  for n in $(compgen -e); do
+    for m in $CONFIG_AGENT_MARKERS; do [ "$n" = "$m" ] && found="$found $n"; done
+    for p in $CONFIG_AGENT_PREFIXES; do case "$n" in "$p"*) case " $found " in *" $n "*) ;; *) found="$found $n" ;; esac ;; esac; done
+  done
+  printf '%s' "${found# }"
+}
+
 cmd_config() {
   local sub="${1:-list}" key val reason json=0 a rest=()
   [ "$#" -gt 0 ] && shift
@@ -245,6 +258,16 @@ cmd_config() {
       key="${rest[0]}"
       val="${rest[1]}"
       schema_has "$key" || { say "unknown key: $key (see: studio config list)"; return 2; }
+      # A cli-only key is the Director's, at a terminal: never from an agent or CI session (accident protection,
+      # lib/agent-markers.js; the Console refuses these keys with 403 already).
+      if [ "$(schema_field "$key" 6)" = cli-only ]; then
+        local markers
+        markers="$(config_agent_markers)"
+        if [ -n "$markers" ]; then
+          say "studio config set $key refused: this looks like an agent or CI session (${markers// /, } set). $key is cli-only: only the Director sets it, at a terminal."
+          return 1
+        fi
+      fi
       if ! reason="$(config_validate "$key" "$val")"; then
         say "invalid value for $key: $reason"
         return 2

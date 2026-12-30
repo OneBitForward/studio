@@ -46,7 +46,7 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, readProducts, readSessions, readSessionList, readGuards, PLANNER_ACCEPT, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, PLANNER_ACCEPT, PLANNER_START, PLANNER_STOP } from "./lifecycle-page.js";
 import { DIGEST_RE } from "../lib/planner-guard.js";
 import { homePage, waitingPlanners } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
@@ -198,7 +198,9 @@ const GALLERY = join(HERE, "vendor", "design-system", "gallery", "index.html");
 const TOASTS = {
   checked: "Checked again just now.",
   "planner-started": "The planner started. Attach to it to answer its first prompt.",
+  "planner-started-remote": "The planner started with Remote Control requested: look for it in the Claude app as <product> planner. Its conversation is stored on Anthropic's servers while it is connected. Attach to it once to answer its first prompt.",
   "planner-stopped": "The planner session was stopped.",
+  "planner-remote": "The planner did not start: Remote Control was requested but your Claude Code settings would switch it off, or turn it on although it was not requested. Run studio product start in a terminal to see which setting.",
   "planner-brief": "The planner did not start: fill in the brief first.",
   "planner-cap": "The planner did not start: the most planner sessions allowed are already running.",
   "planner-running": "The planner is already running.",
@@ -216,7 +218,7 @@ const TOASTS = {
   confirmed: "Marked as checked. It now counts as confirmed by you until the confirmation expires.",
 };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is planner-failed.
-const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off" };
+const START_TOASTS = { "brief-template": "planner-brief", "brief-missing": "planner-brief", "brief-too-large": "planner-brief", cap: "planner-cap", running: "planner-running", "no-subscription": "planner-login", "user-allow": "planner-user-allow", "user-settings": "planner-user-settings", "hooks-off": "planner-hooks-off", "remote-unavailable": "planner-remote", "remote-at-startup": "planner-remote" };
 const PLANNER_TIMEOUT_MS = 60_000;
 // A planner-sessions read is reused this long, so quick reloads do not start a process each time.
 const SESSIONS_CACHE_MS = 3_000;
@@ -864,7 +866,7 @@ export function createServer({
     if (validateLifecycle(model).length > 0) return unavailable();
     const [list, sessionList] = await Promise.all([productList(), plannerSessions()]);
     // The menu's count after this read, not the one from before it.
-    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList), readGuards(sessionList)));
+    return html(200, lifecyclePage(model, readProducts(list), { ...ctx, needs: needs() }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // plannerSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
@@ -934,7 +936,7 @@ export function createServer({
       } catch {
         out = null;
       }
-      done = r.code === 0 && out?.ok === true ? "planner-started" : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "planner-failed");
+      done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "planner-started-remote" : "planner-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "planner-failed");
     } else if (url.pathname === PLANNER_ACCEPT) {
       // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
       // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
