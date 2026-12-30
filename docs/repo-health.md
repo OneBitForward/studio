@@ -23,7 +23,8 @@ The setting is command-line only (the dashboard Settings page shows it read-only
 studio repo check [owner/name] [--json]
 ```
 
-Read-only: it only sends `GET` requests through `gh api`. Exit code 1 when any check
+Read-only: it only sends `GET` requests through `gh api`, plus, when the optional read-only GitHub token is stored,
+a fixed list of `GET` requests with that token ([below](#the-read-only-github-token)). Exit code 1 when any check
 fails, 0 otherwise. A repository whose name matches this checkout's `origin` is kind
 `harness`; every other repository is kind `product`. The rules live in
 `config/repo-rules.json`; the explanations (what, why, steps) in
@@ -45,6 +46,10 @@ What can and cannot be read with a non-admin account:
 | Secret scanning, push protection | `security_and_analysis` | not shown, so `manual` |
 | Dependabot alerts, security updates | `vulnerability-alerts`, `automated-security-fixes` | 404 means off or hidden, so `manual` |
 | Review-thread state of open pull requests | GraphQL only | not checked |
+
+With the [read-only GitHub token](#the-read-only-github-token) stored, the six admin-only rows (bypass list,
+workflow token, secret scanning, push protection, Dependabot alerts and security updates) are read with it
+instead and pass or fail on their own.
 
 `studio doctor` adds one line per managed repository from the result of the last
 `studio repo check` (no network access of its own). Each line is a pointer to that
@@ -100,6 +105,110 @@ A check passes only when everything it covers was read and understood:
 - **Default branch CI and coverage** are evaluated for the head commit of the default branch only (push runs of that repository). With no completed run yet the result is `info`. A check run counts only when GitHub Actions (app 15368) reported it.
 - **Shared-workflow text hints:** for product repositories the files in `.github/workflows` and `.github/actions` are also read through the contents API and scanned line by line, only to tell "no caller file at all" (fail) from "not verified by a run yet" (warn) in `workflows-present`. That text never makes anything pass.
 - **Rate limits:** `gh api rate_limit` (free) is read first; below 500 remaining calls the run stops with warnings. After the first rate-limit answer the remaining calls of the run are skipped and shown as warnings. In the dashboard a forced re-check is repeated at most once per minute.
+
+## The read-only GitHub token
+
+The machine's `gh` account has the push role, not admin, so six settings GitHub shows to admins only stay
+"needs you" and must be confirmed by hand every 90 days. One fine-grained personal access token from the
+Director's own (admin) account, with read-only permissions, lets `studio repo check` read them itself.
+
+**Permissions (no write permission of any kind).** Repository permissions: **Administration: Read-only**
+(Metadata: Read-only is added by GitHub automatically). Nothing else: not Contents, not Dependabot alerts, not
+Secret scanning alerts (those read the alerts themselves, which these checks do not need). What each read uses:
+
+| Check | Request with the token | Permission (GitHub's REST documentation) |
+| --- | --- | --- |
+| `workflows-token-permissions` | `GET /repos/{o}/{r}/actions/permissions/workflow` | Administration: read |
+| `dependabot-alerts` | `GET /repos/{o}/{r}/vulnerability-alerts` (204 on, 404 off) | Administration: read |
+| `dependabot-updates` | `GET /repos/{o}/{r}/automated-security-fixes`, or `security_and_analysis` below | Administration: read |
+| `secret-scanning`, `push-protection` | `security_and_analysis` of `GET /repos/{o}/{r}` | Metadata: read for the request; the block is shown to admins (see "Not verified") |
+| `ruleset-bypass` | `bypass_actors` of `GET /repos/{o}/{r}/rulesets/{id}` | Metadata: read for the request; the list is shown only to callers who can edit the ruleset (see "Not verified") |
+
+**Not verified against GitHub.** These permission notes come from GitHub's endpoint documentation as known to
+the implementer; no web reader was available when this was written, and no real token was tried. Two points are
+open: whether `security_and_analysis` appears for a fine-grained token with Administration: Read-only, and whether
+`bypass_actors` appears at all for a read-only token (GitHub documents it only for callers with write access to
+the ruleset). The harness handles both safely: a value GitHub leaves out stays "needs you" with an info row, and
+it never asks for a write permission to get it. After the first check with the token, the "Read-only GitHub
+token" row of each repository shows which settings it could not read.
+
+**Creating it (the Director, once a year).**
+
+1. On GitHub open your avatar, **Settings**, **Developer settings**, **Personal access tokens**, **Fine-grained
+   tokens**, then **Generate new token**.
+2. Token name: `studio github-admin-read`. Description: "Read-only: repository settings for studio repo check".
+3. **Resource owner**: the organisation that owns the managed repositories (it has to allow fine-grained tokens;
+   if it requires approval, an organisation owner approves the request under the organisation's **Settings**,
+   **Personal access tokens**, **Pending requests**).
+4. **Expiration**: a custom date at most one year ahead, or the organisation's maximum if that is shorter.
+5. **Repository access**: **Only select repositories**, and select exactly the managed repositories
+   (`studio repo list`).
+6. **Permissions**, **Repository permissions**: set **Administration** to **Read-only**. Leave every other
+   permission at **No access** (Metadata: Read-only is added and cannot be removed). Set no account permissions.
+7. **Generate token** and copy it (it starts with `github_pat_`). Do not paste it anywhere else.
+8. Store it where the harness reads secrets, like the Telegram bot token:
+   - 1Password backend (default): in the vault `STUDIO_OP_VAULT` (default `Studio`) create an item named exactly
+     `github-admin-read` with the token in its `credential` field (an API Credential item has this field). The
+     harness reads `op://<vault>/github-admin-read/credential`.
+   - Keychain backend (`STUDIO_SECRETS=keychain`): store it in the OS secret store as `studio-github-admin-read`
+     (on macOS:
+     `printf 'add-generic-password -U -s studio-github-admin-read -a %s -w %s\n' "$USER" "$(pbpaste)" | security -i; pbcopy </dev/null`,
+     pasted into a terminal while the token is on the clipboard, so it goes through stdin and not the command line).
+9. Run `studio repo check`, or **Check again** on a repository page in the Console. The six settings now pass or
+   fail on their own; `studio doctor` shows `github-admin-read` with the expiry date.
+
+**When it expires or stops working.** `studio doctor` (and the Console's This machine page) warns 14 days before
+the expiry GitHub reports, and again once GitHub rejects the token. Until it is replaced the six settings simply
+need hand confirmation again (your existing confirmations still count). To renew: on the token's GitHub page use
+**Regenerate token** (same permissions) or create a new one as above, replace the `credential` value of the
+`github-admin-read` item, and run `studio repo check`. When you add a managed repository, add it to the token's
+repository list too; until then its six settings need you, with a row saying GitHub refused the read. To stop using
+the token, delete the item; nothing else changes.
+
+**How the harness uses it.**
+
+- `studio repo check` reads `github-admin-read` through `studio secrets` and, when it is stored, pipes it to the check's stdin. It is
+  never in the environment, argv, a file, a log, the repository health cache, an error message or the Console,
+  and the programs the check starts (`gh`, `git`) never get it. It is read only when repositories are managed.
+  Agents do not get it in their environment: it is not in `config/secrets.map`, so `studio secrets run` never
+  passes it. (An agent that runs `studio repo check` gets the results, not the token.)
+- Requests with the token are `GET` only, to `https://api.github.com` only, for the five endpoint shapes in the
+  table and only for repositories in `STUDIO_REPOS` (`ADMIN_PATHS` in `lib/github-admin-read.js`; anything else is
+  refused before it is sent). Redirects are never followed. The repository read goes first as a probe; after a 401
+  no other request is sent. `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `NODE_USE_ENV_PROXY`,
+  `NODE_TLS_REJECT_UNAUTHORIZED`, `OPENSSL_CONF`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the proxy variables
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, also lowercase) are removed from the check's environment
+  only when a token is stored and piped in (`gh` in that check then runs without a proxy too); without a token
+  the check's environment is unchanged, so a machine that needs a proxy keeps working. With TLS verification
+  switched off the token is not sent.
+- Only a fine-grained token (`github_pat_...`) is used. A classic token (`ghp_...`), or any answer that reports
+  OAuth scopes (only classic tokens have them), stops its use and `studio doctor` fails `github-admin-read`: a
+  classic token with the `repo` scope can write everywhere. GitHub does not let a fine-grained token read its own
+  permissions, and the `permissions` object of a repository answer reflects the account's role (admin for the
+  Director), not the token's, so neither can prove the token is read-only; the harness never tests by trying a
+  write. Check on the token's GitHub page that every permission says Read-only.
+- A check is replaced by the token's reading only while it is "needs you" for an admin-only reason, and only when
+  the answer is conclusive: the same expected values as the hand confirmation (bypass list empty, otherwise a
+  warning; workflow token `read` and approval off; secret scanning, push protection and Dependabot security
+  updates `enabled`, paused is a warning; Dependabot alerts exactly 204, any other success status is not
+  conclusive). An empty bypass list passes only when every ruleset answer also carries
+  `current_user_can_bypass: "never"`, so the same answer confirms that nobody, the caller included, can bypass;
+  without that field, or with any other value, the empty list is not trusted and the item stays "needs you". A failing value is a FAIL with the usual fix,
+  which only an admin can make. A 404 for Dependabot alerts counts as off only when the token showed in the same
+  check that it may read the repository's settings (the workflow settings or `security_and_analysis` answered);
+  otherwise it is not conclusive.
+- A read that is refused (401, 403, 404, expired, a missing permission, an organisation that blocks fine-grained
+  tokens or has not approved this one), fails (timeout, redirect, rate limit, unexpected answer) or leaves the value
+  out keeps the hand-confirmation item, so its confirmation still counts, and adds one row per repository,
+  `admin-read-token` ("Read-only GitHub token", under Access): "The read-only GitHub token could not read *setting*:
+  *reason*. Fix the token or confirm by hand." It is a warning, or info when GitHub only left a value out. It is
+  never a pass. After a 401 the token is not sent again in that check.
+- Confirmations are unchanged: one recorded by hand keeps its record and audit lines, and simply has no effect
+  while the token reads that setting (the item is no longer "needs you"). `studio confirm` itself does not use
+  the token.
+- `studio repo check --json` adds `adminToken` (`shape`, `used`, `rejected`, `scopes`, `insecure`, `ok`,
+  `refused`, `expiresAt` from the `github-authentication-token-expiration` header) when a token was stored, and
+  the cache keeps the same facts for `studio doctor`; checks read with the token carry `via: "admin-token"`.
 
 ## Confirming what GitHub hides
 

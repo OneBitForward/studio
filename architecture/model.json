@@ -1104,7 +1104,7 @@
       "name": "Repository health",
       "short": "Repository health",
       "purpose": "A report, in the terminal and on a Console page per repository, of whether each managed repository follows the harness rules.",
-      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add). Where GitHub shows a setting to admins only, you can check it by hand on GitHub and record that with Mark as checked on its Console page (90 days) or studio confirm repo (up to 180 days): the item then counts as confirmed by you instead of needing you. The confirmation is bound to the repository's id, its default branch and the check's text, so a change makes it need you again.",
+      "description": "Repository health reads each managed GitHub repository (read-only) and reports what is wrong and how to fix it step by step: required checks, branch rules, the shared gates and their versions, workflow pinning, the workflow token settings, branch cleanup, the npm install settings in .npmrc and open pull requests. The shared gates are verified from GitHub's own run records, not from file text. Pinning of the other actions is verified by reading the workflow files at the default branch head commit and parsing them with the same YAML scanner the CI gate uses; anything it could not read is a warning, never a pass. Settings only an admin can see are marked Needs you instead of passing. It reports; GitHub enforces. Which repositories are managed is set on the command line (studio repo add). Where GitHub shows a setting to admins only, you can check it by hand on GitHub and record that with Mark as checked on its Console page (90 days) or studio confirm repo (up to 180 days): the item then counts as confirmed by you instead of needing you. The confirmation is bound to the repository's id, its default branch and the check's text, so a change makes it need you again. With the optional read-only GitHub token (a fine-grained token from the Director's account with Administration read only, secret github-admin-read) those settings are read and pass or fail on their own; a read the token cannot make keeps the hand confirmation.",
       "status": "live",
       "evidence": [
         {
@@ -1162,6 +1162,10 @@
         {
           "type": "file",
           "value": "lib/confirm-cli.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/github-admin-read.js"
         }
       ],
       "col": 0,
