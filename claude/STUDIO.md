@@ -29,6 +29,9 @@ These rules apply to every project on this machine.
 - Put a short summary and a link in questions, never secrets, customer data or code.
 - Never answer or approve a Director question yourself, and never withdraw one (`studio questions withdraw` is the Director's alone).
 
+## Lessons
+- Record a lesson with `studio lesson add` when the Director corrects you, a review or gate sends work back for a reason likely to recur, or a failure cost real time. One per cause, no routine nits, never secrets, customer data or code. Only the Director removes lessons.
+
 ## Spend and data
 - Spend stays inside the Claude subscription. Never use a paid API key.
 - Local models never send data off the machine.

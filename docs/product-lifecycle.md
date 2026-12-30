@@ -335,6 +335,7 @@ Between the planner and you, in every stage. The planner never guesses about som
 5. When you answer changes to an approval, the planner asks one follow-up question without options, and you say in your own words what should change (up to 1000 characters, in the session, in Telegram, in the Console or at the terminal; it is only a description of the changes and never approves anything). It then asks for approval again with a new question. _(planner session, you)_
 6. The planner picks up your answer with studio answer get and continues. If you withdrew the question instead (in the Console or with studio questions withdraw), it never re-asks that question: it tells you in its session and asks how to go on with a new question. _(planner session)_
 7. Lasting decisions are written into STATUS.md under Decisions, so the next session knows them. _(planner session)_
+8. When your answer corrects something the planner got wrong, it also records a lesson with studio lesson add: what went wrong and what fixed it, listed on the Lessons page of the Console. _(planner session)_
 
 ## Where you answer
 

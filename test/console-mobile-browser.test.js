@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { ask, state as questionState } from "../lib/director.js";
+import { addLesson } from "../lib/lessons.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ const PAGES = [
   ["machine", "/health/machine"],
   ["repository", "/health/repos/example-org/example-repo-with-a-very-long-name-that-must-wrap-on-a-phone"],
   ["questions", "/questions"],
+  ["lessons", "/lessons"],
   ["settings", "/settings"],
   ["architecture", "/architecture"],
   ["brief-form", "/products/new"],
@@ -66,6 +68,9 @@ test("headless Chrome at phone widths: no sideways scroll, one vertical scroller
   mkdirSync(join(stateDir, "director"), { recursive: true, mode: 0o700 });
   chmodSync(stateDir, 0o700);
   ask(stateDir, { project: "example-project", action: "question", summary: "Which database should the first product use, and why?", options: ["SQLite", "Postgres"], tier: "chat" }, new Date());
+  // Two lessons, one with a long unbroken title, so the Lessons page is checked with real cards.
+  addLesson(stateDir, { stage: "build", kind: "review", title: "A gate sent the page back: a value was printed without escaping", what: "The title was printed raw.\nThe gate caught it.", fix: "Every value goes through esc().", ref: "#12" }, { source: "planner" });
+  addLesson(stateDir, { stage: "harness", kind: "failure", title: `Lock-timeout-in-a-very-long-unbroken-word-${"x".repeat(40)}`, what: "w", fix: "f" }, { source: "agent" });
   writeFileSync(stub, `#!/usr/bin/env node
 const a = process.argv.slice(2);
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };

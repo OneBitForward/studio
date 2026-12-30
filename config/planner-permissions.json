@@ -137,6 +137,10 @@
     {
       "rule": "Bash(studio web-guidance retrieve *)",
       "reason": "Read guidance entries found by a search; inside the sandbox, offline."
+    },
+    {
+      "rule": "Bash(studio lesson add *)",
+      "reason": "Record a lesson when the Director corrects the work or a review, gate or failure sends it back (outside the sandbox: it appends to the state folder)."
     }
   ],
   "deny": [
@@ -184,6 +188,11 @@
       "rule": "Bash(studio link*)",
       "spellings": true,
       "reason": "Changes the Claude config and the harness rules."
+    },
+    {
+      "rule": "Bash(studio lesson remove*)",
+      "spellings": true,
+      "reason": "Only the Director removes a lesson."
     },
     {
       "rule": "Bash(tmux*)",

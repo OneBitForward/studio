@@ -15,6 +15,7 @@ export const APP = "Studio Console";
 export const HOME = "/";
 const NAV = [
   ["/questions", "questions", "Questions", "info"],
+  ["/lessons", "lessons", "Lessons", "pass"],
   ["/settings", "settings", "Settings", "menu"],
   ["/architecture", "architecture", "Architecture", "monitor"],
   ["/lifecycle", "lifecycle", "Product lifecycle", "help"],

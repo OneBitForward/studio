@@ -208,3 +208,19 @@ Blocked means: an exception is needed (dependency, age, security), a reviewer is
 2. Report it plainly: what is blocked, why, what you need. Use `studio ask` (the honest `--action`; `--kind blocker` only if nothing else can continue).
 3. Write it under Next step in `STATUS.md`.
 4. Continue with independent work.
+
+## 5. Lessons
+
+Record a lesson with `studio lesson add` when:
+
+- the Director corrects something you produced, or answers a question in a way that shows you misunderstood (`--kind correction`);
+- a review, gate or check sends your work back for a reason likely to recur (`--kind review`);
+- a tool or process failure cost real time (`--kind failure`).
+
+One lesson per cause, not per symptom. Do not record routine review nits. Never include secrets, customer data or code: describe the cause and the fix in words and point to the PR or Q ref.
+
+```sh
+studio lesson add --stage <stage> --kind correction --product <name> "<short title>" --what "<what went wrong>" --fix "<what fixed it>" --ref Q-12
+```
+
+`--stage` is the stage you are in (brief, spec, architecture, build, launch, maintain; harness for the studio's own tools). Run it on its own with the text as arguments: with stdin, a pipe or a redirect it runs inside the sandbox and fails. Never run `studio lesson remove`: only the Director removes lessons.

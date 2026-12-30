@@ -658,6 +658,52 @@
       "col": 3
     },
     {
+      "id": "lessons",
+      "layer": "foundations",
+      "name": "Lessons",
+      "short": "Lessons",
+      "purpose": "What went wrong and what fixed it, recorded each time so the studio can learn from it.",
+      "description": "When you correct an agent, a review or gate sends work back for a reason likely to recur, or a tool or process failure costs real time, the agent records a lesson with studio lesson add: the stage, the kind (correction, review, failure or idea), the product, a short title, what went wrong, what fixed it and a link to the PR or question. Planners do it from inside their sandbox, like studio ask. Each lesson gets a reference such as L-7, the time, where it came from and the studio version. Every field has a limit, and text that looks like a secret, an email address or code is refused. Any agent may add a lesson; only you remove one, in Studio Console or with studio lesson remove (refused in agent sessions). The Console's Lessons page lists them newest first, filtered by product, stage and kind, with a form to add one. This is the first half of The Loop: lessons are collected now, and analysing them comes later.",
+      "status": "live",
+      "evidence": [
+        {
+          "type": "command",
+          "value": "lesson"
+        },
+        {
+          "type": "file",
+          "value": "lib/lessons.js"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/lessons-page.js"
+        },
+        {
+          "type": "route",
+          "value": "/lessons"
+        },
+        {
+          "type": "route",
+          "value": "/lessons/add"
+        },
+        {
+          "type": "route",
+          "value": "/lessons/remove"
+        },
+        {
+          "type": "file",
+          "value": "docs/lessons.md"
+        },
+        {
+          "type": "file",
+          "value": "config/planner-permissions.json"
+        }
+      ],
+      "try": [
+        "bin/studio lesson list"
+      ]
+    },
+    {
       "id": "local-models",
       "layer": "foundations",
       "name": "Local models (Ollama)",
@@ -1194,13 +1240,17 @@
       "name": "The Loop",
       "short": "The Loop",
       "purpose": "The studio learns from each correction so the same mistake does not repeat.",
-      "description": "Today agents record a rule and a regression test by hand when a correction exposes a recurring failure (see AGENTS.md). The Loop will collect these lessons and propose rule changes, which as harness rules need your approval.",
+      "description": "Lessons are collected today (see Lessons): every correction, sent-back review and costly failure, recorded by the agents. The Loop will analyse them and propose rule changes, which as harness rules need your approval. Until then agents record the rule and a regression test by hand when a correction exposes a recurring failure (see AGENTS.md).",
       "status": "planned",
       "evidence": [],
       "groundwork": [
         {
           "type": "file",
           "value": "AGENTS.md"
+        },
+        {
+          "type": "file",
+          "value": "lib/lessons.js"
         }
       ]
     }
@@ -1347,6 +1397,11 @@
       "from": "remote-access",
       "to": "dashboard",
       "label": "forwards only your login, from the devices you chose"
+    },
+    {
+      "from": "lessons",
+      "to": "learning-loop",
+      "label": "lessons feed the planned Loop"
     }
   ],
   "boundaries": [
