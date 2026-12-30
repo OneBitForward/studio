@@ -38,7 +38,7 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
     "studio ask *", "studio answer get *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
     "studio product status *", "studio product check *", "studio product preview *", "studio product approval status *", "studio product list", "studio product list *", "studio notify *",
     "studio product commit pantry -m *", "studio product install pantry", "studio product research pantry", "studio product research status pantry", "studio product research show pantry",
-    "studio product approval request pantry *", "studio lesson add *", "studio costs list *",
+    "studio product approval request pantry *", "studio lesson add *", "studio costs list", "studio costs list *",
   ]);
   // Each is an allow rule of the session, so an exclusion never runs anything that would otherwise ask.
   const rules = P.sessionRules(catalogue, "pantry");

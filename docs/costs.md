@@ -12,10 +12,10 @@ The cost ledger records what the studio and its products cost in real money: hos
 - `--currency`: `EUR`, `USD`, `GBP`, `RON` or `CHF`. The default is the `STUDIO_CURRENCY` setting (EUR unless changed in Settings).
 - `--cadence`: `one-off`, `monthly` or `yearly`.
 - `--starts` (default today), `--renews` (the next renewal day, monthly and yearly only), `--ends` (optional, the last day). Days are `YYYY-MM-DD`. A cost that starts after today counts in no sum until that day (the page shows "Starts …"); a cost whose last day has passed counts in none and never warns about a renewal, even while it is still marked active (the page shows "Ended …").
-- `--approval` (optional): the question it was approved in (`Q-12`). `--note` (optional): at most 200 characters.
+- `--approval` (optional): a question to link (`Q-12`). It shows as "Approved in" only when that question is the Director's accepted Approve of a spend question for this exact cost; otherwise as "Linked". An entry that an approval created keeps that question's ref for good: an edit cannot change or clear it. `--note` (optional): at most 200 characters.
 - Its status: `active` or `ended`.
 
-Text never holds secrets, card numbers, email addresses, code or markup: such text is refused. That is a hygiene check, not a guarantee, so the rule is not to write them.
+Text never holds secrets, payment card numbers (13 to 19 digits, together or in groups of three or more, that pass the Luhn check), email addresses, code or markup: such text is refused, in a spend question's words too. That is a hygiene check, not a guarantee, so the rule is not to write them.
 
 ## Where entries come from
 
@@ -46,7 +46,7 @@ studio costs list [--product P] [--category C] [--json]
 studio costs show C-7 [--json]      # with its history
 ```
 
-Agents may read the ledger. A planner session may run `studio costs list` (the only costs rule in its allowlist) and reads only its own product's costs: the product is filled in from the session (the kickoff worktree it works in), and another `--product` is refused, as is `studio costs show` of another product's entry. Shared `studio` costs are not shown to it.
+Agents may read the ledger. A planner session may run `studio costs list`, bare or with options (the only costs rules in its allowlist) and reads only its own product's costs: the product is filled in from the session (the kickoff worktree it works in), and another `--product` is refused, as is `studio costs show` of another product's entry. Shared `studio` costs are not shown to it.
 
 The Console's **Costs** page (in the Work group, after Lessons) shows, in this order:
 

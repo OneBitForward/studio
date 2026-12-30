@@ -253,7 +253,24 @@ test("a spend question shows its cost on the card; the Director's Approve in the
   assert.equal(list.length, 1);
   assert.deepEqual([list[0].origin, list[0].approval, Boolean(list[0].unbacked)], ["approval", q.ref, false]);
   r = await request("/costs");
-  assert.match(r.body, new RegExp(`<td data-label="Approved in"><span class="studio-cost-cell"><a class="ob-link" href="/questions">${q.ref}</a></span></td>`));
+  assert.match(r.body, new RegExp(`<td data-label="Question"><span class="studio-cost-cell">Approved in <a class="ob-link" href="/questions">${q.ref}</a></span></td>`));
+  // Its edit form keeps the question that created it, and cannot change it.
+  r = await request(`/costs?entry=${list[0].id}`);
+  assert.match(r.body, new RegExp(`<input type="hidden" name="approval" value="${q.ref}"><p class="ob-text-secondary">Approved in <code>${q.ref}</code>, the question that created this cost; that reference cannot change\\.</p>`));
+  assert.doesNotMatch(r.body, /id="cx-approval"/);
+  r = await post("/costs/edit", { ...VALID, id: list[0].id, approval: "Q-99", what: "Web hosting" });
+  assert.equal(r.status, 422);
+  assert.match(r.body, /that reference cannot be changed or cleared/);
+  r = await post("/costs/edit", { ...VALID, id: list[0].id, approval: q.ref, amount: "12", what: "Web hosting", category: "hosting", provider: "Provider X" });
+  assert.equal(r.status, 303, "an edit that keeps the reference is fine");
+  // A hand-added entry that names a question is only "linked" unless that question approved this very cost.
+  C.addCost(stateDir, { ...VALID, approval: q.ref, amount: "99" }, { source: "console", known: ["tally"], now: new Date(T0), today: TODAY });
+  C.addCost(stateDir, { ...VALID, approval: "Q-77" }, { source: "console", known: ["tally"], now: new Date(T0), today: TODAY });
+  r = await request("/costs");
+  assert.match(r.body, /<td data-label="Question"><span class="studio-cost-cell">Linked <code>Q-77<\/code><\/span><\/td>/);
+  assert.match(r.body, new RegExp(`<td data-label="Question"><span class="studio-cost-cell">Linked <a class="ob-link" href="/questions">${q.ref}</a></span></td>`));
+  r = await request("/costs?entry=C-3");
+  assert.match(r.body, /<dt>Linked question<\/dt><dd><code>Q-77<\/code> <span class="ob-text-secondary">\(not confirmed as the approval of this cost\)<\/span>/);
   assert.ok(plain.ref);
 });
 

@@ -631,3 +631,47 @@ test("a spend question and a gate approval (spec, validation, ...) never mix: sp
   assert.equal(C.syncApprovals(st, { now: NOW }).length, 1);
   assert.ok(readdirSync(st).includes("costs"));
 });
+
+test("payment card numbers are refused in what, provider and note (entries and spend questions); dates, amounts and order numbers are not", () => {
+  const st = fresh();
+  const cards = ["4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111", "3782-822463-10005", "5500 0000 0000 0004"];
+  for (const card of cards) {
+    for (const field of ["what", "provider", "note"]) assert.throws(() => add(st, { [field]: `paid with ${card}` }), new RegExp(`${field} looks like it contains a payment card number`), `${field} ${card}`);
+    assert.throws(() => askSpend(st, { what: `card ${card}` }), /--what looks like it contains a payment card number/);
+    assert.throws(() => askSpend(st, { provider: card }), /--provider looks like it contains a payment card number/);
+  }
+  for (const fine of ["Renewed 2026-12-30, next 2027-12-30", "€1,200.50 a year", "Order 123456789012", "Invoice 4111111111111112", "Order ORD-2026-000123", "Ref 12 34 56 78 90 12 34 56", "Plan 2026 12 30 1200"]) {
+    assert.equal(add(st, { note: fine }).note, fine, fine);
+  }
+  assert.equal(S.cardNumber("4111111111111111"), true);
+  assert.equal(S.cardNumber("2026-12-30 2027-01-05"), false);
+});
+
+test("an approval entry's question ref never changes; a hand-added ref is confirmed only by a matching spend Approve", async () => {
+  const st = fresh();
+  const q = askSpend(st, {});
+  approve(st, q.ref);
+  const [row] = C.syncApprovals(st, { now: NOW });
+  for (const approval of ["Q-99", ""]) {
+    assert.throws(() => C.editCost(st, row.id, { approval }, { source: "console", known: KNOWN, now: NOW, today: TODAY }), /cannot be changed or cleared/);
+    const r = await cli(["edit", row.id, "--approval", approval], { stateDir: st });
+    assert.equal(r.code, 2);
+  }
+  C.editCost(st, row.id, { approval: q.ref, note: "kept" }, { source: "console", known: KNOWN, now: NOW, today: TODAY });
+  // Hand-added: the same cost with the approved question's ref is confirmed; another amount, or an unknown ref, is linked.
+  add(st, { approval: q.ref });
+  add(st, { approval: q.ref, amount: "99" });
+  add(st, { approval: "Q-77" });
+  const byId = Object.fromEntries(entries(st).map((e) => [e.id, e]));
+  assert.deepEqual([row.id, "C-2", "C-3", "C-4"].map((id) => byId[id].approvalConfirmed), [true, true, false, false]);
+  const r = await cli(["list"], { stateDir: st });
+  assert.match(r.out, /\nC-4\tactive\ttally\thosting\t€12\.00 a month\t-\tlinked Q-77\t/);
+  assert.match(r.out, new RegExp(`\\n${row.id}\\tactive\\ttally\\thosting\\t€12\\.00 a month\\t-\\tapproved ${q.ref}\\t`));
+});
+
+test("planner allowlist: studio costs list in its bare form and with options, nothing broader", async () => {
+  const P = await import("../lib/planner.js");
+  assert.equal(P.allowFamilyOf("Bash(studio costs list)"), "studio-costs-read");
+  assert.equal(P.allowFamilyOf("Bash(studio costs list *)"), "studio-costs-read");
+  for (const r of ["Bash(studio costs *)", "Bash(studio costs list*)", "Bash(studio costs add *)", "Bash(studio costs show *)"]) assert.notEqual(P.allowFamilyOf(r), "studio-costs-read", r);
+});

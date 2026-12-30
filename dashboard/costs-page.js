@@ -49,6 +49,9 @@ const day = (d) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `<t
 const refLink = (ref, knownQuestion) => (typeof ref === "string" && QREF_RE.test(ref) ? (knownQuestion(ref) ? `<a class="ob-link" href="/questions">${esc(ref)}</a>` : `<code>${esc(ref)}</code>`) : "");
 
 // statusBadge(e, today): a cost that starts later or whose last day has passed counts in no sum, so it says so.
+// refCell: "Approved in Q-n" only when the question store backs it (lib/costs.js approvalConfirmed), else "Linked Q-n".
+const refCell = (e, refs) => `${e.approvalConfirmed ? "Approved in" : "Linked"} ${refLink(e.approval, refs.knownQuestion)}`;
+
 function statusBadge(e, today) {
   if (e.unbacked) return badge("fail", "Not backed by an approval");
   if (e.status !== "active") return badge("info", "Ended");
@@ -119,11 +122,11 @@ ${td("Category", esc(CATEGORY_LABELS[e.category]))}
 ${td("Amount", `${money(e.amountMinor, e.currency)} ${cadenceWord(e)}`, "studio-cost-num")}
 ${td("Status", statusBadge(e, view.today))}
 ${td("Renews", e.renews ? day(e.renews) : e.ends ? `ends ${day(e.ends)}` : "&ndash;")}
-${td("Approved in", e.approval ? refLink(e.approval, refs.knownQuestion) : "&ndash;")}
+${td("Question", e.approval ? refCell(e, refs) : "&ndash;")}
 </tr>`).join("\n");
   const table = `<table class="ob-table studio-cost-table">
 <caption id="cost-table-h" class="ob-visually-hidden">Cost entries</caption>
-<thead><tr><th scope="col">Entry</th><th scope="col">What</th><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Renews</th><th scope="col">Approved in</th></tr></thead>
+<thead><tr><th scope="col">Entry</th><th scope="col">What</th><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Renews</th><th scope="col">Question</th></tr></thead>
 <tbody>${rows}</tbody>
 </table>`;
   return `<section class="studio-section" aria-labelledby="cost-entries-h">
@@ -139,7 +142,7 @@ const field = (id, label, control, hint = "", required = false) => `<div class="
 const text = (id, name, value, { max, required = false, pattern = "", inputmode = "", hint = false, type = "text" } = {}) =>
   `<input class="ob-input" type="${type}" id="${id}" name="${name}"${max ? ` maxlength="${max}"` : ""}${required ? " required" : ""}${pattern ? ` pattern="${esc(pattern)}"` : ""}${inputmode ? ` inputmode="${inputmode}"` : ""} autocomplete="off"${hint ? ` aria-describedby="${id}-hint"` : ""} value="${esc(value)}">`;
 
-function entryFields(prefix, v, { products, currency, edit = false }) {
+function entryFields(prefix, v, { products, currency, edit = false, lockedApproval = "" }) {
   const s = (k) => (typeof v[k] === "string" ? v[k] : "");
   const productOptions = [{ value: SHARED, label: "Shared by the studio" }, ...products.filter((p) => p !== SHARED).map((p) => ({ value: p, label: p }))];
   const clear = edit ? " Leave empty to clear it." : "";
@@ -164,7 +167,7 @@ ${field(`${prefix}-ends`, "Ends", text(`${prefix}-ends`, "ends", s("ends"), { ty
 </div>
 </fieldset>
 <div class="studio-cost-row">
-${field(`${prefix}-approval`, "Approved in", text(`${prefix}-approval`, "approval", s("approval"), { pattern: "Q-[1-9][0-9]{0,8}", hint: true }), `A question ref such as Q-12, if you approved it there.${clear}`)}
+${lockedApproval ? `<div class="ob-field">${hidden("approval", lockedApproval)}<p class="ob-text-secondary">Approved in <code>${esc(lockedApproval)}</code>, the question that created this cost; that reference cannot change.</p></div>` : field(`${prefix}-approval`, "Question", text(`${prefix}-approval`, "approval", s("approval"), { pattern: "Q-[1-9][0-9]{0,8}", hint: true }), `A question ref such as Q-12, to link it. It shows as approved only when that question is your Approve of this exact cost.${clear}`)}
 ${field(`${prefix}-note`, "Note", text(`${prefix}-note`, "note", s("note"), { max: TEXT_LIMITS.note, hint: true }), `Up to ${TEXT_LIMITS.note} characters.${clear}`)}
 </div>`;
 }
@@ -205,14 +208,14 @@ function entryDetail(e, ctx, filter, opts, refs, today, { values, error = "", wh
 <header class="ob-card__header studio-question__head">${statusBadge(e, today)}<h2 class="ob-card__title" id="cost-entry-h"><code>${esc(e.id)}</code> ${esc(e.what)}</h2></header>
 <div class="ob-card__body ob-stack">
 ${unbacked}${which === "end" && error ? callout("danger", "Not ended", error, { role: "alert" }) : ""}
-<dl class="studio-values"><div><dt>Product</dt><dd>${esc(productLabel(e.product))}</dd></div><div><dt>Category</dt><dd>${esc(CATEGORY_LABELS[e.category])}</dd></div><div><dt>Amount</dt><dd>${money(e.amountMinor, e.currency)} ${cadenceWord(e)}</dd></div>${e.provider ? `<div><dt>Provider</dt><dd>${esc(e.provider)}</dd></div>` : ""}<div><dt>Starts</dt><dd>${day(e.starts)}</dd></div>${e.approval ? `<div><dt>Approved in</dt><dd>${refLink(e.approval, refs.knownQuestion)}</dd></div>` : ""}</dl>
+<dl class="studio-values"><div><dt>Product</dt><dd>${esc(productLabel(e.product))}</dd></div><div><dt>Category</dt><dd>${esc(CATEGORY_LABELS[e.category])}</dd></div><div><dt>Amount</dt><dd>${money(e.amountMinor, e.currency)} ${cadenceWord(e)}</dd></div>${e.provider ? `<div><dt>Provider</dt><dd>${esc(e.provider)}</dd></div>` : ""}<div><dt>Starts</dt><dd>${day(e.starts)}</dd></div>${e.approval ? `<div><dt>${e.approvalConfirmed ? "Approved in" : "Linked question"}</dt><dd>${refLink(e.approval, refs.knownQuestion)}${e.approvalConfirmed ? "" : ` <span class="ob-text-secondary">(not confirmed as the approval of this cost)</span>`}</dd></div>` : ""}</dl>
 <h3 class="studio-subhead">History</h3>
 <div class="studio-cost-wrap">${tableScroll(`History of ${e.id}`, historyTable)}</div>
 <details class="studio-withdraw"${editError ? " open" : ""}><summary>Edit this cost</summary>
 <form method="post" action="${COSTS_EDIT}" class="studio-lesson-add__form studio-cost-edit">${hidden("csrf", ctx.csrf)}${hidden("id", e.id)}${filterFields(filter)}
 ${editError ? callout("danger", "Not saved", editError, { role: "alert" }) : ""}
 <p class="ob-text-secondary">A change is a new revision: the history keeps every earlier one.</p>
-${entryFields("cx", values ?? asValues(e), { ...opts, edit: true })}
+${entryFields("cx", values ?? asValues(e), { ...opts, edit: true, lockedApproval: e.origin === "approval" ? e.approval : "" })}
 <div><button type="submit" class="ob-button ob-button--primary">Save changes</button></div>
 </form>
 </details>

@@ -163,6 +163,10 @@
       "reason": "Record a lesson when the Director corrects the work or a review, gate or failure sends it back (outside the sandbox: it appends to the state folder)."
     },
     {
+      "rule": "Bash(studio costs list)",
+      "reason": "The same as studio costs list with options (below), in its bare form: this product's own costs only."
+    },
+    {
       "rule": "Bash(studio costs list *)",
       "reason": "Read this product's own costs before asking for a spend (other products refused). Outside the sandbox: it reads the state folder, and records a cost the Director already approved."
     }
