@@ -23,7 +23,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(html, /<a class="ob-nav__link" href="\/lifecycle" aria-current="page">[^]*?Product lifecycle<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="\/architecture.css">\n<link rel="stylesheet" href="\/lifecycle.css">/, "reuses the Architecture styles");
   assert.match(html, /<h1>How a product goes from idea to live<\/h1>/);
-  assert.match(html, /3 live &middot; 3 partly built &middot; 0 planned/);
+  assert.match(html, /4 live &middot; 2 partly built &middot; 0 planned/);
   assert.match(html, /<div class="arch lc" data-lc data-lc-stages="brief spec architecture build launch maintain">/);
   assert.ok(!/data-arch[ >]/.test(html), "the Architecture script does not start here");
   assert.match(html, /<svg class="map-svg lc-svg" [^>]*role="group" aria-labelledby="lc-map-h" aria-describedby="lc-map-desc">/);
@@ -32,7 +32,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
     assert.ok(html.includes(`href="#stage-${s.id}" data-stage="${s.id}"`), `${s.id} is selectable in the diagram`);
   }
   // Status in form and words: a pill with an icon, and the node class.
-  assert.match(html, /<a class="node lc-node s-partly" href="#stage-brief" data-stage="brief" aria-label="Stage 1, Brief: Partly built">/);
+  assert.match(html, /<a class="node lc-node s-live" href="#stage-brief" data-stage="brief" aria-label="Stage 1, Brief: Live">/);
   assert.match(html, /<span class="ob-badge ob-badge--warning arch-status" data-status="partly"><svg[^]*?<\/svg>Partly built<\/span>/);
   // The two loops, drawn and described.
   assert.equal((html.match(/class="edge lc-loop"/g) ?? []).length, 2, "review loop over Build and Maintain");
@@ -209,12 +209,12 @@ test("diagram: layout, description, narrow stack and labels", () => {
   assert.deepEqual(l.gates.map((g) => [g.stage, g.telegram]), [["spec", true], ["architecture", true], ["launch", false]]);
   assert.equal(l.arrows.length, 5);
   const d = lifecycleDescription(MODEL);
-  assert.match(d, /^The stages run from left to right: 1, Brief \(Partly built\); 2, Spec and prototype \(Live\)/);
-  assert.match(d, /Launch ends with your approval \(terminal only\)/);
+  assert.match(d, /^The stages run from left to right: 1, Brief \(Live\); 2, Spec and prototype \(Live\)/);
+  assert.match(d, /Launch ends with your approval \(console or terminal\)/);
   assert.match(d, /A review loop runs inside Build and Maintain/);
   const stack = renderLifecycleStack(MODEL);
   assert.match(stack, /<ol class="lc-stack" aria-label="The stages, in order">/);
-  assert.match(stack, /You approve: Terminal only/);
+  assert.match(stack, /You approve: Console or terminal/);
   assert.equal(gateLabel({ kind: "planner" }), "");
   assert.match(lcBadge("weird"), /data-status="planned"/);
   // A model without loops or approvals still draws.
