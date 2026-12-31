@@ -309,7 +309,7 @@ export function webLine(name, web, ctx) {
   if (!web) return "";
   const refused = web.refusedCap ? `, ${esc(String(web.refused))} refused (its limit: further calls are refused)` : web.refused ? `, ${esc(String(web.refused))} refused` : "";
   const chars = Number.isSafeInteger(web.chars) && web.chars > 0 ? `, ${esc(plural(web.chars, "character", "characters"))}` : "";
-  return `<p class="small"><strong>Web:</strong> ${esc(plural(web.searches, "search", "searches"))}, ${esc(plural(web.reads, "page read", "pages read"))}${chars}${refused} in this session.</p>${cmd(`studio product web-log ${name}`, ctx, "See what it searched and read")}`;
+  return `<p class="small"><strong>Web:</strong> ${esc(plural(web.searches, "search", "searches"))}, ${esc(plural(web.reads, "page read allowed", "page reads allowed"))}${chars}${refused} in this session.</p>${cmd(`studio product web-log ${name}`, ctx, "See what it searched and read")}`;
 }
 
 // readGuards: name -> { guard, pending } for the Lifecycle page's cards (empty when the sessions cannot be read).

@@ -14,7 +14,7 @@ import * as H from "../lib/product-lead-web-hook.js";
 import * as P from "../lib/product-lead.js";
 import { docsUrlProblem, leadFetchProblem, localHostProblem, normaliseUrl, validDocsHost } from "../lib/web-policy.js";
 import { serverCommand } from "../lib/research-mcp.js";
-import { hasTmux, sandbox } from "./product-lead-fixtures.js";
+import { hasTmux, sandbox, TMUX } from "./product-lead-fixtures.js";
 import { main } from "../lib/product.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -193,6 +193,58 @@ test("launch: settings add the web hook and deny rules; no rule allows an MCP to
   bad((c) => c.settings.hooks.PermissionRequest.push(structuredClone(c.settings.hooks.PermissionRequest[0])), "two PermissionRequest hooks");
   bad((c) => (c.settings = { ...settings(false), hooks: { ...settings(false).hooks, PermissionRequest: [W.permissionGroup()] } }), "a PermissionRequest hook without the web hook");
   bad((c) => (c.mcp.mcpServers.planted = { type: "stdio", command: "/bin/sh", args: [], env: {} }), "another server");
+});
+
+test("start: a failed start leaves the previous web session as it was; a good one then replaces it, day caps kept", { skip: !hasTmux && "tmux is not installed" }, async () => {
+  const sb = sandbox();
+  const bin = realpathSync(mkdtempSync(join(tmpdir(), "studio-faketmux-")));
+  try {
+    await sb.product("pantry");
+    const ok = await sb.run(["start", "pantry", "--detach"], { mcpCheck: () => ({ ok: true, problems: [] }) });
+    assert.equal(ok.code, 0, ok.err);
+    const web = join(sb.state, "product-lead", "pantry", "web");
+    const hookBefore = readFileSync(join(web, "hook.json"), "utf8");
+    const first = JSON.parse(hookBefore).session;
+    // The first session made a search: its own record and the product's day record.
+    assert.equal(decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), web)), "allow");
+    const day = join(web, "days", new Date().toISOString().slice(0, 10), "searches.jsonl");
+    assert.equal(readFileSync(day, "utf8").trim().split("\n").length, 1);
+    assert.equal((await sb.run(["stop", "pantry"])).code, 0);
+    // A tmux whose new-session fails: the start fails, and the web records are as they were.
+    writeFileSync(join(bin, "tmux"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = new-session ] && { echo "new-session failed" >&2; exit 1; }; done\nexec ${JSON.stringify(TMUX)} "$@"\n`, { mode: 0o755 });
+    const bad = await sb.run(["start", "pantry", "--detach"], { mcpCheck: () => ({ ok: true, problems: [] }), env: { PATH: `${bin}:${sb.env.PATH}` } });
+    assert.notEqual(bad.code, 0);
+    assert.match(bad.err + bad.out, /new-session failed/, "it failed at tmux, after the web session was staged");
+    assert.equal(readFileSync(join(web, "hook.json"), "utf8"), hookBefore, "hook.json still names the previous session");
+    assert.deepEqual(readdirSync(join(web, "sessions")), [first], "the new folder is gone, the previous one kept");
+    assert.equal(W.webUse(join(sb.state, "product-lead", "pantry")).searches, 1);
+    // A good start then replaces it; the day record carries over.
+    const again = await sb.run(["start", "pantry", "--detach"], { mcpCheck: () => ({ ok: true, problems: [] }) });
+    assert.equal(again.code, 0, again.err);
+    const second = JSON.parse(readFileSync(join(web, "hook.json"), "utf8")).session;
+    assert.notEqual(second, first);
+    assert.deepEqual(readdirSync(join(web, "sessions")), [second]);
+    assert.equal(readFileSync(day, "utf8").trim().split("\n").length, 1, "the day cap counts across sessions");
+    assert.equal((await sb.run(["stop", "pantry"])).code, 0);
+  } finally {
+    sb.kill();
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("stageWebSession: abort with no previous session removes hook.json; commit prunes old days", () => {
+  const s = session();
+  try {
+    rmSync(join(s.webDir, "hook.json"));
+    const st = W.stageWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
+    assert.ok(existsSync(join(s.webDir, "hook.json")));
+    st.abort();
+    assert.equal(existsSync(join(s.webDir, "hook.json")), false);
+    assert.equal(existsSync(join(s.webDir, "sessions", st.session)), false);
+    assert.ok(existsSync(join(s.webDir, "sessions", s.id)), "an earlier folder is untouched by abort");
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
 });
 
 test("start: with a planted user MCP server and allow rules, the session gets only the locked servers; not installed, none", { skip: !hasTmux && "tmux is not installed" }, async () => {
@@ -682,7 +734,7 @@ test("web log: rotated at its size bound, read back from both files; studio prod
     const env = { STUDIO_STATE_DIR: join(s.base, "state"), PATH: process.env.PATH };
     assert.equal(await main(["web-log", "pantry"], { env, out: (x) => out.push(x), err: () => {} }), 0);
     // The log alone drives no counts (they come from the session's quota records, empty here).
-    assert.match(out.join("\n"), /current session: 0 searches, 0 pages read, 0 characters, 0 refused[\s\S]*search allowed  "old entry"[\s\S]*fetch  refused/);
+    assert.match(out.join("\n"), /current session: 0 searches, 0 page reads allowed, 0 characters, 0 refused[\s\S]*search allowed  "old entry"[\s\S]*fetch  refused/);
     const json = [];
     assert.equal(await main(["web-log", "pantry", "--json", "--limit", "1"], { env, out: (x) => json.push(x), err: () => {} }), 0);
     const j = JSON.parse(json[0]);
@@ -768,11 +820,11 @@ test("Console: the card shows the session's web counts and the web-log command; 
   const m = readWebUse(result([{ name: "pantry", state: "running", web: { searches: 2, reads: 1, refused: 3 } }, { name: "meals", state: "running", web: { searches: -1, reads: 0, refused: 0 } }, { name: "x1", state: "running", web: "lots" }]));
   assert.deepEqual([...m.keys()], ["pantry"]);
   const html = webLine("pantry", m.get("pantry"), {});
-  assert.match(html, /2 searches, 1 page read, 3 refused in this session/);
+  assert.match(html, /2 searches, 1 page read allowed, 3 refused in this session/);
   assert.match(html, /studio product web-log pantry<\/code>/);
   assert.equal(webLine("pantry", undefined, {}), "");
   const capped = readWebUse(result([{ name: "pantry", state: "running", web: { searches: 1, reads: 2, refused: 50, refusedCap: true, chars: 12000 } }, { name: "meals", state: "running", web: { searches: 0, reads: 0, refused: 0, chars: -5 } }]));
-  assert.match(webLine("pantry", capped.get("pantry"), {}), /1 search, 2 pages read, 12000 characters, 50 refused \(its limit: further calls are refused\) in this session/);
+  assert.match(webLine("pantry", capped.get("pantry"), {}), /1 search, 2 page reads allowed, 12000 characters, 50 refused \(its limit: further calls are refused\) in this session/);
   assert.deepEqual(capped.get("meals"), { searches: 0, reads: 0, refused: 0, refusedCap: false }, "a malformed character count is dropped");
 });
 
