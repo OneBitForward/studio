@@ -1000,7 +1000,7 @@ test("Console: the card and the Needs you row say why the guard stopped the Prod
   const stages = ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: i ? "not started" : "in progress" }));
   const products = readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "example-org/monorepo", products: ["pantry", "meals", "notes"].map((name) => ({ name, location: "kickoff", branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages, leftover: false })) }) });
   const page = productsPage(model, products, { csrf: "t" }, readSessions(r), guards);
-  assert.match(page, /<strong>Waiting at its terminal:<\/strong> It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\. Attach to it and answer there\./);
+  assert.match(page, /<div class="lc-next"><p class="small">It changed package\.json scripts, packages\/ui\+x\/package\.json lint-staged, so running checks needs your OK\.<\/p>[^]*studio product attach pantry/);
   assert.match(card0(page, "meals"), /it changed 3 check files, more than this page can show\. Review the whole list and accept it at a terminal:/, "the card shows what is pending now, not the guard's older record");
   assert.match(card0(page, "meals"), /studio product accept-check-files meals/);
   assert.doesNotMatch(card0(page, "meals"), /Accept these changes|name="expect"/, "no button unless the whole list is shown");

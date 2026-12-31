@@ -217,6 +217,13 @@ test("a cross-site or same-site page load (a link in another app or site, a reop
       ["/architecture?tour=1&x=2", "/architecture?tour=1"],
       ["/?done=answered", "/"], // a one-shot notice is never carried: no fake "answer recorded"
       ["/products/created?r=" + "a".repeat(32), "/"],
+      // A product's research and documents keep the product (and document, repository) they show, validated.
+      ["/products/research?name=pantry&done=x", "/products/research?name=pantry"],
+      ["/products/research?name=%3Cb%3E", "/products"],
+      ["/products/docs?name=pantry", "/products/docs?name=pantry"],
+      ["/products/docs?name=pantry&doc=spec&repo=acme/platform&x=1", "/products/docs?name=pantry&doc=spec&repo=acme%2Fplatform"],
+      ["/products/docs?name=pantry&doc=..%2Fx", "/products"],
+      ["/products/docs?name=pantry&repo=-x/y", "/products"],
       ["/health/status", "/"], // JSON, not a page
       ["/no-such-page", "/"],
       ["//evil.example/x", "/"],
@@ -263,7 +270,7 @@ test("a cross-site or same-site page load (a link in another app or site, a reop
 });
 
 test("the hop page only ever names a validated path on this origin", async () => {
-  for (const bad of ["//evil.example", "https://evil.example/", "/\\evil.example", "/x?y=<b>", "javascript:alert(1)", "/a b", "/x#y", "", null, "/%2F%2Fevil", "/x?a=1;url=//evil"]) {
+  for (const bad of ["//evil.example", "https://evil.example/", "/\\evil.example", "/x?y=<b>", "javascript:alert(1)", "/a b", "/x#y", "", null, "/%2F%2Fevil", "/x?a=1;url=//evil", "/x?a=%2", "/x?a=%zz", "/x?a=1%3Burl=//evil"]) {
     assert.match(remoteSessionPage(bad), HOP("/"), String(bad));
   }
   assert.match(remoteSessionPage("/health/machine?status=fail"), HOP("/health/machine?status=fail"));

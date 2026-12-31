@@ -199,10 +199,10 @@ if (a[0] === "product" && a[1] === "new") {
     await fill("#f-name", "pantry");
     await saved_(KEY, '"pantry"');
     await value(`document.querySelector("form.studio-brief button[type=submit]").click()`);
-    await settle(`location.pathname === "/products/created" && document.readyState === "complete"`, "the created page");
+    await settle(`location.pathname === "/products" && location.hash === "#product-pantry" && document.readyState === "complete"`, "the Products page after create");
     await removed_(KEY);
 
-    // ---- the created page's clear marker works once: a page left open cannot erase a newer draft ----
+    // ---- the clear marker works once: a page left open cannot erase a newer draft ----
     await call(() => localStorage.setItem("studio.draft.v1:/products/new", JSON.stringify({ v: 1, at: Date.now(), f: { name: "newer-from-another-tab" } })));
     const survived = await call(async () => {
       document.body.append(document.createElement("div")); // a change of the page: the observer runs
@@ -210,7 +210,7 @@ if (a[0] === "product" && a[1] === "new") {
       await new Promise((r) => setTimeout(r, 50));
       return localStorage.getItem("studio.draft.v1:/products/new") !== null;
     });
-    assert.equal(survived, true, "a later change of the created page does not clear a newer draft");
+    assert.equal(survived, true, "a later change of the page does not clear a newer draft");
     await call(() => localStorage.removeItem("studio.draft.v1:/products/new"));
 
     // ---- a refused POST: the page says only what is true about the draft ----

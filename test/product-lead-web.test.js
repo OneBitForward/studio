@@ -481,7 +481,7 @@ test("character budget: reserved before each call, settled after, exact under co
   }
 });
 
-test("research hook: links from responses at once are each recorded exactly once, with no total for the run", async () => {
+test("research hook: search results recorded at once are kept once each (the run's lock), with no total for the run", async () => {
   const run = realpathSync(mkdtempSync(join(tmpdir(), "studio-rlinks-")));
   try {
     writeFileSync(join(run, "hook.json"), JSON.stringify({ v: 2 }));
@@ -490,15 +490,15 @@ test("research hook: links from responses at once are each recorded exactly once
     const one = (i) => new Promise((res) => {
       const c = spawn(process.execPath, [script, run], { stdio: ["pipe", "ignore", "ignore"] });
       c.on("exit", res);
-      const page = Array.from({ length: 50 }, (_, k) => `https://p${i}.example.org/${k}`).join("\n");
-      c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "mcp__fetch__fetch", tool_input: { url: `https://src${i}.example.org/` }, tool_response: [{ type: "text", text: page }] }));
+      const urls = [...Array.from({ length: 20 }, (_, k) => `https://shared.example.org/${k}`), ...Array.from({ length: 5 }, (_, k) => `https://p${i}.example.org/${k}`)];
+      c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "WebSearch", tool_input: { query: "q" }, tool_response: { query: "q", results: [{ tool_use_id: "s", content: urls.map((url) => ({ title: "t", url })) }], searchCount: 1 } }));
     });
     await Promise.all(Array.from({ length: 8 }, (_, i) => one(i)));
     const S = await import("../lib/research-seen.js");
-    assert.equal(S.seenCount(run), 400, "every link of the 8 pages: no run-wide cap (the Director's decision of 2026-12-31)");
+    assert.equal(S.seenCount(run), 60, "20 shared and 8 x 5 of their own");
     const bytes = readdirSync(join(run, "seen")).filter((f) => /^[0-9a-f]{3}$/.test(f)).reduce((n, f) => n + statSync(join(run, "seen", f)).size, 0);
-    assert.equal(bytes, 400 * 32, "none twice: the run's lock holds");
-    for (let i = 0; i < 8; i++) assert.equal(S.seenHas(run, `https://p${i}.example.org/49`), true);
+    assert.equal(bytes, 60 * 32, "none twice: the run's lock holds");
+    for (let i = 0; i < 8; i++) assert.equal(S.seenHas(run, `https://p${i}.example.org/4`), true);
   } finally {
     rmSync(run, { recursive: true, force: true });
   }

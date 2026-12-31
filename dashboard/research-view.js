@@ -1,5 +1,5 @@
-// Studio Console: the Validation research of a product. The product card's research block (state, Run research,
-// the terminal command) and the page that shows the stored document. Node built-ins and the studio's own
+// Studio Console: the Validation research of a product. The product card's research parts (its state line, and Run
+// research with the terminal command) and the page that shows the stored document. Node built-ins and the studio's own
 // modules only.
 //
 // The document is untrusted research written by a model from web pages (lib/research-doc.js already removed every
@@ -39,27 +39,39 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. There is no limit on searches, pages or time, so a thorough run can take an hour or more and sends many queries; it is stopped only if it shows no activity for ${STALL_MINUTES} minutes. At most ${DAILY_RUNS} runs a day.`;
+export const PRIVACY = `Search queries about this product's market go to Anthropic's web search (Claude Code's own, on the research login's Claude subscription), and the pages found are fetched from this machine and read by Claude. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. There is no limit on search calls (Anthropic's web search may run up to 8 searches for one), pages or time, so a thorough run can take an hour or more and sends many queries; it is stopped only if it shows no activity for ${STALL_MINUTES} minutes, or when you stop it. At most ${DAILY_RUNS} runs a day.`;
 
-/** researchBlock(p, status, ctx): the research part of a product card. status undefined: not known (no state folder). */
-export function researchBlock(p, status, ctx = {}) {
-  if (status === undefined) return "";
+/**
+ * researchBlock(p, status, ctx) -> { line, controls }: the research parts of a product card. line: its state as one
+ * status line (not run, running, done with the recommendation and the link to read it, failed with the reason);
+ * controls: the Director's own Run research, with the privacy note and the terminal command (a secondary action, in
+ * the card's More area; lead: the card's one main action instead, a primary button, when the latest run failed).
+ * status undefined: not known (no state folder): both empty.
+ */
+export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
+  if (status === undefined) return { line: "", controls: "" };
   let line;
   if (!status) line = "not run yet";
   else if (status.state === "running") line = `running since ${esc(when(status.startedAt))}`;
   else if (status.state === "done") line = `done ${esc(when(status.finishedAt))}${RECS.includes(status.recommendation) ? `, recommendation <strong>${esc(status.recommendation)}</strong>` : ""}`;
   else if (status.state === "stopped") line = `stopped by you ${esc(when(status.finishedAt))}; no document was written`;
   else line = `failed: ${esc(String(status.message ?? status.reason ?? "unknown").slice(0, 240))}`;
-  const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : status.state === "stopped" ? badge("warn", "Research stopped") : badge("warn", "Research failed");
+  // The calls the hook refused in the run (the status record's refused: a count and the harness's own reasons).
+  const r = status?.refused;
+  if (status && status.state !== "running" && r && Number.isSafeInteger(r.count) && r.count > 0) {
+    const reasons = (Array.isArray(r.reasons) ? r.reasons : []).slice(0, 3).map((x) => cleanLine(String(x)).slice(0, 160)).filter(Boolean);
+    line += `; ${esc(String(r.count))} call${r.count === 1 ? "" : "s"} refused${reasons.length ? `: ${esc(reasons.join("; "))}` : ""}`;
+  }
+  const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
-  const button = status?.state !== "running" && p.location === "kickoff"
-    ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
+  const controls = status?.state !== "running" && p.location === "kickoff"
+    ? `<div class="lc-research"><p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}</div>`
     : "";
-  const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
   // A run has no time limit: while it runs, the Director's way to end it (a terminal command, Director only).
-  const stopCmd = status?.state === "running" ? cmd(`studio product research stop ${p.name}`, ctx, "Stop it at a terminal") : "";
-  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${notes}${button}${stopCmd}</div>`;
+  const stopCmd = status?.state === "running" ? `<div class="lc-research">${cmd(`studio product research stop ${p.name}`, ctx, "Stop it at a terminal")}</div>` : "";
+  const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small lc-research-line">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
+  return { line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>${notes}`, controls: `${controls}${stopCmd}` };
 }
 
 // inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
@@ -81,8 +93,12 @@ export function inline(text) {
 }
 const plain = (s) => esc(s).replace(/\*\*([^*\n]{1,400})\*\*/g, "<strong>$1</strong>");
 
-/** renderDocument(text) -> HTML of the stored document: every character escaped, a few line shapes recognised. */
-export function renderDocument(text) {
+/**
+ * renderDocument(text, { max }) -> HTML of the stored document: every character escaped, a few line shapes
+ * recognised. max: at most this many lines, each at most this many characters (research documents are checked to
+ * fit; a product document passes Infinity and is shown whole).
+ */
+export function renderDocument(text, { max = 4000 } = {}) {
   const out = [];
   let para = [];
   let listItems = [];
@@ -95,9 +111,8 @@ export function renderDocument(text) {
     listItems = [];
     quote = [];
   };
-  // Every line: the stored document is at most DOC_MAX bytes (lib/research-doc.js), however many sources it lists.
-  for (const raw of String(text).split("\n")) {
-    const line = raw.slice(0, 4000);
+  for (const raw of String(text).split("\n").slice(0, max)) {
+    const line = raw.slice(0, max);
     let m;
     if (!line.trim()) flush();
     else if ((m = /^(#{1,3}) (.*)$/.exec(line))) {
@@ -138,7 +153,7 @@ export function researchPage(name, doc, status, ctx = {}) {
   const stopCmd = status?.state === "running" ? cmd(`studio product research stop ${name}`, ctx, "Stop the running research at a terminal") : "";
   const body = doc === null
     ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}${stopCmd}`
-    : `${head}${stale}${digestLine(doc, status)}${note}${stopCmd}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
+    : `${head}${stale}${digestLine(doc, status)}${note}${stopCmd}<article class="lc-research__doc">${renderDocument(doc, { max: Infinity })}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
   return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
