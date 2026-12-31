@@ -6,7 +6,7 @@
 // own (installed with claude plugin from a local folder, no network), and user allow rules for both and for the
 // Director's usual web servers. A claude.ai connector cannot be planted: connectors come from a claude.ai account
 // over its login, and this test runs on a fake API key against a local stand-in. The settings are the harness's own (lib/product-lead.js productLeadSettings
-// with web: true, all hooks real), and the launch flags are claudeArgs' MCP flags. It proves: only the two
+// with web: true, all hooks real), and the launch is claudeArgs exactly, with -p and output options in front of its "--". It proves: only the two
 // harness servers load (the planted one does not), Claude Code's WebFetch and WebSearch and the search server's
 // own page reader are not offered, the web hook is what allows a call (no rule does), an unseen address and a
 // query quoting the spec are refused, a documentation page is read, and the page reader gets the normalised
@@ -71,6 +71,13 @@ function standIn(steps, log) {
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
 }
 
+// printArgs(lead, extra): the Product Lead's launch with -p in front and EXTRA options just before its "--".
+function printArgs(lead, extra) {
+  const end = lead.indexOf("--");
+  assert.ok(end > 0 && end === lead.length - 2, "claudeArgs ends with -- and the prompt");
+  return ["-p", ...lead.slice(0, end), ...extra, ...lead.slice(end)];
+}
+
 const SPEC = "The pantry tracker shows each family member which groceries expire this week so nothing is wasted.";
 
 test("web e2e: only the harness's two servers load, the web hook decides, the page reader gets the normalised address", { skip, timeout: 240_000 }, async (t) => {
@@ -126,10 +133,9 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   const events = [];
   try {
     const env = { PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`, HOME: home, USER: process.env.USER ?? "e2e", TMPDIR: process.env.TMPDIR ?? "/tmp", TERM: "xterm", ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: "e2e-fake-key-for-the-local-stand-in", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1", STUDIO_STATE_DIR: state };
-    // claudeArgs' own flags (the interactive launch's prompt and --name are left out; print mode runs the steps).
-    const lead = P.claudeArgs("e2e", settingsFile);
-    const mcpFlags = lead.slice(lead.indexOf("--strict-mcp-config"), lead.indexOf("--mcp-config") + 2);
-    const args = ["-p", ...lead.slice(0, 6), ...mcpFlags, "--output-format", "stream-json", "--verbose", "--max-turns", "20", "probe"];
+    // claudeArgs exactly as studio product start builds it, prompt and all, with print mode in front and its output
+    // options before the "--" (a hand-picked subset of the flags once hid that the prompt went to --mcp-config).
+    const args = printArgs(P.claudeArgs("e2e", settingsFile), ["--output-format", "stream-json", "--verbose", "--max-turns", "20"]);
     const code = await new Promise((res) => {
       const c = spawn(claude, args, { cwd: wt, env, stdio: ["ignore", "pipe", "ignore"] });
       c.stdout.on("data", (d) => events.push(String(d)));
@@ -183,8 +189,7 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   const server2 = await standIn([{ name: W.FETCH_TOOL, input: { url: "https://nodejs.org/api/fs.html" } }], log2);
   try {
     const env = { PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`, HOME: home, USER: process.env.USER ?? "e2e", TMPDIR: process.env.TMPDIR ?? "/tmp", TERM: "xterm", ANTHROPIC_BASE_URL: `http://127.0.0.1:${server2.address().port}`, ANTHROPIC_API_KEY: "e2e-fake-key-for-the-local-stand-in", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
-    const lead = P.claudeArgs("e2e", settingsFile);
-    const args = ["-p", ...lead.slice(0, 6), "--strict-mcp-config", "--mcp-config", mcpFile, "--max-turns", "5", "probe"];
+    const args = printArgs(P.claudeArgs("e2e", settingsFile), ["--max-turns", "5"]);
     const code = await new Promise((res) => {
       const c = spawn(claude, args, { cwd: wt, env, stdio: ["ignore", "ignore", "ignore"] });
       const to = setTimeout(() => c.kill("SIGKILL"), 100_000);

@@ -70,7 +70,7 @@ fs.appendFileSync(d + "/calls.log", JSON.stringify(a) + "\\n");
 if (a[0] === "product" && a[1] === "list") { process.stdout.write(JSON.stringify({ ok: true, repo: "acme/platform", products: [${JSON.stringify(PRODUCT("pantry"))}] })); process.exit(0); }
 if (a[0] === "product" && a[1] === "sessions") { process.stdout.write(JSON.stringify({ ok: true, sessions: [] })); process.exit(0); }
 if (a[0] === "product" && a[1] === "start") { const t = fs.readFileSync(d + "/start.json", "utf8"); process.stdout.write(t); process.exit(JSON.parse(t).ok ? 0 : 1); }
-if (a[0] === "product" && a[1] === "stop") process.exit(Number(fs.readFileSync(d + "/stop.code", "utf8")));
+if (a[0] === "product" && a[1] === "stop") { const c = Number(fs.readFileSync(d + "/stop.code", "utf8")); if (c) process.stderr.write("refused: no Product Lead session for pantry\\n"); process.exit(c); }
 if (a[0] === "product" && a[1] === "accept-check-files") { const t = fs.readFileSync(d + "/accept.json", "utf8"); process.stdout.write(t); process.exit(t.includes('"ok":true') ? 0 : 1); }
 process.exit(9);
 `);
@@ -107,7 +107,9 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     writeFileSync(join(dir, "start.json"), JSON.stringify(out));
     const r = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
     assert.equal(r.status, 303, done);
-    assert.equal(r.headers.location, `/products?done=${done}#product-lead-pantry`);
+    // A failure names the product, so its toast can carry what the command said.
+    const failure = !out.ok && done !== "product-lead-running";
+    assert.equal(r.headers.location, `/products?done=${done}${failure ? "&product=pantry" : ""}#product-lead-pantry`);
     const page = await request(r.headers.location.split("#")[0]);
     assert.match(page.body, text, done);
     assert.ok(!page.body.includes("<script>:"), "refusal text never reaches the page");
@@ -119,7 +121,47 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
   assert.deepEqual(calls().at(-1), ["product", "stop", "pantry", "--source", "console"]);
   writeFileSync(join(dir, "stop.code"), "1");
   r = await request("/products/lead/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
-  assert.equal(r.headers.location, "/products?done=product-lead-failed#product-lead-pantry");
+  assert.equal(r.headers.location, "/products?done=product-lead-failed&product=pantry#product-lead-pantry");
+});
+
+test("start: a session that ended at once is an error toast with its last line; a success toast stays a success", async () => {
+  const toastOf = (body) => /<div class="(ob-toast(?: ob-toast--success)?)"( role="alert")? data-toast(?:="error")?>[^]*?<span class="ob-toast__message">([^<]*)<\/span>/.exec(body);
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "died", message: "The Product Lead session ended at once: Error: MCP config file not found: ~/x <b>" }));
+  const r = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.location, "/products?done=product-lead-died&product=pantry#product-lead-pantry");
+  const t = toastOf((await request(r.headers.location.split("#")[0])).body);
+  // The design system has a success toast only: an error is the plain toast with the fail icon, announced at once.
+  assert.equal(t[1], "ob-toast");
+  assert.match(t[0], /data-toast="error"/);
+  assert.equal(t[2], " role=\"alert\"");
+  assert.equal(t[3], "The Product Lead did not start: its session ended as soon as it began. It printed: Error: MCP config file not found: ~/x &lt;b&gt;");
+  // The line belongs to that product only; the fixed text alone otherwise, and for a name that is not one.
+  assert.equal(toastOf((await request("/products?done=product-lead-died&product=meals")).body)[3], "The Product Lead did not start: its session ended as soon as it began.");
+  assert.equal(toastOf((await request("/products?done=product-lead-died&product=..%2Fx")).body)[3], "The Product Lead did not start: its session ended as soon as it began.");
+  // An unexpected failure: the command's own message, not "run it in a terminal".
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "error", message: `tmux failed: duplicate session: studio-product-pantry\n${"x".repeat(400)}` }));
+  const u = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.equal(u.headers.location, "/products?done=product-lead-failed&product=pantry#product-lead-pantry");
+  const ut = toastOf((await request(u.headers.location.split("#")[0])).body);
+  assert.equal(ut[1], "ob-toast");
+  assert.match(ut[3], /^The Product Lead command did not succeed: tmux failed: duplicate session: studio-product-pantry x+$/);
+  assert.ok(ut[3].length <= "The Product Lead command did not succeed: ".length + 200);
+  assert.doesNotMatch(ut[3], /terminal to see why/);
+  // A refusal with a fixed toast gets its line after it.
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "cap", message: "1 Product Lead session is running and at most 1 may run at once" }));
+  const c = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.match(toastOf((await request(c.headers.location.split("#")[0])).body)[3], /already running\. It said: 1 Product Lead session is running/);
+  // Stop that fails: its last line of output (stderr).
+  writeFileSync(join(dir, "stop.code"), "1");
+  const st = await request("/products/lead/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
+  assert.match(toastOf((await request(st.headers.location.split("#")[0])).body)[3], /^The Product Lead command did not succeed: /);
+  // A line recorded for one toast code is not shown with another.
+  assert.equal(toastOf((await request("/products?done=product-lead-login&product=pantry")).body)[3], "The Product Lead did not start: Claude Code is not signed in with a subscription (claude auth login).");
+  // Other refusals are errors too; a start is a success.
+  assert.equal(toastOf((await request("/products?done=product-lead-login")).body)[1], "ob-toast");
+  assert.equal(toastOf((await request("/products?done=product-lead-started")).body)[1], "ob-toast ob-toast--success");
+  assert.equal(toastOf((await request("/products?done=product-lead-started")).body)[2], undefined);
 });
 
 test("start and stop: refused without a session, cross-site, without the token, as GET or with a bad name", async () => {
@@ -160,12 +202,12 @@ test("Accept these changes: POST with the CSRF token runs accept-check-files fro
   // The files changed since the page was shown: a fixed toast saying so.
   writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: false, code: "stale", message: "x" }));
   r = await request("/products/lead/accept", { method: "POST", headers: origin(), body: body() });
-  assert.equal(r.headers.location, "/products?done=product-lead-accept-stale#product-lead-pantry");
+  assert.equal(r.headers.location, "/products?done=product-lead-accept-stale&product=pantry#product-lead-pantry");
   assert.match((await request("/products?done=product-lead-accept-stale")).body, /Nothing was accepted: the check files changed since the page was shown/);
   // Only accepted:true counts.
   writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, accepted: false }));
   r = await request("/products/lead/accept", { method: "POST", headers: origin(), body: body() });
-  assert.equal(r.headers.location, "/products?done=product-lead-accept-failed#product-lead-pantry");
+  assert.equal(r.headers.location, "/products?done=product-lead-accept-failed&product=pantry#product-lead-pantry");
   writeFileSync(join(dir, "accept.json"), JSON.stringify({ ok: true, accepted: true, changed: 1 }));
   assert.match((await request("/products?done=product-lead-accepted")).body, /Accepted the check files as they are now/);
   r = await request("/products/lead/accept", { method: "POST", headers: origin(), body: body("&from=home") });
@@ -175,7 +217,7 @@ test("Accept these changes: POST with the CSRF token runs accept-check-files fro
   for (const out of [JSON.stringify({ ok: false, code: "agent", message: "<script>" }), "not json"]) {
     writeFileSync(join(dir, "accept.json"), out);
     r = await request("/products/lead/accept", { method: "POST", headers: origin(), body: body() });
-    assert.equal(r.headers.location, "/products?done=product-lead-accept-failed#product-lead-pantry");
+    assert.equal(r.headers.location, "/products?done=product-lead-accept-failed&product=pantry#product-lead-pantry");
     const page = await request("/products?done=product-lead-accept-failed");
     assert.match(page.body, /The check files were not accepted/);
     assert.ok(!page.body.includes("<script>"), "the refusal text never reaches the page");

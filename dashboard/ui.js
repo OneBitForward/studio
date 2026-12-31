@@ -115,8 +115,11 @@ ${action}
 }
 
 // toast MESSAGE: a short confirmation. Messages are fixed strings chosen by the server, never request text.
-export function toast(message) {
+// toast MESSAGE [KIND]: success (the default) goes away by itself; error says why something did not happen, so it
+// is announced at once (role alert) and stays until dismissed.
+export function toast(message, kind = "success") {
   if (!message) return "";
+  if (kind === "error") return `<div class="ob-toast" role="alert" data-toast="error">${icon("fail")}<span class="ob-toast__message">${esc(message)}</span><button type="button" class="ob-toast__action" aria-label="Dismiss" data-dismiss>${icon("close")}</button></div>`;
   return `<div class="ob-toast ob-toast--success" data-toast>${icon("pass")}<span class="ob-toast__message">${esc(message)}</span><button type="button" class="ob-toast__action" aria-label="Dismiss" data-dismiss>${icon("close")}</button></div>`;
 }
 
