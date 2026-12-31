@@ -500,7 +500,9 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
     await steps.step("Start the Product Lead again: the dead session is replaced and the Console reports a success", async () => {
       const before = panes(w).find((x) => x.session === sessionName(NAME));
       const r = await pressStart();
-      must(r.done === "product-lead-started", `the Console answered ${r.done}: ${oneLine(r.text)}`);
+      // Remote Control is on by default, and this world switches it off: the start goes ahead without it and the toast says why.
+      must(r.done === "product-lead-started-no-remote", `the Console answered ${r.done}: ${oneLine(r.text)}`);
+      must(/switches it off in Claude Code/.test(r.text), `the toast does not say why Remote Control is off: ${oneLine(r.text)}`);
       must(r.kind === "success", `the start toast is styled ${r.kind}`);
       pane = panes(w).find((x) => x.session === sessionName(NAME));
       must(pane && !pane.dead, "no live session after the start");
@@ -580,7 +582,15 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       return "stopped and gone";
     });
     await steps.step("Remote Control is on by default but the throwaway world's settings switch it off: the start goes ahead without it and says why", async () => {
-      const cli = (args) => execFileSync(join(ROOT, "bin", "studio"), ["product", ...args], { env: consoleEnv(w, env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+      // Before anything starts: the throwaway world must switch Remote Control off by itself and be the only place the
+      // session can touch (HOME and CLAUDE_CONFIG_DIR inside it), or a real Remote Control session could be started.
+      const cenv = consoleEnv(w, env);
+      const inWorld = (p) => typeof p === "string" && (p === w.root || p.startsWith(`${w.root}/`));
+      must(inWorld(cenv.HOME), `HOME (${cenv.HOME}) is not inside the throwaway world`);
+      must(cenv.CLAUDE_CONFIG_DIR === undefined || inWorld(cenv.CLAUDE_CONFIG_DIR), "CLAUDE_CONFIG_DIR points outside the throwaway world");
+      const userSettings = JSON.parse(readFileSync(join(cenv.CLAUDE_CONFIG_DIR ?? join(cenv.HOME, ".claude"), "settings.json"), "utf8"));
+      must(String(userSettings.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? "") !== "", "the throwaway settings lack the Remote Control off-switch, so this start could connect for real");
+      const cli = (args) => execFileSync(join(ROOT, "bin", "studio"), ["product", ...args], { env: cenv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
       const started = JSON.parse(cli(["start", NAME, "--detach", "--json"]));
       try {
         must(started.ok === true && started.remote === false && started.remoteControl === "off", `the start answered ${JSON.stringify(started)}`);

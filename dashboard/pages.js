@@ -698,8 +698,9 @@ function historyItem(q) {
   const reason = q.status === "withdrawn" && q.withdrawn && typeof q.withdrawn.reason === "string" && q.withdrawn.reason ? ` &middot; reason: ${esc(q.withdrawn.reason)}` : "";
   // An answered question: the answer, and the Director's note under it (both escaped; line breaks kept).
   const a = q.status === "answered" && q.answer && typeof q.answer.answer === "string" ? q.answer : null;
+  const via = a && a.source === "conversation" ? `<span class="studio-history__via ob-text-secondary">${esc(typeof a.label === "string" && a.label ? a.label : "Answered in the Product Lead's conversation (recorded by the Product Lead)")}</span>` : "";
   const answered = a
-    ? `<span class="studio-history__answer">Answer: <strong>${esc(a.answer)}</strong></span>${typeof a.note === "string" && a.note ? `<span class="studio-history__note"><span class="ob-text-secondary">Your note:</span> ${esc(a.note)}</span>` : ""}`
+    ? `${via}<span class="studio-history__answer">Answer: <strong>${esc(a.answer)}</strong></span>${typeof a.note === "string" && a.note ? `<span class="studio-history__note"><span class="ob-text-secondary">Your note:</span> ${esc(a.note)}</span>` : ""}`
     : "";
   return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${sum.lead}${sum.rest}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span>${answered}</li>`;
 }

@@ -392,15 +392,21 @@ test("skill and agreements: with Remote Control every question still goes throug
   const part = /3A\.10\. Remote Control\.[^]*?(?=\n## 4\.)/.exec(skill)?.[0] ?? "";
   assert.ok(part, "the skill has a Remote Control point");
   assert.match(part, /every question is filed with `studio ask`, with or without Remote Control/);
-  assert.match(part, /also write the same question in the conversation, with its ref/);
+  assert.match(part, /also write the same question in the conversation/);
+  assert.match(part, /Answer here, in the Console or on Telegram\./, "routine: here, Console or Telegram");
+  assert.match(part, /Answer in the Console \(a reply here does not count\)\./, "dashboard tier and high-stakes: the Console only");
   assert.match(part, /Whichever answer arrives first is used/);
+  assert.match(part, /`studio answer from-conversation Q-n/);
+  assert.match(part, /never your own choice/);
+  assert.match(part, /never an approval, spend or launch, never dashboard tier/);
+  assert.match(part, /If it is refused because the question was already answered elsewhere, use the recorded answer[^\n]*tell them in the conversation that the recorded answer differs/);
   assert.match(part, /A decision you need recorded is still asked with `studio ask`/);
-  assert.match(part, /For an approval and for every high-stakes action only the recorded answer counts, never one typed into the conversation/);
-  assert.match(part, /The question stays open in the Console until the Director answers it there\./, "the one sentence that changes if Q-24 is decided otherwise");
+  assert.match(part, /For anything else, an answer typed into the conversation never counts/);
   assert.doesNotMatch(part, /No `studio ask` is needed|studio notify/);
   const studio = read("claude/STUDIO.md");
-  assert.match(studio, /Every question is filed with `studio ask`, with or without Remote Control \(Product Director, 2026-12-31\)[^\n]*an approval or high-stakes answer never does[^\n]*stays open in the Console until the Director answers it there/);
+  assert.match(studio, /Every question is filed with `studio ask`, with or without Remote Control \(Product Director, 2026-12-31\)[^\n]*studio answer from-conversation[^\n]*an approval or high-stakes answer typed there never counts/);
   assert.doesNotMatch(studio, /The one exception: a Product Lead session started with Remote Control/);
+  assert.match(studio, /The one exception: a Product Lead may record the Director's own conversation answer to its own routine question with `studio answer from-conversation`; it records only what the Director typed, never its own choice, never for approvals or high-stakes actions/);
   assert.ok(read("lib/product.js").includes('"remote  requested: this Product Lead session was started with Remote Control (STUDIO_PRODUCT_LEAD_REMOTE=1)"'), "the status line stays");
 });
 

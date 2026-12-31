@@ -1018,3 +1018,41 @@ test("Console: the card and the Needs you row say why the guard stopped the Prod
   assert.equal((home.match(/Accept these changes/g) ?? []).length, 1, "only the row whose guard names files");
   assert.ok(!/ on[a-z]+=/.test(page + home), "no inline handlers");
 });
+
+// ---------- the file tools stay inside the worktree (denied, not asked: Remote Control could approve a prompt) ----------
+
+test("file tools: Edit, Write, MultiEdit and NotebookEdit are denied outside the worktree, links followed", () => {
+  const w = worktree();
+  w.baseline();
+  const outside = join(w.base, "outside");
+  mkdirSync(outside);
+  symlinkSync(outside, join(w.wt, "linkdir"));
+  symlinkSync(join(outside, "nothing"), join(w.wt, "dangling"));
+  symlinkSync(join(outside, "target.txt"), join(w.wt, "filelink"));
+  writeFileSync(join(outside, "target.txt"), "x");
+  const mk = (tool, path, key = tool === "NotebookEdit" ? "notebook_path" : "file_path", cwd = w.wt) => JSON.stringify({ cwd, hook_event_name: "PreToolUse", tool_name: tool, tool_input: { [key]: path } });
+  const run = (input) => G.editDecision({ dir: w.dir, input });
+  for (const tool of G.EDIT_TOOLS) {
+    const nb = tool === "NotebookEdit" ? "notebook_path" : "file_path";
+    for (const ok of [join(w.wt, "src.js"), join(w.wt, "new/deep/file.js"), "src.js", "packages/ui/a.ts", join(w.wt, "a/../b.js")]) assert.equal(run(mk(tool, ok, nb)), null, `${tool} ${ok}`);
+    for (const bad of ["../outside/x", join(w.wt, "../outside/x"), join(w.base, "outside/x"), "/etc/hosts", join(w.wt, "linkdir/x"), join(w.wt, "linkdir/new/x"), join(w.wt, "dangling"), join(w.wt, "filelink"), "~/.zshrc", join(w.base, "home/.zshrc"), join(w.base, "home/.claude/settings.json"), join(w.base, "home/Library/LaunchAgents/x.plist"), join(w.base, "home/.gitconfig"), w.base]) {
+      const d = run(mk(tool, bad, nb));
+      assert.match(d?.reason ?? "", /may only change files inside the product's worktree/, `${tool} ${bad}`);
+    }
+  }
+  assert.ok(run(mk("Write", "")), "an empty path");
+  assert.ok(run(JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: {} })), "no path");
+  assert.ok(run(JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: { file_path: 5 } })), "a path that is not text");
+  assert.ok(G.editDecision({ dir: null, input: mk("Write", join(w.wt, "src.js")) }), "no state folder: refused, never allowed");
+  assert.equal(run(JSON.stringify({ cwd: w.wt, tool_name: "Read", tool_input: { file_path: "/etc/hosts" } })), null, "other tools are not this guard's");
+  assert.equal(run(JSON.stringify({ cwd: w.wt, tool_name: "Bash", tool_input: { command: "ls" } })), null);
+  // main prints a deny (never allow), and nothing for a file inside.
+  const out = [];
+  G.main([w.dir, "pantry"], { input: () => mk("Write", "/etc/hosts"), out: (s) => out.push(s), opts: w.opts });
+  const o = JSON.parse(out.join(""));
+  assert.equal(o.hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(o.hookSpecificOutput.hookEventName, "PreToolUse");
+  const inside = [];
+  G.main([w.dir, "pantry"], { input: () => mk("Write", join(w.wt, "src.js")), out: (s) => inside.push(s), opts: w.opts });
+  assert.equal(inside.join(""), "");
+});
