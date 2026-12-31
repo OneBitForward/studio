@@ -173,3 +173,60 @@ test("e2e: the research launch gives exactly the two web tools, the hook decides
   assert.match(said, /search first/);
   assert.match(said, /does not resolve/);
 });
+
+// What Claude Code's page reader itself does with redirects (not the research hook, which refuses every local
+// address: this check allows every call with a hook of its own, against local https pages with a throwaway
+// certificate, NODE_EXTRA_CA_CERTS set for this check only, never for the research session).
+test("binary: WebFetch follows a redirect to the same host or its www. variant, and reports one to another port or to http", { skip: skip || (!existsSync("/usr/bin/openssl") && "no openssl"), timeout: 180_000 }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { createServer: createTls } = await import("node:https");
+  const f = folders("studio-rredir-");
+  try {
+    execFileSync("/usr/bin/openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(f.root, "key.pem"), "-out", join(f.root, "cert.pem"), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:a.localhost,DNS:www.a.localhost", "-addext", "basicConstraints=critical,CA:TRUE"], { stdio: "ignore" });
+    const tls = { key: readFileSync(join(f.root, "key.pem")), cert: readFileSync(join(f.root, "cert.pem")) };
+    const hits = [];
+    const page = (res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<p>TARGET PAGE</p>");
+    };
+    const other = createTls(tls, (req, res) => (hits.push(`other${req.url}`), page(res)));
+    await new Promise((r) => other.listen(0, "127.0.0.1", r));
+    const pages = createTls(tls, (req, res) => {
+      hits.push(req.url);
+      const P = pages.address().port;
+      const to = { "/same": "/target", "/port": `https://a.localhost:${other.address().port}/target`, "/http": `http://a.localhost:${P}/target`, "/www": `https://www.a.localhost:${P}/target` }[req.url];
+      if (to) {
+        res.writeHead(302, { location: to });
+        return res.end();
+      }
+      page(res);
+    });
+    await new Promise((r) => pages.listen(0, "127.0.0.1", r));
+    const P = pages.address().port;
+    const hook = join(f.root, "allow.mjs");
+    writeFileSync(hook, `import { appendFileSync } from "node:fs"; let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { appendFileSync(${JSON.stringify(join(f.root, "events.jsonl"))}, s.trim() + "\\n"); const e = JSON.parse(s); if (e.hook_event_name === "PreToolUse") process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "test" } })); });`);
+    const settings = { ...researchSettings({ node: process.execPath, dir: f.dir }), skipWebFetchPreflight: true };
+    const cmd = `'${process.execPath}' '${hook}'`;
+    for (const k of Object.keys(settings.hooks)) settings.hooks[k] = [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 30 }] }];
+    writeFileSync(f.settingsFile, JSON.stringify(settings));
+    const steps = ["/same", "/port", "/http", "/www"].map((p) => ({ name: "WebFetch", input: { url: `https://a.localhost:${P}${p}`, prompt: "what does it say" } }));
+    const log = [];
+    const server = await standIn(steps, log);
+    try {
+      const env = { PATH: "/usr/bin:/bin", HOME: f.home, CLAUDE_CONFIG_DIR: f.cfg, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: "stand-in", NODE_EXTRA_CA_CERTS: join(f.root, "cert.pem"), DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
+      const args = researchArgs({ settingsFile: f.settingsFile, mcpFile: f.mcpFile, model: "opus", prompt: "You are a test researcher." });
+      const r = await runSession({ claude: CLAUDE, args, env, cwd: f.dir, input: "read the pages", timeoutMs: 150_000, allowApiKey: true });
+      assert.equal(r.reason, null, `${r.reason} ${r.detail}`);
+    } finally {
+      server.close();
+      pages.close();
+      other.close();
+    }
+    const posts = readFileSync(join(f.root, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.hook_event_name !== "PreToolUse");
+    const outcome = Object.fromEntries(posts.map((e) => [new URL(e.tool_input.url).pathname, e.hook_event_name === "PostToolUse" ? (/REDIRECT DETECTED/.test(e.tool_response?.result ?? "") ? "reported" : `read ${e.tool_response?.code}`) : "failed"]));
+    assert.deepEqual(outcome, { "/same": "read 200", "/port": "reported", "/http": "reported", "/www": "read 200" }, JSON.stringify(outcome));
+    assert.deepEqual(hits.filter((h) => h.includes("target")), ["/target", "/target"], "the same-host and the www. redirect were followed, nothing on the other port");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});

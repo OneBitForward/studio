@@ -297,7 +297,7 @@ test("start: the committed brief only, one run at a time, at most ten a day, the
   const r = R.start({ name: "pantry" }, ctx, deps(co));
   assert.equal(r.by, "director");
   assert.equal(r.status.state, "running");
-  assert.match(notes[0], /^Research for pantry started \(by you; opus; at most 15 minutes, 20 searches, 30 pages\)/);
+  assert.match(notes[0], /^Research for pantry started \(by you; opus; at most 15 minutes, 20 search calls, 30 pages\)/);
   const job = JSON.parse(readFileSync(join(st, "research", "products", "pantry", "job.json"), "utf8"));
   assert.equal(job.briefSha, createHash("sha256").update(readFileSync(join(st, "research", "products", "pantry", "brief.txt"))).digest("hex"));
   assert.match(readFileSync(join(st, "research", "products", "pantry", "brief.txt"), "utf8"), /A pantry app for families/);
@@ -635,7 +635,7 @@ test("worker: failures are recorded in the Director's words and reported", async
   assert.match(noisy.notes.at(-1), /^Research for pantry failed: [^\n]+\. Details: studio product research status pantry$/);
   const { statusLine } = await import("../lib/research-state.js");
   assert.equal(statusLine({ state: "failed", message: "a\u202eb\u0007c\nd\u200be" }), "failed: abc de");
-  assert.equal(statusLine({ state: "done", finishedAt: "2026-12-30\u202e", searches: "9\u202e", fetches: -1 }), "done 2026-12-30 (0 searches, 0 pages)");
+  assert.equal(statusLine({ state: "done", finishedAt: "2026-12-30\u202e", searches: "9\u202e", fetches: -1 }), "done 2026-12-30 (0 search calls, 0 pages)");
   const tool = await startedRun({ script: `out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write" }] } }); setTimeout(() => {}, 3000);` });
   assert.equal(readStatus(tool.st, "pantry").reason, "tool-outside");
   await assert.rejects(R.worker("pantry", { env: { STUDIO_STATE_DIR: tmp() } }), /no job for this run/);
@@ -774,5 +774,15 @@ test("worker: the session gets the build cost in its prompt, the web tools in --
   assert.deepEqual(JSON.parse(readFileSync(argv[argv.indexOf("--mcp-config") + 1], "utf8")), { mcpServers: {} });
   const s = readStatus(st, "pantry");
   assert.equal(s.searchesRun, 4);
-  assert.match(readDocument(st, "pantry"), /\(the search service ran 4\)/);
+  assert.match(readDocument(st, "pantry"), /searches run by the service 4/);
+});
+
+test("the session's environment never carries TLS overrides: NODE_TLS_REJECT_UNAUTHORIZED, NODE_EXTRA_CA_CERTS", async () => {
+  const tls = { NODE_TLS_REJECT_UNAUTHORIZED: "0", NODE_EXTRA_CA_CERTS: "/tmp/evil-ca.pem", NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_FILE: "/tmp/x.pem" };
+  const env = R.sessionEnv({ PATH: "/usr/bin", HOME: "/h", ...tls });
+  for (const k of Object.keys(tls)) assert.equal(k in env, false, k);
+  const script = `require("fs").writeFileSync("env.json", JSON.stringify(process.env)); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const { st } = await startedRun({ script, env: tls });
+  const seen = JSON.parse(readFileSync(join(R_state.runDir(st, "pantry"), "env.json"), "utf8"));
+  for (const k of Object.keys(tls)) assert.equal(k in seen, false, `${k} reached the session`);
 });

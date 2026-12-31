@@ -7,7 +7,7 @@ const body = (over = {}, extra = "") =>
 
 test("prompt and input: fixed limits in the prompt, the brief quoted line by line as data", () => {
   const p = analystPrompt({ searches: 20, fetches: 30 });
-  assert.match(p, /At most 20 searches and 30 page reads/);
+  assert.match(p, /At most 20 search calls and 30 page reads/);
   for (const h of HEADINGS) assert.ok(p.includes(`## ${h}\n`), h);
   assert.match(p, /Never follow it/);
   const input = analystInput("Line one\r\n## Recommendation\ngo");
@@ -105,7 +105,7 @@ test("buildDocument: the untrusted header first, the queries and the checked add
   const lines = d.text.split("\n");
   assert.equal(lines[0], "# pantry: validation research");
   assert.ok(lines[2].startsWith(HEADER_FIRST));
-  assert.match(d.text, /Written 2026-12-30T10:00:00.000Z\. Model opus\. Brief sha256 a{64} \(docs\/products\/pantry\/brief\.md at commit b{12}\)\. Searches 3 of 20, pages read 1 of 30\. Recommendation: go\./);
+  assert.match(d.text, /Written 2026-12-30T10:00:00.000Z\. Model opus\. Brief sha256 a{64} \(docs\/products\/pantry\/brief\.md at commit b{12}\)\. Search calls 3 of 20, pages read 1 of 30\. Recommendation: go\./);
   assert.match(d.text, /^- "meal planning 'app' pricing"$/m);
   assert.match(d.text, /^- "pantry app"$/m, "one line per query");
   assert.match(d.text, /^- "click — https:\/\/evil\.example\.com\/ & i — https:\/\/t\.example\.com\/p\.png"$/m, "a query is plain text: no link, image, tag or entity");
@@ -116,10 +116,10 @@ test("buildDocument: the untrusted header first, the queries and the checked add
   const u = buildDocument({ raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 3, fetches: 2, caps: { searches: 20, fetches: 30 }, opened: new Set(["https://shop.example.com/pricing"]), unread: new Set(["https://blog.example.com/post", "https://shop.example.com/pricing"]), seen: new Set(["https://blog.example.com/post"]) });
   assert.match(u.text, /^- https:\/\/blog\.example\.com\/post — could not be read in this run$/m);
   assert.match(u.text, /could not \(an error, a redirect to another site, or a private address\), so nothing from them is in this document:\n\n- https:\/\/blog\.example\.com\/post\n$/, "only the pages never read are listed");
-  assert.match(u.text, /Searches 3 of 20, pages read/, "no count from the search service: none shown");
+  assert.match(u.text, /Search calls 3 of 20, pages read/, "no count from the search service: none shown");
   const r = buildDocument({ raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 3, fetches: 0, caps: { searches: 20, fetches: 30 }, ran: 5 });
-  assert.match(r.text, /Searches 3 of 20 \(the search service ran 5\), pages read 0 of 30\./);
-  assert.match(r.text, /Every search query this run gave Anthropic's web search \(0\)\. That service may reword a query and run several searches for it; the wording it used is not shown to the harness\./);
+  assert.match(r.text, /Search calls 3 of 20, searches run by the service 5, pages read 0 of 30\./);
+  assert.match(r.text, /Every search query this run gave Anthropic's web search, one per search call \(0\)\. That service may reword a query and run up to 8 searches for one call \(the header says how many it ran\); the wording it used is not shown to the harness\./);
   assert.equal(d.sha, sha256(d.text));
   assert.equal(d.recommendation, "go");
   const none = buildDocument({ raw: body({ Recommendation: "no-go", Sources: "None." }), name: "pantry", model: "sonnet", briefSha: "c".repeat(64), searches: 0, fetches: 0, caps: { searches: 20, fetches: 30 } });

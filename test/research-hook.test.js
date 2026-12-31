@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FETCH_TOOL, SEARCH_TOOL, countAfterAppend, decidePre, loadRun, postToolUse, preToolUse, privateAddress, resolvesPrivate } from "../lib/research-hook.js";
+import { FETCH_TOOL, HOOK_DEADLINE_MS, LOOKUP_MS, SEARCH_TOOL, countAfterAppend, decidePre, loadRun, postToolUse, preToolUse, privateAddress, researchLocalName, resolvesPrivate } from "../lib/research-hook.js";
 import { configDir, productDir, venvDir, DAILY_RUNS, DAY_MS, ResearchError, ensureProductDir, readDocument, readSmall, readStatus, recordStart, runsToday, statusLine, writePrivate, writeStatus } from "../lib/research-state.js";
 
 const HOOK = new URL("../lib/research-hook.js", import.meta.url).pathname;
@@ -32,7 +32,7 @@ test("hook: a search runs only when the hook allows it, within the cap, for a cl
   assert.equal(pre(dir, SEARCH_TOOL, { query: "family recipe app competitors" }).permissionDecision, "allow");
   const third = pre(dir, SEARCH_TOOL, { query: "grocery app market size" });
   assert.equal(third.permissionDecision, "deny");
-  assert.match(third.permissionDecisionReason, /search limit of this run \(2\) is used up/);
+  assert.match(third.permissionDecisionReason, /search-call limit of this run \(2\) is used up/);
   const deny = (input, re) => {
     const d = pre(runDir(), SEARCH_TOOL, input);
     assert.equal(d.permissionDecision, "deny", JSON.stringify(input));
@@ -89,6 +89,15 @@ test("hook: a page is read only at an exact https address from this run's own se
   deny(fetchIn("file:///etc/passwd"), /only http and https/);
   deny(fetchIn("https://user:pw@shop.example.com/pricing"), /without a user name/);
   deny(fetchIn("https://shop.example.com:8443/pricing"), /default port/);
+  // Tailscale names (a tailnet's machines) are refused by name, seen or not.
+  for (const u of ["https://box.tail1234.ts.net/", "https://ts.net/", "https://BOX.tail1234.TS.NET./x"]) {
+    assert.equal(researchLocalName(u), true, u);
+    const d = runDir();
+    searched(d, u);
+    assert.match(pre(d, FETCH_TOOL, fetchIn(u)).permissionDecisionReason, /local or private address/, u);
+  }
+  assert.equal(researchLocalName("https://ts.network.example.com/"), false);
+  assert.equal(researchLocalName("https://notts.net/"), false);
 });
 
 test("hook: an allowed page read carries the normalised address as updatedInput, the prompt and offset as given", () => {
@@ -103,7 +112,7 @@ test("hook: an allowed page read carries the normalised address as updatedInput,
 });
 
 test("hook: a page whose host resolves to a private address, or not at all, is refused and listed as not read", async () => {
-  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:0:a00:1", "224.0.0.1", "nonsense"]) assert.equal(privateAddress(ip), true, ip);
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:0:a00:1", "::7f00:1", "::127.0.0.1", "::a00:1", "224.0.0.1", "nonsense"]) assert.equal(privateAddress(ip), true, ip);
   for (const ip of ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:93.184.216.34"]) assert.equal(privateAddress(ip), false, ip);
   const lookup = (answers) => async (host) => {
     if (!(host in answers)) throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" });
@@ -123,6 +132,22 @@ test("hook: a page whose host resolves to a private address, or not at all, is r
   assert.equal(no.permissionDecision, "deny");
   assert.equal(no.updatedInput, undefined);
   assert.deepEqual(readFileSync(join(dir, "failed.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://inner.example.com/b"]);
+  // The www. variant Claude Code would follow a redirect to is looked up too, either way.
+  const www = lookup({ "shop.example.com": ["93.184.216.34"], "www.shop.example.com": ["10.0.0.9"], "www.good.example.com": ["93.184.216.34"], "good.example.com": ["127.0.0.1"], "fine.example.com": ["93.184.216.34"] });
+  assert.match(await resolvesPrivate("https://shop.example.com/", www), /www\. variant/);
+  assert.match(await resolvesPrivate("https://www.good.example.com/", www), /www\. variant/);
+  assert.equal(await resolvesPrivate("https://fine.example.com/", www), null, "a variant that does not resolve is fine");
+  // A lookup that never settles ends in a refusal, within the hook's deadline; a slow variant does not.
+  const never = () => new Promise(() => {});
+  const t0 = Date.now();
+  assert.match(await resolvesPrivate("https://shop.example.com/", never, 50), /does not resolve/);
+  assert.ok(Date.now() - t0 < 2000);
+  const slowVariant = async (h) => (h.startsWith("www.") ? new Promise(() => {}) : [{ address: "93.184.216.34", family: 4 }]);
+  assert.equal(await resolvesPrivate("https://shop.example.com/", slowVariant, 50), null);
+  assert.ok(2 * LOOKUP_MS < HOOK_DEADLINE_MS, "both lookups fit inside the hook's deadline");
+  const stuck = runDir({ searches: 2, fetches: 5 });
+  searched(stuck, "https://shop.example.com/a");
+  assert.equal((await decidePre(ev("https://shop.example.com/a"), stuck, never, 50)).hookSpecificOutput.permissionDecision, "deny");
   // A search is decided without any lookup.
   let looked = 0;
   assert.equal((await decidePre({ hook_event_name: "PreToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "meal kits" } }, dir, async () => (looked++, []))).hookSpecificOutput.permissionDecision, "allow");
@@ -284,7 +309,8 @@ test("state: private folders and files, the daily cap, a dead worker reads as fa
 test("statusLine: one line for status and the Console", () => {
   assert.equal(statusLine(null), "not run yet");
   assert.equal(statusLine({ state: "running", startedAt: "2026-12-30T10:05:00.000Z" }), "running since 2026-12-30 10:05 UTC");
-  assert.equal(statusLine({ state: "done", finishedAt: "2026-12-30T10:20:00.000Z", searches: 4, fetches: 7 }), "done 2026-12-30 (4 searches, 7 pages)");
+  assert.equal(statusLine({ state: "done", finishedAt: "2026-12-30T10:20:00.000Z", searches: 4, fetches: 7 }), "done 2026-12-30 (4 search calls, 7 pages)");
+  assert.equal(statusLine({ state: "done", finishedAt: "2026-12-30T10:20:00.000Z", searches: 4, searchesRun: 9, fetches: 7 }), "done 2026-12-30 (4 search calls, 9 searches run by the service, 7 pages)");
   assert.match(statusLine({ state: "done", finishedAt: "2026-12-30T10:20:00Z", briefChanged: true }), /the brief changed since/);
   assert.equal(statusLine({ state: "failed", message: "not signed in" }), "failed: not signed in");
   assert.equal(statusLine({ state: "failed" }), "failed: unknown");
