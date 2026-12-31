@@ -596,9 +596,9 @@ test("worker: agents, skills or commands beyond the known ones are kept as notes
   assert.doesNotMatch(notes.at(-1), /web-fetch/, "no notification for a note");
   assert.deepEqual(R.status("pantry", { env: { STUDIO_STATE_DIR: st } }).status.notes, s.notes);
   const { researchBlock } = await import("../dashboard/research-view.js");
-  assert.match(researchBlock({ name: "pantry", location: "kickoff" }, s), /Noted at start \(not a problem\): the session lists agents beyond the known ones: web-fetch/);
-  assert.match(researchBlock({ name: "pantry", location: "kickoff" }, { ...s, notes: ["<script>\u202ex"] }), /Noted at start \(not a problem\): &lt;script&gt;x</);
-  assert.doesNotMatch(researchBlock({ name: "pantry", location: "kickoff" }, { ...s, notes: undefined }), /Noted at start/);
+  assert.match(researchBlock({ name: "pantry", location: "kickoff" }, s).line, /Noted at start \(not a problem\): the session lists agents beyond the known ones: web-fetch/);
+  assert.match(researchBlock({ name: "pantry", location: "kickoff" }, { ...s, notes: ["<script>\u202ex"] }).line, /Noted at start \(not a problem\): &lt;script&gt;x</);
+  assert.doesNotMatch(researchBlock({ name: "pantry", location: "kickoff" }, { ...s, notes: undefined }).line, /Noted at start/);
   const plain = await startedRun();
   assert.equal(readStatus(plain.st, "pantry").notes, undefined, "nothing to note: no notes");
 });

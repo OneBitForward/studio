@@ -342,6 +342,18 @@
         },
         {
           "type": "file",
+          "value": "dashboard/product-next.js"
+        },
+        {
+          "type": "file",
+          "value": "dashboard/product-docs-view.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/product-docs.js"
+        },
+        {
+          "type": "file",
           "value": "lifecycle/model.json"
         },
         {
@@ -688,6 +700,10 @@
         {
           "type": "file",
           "value": "lib/notify.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/question-format.js"
         },
         {
           "type": "config",

@@ -875,3 +875,24 @@ test("parked receipts count toward the receipt bound too", () => {
   assert.equal(list.length, RECEIPT_QUEUE_MAX);
   assert.ok(list.some((e) => /earlier answers were processed/.test(e.text)));
 });
+
+test("a question sent under its earlier wording is not sent or queued again under the new one", async () => {
+  requests = [];
+  const dir = tmp();
+  const env = envFor();
+  const q = { ref: "Q-9", project: "p", kind: "question", tier: "chat", summary: "Pick: 1) a 2) b. Agree?" };
+  const fresh = composeQuestion(q);
+  const old = composeQuestion(q, { legacy: true });
+  assert.notEqual(fresh, old);
+  const go = (e, now) => notify({ stateDir: dir, kind: "question", text: fresh, alsoTexts: [old], ref: "Q-9", project: "p", env: e, now });
+  // Sent before the change (old wording only), pinged again after it, inside the dedup window.
+  assert.equal((await notify({ stateDir: dir, kind: "question", text: old, ref: "Q-9", project: "p", env, now: DAY })).code, EXIT.sent);
+  assert.equal((await go(env, new Date(DAY.getTime() + 60_000))).code, EXIT.duplicate);
+  assert.equal(requests.length, 1);
+  // Queued under the old wording (quiet hours): the new wording joins that entry, never a second one.
+  const dir2 = tmp();
+  const quiet = envFor(QUIET);
+  await notify({ stateDir: dir2, kind: "question", text: old, ref: "Q-9", project: "p", env: quiet, now: NIGHT });
+  await notify({ stateDir: dir2, kind: "question", text: fresh, alsoTexts: [old], ref: "Q-9", project: "p", env: quiet, now: NIGHT });
+  assert.equal(readLines(paths(dir2).outbox).length, 1);
+});

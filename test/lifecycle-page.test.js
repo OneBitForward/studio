@@ -63,7 +63,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(prod, /<a class="ob-button ob-button--primary" href="\/products\/new">[^]*?New product<\/a>/);
   assert.match(prod, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-spec">/);
   assert.match(prod, /<li class="lc-track__step is-done"><a href="\/lifecycle#stage-brief"/);
-  assert.match(prod, /<strong>Waiting for:<\/strong> you\. Answer the Spec and prototype approval question on the Questions page\. <a class="ob-link" href="\/questions">Open Questions<\/a>/);
+  assert.match(prod, /<p class="lc-waiting is-you">Answer the Spec and prototype approval question on the Questions page\.<\/p>\n<div class="lc-next"><a class="ob-button ob-button--primary" href="\/questions">Open Questions<\/a><\/div>/);
   assert.match(prod, /In its kickoff working copy, on the branch product\/pantry-kickoff/);
 });
 
@@ -141,7 +141,7 @@ test("products: hostile names, stages and fields from the product list never rea
 
 test("products: what each product is waiting for, and where it is", () => {
   const p = (o) => ({ ...PRODUCT, ...o });
-  assert.deepEqual(waitingFor(p({})), { you: true, text: "you. Answer the Spec and prototype approval question on the Questions page." });
+  assert.deepEqual(waitingFor(p({})), { you: true, text: "Answer the Spec and prototype approval question on the Questions page." });
   assert.match(waitingFor(p({ stages: stagesOf(["done", "changes requested"]) })).text, /making the changes you asked for in Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "in progress"]) })).text, /The Product Lead is working on Spec and prototype/);
   assert.match(waitingFor(p({ stages: stagesOf(["done", "not started"]) })).text, /Spec and prototype is next/);
@@ -149,20 +149,20 @@ test("products: what each product is waiting for, and where it is", () => {
   assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "in progress"]) })), { you: false, text: "Launched. Maintenance work is in progress." });
   assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved"]) })).text, /Launched\. It is in Maintain now/);
   assert.match(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "changes requested"]) })).text, /making the changes you asked for in Maintain/);
-  assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "waiting for Director"]) })), { you: true, text: "you. Answer the open question about Maintain on the Questions page." });
+  assert.deepEqual(waitingFor(p({ current: "Maintain", stages: stagesOf(["done", "approved", "approved", "done", "approved", "waiting for Director"]) })), { you: true, text: "Answer the open question about Maintain on the Questions page." });
   for (const t of ["Build"]) {
     const w = waitingFor(p({ current: t, stages: stagesOf(["done", "approved", "approved", "waiting for Director"]) }));
-    assert.deepEqual(w, { you: true, text: "you. Answer the open question about Build on the Questions page." }, "Build has no stage approval");
+    assert.deepEqual(w, { you: true, text: "Answer the open question about Build on the Questions page." }, "Build has no stage approval");
   }
   assert.match(waitingFor(p({ current: "Architecture", stages: stagesOf(["done", "approved", "waiting for Director"]) })).text, /Answer the Architecture approval question/);
   assert.match(waitingFor(p({ current: "Launch", stages: stagesOf(["done", "approved", "approved", "done", "waiting for Director"]) })).text, /Answer the Launch approval question/);
-  assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "you. Answer the Product Lead's questions about the brief on the Questions page." });
+  assert.deepEqual(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })), { you: true, text: "Answer the Product Lead's questions about the brief on the Questions page." });
   assert.ok(!/approval/.test(waitingFor(p({ current: "Brief", stages: stagesOf(["waiting for Director"]) })).text), "Brief has no approval gate");
   const unv = readProducts(ok([p({ location: "main", branch: "try-out", unverified: 1 }), p({ name: "odd", unverified: "9" }), p({ name: "many", unverified: 99 })])).products;
   assert.deepEqual(unv.map((x) => x.unverified), [1, 0, 7], "a count, bounded; anything else is 0");
-  assert.match(waitingFor(unv[0]).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Spec and prototype, its last verified stage\.$/);
+  assert.match(waitingFor(unv[0]).text, /^Approval not verified: see its stage table below\. It is shown at Spec and prototype, its last verified stage\.$/);
   const brief = readProducts(ok([p({ current: "Brief", stages: stagesOf(["done", "not started"]), unverified: 1 })])).products[0];
-  assert.match(waitingFor(brief).text, /^Approval not verified: run studio product status pantry \(below\)\. It is shown at Brief/);
+  assert.match(waitingFor(brief).text, /^Approval not verified: see its stage table below\. It is shown at Brief/);
   assert.match(productsPage(MODEL, { state: "ok", repo: "acme/platform", products: [brief], skipped: 0 }), /Approval not verified<\/span>/);
   const unvPage = productsPage(MODEL, { state: "ok", repo: "acme/platform", products: [unv[0]], skipped: 0 });
   assert.match(unvPage, /Approval not verified<\/span>/);

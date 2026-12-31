@@ -13,6 +13,9 @@ import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/product-lead-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
+import { LEAD_STATUS, isLive, leadStatus, nextAction } from "./product-next.js";
+import { docHref } from "./product-docs-view.js";
+import { DOC_IDS, PRODUCT_DOCS } from "../lib/product-docs.js";
 import { costLines } from "./product-costs.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
@@ -155,20 +158,6 @@ export function readDrifted(result) {
   return out;
 }
 
-// approvalList: per gate, "Approved <date>", "Changed since approval — needs a new approval", "Stopped <date>"
-// (with the gate's stop answer, Validation's no-go) or "Not approved yet".
-function approvalList(p) {
-  if (!p.approvals) return "";
-  const items = GATES.filter((g) => p.approvals[g]).map((g) => {
-    const a = p.approvals[g];
-    const what = a.state === "approved" ? badge("pass", `Approved ${a.date}`) : a.state === "changed" ? badge("warn", "Changed since approval — needs a new approval") : a.state === "stopped" ? badge("fail", `Stopped ${a.date}${GATE_DEFS[g].stopWord ? ` (${GATE_DEFS[g].stopWord})` : ""}`) : `<span class="muted">Not approved yet</span>`;
-    const ref = a.ref ? ` <span class="muted small">(${esc(a.ref)})</span>` : "";
-    const open = (a.open ?? []).map((o) => ` <span class="small">${o.drifted ? badge("warn", o.why === "commits" ? `${o.ref} open, commits added since it was asked` : `${o.ref} open, files changed since it was asked`) : `<span class="muted">${esc(o.ref)} waiting for you</span>`}</span>`).join("");
-    return `<li><span class="lc-approvals__gate">${esc(GATE_DEFS[g].stage)}:</span> ${what}${ref}${open}</li>`;
-  });
-  return `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>`;
-}
-
 // readProducts: the result of `studio product list --json` as the page uses it. Anything that is not the
 // exact shape is left out (and counted), so a strange STATUS.md or a hostile name never reaches the page raw.
 export function readProducts(result) {
@@ -197,7 +186,9 @@ export function readProducts(result) {
       .map((x) => ({ stage: x.stage, state: x.state }));
     const unverified = Number.isInteger(p.unverified) && p.unverified > 0 ? Math.min(p.unverified, STAGE_TITLES.length) : 0;
     const approvals = readApprovals(p.approvals);
-    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true, ...(approvals ? { approvals } : {}) });
+    // docs: which of its documents exist (lib/product-docs.js ids), in the lifecycle's order; anything else is dropped.
+    const docs = DOC_IDS.filter((id) => Array.isArray(p.docs) && p.docs.includes(id));
+    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true, docs, ...(approvals ? { approvals } : {}) });
   }
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
@@ -208,21 +199,23 @@ export function stageIndex(p) {
   return p.current ? STAGE_TITLES.indexOf(p.current) : -1;
 }
 
-// waitingFor: what the product is waiting for, in one plain sentence, and whether that is you.
+// waitingFor: what the product is waiting for, in one plain sentence, and whether that is you. final: nothing more
+// happens unless the Director decides again (stopped) or it is launched. The card's line comes from nextAction
+// (product-next.js), which never says the Product Lead works when no session runs.
 export function waitingFor(p) {
   if (p.status === "missing") return { you: false, text: "Its STATUS.md is missing, so the studio cannot tell where it stands." };
   if (p.status === "malformed") return { you: false, text: "Its STATUS.md has a problem, so its stage is unknown. The status command says what is wrong." };
-  if (p.unverified) return { you: false, unverified: true, text: `Approval not verified: run studio product status ${p.name} (below). It is shown at ${p.current}, its last verified stage.` };
+  if (p.unverified) return { you: false, unverified: true, text: `Approval not verified: see its stage table below. It is shown at ${p.current}, its last verified stage.` };
   const state = p.stages.find((x) => x.stage === p.current)?.state;
   if (p.current === "Maintain" && state === "in progress") return { you: false, text: "Launched. Maintenance work is in progress." };
-  if ((p.current === "launched" || (p.current === "Maintain" && (state === "not started" || state === undefined)))) return { you: false, text: "Launched. It is in Maintain now; nothing is waiting for you." };
+  if ((p.current === "launched" || (p.current === "Maintain" && (state === "not started" || state === undefined)))) return { you: false, final: true, text: "Launched. It is in Maintain now; nothing is waiting for you." };
   const t = p.current;
-  if (t === "Validation" && state === "stopped") return { you: false, text: "Stopped: you answered no-go at Validation. Nothing more happens for it unless you decide again." };
-  if (t === "Validation" && state === "waiting for Director") return { you: true, text: "you. Read the research and answer go, no-go or change direction on the Questions page." };
+  if (t === "Validation" && state === "stopped") return { you: false, final: true, text: "Stopped: you answered no-go at Validation. Nothing more happens for it unless you decide again." };
+  if (t === "Validation" && state === "waiting for Director") return { you: true, text: "Read the research and answer go, no-go or change direction on the Questions page." };
   if (t === "Validation" && state === "in progress") return { you: false, text: "The Market Analyst is researching the market, or the Product Lead is summarising it for you." };
-  if (state === "waiting for Director" && t === "Brief") return { you: true, text: "you. Answer the Product Lead's questions about the brief on the Questions page." };
-  if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `you. Answer the ${t} approval question on the Questions page.` };
-  if (state === "waiting for Director") return { you: true, text: `you. Answer the open question about ${t} on the Questions page.` };
+  if (state === "waiting for Director" && t === "Brief") return { you: true, text: "Answer the Product Lead's questions about the brief on the Questions page." };
+  if (state === "waiting for Director" && APPROVAL_STAGES.has(t)) return { you: true, text: `Answer the ${t} approval question on the Questions page.` };
+  if (state === "waiting for Director") return { you: true, text: `Answer the open question about ${t} on the Questions page.` };
   if (state === "changes requested") return { you: false, text: `The Product Lead is making the changes you asked for in ${t}.` };
   if (state === "in progress") return { you: false, text: `The Product Lead is working on ${t}.` };
   return { you: false, text: `${t} is next. It starts when a Product Lead session picks the product up.` };
@@ -245,7 +238,8 @@ const REMOTE_STATES = ["requested", "off"];
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 // readSessionList: `studio product sessions --json` as the Console uses it: [{name, state, since, guard?}] for
-// well-formed entries only (since: when a waiting Product Lead started waiting, ms, or null; guard: {files, at,
+// well-formed entries only (since: when a waiting Product Lead started waiting, ms, or null; started: when the session
+// started, ms; quiet: no hook fired since it started, so the folder-trust question; guard: {files, at,
 // waiting} when the checks guard asked in that session, files being labels from the guarded list, checked
 // again here; pending: {files, more, digest} the check files that differ from the baseline now, read live by
 // studio product sessions, with the digest Accept these changes must name; remoteControl: "requested" or "off",
@@ -267,7 +261,8 @@ export function readSessionList(result) {
     const pending = readPending(x.pending);
     const remote = REMOTE_STATES.includes(x.remoteControl) ? { remoteControl: x.remoteControl } : {};
     const web = readWeb(x.web);
-    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote, ...(web ? { web } : {}) });
+    const started = typeof x.started === "string" && ISO.test(x.started) ? Date.parse(x.started) : NaN;
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(Number.isFinite(started) ? { started } : {}), ...(x.quiet === true ? { quiet: true } : {}), ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote, ...(web ? { web } : {}) });
   }
   return out;
 }
@@ -339,6 +334,13 @@ export function remoteLine(r) {
   return "";
 }
 
+// readLeads: name -> the whole entry (state, started, since, quiet, guard, ...), for the cards' Product Lead status
+// and next action. null when the sessions cannot be read.
+export function readLeads(result) {
+  const list = readSessionList(result);
+  return list ? new Map(list.map((x) => [x.name, x])) : null;
+}
+
 // readSessions: the same as name -> state, as the Lifecycle page uses it. null when the sessions cannot be
 // read (the card then offers no actions).
 export function readSessions(result) {
@@ -366,30 +368,90 @@ export function acceptBlock(name, pending, ctx, from = "products") {
 <form method="post" action="${PRODUCT_LEAD_ACCEPT}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(name)}"><input type="hidden" name="expect" value="${esc(pending.digest)}">${from === "home" ? '<input type="hidden" name="from" value="home">' : ""}<button type="submit" class="ob-button ob-button--secondary">Accept these changes</button></form></div>`;
 }
 
-// productLeadBlock: the Product Lead session of one product: its state, the attach command to copy, Start planning
-// (a kickoff working copy only; studio product start runs there) and Stop.
-function productLeadBlock(p, sessions, ctx, guards, remote) {
-  if (!sessions) return `<p class="muted small lc-product-lead">Product Lead session: unknown (the session list could not be read).</p>`;
-  const state = sessions.get(p.name) ?? "none";
-  const g = state !== "none" ? guards?.get(p.name) : null;
-  const guard = g?.guard ?? null;
-  const pending = g?.pending ?? null;
-  const words = { none: "not running", running: "running", "waiting for input": "waiting for input", ended: "ended" }[state];
+// when: a time from a session entry (ms) as "2026-12-31 10:00 UTC".
+const when = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
+
+// leadLine: the card's Product Lead line: a status badge and when.
+function leadLine(p, lead) {
+  const s = LEAD_STATUS[lead.state];
+  const at = lead.state === "waiting" && lead.since ? ` since ${when(lead.since)}` : (lead.state === "running" || lead.state === "starting" || lead.state === "trust") && lead.started ? ` since ${when(lead.started)}` : lead.state === "ended" && lead.started ? ` started ${when(lead.started)}` : "";
+  return `<p class="lc-lead" id="product-lead-${esc(p.name)}"><strong>Product Lead</strong> ${badge(s.badge, s.label)}${at ? `<span class="muted small">${esc(at)}</span>` : ""}</p>`;
+}
+
+// moreInfo: the explanations behind the card's one action, in a native disclosure (keyboard and no script).
+const moreInfo = (html) => (html ? `<details class="lc-more"><summary>More info</summary><div class="lc-more__body">${html}</div></details>` : "");
+
+// primaryBlock: the one next action of nextAction(), with its explanations in More info.
+function primaryBlock(p, next, lead, ctx) {
+  const a = next.primary;
+  if (!a) return "";
   const attach = `studio product attach ${p.name}`;
-  let detail = "";
-  if (state === "waiting for input" && guard?.waiting) detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> ${esc(guardLine(guard))} Attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the Product Lead")}`;
-  else if (state === "waiting for input") detail = `<p class="lc-waiting is-you"><strong>Waiting at its terminal:</strong> attach to it and answer there.</p>${cmd(attach, ctx, "Attach to the Product Lead")}`;
-  else if (state === "running") detail = cmd(attach, ctx, "Attach to the Product Lead");
-  else if (state === "ended") detail = `<p class="muted small">The Product Lead exited. Start it again, or stop it to clear the session.</p>`;
-  const actions = [];
-  if ((state === "none" || state === "ended") && p.location === "kickoff") actions.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start planning", true));
-  if (state !== "none") actions.push(productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop", false));
-  // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
-  // card, with the button.
-  if (pending) detail += acceptBlock(p.name, pending, ctx);
-  if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail + webLine(p.name, ctx.webUse?.get(p.name), ctx);
-  const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
-  return `<div class="lc-product-lead" id="product-lead-${esc(p.name)}"><p><strong>Product Lead session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
+  if (a.type === "start") {
+    const label = a.again ? "Start the Product Lead again" : "Start the Product Lead";
+    const start = cmd(`studio product start ${p.name}`, ctx, "Or at a terminal");
+    // Where the button just failed (it ended at once) or the session list cannot be trusted, the terminal command is
+    // in view: running it attached shows why. Elsewhere it is under More info.
+    // A session that ended at once: what it printed (the start's own line, studio product start --json code "died").
+    const printed = a.again && lead.atOnce ? ctx.died?.get(p.name) : "";
+    const died = printed ? `<p class="small">It printed: <code>${esc(printed)}</code></p>` : "";
+    return `<div class="lc-next">${died}${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, label, true)}${a.command ? start : ""}${moreInfo(`<p class="small">It runs in the background, in the product's working copy. It reads your brief and sends you its questions.</p><p class="small">A new working copy first asks Claude Code's folder-trust question. Attach once and answer it; this card then shows the attach command.</p>${a.command ? "" : `<p class="small">Or start it at a terminal, attached to it:</p>${start}`}`)}</div>`;
+  }
+  if (a.type === "attach") {
+    // The state line already says it waits; only the checks guard's reason adds something.
+    // The checks guard's reason, or for the folder-trust question which answer to choose.
+    const why = a.why === "guard" ? `<p class="small">${esc(guardLine(lead.guard))}</p>` : a.why === "trust" ? `<p class="small">Choose Yes: Claude Code's cursor starts on No, exit.</p>` : "";
+    return `<div class="lc-next">${why}${cmd(attach, ctx, "Attach to the Product Lead")}${moreInfo(`<p class="small">Run it in a terminal on this machine. Detach again with Ctrl-b d; the Product Lead keeps running.</p>${a.why === "trust" ? `<p class="small">Claude Code asks once per new working copy whether to trust the folder. Until you answer, the Product Lead cannot begin.</p>` : ""}`)}</div>`;
+  }
+  if (a.type === "question") {
+    const href = a.ref ? `/questions#q-${a.ref}-h` : "/questions";
+    return `<div class="lc-next"><a class="ob-button ob-button--primary" href="${esc(href)}">${esc(a.ref ? `Answer ${a.ref}` : "Open Questions")}</a></div>`;
+  }
+  return `<div class="lc-next">${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}</div>`;
+}
+
+// moreBlock: the secondary actions and details, in a collapsed disclosure: Run research, Stop, attach (when it is
+// not the lead action), Accept these changes, Remote Control, web use, the stage table and where the copy is.
+function moreBlock(p, next, lead, ctx, guards, remote, research) {
+  const parts = [];
+  const a = next.primary;
+  const g = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name) : null;
+  // Any live session's attach command, when it is not the lead action (Codex review: never without a way to answer).
+  if (isLive(lead) && a?.type !== "attach") parts.push(cmd(`studio product attach ${p.name}`, ctx, "Attach to the Product Lead"));
+  if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false)}</div>`);
+  if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false)}</div>`);
+  if (lead.state !== "none" && lead.state !== "unknown") {
+    parts.push(remoteLine(remote?.get(p.name)) + webLine(p.name, ctx.webUse?.get(p.name), ctx));
+    parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop the Product Lead", false)}</div>`);
+  }
+  if (g?.pending) parts.push(acceptBlock(p.name, g.pending, ctx));
+  if (research) parts.push(research);
+  const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}.` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}.`;
+  parts.push(`<p class="muted small">${esc(where)}${p.leftover ? " The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>${a?.type === "status" ? "" : cmd(`studio product status ${p.name}`, ctx, "See its stage table")}`);
+  return `<details class="lc-more"><summary>More</summary><div class="lc-more__body">${parts.filter(Boolean).join("")}</div></details>`;
+}
+
+// docLinks: compact links to the product's documents that exist (read-only views, /products/docs).
+function docLinks(p, repo) {
+  if (!p.docs?.length) return "";
+  const label = Object.fromEntries(PRODUCT_DOCS.map(([id, , l]) => [id, l]));
+  return `<p class="small lc-docs"><strong>Documents:</strong> ${p.docs.map((id) => `<a class="ob-link" href="${esc(docHref(p.name, id, repo))}">${esc(label[id])}</a>`).join(" &middot; ")}</p>`;
+}
+
+// approvalLine: only the approvals that exist or are asked for, as one compact row of badges (none: nothing). A gate
+// that is not approved and has no open question is left out: the stepper already shows where the product is.
+function approvalLine(p) {
+  if (!p.approvals) return "";
+  const ref = (r) => (r ? ` <span class="muted small">(${esc(r)})</span>` : "");
+  const items = GATES.filter((g) => p.approvals[g]).flatMap((g) => {
+    const a = p.approvals[g];
+    const stage = GATE_DEFS[g].stage;
+    const open = (a.open ?? []).map((o) => `<li>${o.drifted ? badge("warn", `${stage}: ${o.ref} open, ${o.why === "commits" ? "commits added" : "files changed"} since it was asked`) : badge("manual", `${stage}: ${o.ref} waiting for you`)}</li>`);
+    if (a.state === "approved") return [`<li>${badge("pass", `${stage} approved ${a.date}`)}${ref(a.ref)}</li>`, ...open];
+    if (a.state === "changed") return [`<li>${badge("warn", `${stage} changed since approval, needs a new approval`)}${ref(a.ref)}</li>`, ...open];
+    if (a.state === "stopped") return [`<li>${badge("fail", `${stage} stopped ${a.date}${GATE_DEFS[g].stopWord ? ` (${GATE_DEFS[g].stopWord})` : ""}`)}${ref(a.ref)}</li>`, ...open];
+    return open;
+  });
+  return items.length ? `<ul class="lc-approvals small" aria-label="Approvals of ${esc(p.name)}">${items.join("")}</ul>` : "";
 }
 
 function productCard(p, model, ctx, sessions, guards, remote) {
@@ -402,19 +464,31 @@ function productCard(p, model, ctx, sessions, guards, remote) {
     })
     .join("");
   const w = waitingFor(p);
-  const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}`;
-  return `<li class="ob-card ob-card__body lc-product">
-<div class="card-head"><h3><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : w.you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
-<p class="muted small">${esc(where)}${p.leftover ? ". The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>
+  // The whole session entry when the page has it (ctx.leads); otherwise its state and the guard's record.
+  const entry = ctx.leads ? ctx.leads.get(p.name) : sessions?.has(p.name) ? { state: sessions.get(p.name), guard: guards?.get(p.name)?.guard ?? undefined } : undefined;
+  const lead = leadStatus(entry, Boolean(sessions), ctx.now ?? Date.now());
+  const next = nextAction(p, w, lead);
+  const you = next.primary !== null && next.primary.type !== "status";
+  const research = ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : { line: "", controls: "" };
+  // Just created (the redirect after New product): a short notice on its card, announced.
+  const created = ctx.createdName === p.name ? callout("success", "Product created", CREATED_TEXT, { role: "status" }) : "";
+  const pending = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name)?.pending : null;
+  const refresh = `<form method="get" action="/products#product-${esc(p.name)}" class="lc-refresh" data-busy="Checking" data-refresh-card="product-${esc(p.name)}"><input type="hidden" name="card" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--ghost ob-button--sm">Check again</button></form>`;
+  return `<li class="ob-card ob-card__body lc-product" id="product-${esc(p.name)}" tabindex="-1" aria-labelledby="product-${esc(p.name)}-h"${created ? " data-created" : ""}>
+<div class="card-head"><h3 id="product-${esc(p.name)}-h"><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
+${created}
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
-${approvalList(p)}
-<p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
+${approvalLine(p)}
+<div class="lc-status">${leadLine(p, lead)}${refresh}</div>
+<p class="lc-waiting${you ? " is-you" : ""}">${esc(next.line)}</p>
+${primaryBlock(p, next, lead, ctx)}
 ${costLines(ctx.costs, p.name)}
-${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
-${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}
-${productLeadBlock(p, sessions, ctx, guards, remote)}
+${docLinks(p, ctx.productsRepo)}${research.line}${pending ? `<p class="small">${badge("warn", "Check files changed")} Its check commands ask you first. Review them under More.</p>` : ""}
+${moreBlock(p, next, lead, ctx, guards, remote, research.controls)}
 </li>`;
 }
+
+const CREATED_TEXT = "Your brief is in its working copy. Nothing was committed or pushed.";
 
 function productsSection(model, products, ctx, sessions, guards, remote) {
   let body;
@@ -431,11 +505,18 @@ function productsSection(model, products, ctx, sessions, guards, remote) {
   } else if (products.products.length === 0) {
     body = emptyState("No products yet", "Start your first product with New product: you write the brief in a form, and the studio prepares a separate working copy with it.", `<p><a class="ob-button ob-button--primary" href="${NEW_PRODUCT}">${icon("plus")}New product</a></p>${cmd("studio product new NAME", ctx, "Start a product")}`, "plus");
   } else {
-    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, ctx, sessions, guards, remote)).join("\n")}</ul>`;
+    body = `<ul class="lc-products-list">${products.products.map((p) => productCard(p, model, { ...ctx, productsRepo: products.repo }, sessions, guards, remote)).join("\n")}</ul>`;
   }
   const skipped = products?.state === "ok" && products.skipped ? `<p class="muted small">${products.skipped === 1 ? "One entry" : `${products.skipped} entries`} in the product list could not be read and ${products.skipped === 1 ? "is" : "are"} not shown.</p>` : "";
   const repo = products?.state === "ok" && products.repo ? `<p class="muted">In <code>${esc(products.repo)}</code>, as the studio's product list reports them.</p>` : "";
-  return `<section class="lc-products" aria-label="Products">${repo}${body}${skipped}</section>`;
+  // After New product: the form's draft is done. The notice is on the product's card; when the list does not show
+  // the product (it could not be read), on the page.
+  let made = "";
+  if (ctx.createdName) {
+    const shown = products?.state === "ok" && products.products.some((p) => p.name === ctx.createdName);
+    made = `<span data-draft-clear="${NEW_PRODUCT}" hidden></span>${shown ? "" : callout("success", `${ctx.createdName} created`, CREATED_TEXT, { role: "status" })}`;
+  }
+  return `<section class="lc-products" aria-label="Products">${made}${repo}${body}${skipped}</section>`;
 }
 
 /**
