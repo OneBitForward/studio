@@ -27,6 +27,7 @@ REVIEW_TMP=""
 REVIEW_TOP=""
 REVIEW_TREE=""
 REVIEW_UNCERTAIN=false
+REVIEW_CONFINED_TREE=""
 
 review_cleanup() {
   [ -n "$REVIEW_TREE" ] && rm -rf "$REVIEW_TREE"
@@ -161,22 +162,38 @@ review_export() {
   GIT_INDEX_FILE="$idx" review_git "$REVIEW_TOP" checkout-index -a -f --prefix="$tree/src/" || return 1
 }
 
+# review_confined_prepare MODEL TREE PROFILE_FILE: everything a confined review runs with. TREE is resolved first
+# (REVIEW_CONFINED_TREE; mktemp names /tmp/..., and the sandbox matches real paths, /private/tmp/... on macOS:
+# with the name as given the reviewer could not even read its working folder). Writes the sandbox profile to
+# PROFILE_FILE and the reviewer's settings into the tree (which the profile lets it read, outside src, its file
+# tools' folder), and sets REVIEW_ARGV to the claude arguments. The prompt comes on stdin, so no positional follows
+# --tools or --allowedTools (both take several values). studio selftest product-flow runs exactly this against the
+# real binary.
+REVIEW_CONFINED_SETTINGS='{"permissions":{"deny":["Read(~/**)","Bash","WebFetch","WebSearch","Edit","Write","NotebookEdit"]},"disableAllHooks":true}'
+review_confined_prepare() {
+  local model="$1" tree
+  tree="$(cd "$2" 2>/dev/null && pwd -P)" || return 1
+  REVIEW_CONFINED_TREE="$tree"
+  review_profile "$tree" >"$3" || return 1
+  printf '%s\n' "$REVIEW_CONFINED_SETTINGS" >"$tree/claude.settings.json" || return 1
+  REVIEW_ARGV=(-p
+    --model "$model" --restricted --safe-mode --strict-mcp-config
+    --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob"
+    --settings "$tree/claude.settings.json"
+    --permission-mode dontAsk --no-session-persistence)
+}
+
 # review_run_confined TREE PROMPT_FILE OUT_FILE: the Claude reviewer, confined to TREE/src (see the header).
 review_run_confined() {
-  local tree="$1" prompt="$2" out="$3" model bin rc=0
+  local tree prompt="$2" out="$3" model bin rc=0
   model="$(config_effective STUDIO_CLAUDE_REVIEW_MODEL)"
   [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] || { say "a confined review needs macOS's sandbox-exec; this machine has none, so nothing was reviewed"; return 1; }
-  review_profile "$tree" >"$REVIEW_TMP/claude.sb" || { say "could not write the review sandbox profile"; return 1; }
-  # Inside the tree (the profile lets the reviewer read nothing else), outside src (its file tools' folder).
-  printf '%s\n' '{"permissions":{"deny":["Read(~/**)","Bash","WebFetch","WebSearch","Edit","Write","NotebookEdit"]},"disableAllHooks":true}' >"$tree/claude.settings.json"
+  review_confined_prepare "$model" "$1" "$REVIEW_TMP/claude.sb" || { say "could not write the review sandbox profile or the reviewer's settings"; return 1; }
+  tree="$REVIEW_CONFINED_TREE"
   bin="$(command -v claude)"
   bin="$(realpath "$bin" 2>/dev/null || printf '%s' "$bin")"
   # CLAUDE_CODE_TMPDIR: Claude Code's own temp folder (by default /tmp/claude-<uid>, shared with other sessions).
-  (cd "$tree/src" && env "${REVIEW_UNSET[@]}" -u ANTHROPIC_BASE_URL STUDIO_AGENT=1 TMPDIR="$tree/tmp" CLAUDE_CODE_TMPDIR="$tree/tmp" /usr/bin/sandbox-exec -f "$REVIEW_TMP/claude.sb" "$bin" -p \
-    --model "$model" --restricted --safe-mode --strict-mcp-config \
-    --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob" \
-    --settings "$tree/claude.settings.json" \
-    --permission-mode dontAsk --no-session-persistence \
+  (cd "$tree/src" && env "${REVIEW_UNSET[@]}" -u ANTHROPIC_BASE_URL STUDIO_AGENT=1 TMPDIR="$tree/tmp" CLAUDE_CODE_TMPDIR="$tree/tmp" /usr/bin/sandbox-exec -f "$REVIEW_TMP/claude.sb" "$bin" "${REVIEW_ARGV[@]}" \
     <"$prompt" >"$out" 2>"$out.log") || rc=$?
   return "$rc"
 }
