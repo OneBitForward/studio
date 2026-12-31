@@ -149,6 +149,20 @@ jobs:
       # against it without running the base tests again (see `coverage-report`).
       # Caches written on the default branch are readable by PR runs; PR runs
       # cannot write into that scope.
+      - name: Hash the coverage settings
+        id: settings
+        env:
+          NODE_VERSION_FILE: ${{ inputs.node-version-file }}
+        run: |
+          # Everything that decides how coverage is measured: the inputs and the Node version file.
+          # The PR job computes the same from its own checkout, so a PR that changes any of them misses.
+          {
+            printf 'install=%s\n' "$INSTALL_COMMAND"
+            printf 'test=%s\n' "$TEST_COMMAND"
+            printf 'lcov=%s\n' "$LCOV_PATH"
+            printf 'nodefile=%s\n' "$NODE_VERSION_FILE"
+            if [ -f "$NODE_VERSION_FILE" ] && [ ! -L "$NODE_VERSION_FILE" ]; then cat -- "$NODE_VERSION_FILE"; fi
+          } | sha256sum | cut -c1-16 | sed 's/^/hash=/' >> "$GITHUB_OUTPUT"
       - name: Keep the coverage for later pull requests
         if: ${{ github.event_name == 'push' }}
         run: |
@@ -158,7 +172,7 @@ jobs:
         if: ${{ github.event_name == 'push' }}
         with:
           path: ${{ runner.temp }}/coverage-base
-          key: coverage-base-${{ github.sha }}
+          key: coverage-base-${{ steps.settings.outputs.hash }}-${{ github.sha }}
 
   coverage-check:
     needs: [test, resolve]
@@ -283,18 +297,38 @@ jobs:
       # Read-only restore of the coverage stored by the push run for the base
       # commit (data, parsed by the strict lcov parser). On a miss, measure the
       # base tests as before.
+      - name: Hash the coverage settings
+        id: settings
+        env:
+          NODE_VERSION_FILE: ${{ inputs.node-version-file }}
+        run: |
+          # Everything that decides how coverage is measured: the inputs and the Node version file.
+          # The PR job computes the same from its own checkout, so a PR that changes any of them misses.
+          {
+            printf 'install=%s\n' "$INSTALL_COMMAND"
+            printf 'test=%s\n' "$TEST_COMMAND"
+            printf 'lcov=%s\n' "$LCOV_PATH"
+            printf 'nodefile=%s\n' "$NODE_VERSION_FILE"
+            if [ -f "$NODE_VERSION_FILE" ] && [ ! -L "$NODE_VERSION_FILE" ]; then cat -- "$NODE_VERSION_FILE"; fi
+          } | sha256sum | cut -c1-16 | sed 's/^/hash=/' >> "$GITHUB_OUTPUT"
       - id: base-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/coverage-base
-          key: coverage-base-${{ github.event.pull_request.base.sha }}
+          key: coverage-base-${{ steps.settings.outputs.hash }}-${{ github.event.pull_request.base.sha }}
       - name: Use the stored base coverage
+        id: base-stored
         if: ${{ steps.base-cache.outputs.cache-hit == 'true' }}
         run: |
           f="$RUNNER_TEMP/coverage-base/coverage-lcov.info"
-          if [ -s "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le 20971520 ]; then cp -- "$f" base-lcov.info; fi
+          if [ -s "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le 20971520 ]; then
+            cp -- "$f" base-lcov.info
+            echo "usable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "usable=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Measure the base branch (no stored coverage)
-        if: ${{ steps.base-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.base-stored.outputs.usable != 'true' }}
         working-directory: base
         continue-on-error: true
         run: |

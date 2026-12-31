@@ -240,10 +240,10 @@ through `env`, never interpolated into `run:`.
 
 Coverage comparison: the PR comment shows each metric against the base commit.
 A push run (the default branch) saves its lcov in the Actions cache under
-`coverage-base-<commit sha>`; `coverage-report` restores the entry for the PR's
+`coverage-base-<settings hash>-<commit sha>` (the hash covers the test and install commands, the lcov path and the Node version file; in studio's own workflow, the workflow file, `package.json` and `.nvmrc`; the PR job computes it from its own checkout, so a PR that changes them misses); `coverage-report` restores the entry for the PR's
 base commit (read-only, `actions/cache/restore`) and does not run the base
-tests. Only when there is no entry (evicted, or the base commit had no push
-run) does it check out and measure the base commit as before. Caches saved on
+tests. Whenever there is no usable stored file (no entry, evicted, the base commit had no push
+run, or the file fails the checks) it check out and measure the base commit as before. Caches saved on
 the default branch are readable from PR runs, and PR runs cannot write into
 that scope. The restored file is data: it goes through the same strict lcov
 parser as the PR's own lcov, with file names sanitised, so it can add nothing
