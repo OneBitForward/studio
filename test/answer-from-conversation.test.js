@@ -2,10 +2,11 @@
 // what the Director typed in its conversation as the answer to its own routine question, marked as such. Nothing else.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findQuestion, paths, readLines, record, rejectReason, state, CONVERSATION_LABEL } from "../lib/director.js";
+import { ask as libAsk, appendLine, findQuestion, paths, readLines, record, rejectReason, state, CONVERSATION_LABEL } from "../lib/director.js";
+import { askedProblem } from "../lib/product-pr-worker.js";
 import { main } from "../lib/director-cli.js";
 import { questionsPage } from "../dashboard/pages.js";
 
@@ -18,10 +19,18 @@ function cli(dir, env = PL) {
   const run = (...argv) => main(argv, { env: { STUDIO_STATE_DIR: dir, STUDIO_CHANNEL: "none", ...env }, stdout: (s) => out.push(s), stderr: (s) => err.push(s), sleep: () => {}, pollSeconds: 0.01 });
   return { run, out: () => out.join(""), err: () => err.join(""), reset: () => { out.length = 0; err.length = 0; } };
 }
-const ask = (dir, ...a) => cli(dir, { STUDIO_CHANNEL: "none" }).run("ask", ...a);
+// The harness's own start record: this product's session was started with Remote Control.
+const target = (dir, product = "pantry", remote = true) => {
+  mkdirSync(join(dir, "product-lead", product), { recursive: true });
+  writeFileSync(join(dir, "product-lead", product, "target.json"), JSON.stringify({ remote, ts: new Date().toISOString() }));
+};
+// ask: as pantry's Product Lead (studio ask in its session records askedBy). plainAsk: as anyone else (the studio, a terminal).
+const ask = (dir, ...a) => cli(dir, PL).run("ask", ...a);
+const plainAsk = (dir, ...a) => cli(dir, { STUDIO_CHANNEL: "none" }).run("ask", ...a);
 
 test("from-conversation: the happy path records a marked answer, lists it everywhere and queues the notice", async () => {
   const dir = tmp();
+  target(dir);
   await ask(dir, "--project", "pantry", "--action", "question", "Which default?", "--option", "08:00", "--option", "09:00");
   const c = cli(dir);
   assert.equal(await c.run("answer", "from-conversation", "Q-1", "09:00"), 0, c.err());
@@ -53,6 +62,7 @@ test("from-conversation: the happy path records a marked answer, lists it everyw
 
 test("from-conversation: changes needs a note; free text is as the Console takes it", async () => {
   const dir = tmp();
+  target(dir);
   await ask(dir, "--project", "pantry", "--action", "feedback", "Does this read well?", "--option", "yes", "--option", "no");
   const c = cli(dir);
   assert.equal(await c.run("answer", "from-conversation", "Q-1", "changes"), 2, "no note");
@@ -64,6 +74,7 @@ test("from-conversation: changes needs a note; free text is as the Console takes
 
 test("from-conversation: every refusal leaves the question open and writes nothing", async () => {
   const dir = tmp();
+  target(dir);
   const a = (...x) => ask(dir, ...x);
   await a("--project", "pantry", "--action", "question", "Pick one", "--option", "A", "--option", "B"); // Q-1
   await a("--project", "meals", "--action", "question", "Other product", "--option", "A", "--option", "B"); // Q-2
@@ -96,6 +107,7 @@ test("from-conversation: every refusal leaves the question open and writes nothi
 
 test("from-conversation: already answered, withdrawn and the answer text", async () => {
   const dir = tmp();
+  target(dir);
   await ask(dir, "--project", "pantry", "--action", "question", "Pick one", "--option", "A", "--option", "B");
   const d = cli(dir, {});
   assert.equal(await d.run("answer", "set", "Q-1", "B", "--source", "cli"), 0);
@@ -108,6 +120,7 @@ test("from-conversation: already answered, withdrawn and the answer text", async
 
 test("from-conversation: a forged answer line is never accepted by the store (rejectReason)", async () => {
   const dir = tmp();
+  target(dir);
   await ask(dir, "--project", "pantry", "--action", "deploy", "Ship it", "--option", "yes", "--option", "no");
   await ask(dir, "--project", "pantry", "--action", "question", "Pick one", "--option", "A", "--option", "B");
   await ask(dir, "--project", "pantry", "--action", "question", "--kind", "approval", "Approve", "--option", "approve");
@@ -129,4 +142,69 @@ test("from-conversation: the Product Lead's allowlist and the sandbox exception"
   assert.ok(P.excludedCommands(c, "pantry").includes("studio answer from-conversation *"), "runs outside the sandbox: it writes the question store");
   assert.ok(c.deny.some((r) => r.startsWith("Bash(studio answer set")), "answer set stays denied");
   assert.match(readFileSync("config/product-lead-permissions.json", "utf8"), /Conversation answers for routine questions, Product Director, 2026-12-31 \(approved, Q-24\)[^]*Close it automatically/);
+});
+
+test("from-conversation: only a question this product's own Product Lead asked, in a session whose start record says Remote Control", async () => {
+  const dir = tmp();
+  target(dir);
+  const q = (...a) => ask(dir, "--project", "pantry", "--action", "question", ...a);
+  await q("Own question", "--option", "A", "--option", "B"); // Q-1: asked by pantry's Product Lead
+  await plainAsk(dir, "--project", "pantry", "--action", "question", "Asked by the studio", "--option", "A", "--option", "B"); // Q-2: no askedBy
+  await cli(dir, { ...PL, STUDIO_PRODUCT_LEAD_PRODUCT: "meals" }).run("ask", "--project", "pantry", "--action", "question", "Asked by another Product Lead", "--option", "A", "--option", "B"); // Q-3
+  libAsk(dir, { project: "pantry", action: "question", summary: "after 3 review rounds, another?", options: ["another round", "hold"], requestKey: "pr:pantry:rounds:abcdef12" }); // Q-4: the worker's kind of question
+  libAsk(dir, { project: "pantry", action: "question", kind: "blocker", summary: "A blocker", options: ["A", "B"], askedBy: "product-lead:meals" }); // Q-5: another product's name on it
+  // A question stored before askedBy existed: written as the old code did.
+  appendLine(paths(dir).questions, { ref: "Q-6", ts: new Date().toISOString(), project: "pantry", kind: "question", action: "question", tier: "chat", summary: "Old question", options: ["A", "B"], status: "open" });
+  const c = cli(dir);
+  for (const [ref, ans] of [["Q-2", "A"], ["Q-3", "A"], ["Q-4", "another round"], ["Q-5", "A"], ["Q-6", "A"]]) {
+    c.reset();
+    assert.notEqual(await c.run("answer", "from-conversation", ref, ans), 0, ref);
+    assert.match(c.err(), /not asked by this product's Product Lead|asked by the harness/, ref);
+    assert.equal(findQuestion(dir, ref).status, "open", ref);
+  }
+  assert.equal(readLines(paths(dir).answers).length, 0, "nothing written");
+  // Forged lines are refused on read too, for every one of them (also a blocker asked by pantry's own Product Lead, if it carried a request key).
+  for (const ref of ["Q-2", "Q-3", "Q-4", "Q-5", "Q-6"]) {
+    const qq = state(dir).find((x) => x.ref === ref);
+    assert.ok(rejectReason(qq, { v: 2, ref, ts: new Date().toISOString(), source: "conversation", answer: qq.options[0], by: "product-lead:pantry" }), ref);
+  }
+  // No start record, or one without Remote Control: refused even with the right variables.
+  const noRec = tmp();
+  await ask(noRec, "--project", "pantry", "--action", "question", "Own", "--option", "A", "--option", "B");
+  const n = cli(noRec);
+  assert.equal(await n.run("answer", "from-conversation", "Q-1", "A"), 2);
+  assert.match(n.err(), /no start record with Remote Control/);
+  target(noRec, "pantry", false);
+  assert.equal(await cli(noRec).run("answer", "from-conversation", "Q-1", "A"), 2);
+  assert.equal(findQuestion(noRec, "Q-1").status, "open");
+  target(noRec);
+  const ok = cli(noRec);
+  assert.equal(await ok.run("answer", "from-conversation", "Q-1", "A"), 0, ok.err());
+});
+
+test("from-conversation: the worker's own questions never take a conversation answer (askedProblem), at any tier", () => {
+  const dir = tmp();
+  const expect = { project: "pantry", action: "question", options: ["another round", "hold"], requestKey: "pr:pantry:rounds:abcdef12", head: "after 3 review rounds" };
+  const { question } = libAsk(dir, { project: "pantry", action: "question", summary: "pantry: after 3 review rounds, another?", options: expect.options, requestKey: expect.requestKey });
+  assert.equal(askedProblem(state(dir)[0], expect), null, "the harness's question, unanswered");
+  // Written straight into the store (a forged line): never accepted on read, and askedProblem refuses it anyway.
+  appendLine(paths(dir).answers, { v: 2, ref: question.ref, ts: new Date().toISOString(), source: "conversation", answer: "another round", by: "product-lead:pantry" });
+  const q = state(dir)[0];
+  assert.equal(q.status, "open", "the store does not accept it");
+  assert.equal(q.rejected, 1);
+  // And if an answer of that source were ever stored as accepted, the worker still refuses it.
+  assert.match(askedProblem({ ...q, status: "answered", answer: { source: "conversation", answer: "another round", by: "product-lead:pantry" } }, expect), /recorded by the Product Lead/);
+  assert.match(askedProblem({ ...q, tier: "dashboard", answer: { source: "conversation", answer: "approve" } }, { ...expect, dashboard: true }), /recorded by the Product Lead/);
+});
+
+test("studio ask records askedBy from the Product Lead session variables only", async () => {
+  const dir = tmp();
+  await ask(dir, "--project", "pantry", "--action", "question", "Mine");
+  await plainAsk(dir, "--project", "pantry", "--action", "question", "Anyone's");
+  await cli(dir, { STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" }).run("ask", "--project", "pantry", "--action", "question", "Marker missing");
+  const qs = readLines(paths(dir).questions);
+  assert.equal(qs[0].askedBy, "product-lead:pantry");
+  assert.equal(qs[1].askedBy, undefined);
+  assert.equal(qs[2].askedBy, undefined, "STUDIO_AGENT=1 is part of the marker");
+  assert.throws(() => libAsk(dir, { project: "pantry", action: "question", summary: "x", askedBy: "product-lead:Bad Name" }), /askedBy/);
 });

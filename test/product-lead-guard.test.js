@@ -587,7 +587,7 @@ test("hook as Claude Code runs it: the settings' command line, stdin in, JSON ou
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask");
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason, /\.husky\/pre-commit/);
   r = sh(cmd, "");
-  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask", "no input asks");
+  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny", "input it cannot read is refused, never left to a prompt");
   // A hook that cannot start would fail open (exit 1); the command line turns that into exit 2.
   r = sh(P.guardCommand("/nonexistent/node", w.dir, "pantry"), w.input("npm test"));
   assert.equal(r.status, 2);
@@ -1104,4 +1104,43 @@ test("file tools: the path is walked in file-system order, so a link before .. c
   denied("../../x", "relative above the worktree", join(w.wt, "inner"));
   allowed(join(w.wt, "a", "b", "new.js"), "a new file in new folders");
   assert.match(run("rel.js", "relative-cwd")?.reason ?? "", /may only change/);
+});
+
+test("file tools: path fields, unknown edit-like tools, unreadable input and names never edited inside the worktree", () => {
+  const w = worktree();
+  w.baseline();
+  const run = (tool, input, cwd = w.wt) => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd, tool_name: tool, tool_input: input }) });
+  const refused = (r, re = /may only change files inside the product's worktree/) => assert.match(r?.reason ?? "", re);
+  const f = join(w.wt, "src.js");
+  // NotebookEdit names notebook_path, the others file_path; any other or extra path field is refused.
+  assert.equal(run("NotebookEdit", { notebook_path: f }), null);
+  refused(run("NotebookEdit", { file_path: f }));
+  refused(run("NotebookEdit", { notebook_path: f, file_path: "/etc/hosts" }));
+  refused(run("Write", { notebook_path: f }));
+  refused(run("Edit", { file_path: f, path: "/etc/hosts" }));
+  refused(run("Write", {}));
+  refused(run("Write", null));
+  // An unknown tool with a path field is held to the same rule; MCP and the read tools are not.
+  refused(run("SomeNewEditor", { path: "/etc/hosts" }));
+  refused(run("SomeNewEditor", { file_path: "/etc/hosts" }));
+  assert.equal(run("SomeNewEditor", { path: f }), null);
+  assert.equal(run("SomeNewEditor", { command: "x" }), null, "no path field");
+  for (const t of ["Read", "Grep", "Glob", "LS", "NotebookRead", "mcp__studio-search__search"]) assert.equal(run(t, { path: "/etc/hosts", file_path: "/etc/hosts" }), null, t);
+  // Unreadable input is refused, for any tool, and so is a crash.
+  refused(G.editDecision({ dir: w.dir, input: "{" }), /could not read what the tool is about to do/);
+  refused(G.editDecision({ dir: w.dir, input: "[]" }), /could not read/);
+  refused(G.editDecision({ dir: w.dir, input: "" }), /could not read/);
+  for (const raw of ["{", "", "x".repeat(2 * 1024 * 1024)]) {
+    const out = [];
+    G.main([w.dir, "pantry"], { input: () => raw, out: (s) => out.push(s), opts: w.opts });
+    assert.equal(JSON.parse(out.join("")).hookSpecificOutput.permissionDecision, "deny", raw.slice(0, 5));
+  }
+  const crash = [];
+  G.main([w.dir, "pantry"], { input: () => { throw new Error("boom"); }, out: (s) => crash.push(s), opts: w.opts });
+  assert.equal(JSON.parse(crash.join("")).hookSpecificOutput.permissionDecision, "deny");
+  // Inside the worktree, these names are never edited with the file tools, at any depth and in any case.
+  for (const bad of [".claude/settings.json", "pkg/.claude/x", ".git/config", "a/.GIT/hooks/pre-commit", ".mcp.json", ".husky/pre-commit", ".github/workflows/ci.yml", ".npmrc", "pkg/.NPMRC", "node_modules/x/index.js", "pkg/Node_Modules/y.js"]) {
+    refused(run("Write", { file_path: join(w.wt, bad) }), /is not edited with these tools/);
+  }
+  for (const ok of ["src/index.js", "docs/products/pantry/STATUS.md", "packages/ui/a.ts", ".gitignore", ".prettierrc", "claude.md", "mcp.json"]) assert.equal(run("Write", { file_path: join(w.wt, ok) }), null, ok);
 });
