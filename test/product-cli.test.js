@@ -1052,10 +1052,10 @@ test("list --json: one JSON document with each product's stage table and no path
   assert.equal(data.ok, true);
   assert.equal(data.repo, "acme/platform");
   const pantry = data.products.find((p) => p.name === "pantry");
-  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 7, unverified: 0, leftover: false });
+  assert.deepEqual({ ...pantry, stages: pantry.stages.length }, { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: 7, unverified: 0, leftover: false, docs: ["brief", "spec", "status"] });
   assert.deepEqual(pantry.stages[6], { stage: "Maintain", state: "not started", date: "", approval: "", verified: true });
   assert.deepEqual(pantry.stages[0], { stage: "Brief", state: "in progress", date: pantry.stages[0].date, approval: "", verified: true });
-  assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], unverified: 0, leftover: false });
+  assert.deepEqual(data.products.find((p) => p.name === "reminders"), { name: "reminders", location: "main", branch: null, status: "missing", current: null, stages: [], unverified: 0, leftover: false, docs: [] });
   assert.ok(!r.out.includes(m.dir), "no checkout paths in the JSON");
   writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/STATUS.md"), "| Product | pantry |\n");
   assert.deepEqual(JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry").status, "malformed");
@@ -1114,4 +1114,45 @@ test("studio product research: routing, usage, JSON refusals; agents other than 
   r = await run(m, ["research", "pantry", "--json"]);
   assert.equal(r.code, 1);
   assert.equal(JSON.parse(r.out).code, "mcp-missing");
+});
+
+test("docs: one document of the product from the working copy that holds it, as text or JSON; refusals in JSON", async () => {
+  const m = monorepo();
+  await run(m, ["new", "pantry", "--accent", "violet"]);
+  writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/brief.md"), "# Brief\n\nA pantry tracker.\n");
+  let r = await run(m, ["docs", "pantry"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, "# Brief\n\nA pantry tracker.");
+  r = await run(m, ["docs", "pantry", "status", "--json"]);
+  const j = JSON.parse(r.out);
+  assert.equal(j.ok, true);
+  assert.equal(j.location, "kickoff");
+  assert.ok(j.present.includes("brief") && j.present.includes("spec") && j.present.includes("status"));
+  assert.equal(j.doc.id, "status");
+  assert.match(j.doc.text, /pantry/);
+  r = await run(m, ["docs", "pantry", "architecture", "--json"]);
+  assert.equal(r.code, 1);
+  assert.equal(JSON.parse(r.out).doc.problem, "missing");
+  r = await run(m, ["docs", "pantry", "architecture"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /refused: docs\/products\/pantry\/architecture\.md: it does not exist yet/);
+  for (const bad of [["docs"], ["docs", "pantry", "notes"], ["docs", "../x"], ["docs", "pantry", "brief", "x"]]) assert.equal((await run(m, bad)).code, 2, bad.join(" "));
+  r = await run(m, ["docs", "nothing-here", "--json"]);
+  assert.equal(r.code, 1);
+  assert.equal(JSON.parse(r.out).ok, false);
+  // Plain text at a terminal: no escape sequence (OSC 52 clipboard write, screen clear), C1, bidi or invisible
+  // character reaches it; LF and tab stay.
+  writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/brief.md"), "# Brief\r\n\x1b]52;c;ZXZpbA==\x07copied\x1b[2J\tcleared\u009b31m\u202eevil\u200b\ufeff.\n");
+  r = await run(m, ["docs", "pantry"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, "# Brief\n]52;c;ZXZpbA==copied[2J\tcleared31mevil.");
+  assert.match(JSON.parse((await run(m, ["docs", "pantry", "--json"])).out).doc.text, /\x1b\]52;/, "JSON keeps the text as it is (the Console escapes it)");
+  // A Product Lead session reads its own product's documents only.
+  r = await run(m, ["docs", "meals", "--json"], { env: { ...m.env, STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } });
+  assert.equal(r.code, 1);
+  assert.equal(JSON.parse(r.out).code, "other-product");
+  assert.match((await run(m, ["docs", "meals"], { env: { ...m.env, STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } })).err, /works on pantry: it reads that product's documents only/);
+  // The product list says which documents exist, for the Console's card.
+  const listed = JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry");
+  assert.deepEqual(listed.docs, ["brief", "spec", "status"]);
 });

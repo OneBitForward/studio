@@ -101,7 +101,9 @@
   .lc-waiting.is-you { padding: var(--ob-space-2) var(--ob-space-3); border-inline-start: 3px solid var(--ob-color-accent); background: var(--arch-tint); }
   .lc-cost { margin: 0; }
   .lc-research { display: grid; gap: var(--ob-space-2); }
-  .lc-research-line { margin: 0; }
+  .lc-research-line, .lc-docs { margin: 0; }
+  /* A product document's own documents, as a row of links */
+  .lc-doc-links { display: flex; flex-wrap: wrap; gap: var(--ob-space-1) var(--ob-space-4); margin: 0; padding: 0; list-style: none; }
 
   /* The research page: untrusted text, read comfortably; long addresses wrap. */
   .lc-research-page { display: grid; gap: var(--ob-space-4); max-inline-size: 72ch; }

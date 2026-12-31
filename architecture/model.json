@@ -346,6 +346,14 @@
         },
         {
           "type": "file",
+          "value": "dashboard/product-docs-view.js"
+        },
+        {
+          "type": "file",
+          "value": "lib/product-docs.js"
+        },
+        {
+          "type": "file",
           "value": "lifecycle/model.json"
         },
         {
