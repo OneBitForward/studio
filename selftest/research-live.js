@@ -7,7 +7,7 @@
 // It runs the code path of a real run: researchArgs, researchSettings with the real hook, an empty MCP config,
 // assertSafeResearchLaunch, the research session's environment and its own login (researchSessionEnv with
 // <state>/research/claude), runSession with its init check, and buildDocument. Hard limits: 5 search calls, 5
-// pages, model sonnet, at most 5 runs in 24 hours (whatever the settings say). The only things it touches in the
+// pages, model sonnet, at most 10 runs in 24 hours (whatever the settings say). The only things it touches in the
 // real state folder: it reads the research login (Claude Code writes its own session files there, as in a real
 // run), and it appends one line per run to <state>/research/selftest-live.jsonl (the daily counter). It never
 // writes a product's research state.
@@ -31,7 +31,7 @@ import { appendText, withLock } from "../lib/web-hook-io.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const CONFIG = join(ROOT, "config", "research-live.json");
 // The hard maximums: config/research-live.json may say less, never more.
-export const MAX = Object.freeze({ searches: 5, pages: 5, runsPerDay: 5 });
+export const MAX = Object.freeze({ searches: 5, pages: 5, runsPerDay: 10 });
 export const MODEL = "sonnet";
 export const TIMEOUT_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
