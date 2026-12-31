@@ -170,6 +170,30 @@ test("limits and provenance apply before anything counts as in progress", async 
   assert.match(tc.detail, /As of bbbbbbb; a newer run is in progress on ccccccc/);
 });
 
+test("a warning that a run in progress cannot explain stays a warning; the pinning cap applies while the gate runs", async () => {
+  // all runs that call the shared workflows are complete, an unrelated one is still going, and a jobs list is truncated
+  const over = {
+    [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [
+      { name: "Tests", conclusion: "success", check_suite_id: SUITE_Q },
+      { name: "Security", conclusion: "success", check_suite_id: SUITE_S },
+      { name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150, run_started_at: iso(T - 60_000) },
+    ])),
+    [`repos/${PRODUCT}/actions/runs/100/jobs?per_page=100`]: ok({ total_count: 300, jobs: [{ name: "quality / coverage-check", id: 9000, status: "completed", conclusion: "success" }, { name: "quality / test", id: 9001, status: "completed", conclusion: "success" }] }),
+  };
+  const r = await go(PRODUCT, "product", over, { stored: storedAll("pass") });
+  assert.equal(byId(r, "workflows-present").status, "warn");
+  assert.match(byId(r, "workflows-present").detail, /more jobs than one page/);
+  assert.equal(byId(r, "workflows-present").carried, undefined);
+  // a failed comparison with the harness stays a warning too
+  const cmp = await go(PRODUCT, "product", { ...over, [`repos/${PRODUCT}/actions/runs/100/jobs?per_page=100`]: undefined, [`repos/${HARNESS}/compare/${"a".repeat(40)}...main`]: err("error", 502) }, { stored: storedAll("pass") });
+  assert.equal(byId(cmp, "workflows-current").status, "warn");
+  assert.equal(byId(cmp, "workflows-current").carried, undefined);
+  // with pinningVerifiable false the running gate is capped at a warning, never carried as a pass
+  const capped = await go(PRODUCT, "product", securityRunning(), { stored: storedAll("pass"), r: { ...rules, pinningVerifiable: false } });
+  assert.equal(byId(capped, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(capped, "workflows-other-unpinned").detail, /capped at a warning by pinningVerifiable/);
+});
+
 test("harness: the running gate must belong to its own security workflow (by path)", async () => {
   const h = (path) => ({
     [runsPath(HARNESS)]: ok(runsOf(HARNESS, [
