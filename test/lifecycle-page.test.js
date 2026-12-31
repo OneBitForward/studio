@@ -438,11 +438,11 @@ test("page: the Build stage is titled Build (Software Factory) and lists the fac
   assert.ok(block, "the factory block is there");
   assert.match(block, /<h4 id="stage-build-factory-h">How the Software Factory works<\/h4>/);
   const steps = [...block.matchAll(/<li>([^<:]+):/g)].map((m) => m[1]);
-  assert.deepEqual(steps, ["Plan a slice", "Implement", "Security and Architecture Reviewers", "Open the pull request", "Checks", "Code Reviewer", "Merge"]);
+  assert.deepEqual(steps, ["Plan a slice", "Implement", "Security and Architecture Reviewers", "Open the pull request", "Checks", "Code Reviewer and a security review", "Merge"]);
   assert.match(block, /<span class="step-parts">Senior Engineer, Engineer, Product Lead<\/span>/);
   // The steps with no working mechanism yet carry a Planned badge; the others none.
   const items = [...block.matchAll(/<li>([^]*?)<\/li>/g)].map((x) => x[1]);
-  assert.deepEqual(items.map((x) => /data-status="planned"/.test(x)), [false, false, false, true, false, true, true]);
+  assert.deepEqual(items.map((x) => /data-status="planned"/.test(x)), [false, false, false, false, false, false, false]);
   assert.equal((html.match(/class="lc-factory"/g) ?? []).length, 1, "only Build has one");
   assert.match(html, /Next: Build \(Software Factory\)/, "the pager uses the same title");
   // A hostile factory name is escaped.
