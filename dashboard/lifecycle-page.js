@@ -391,11 +391,15 @@ function primaryBlock(p, next, lead, ctx) {
     const start = cmd(`studio product start ${p.name}`, ctx, "Or at a terminal");
     // Where the button just failed (it ended at once) or the session list cannot be trusted, the terminal command is
     // in view: running it attached shows why. Elsewhere it is under More info.
-    return `<div class="lc-next">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, label, true)}${a.command ? start : ""}${moreInfo(`<p class="small">It runs in the background, in the product's working copy. It reads your brief and sends you its questions.</p><p class="small">A new working copy first asks Claude Code's folder-trust question. Attach once and answer it; this card then shows the attach command.</p>${a.command ? "" : `<p class="small">Or start it at a terminal, attached to it:</p>${start}`}`)}</div>`;
+    // A session that ended at once: what it printed (the start's own line, studio product start --json code "died").
+    const printed = a.again && lead.atOnce ? ctx.died?.get(p.name) : "";
+    const died = printed ? `<p class="small">It printed: <code>${esc(printed)}</code></p>` : "";
+    return `<div class="lc-next">${died}${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, label, true)}${a.command ? start : ""}${moreInfo(`<p class="small">It runs in the background, in the product's working copy. It reads your brief and sends you its questions.</p><p class="small">A new working copy first asks Claude Code's folder-trust question. Attach once and answer it; this card then shows the attach command.</p>${a.command ? "" : `<p class="small">Or start it at a terminal, attached to it:</p>${start}`}`)}</div>`;
   }
   if (a.type === "attach") {
     // The state line already says it waits; only the checks guard's reason adds something.
-    const why = a.why === "guard" ? `<p class="small">${esc(guardLine(lead.guard))}</p>` : "";
+    // The checks guard's reason, or for the folder-trust question which answer to choose.
+    const why = a.why === "guard" ? `<p class="small">${esc(guardLine(lead.guard))}</p>` : a.why === "trust" ? `<p class="small">Choose Yes: Claude Code's cursor starts on No, exit.</p>` : "";
     return `<div class="lc-next">${why}${cmd(attach, ctx, "Attach to the Product Lead")}${moreInfo(`<p class="small">Run it in a terminal on this machine. Detach again with Ctrl-b d; the Product Lead keeps running.</p>${a.why === "trust" ? `<p class="small">Claude Code asks once per new working copy whether to trust the folder. Until you answer, the Product Lead cannot begin.</p>` : ""}`)}</div>`;
   }
   if (a.type === "question") {

@@ -735,6 +735,19 @@ cmd_costs() {
   STUDIO_STATE_DIR="$(state_dir)" STUDIO_REPOS="$(config_effective STUDIO_REPOS)" STUDIO_CURRENCY="$(config_effective STUDIO_CURRENCY)" env -u NODE_OPTIONS node "$REPO/lib/costs.js" "$@"
 }
 
+# cmd_selftest product-flow: the product flow end to end in a throwaway world (selftest/product-flow.js): a
+# temporary state folder, home and product monorepo, its own tmux socket and Console, headless Chrome, and the
+# real claude against a local stand-in API. Touches nothing real and removes what it made.
+cmd_selftest() {
+  have node || { say "node is required: brew install node"; return 1; }
+  [ "$DRY_RUN" = 1 ] && { say "studio selftest has no --dry-run" >&2; return 2; }
+  case "${1:-}" in
+    product-flow) [ $# -eq 1 ] || { say "usage: studio selftest product-flow"; return 2; } ;;
+    *) say "usage: studio selftest product-flow"; return 2 ;;
+  esac
+  env -u NODE_OPTIONS node "$REPO/selftest/product-flow.js" "$1"
+}
+
 cmd_help() {
   cat <<'USAGE'
 Usage: studio <command> [--dry-run]
@@ -794,6 +807,9 @@ Commands:
                 product commit <name> -m <message> | install <name>
                   (how a Product Lead commits on its kickoff branch and installs from the checked lockfile)
   confirm     The Director only: confirm repo owner/name CHECK-ID [--days N] | --list [--json] | --clear ID | --prune
+  selftest    selftest product-flow: the product flow end to end (New product, Start planning with the real claude,
+              the card, Stop; the research and reviewer launches) in a throwaway world, PASS/FAIL per step.
+              Touches nothing real; needs claude, tmux and Chrome. Run it before merging a product-flow change
   version     Print the short git SHA and date
   help        Show this help
 
@@ -850,6 +866,7 @@ case "$CMD" in
   notify) cmd_notify ${ARGS[@]+"${ARGS[@]}"} ;;
   channel) cmd_channel ${ARGS[@]+"${ARGS[@]}"} ;;
   bench) cmd_bench ${ARGS[@]+"${ARGS[@]}"} ;;
+  selftest) cmd_selftest ${ARGS[@]+"${ARGS[@]}"} ;;
   web-guidance) cmd_web_guidance ${ARGS[@]+"${ARGS[@]}"} ;;
   _director_token) director_token_step ${ARGS[@]+"${ARGS[@]}"} ;;
   review)
