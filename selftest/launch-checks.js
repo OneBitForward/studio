@@ -14,7 +14,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as P from "../lib/product-lead.js";
-import { assertSafeResearchLaunch, CAPS, researchArgs, researchSettings, runSession } from "../lib/research.js";
+import { assertSafeResearchLaunch, researchArgs, researchSettings, runSession } from "../lib/research.js";
+import { HOOK_VERSION } from "../lib/research-hook.js";
 import { analystInput, analystPrompt } from "../lib/research-doc.js";
 import { mcpConfig } from "../lib/research-mcp.js";
 import { standInEnv, startStandIn, STAND_IN_REPLY } from "./stand-in-api.js";
@@ -124,11 +125,11 @@ export async function researchLaunch({ claude, name = "selftest" } = {}) {
     const dir = join(pdir, "run");
     const cfg = join(state, "research-claude");
     for (const d of [dir, cfg]) mkdirSync(d, { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, "hook.json"), `${JSON.stringify({ caps: { searches: CAPS.searches, fetches: CAPS.fetches } })}\n`);
+    writeFileSync(join(dir, "hook.json"), `${JSON.stringify({ v: HOOK_VERSION })}\n`);
     const settingsFile = join(pdir, "settings.json");
     const mcpFile = join(pdir, "mcp.json");
     const settings = researchSettings({ node: process.execPath, dir });
-    const prompt = analystPrompt(CAPS);
+    const prompt = analystPrompt();
     const args = researchArgs({ settingsFile, mcpFile, model: "opus", prompt });
     // The pinned launch, checked as the worker checks it (with the MCP config the harness would install) ...
     assertSafeResearchLaunch({ args, settings, mcp: mcpConfig(state), stateDir: state, node: process.execPath, dir, settingsFile, mcpFile, model: "opus", prompt });
@@ -138,7 +139,7 @@ export async function researchLaunch({ claude, name = "selftest" } = {}) {
     writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     writeFileSync(mcpFile, `${JSON.stringify({ mcpServers: { duckduckgo: { type: "stdio", command: process.execPath, args: [mcpJs, "search"], env: {} }, fetch: { type: "stdio", command: process.execPath, args: [mcpJs, "fetch"], env: {} } } })}\n`, { mode: 0o600 });
     const env = { ...baseEnv(home), CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", ...standInEnv(api.url) };
-    const r = await runSession({ claude, args, env, cwd: dir, input: analystInput("A small tracker for one household."), timeoutMs: LAUNCH_TIMEOUT_MS, allowApiKey: true });
+    const r = await runSession({ claude, args, env, cwd: dir, input: analystInput("A small tracker for one household."), stallMs: LAUNCH_TIMEOUT_MS, allowApiKey: true });
     forgetTmp(dir);
     const calls = api.requests.length;
     if (api.requests.some((q) => q.oauth || !q.apiKey)) return { ok: false, detail: "research launch: a request reached the stand-in without the stand-in key" };
