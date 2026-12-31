@@ -445,7 +445,7 @@ test("coverage: only GitHub Actions check runs count", async () => {
   const cov = (v) => run(PRODUCT, healthyRoutes(PRODUCT, "product", { [path]: v }));
   const N = "quality / coverage-check";
   assert.equal(byId(await cov(ok(crOf({ name: N, conclusion: "failure" }))), "coverage").status, "fail");
-  assert.equal(byId(await cov(ok(crOf({ name: N, status: "in_progress", conclusion: null }))), "coverage").status, "info");
+  assert.equal(byId(await cov(ok(crOf({ name: N, status: "in_progress", conclusion: null, started_at: new Date().toISOString() }))), "coverage").status, "info");
   assert.equal(byId(await cov(ok(crOf())), "coverage").status, "info");
   assert.equal(byId(await cov(ok({ total_count: 150, check_runs: [] })), "coverage").status, "warn");
   assert.equal(byId(await cov(err("timeout")), "coverage").status, "warn");
@@ -658,6 +658,7 @@ test("main sets the exit code and never calls process.exit", () => {
 const runDetail = (repo, id, suite, refs) => ({ [`repos/${repo}/actions/runs/${id}`]: ok({ id, check_suite_id: suite, referenced_workflows: refs }) });
 const crPath = (repo, sha = HEAD) => `repos/${repo}/commits/${sha}/check-runs?per_page=100`;
 const goP = (extra) => run(PRODUCT, healthyRoutes(PRODUCT, "product", extra));
+const goPAt = (extra, at) => R.checkRepo(PRODUCT, { gh: fakeGh(healthyRoutes(PRODUCT, "product", extra)), rules, catalogue, harness: HARNESS, now: () => at });
 
 test("shared workflows are proven by completed runs, not by file text", async () => {
   let r = await goP({});
@@ -728,9 +729,21 @@ test("the lint gate decides whether other actions are pinned", async () => {
   assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   r = await goP(lint({ app: { id: 999 } }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn"); // not from GitHub Actions: fall back to the text scan
-  r = await goP(lint({ status: "in_progress", conclusion: null }));
-  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  // a gate still in progress does not change the passing scan of the head; it is only mentioned
+  const T = Date.parse("2026-06-01T12:00:00Z");
+  const going = (mins) => lint({ status: "in_progress", conclusion: null, started_at: new Date(T - mins * 60_000).toISOString() });
+  r = await goPAt(going(5), T);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "pass");
   assert.match(byId(r, "workflows-other-unpinned").detail, /still running/);
+  // stuck for more than 60 minutes: warn
+  r = await goPAt(going(61), T);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
+  assert.match(byId(r, "workflows-other-unpinned").detail, /more than 60 minutes/);
+  r = await goPAt(going(59), T);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "pass");
+  // a completed gate that fails still fails
+  r = await goPAt(lint({ conclusion: "failure", started_at: new Date(T - 5 * 60_000).toISOString() }), T);
+  assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   // scan findings stay a failure when the gate has not run
   const bad = file("old.yml", LOOSE_OTHER);
   r = await goP({ ...TEXT, ...listAll([...base2, bad]) });
@@ -939,18 +952,58 @@ test("a second, unpinned caller of a shared workflow makes workflows-pinned fail
   assert.equal(byId(two, "workflows-current").status, "fail");
 });
 
-test("runs still running on the head: main-runs and the run-based checks are at most warn", async () => {
-  const runs = (extra) => ({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success" }, { name: "Security", conclusion: "success" }, { name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150 }, ...extra])) });
-  const r = await goP(runs([]));
+test("runs still running on the head: the last completed result stays, a newer run is only mentioned", async () => {
+  const T = Date.parse("2026-06-01T12:00:00Z");
+  const mins = (m) => new Date(T - m * 60_000).toISOString();
+  const PREV = "d".repeat(40);
+  const prevPath = `repos/${PRODUCT}/actions/runs?branch=main&event=push&status=completed&per_page=30`;
+  const prevRuns = (list) => ({ [prevPath]: ok({ workflow_runs: list.map((r, i) => ({ id: 50 + i, event: "push", status: "completed", head_sha: PREV, head_repository: { full_name: PRODUCT }, ...r })) }) });
+  const slow = (extra = {}) => ({ name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150, created_at: mins(5), ...extra });
+  const head = (...extra) => ({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, ...extra])) });
+  // the workflow still running on the head had a good result on the previous commit: pass, with a short clause
+  let r = await goPAt({ ...head(slow()), ...prevRuns([{ name: "Slow", workflow_id: 77, conclusion: "success" }]) }, T);
+  assert.equal(byId(r, "main-runs").status, "pass");
+  assert.match(byId(r, "main-runs").detail, /Slow: success \(on ddddddd\)/);
+  assert.match(byId(r, "main-runs").detail, /A newer run is in progress on ccccccc \(Slow\)/);
+  assert.deepEqual(r.checks.filter((c) => c.status === "warn").map((c) => `${c.id}: ${c.detail}`), []);
+  // the previous result was a failure: it still fails
+  r = await goPAt({ ...head(slow()), ...prevRuns([{ name: "Slow", workflow_id: 77, conclusion: "failure" }]) }, T);
+  assert.equal(byId(r, "main-runs").status, "fail");
+  // a completed run on the head that failed fails at once
+  r = await goPAt({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "failure" }, slow()])), ...prevRuns([]) }, T);
+  assert.equal(byId(r, "main-runs").status, "fail");
+  // nothing completed yet and no earlier result: info, never a warning
+  r = await goPAt({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [slow({ status: "queued" })])), ...prevRuns([]) }, T);
+  assert.equal(byId(r, "main-runs").status, "info");
+  assert.match(byId(r, "main-runs").detail, /First run in progress/);
+  // running for more than 60 minutes: warn
+  r = await goPAt({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [slow({ created_at: mins(61) })])) }, T);
   assert.equal(byId(r, "main-runs").status, "warn");
-  assert.match(byId(r, "main-runs").detail, /still running/);
-  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) {
-    assert.equal(byId(r, id).status, "warn", id);
-    assert.match(byId(r, id).detail, /still running/);
-  }
-  // only unfinished runs
-  const only = await goP({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Slow", status: "queued", conclusion: null }])) });
-  assert.equal(byId(only, "main-runs").status, "warn");
+  assert.match(byId(r, "main-runs").detail, /more than 60 minutes/);
+  r = await goPAt({ ...head(slow({ created_at: mins(61) })), ...prevRuns([{ name: "Slow", workflow_id: 77, conclusion: "success" }]) }, T);
+  assert.equal(byId(r, "main-runs").status, "warn");
+});
+
+test("coverage-check still running: the last completed result stays; first run is info; stuck warns", async () => {
+  const T = Date.parse("2026-06-01T12:00:00Z");
+  const PREV = "d".repeat(40);
+  const prevPath = `repos/${PRODUCT}/actions/runs?branch=main&event=push&status=completed&per_page=30`;
+  const prevCr = `repos/${PRODUCT}/commits/${PREV}/check-runs?per_page=100`;
+  const slow = { name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150, created_at: new Date(T - 5 * 60_000).toISOString() };
+  const runs = { [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, slow])) };
+  const prev = (conclusion) => ({ [prevPath]: ok({ workflow_runs: [{ id: 50, event: "push", status: "completed", conclusion: "success", workflow_id: 77, name: "Slow", head_sha: PREV, check_suite_id: 6001, head_repository: { full_name: PRODUCT } }] }), [prevCr]: ok(crOf({ name: "quality / coverage-check", conclusion, check_suite: { id: 6001 } })) });
+  const going = (mins) => ({ [`repos/${PRODUCT}/commits/${HEAD}/check-runs?per_page=100`]: ok(crOf({ name: "quality / coverage-check", status: "in_progress", conclusion: null, started_at: new Date(T - mins * 60_000).toISOString(), check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
+  let r = await goPAt({ ...runs, ...going(5), ...prev("success") }, T);
+  assert.equal(byId(r, "coverage").status, "pass");
+  assert.match(byId(r, "coverage").detail, /passed on ddddddd; a newer run is in progress on ccccccc/);
+  r = await goPAt({ ...runs, ...going(5), ...prev("failure") }, T);
+  assert.equal(byId(r, "coverage").status, "fail");
+  r = await goPAt({ ...runs, ...going(5) }, T);
+  assert.equal(byId(r, "coverage").status, "info");
+  assert.match(byId(r, "coverage").detail, /First .* run in progress/);
+  r = await goPAt({ ...runs, ...going(61), ...prev("success") }, T);
+  assert.equal(byId(r, "coverage").status, "warn");
+  assert.match(byId(r, "coverage").detail, /more than 60 minutes/);
 });
 
 test("truncated lists (runs, check runs, jobs) never pass", async () => {
