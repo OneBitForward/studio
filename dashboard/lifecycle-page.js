@@ -13,7 +13,7 @@ import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/product-lead-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
-import { LEAD_STATUS, isLive, leadStatus, nextAction } from "./product-next.js";
+import { LEAD_STATUS, isLive, leadStatus, nextAction, openRef } from "./product-next.js";
 import { docHref } from "./product-docs-view.js";
 import { DOC_IDS, PRODUCT_DOCS } from "../lib/product-docs.js";
 import { costLines } from "./product-costs.js";
@@ -409,25 +409,43 @@ function primaryBlock(p, next, lead, ctx) {
   return `<div class="lc-next">${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}</div>`;
 }
 
-// moreBlock: the secondary actions and details, in a collapsed disclosure: Run research, Stop, attach (when it is
-// not the lead action), Accept these changes, Remote Control, web use, the stage table and where the copy is.
-function moreBlock(p, next, lead, ctx, guards, remote, research) {
-  const parts = [];
+// actionsRow: every action the Director can take on the card besides the lead one, visible, as one compact row of
+// secondary buttons that wraps: Run research, Start the Product Lead (again), Answer a question, and last and quieter
+// Stop the Product Lead. The lead action (primaryBlock) is above it and is not repeated here.
+function actionsRow(p, next, lead, ctx, research) {
   const a = next.primary;
-  const g = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name) : null;
-  // Any live session's attach command, when it is not the lead action (Codex review: never without a way to answer).
-  if (isLive(lead) && a?.type !== "attach") parts.push(cmd(`studio product attach ${p.name}`, ctx, "Attach to the Product Lead"));
-  if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false)}</div>`);
-  if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false)}</div>`);
-  if (lead.state !== "none" && lead.state !== "unknown") {
-    parts.push(remoteLine(remote?.get(p.name)) + webLine(p.name, ctx.webUse?.get(p.name), ctx));
-    parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop the Product Lead", false)}</div>`);
-  }
-  if (g?.pending) parts.push(acceptBlock(p.name, g.pending, ctx));
-  if (research) parts.push(research);
+  const groups = [];
+  // Run research with its privacy line and What is sent, together under the button.
+  if (a?.type !== "research" && research.button) groups.push(`<div class="lc-research">${research.button}${research.note}</div>`);
+  const row = [];
+  if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") row.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false));
+  if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") row.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false));
+  const ref = openRef(p);
+  if (ref && a?.type !== "question") row.push(`<a class="ob-button ob-button--secondary" href="${esc(`/questions#q-${ref}-h`)}">${esc(`Answer ${ref}`)}</a>`);
+  if (row.length) groups.push(`<div class="ob-cluster">${row.join("")}</div>`);
+  // Stop is last, on its own line with space above, quieter than the rest (no confirmation step, as before).
+  if (lead.state !== "none" && lead.state !== "unknown") groups.push(`<div class="lc-stop">${productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop the Product Lead", false).replace("ob-button--secondary", "ob-button--ghost")}</div>`);
+  return groups.length ? `<div class="lc-actions">${groups.join("")}</div>` : "";
+}
+
+// moreBlock: what is left behind the disclosure: terminal commands and explanations, never an action button.
+// Called "Terminal commands" when it holds only commands.
+function moreBlock(p, next, lead, ctx, remote, research) {
+  const cmds = [];
+  const notes = [];
+  const a = next.primary;
+  if (isLive(lead) && a?.type !== "attach") cmds.push(cmd(`studio product attach ${p.name}`, ctx, "Attach to the Product Lead"));
+  if (research.command && a?.type !== "research") cmds.push(research.command);
+  if (lead.state !== "none" && lead.state !== "unknown") notes.push(remoteLine(remote?.get(p.name)) + webLine(p.name, ctx.webUse?.get(p.name), ctx));
+  if (a?.type !== "status") cmds.push(cmd(`studio product status ${p.name}`, ctx, "See its stage table"));
+  const explain = notes.filter(Boolean);
+  return `<details class="lc-more"><summary>${explain.length ? "More" : "Terminal commands"}</summary><div class="lc-more__body">${[...explain, ...cmds].join("")}</div></details>`;
+}
+
+// whereLine: where the product's files are (a visible muted line on the card).
+function whereLine(p) {
   const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}.` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}.`;
-  parts.push(`<p class="muted small">${esc(where)}${p.leftover ? " The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>${a?.type === "status" ? "" : cmd(`studio product status ${p.name}`, ctx, "See its stage table")}`);
-  return `<details class="lc-more"><summary>More</summary><div class="lc-more__body">${parts.filter(Boolean).join("")}</div></details>`;
+  return `<p class="muted small lc-place">${esc(where)}${p.leftover ? " The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>`;
 }
 
 // docLinks: compact links to the product's documents that exist (read-only views, /products/docs).
@@ -471,7 +489,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const next = nextAction(p, w, lead, rstatus);
   const you = next.primary !== null && next.primary.type !== "status";
   const leadsResearch = next.primary?.type === "research";
-  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch }) : { line: "", controls: "" };
+  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
   // Just created (the redirect after New product): a short notice on its card, announced.
   const created = ctx.createdName === p.name ? callout("success", "Product created", CREATED_TEXT, { role: "status" }) : "";
   const pending = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name)?.pending : null;
@@ -485,8 +503,10 @@ ${approvalLine(p)}
 <p class="lc-waiting${you ? " is-you" : ""}">${esc(next.line)}</p>
 ${leadsResearch ? `<div class="lc-next">${research.controls}</div>` : primaryBlock(p, next, lead, ctx)}
 ${costLines(ctx.costs, p.name)}
-${docLinks(p, ctx.productsRepo)}${research.line}${pending ? `<p class="small">${badge("warn", "Check files changed")} Its check commands ask you first. Review them under More.</p>` : ""}
-${moreBlock(p, next, lead, ctx, guards, remote, leadsResearch ? "" : research.controls)}
+${whereLine(p)}${docLinks(p, ctx.productsRepo)}${research.line}${research.stop}
+${actionsRow(p, next, lead, ctx, research)}
+${pending ? acceptBlock(p.name, pending, ctx) : ""}
+${moreBlock(p, next, lead, ctx, remote, research)}
 </li>`;
 }
 

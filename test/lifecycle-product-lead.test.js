@@ -24,17 +24,19 @@ test("card: the session's status badge, one next action from its state, the seco
   const card = (n) => new RegExp(`<li class="ob-card ob-card__body lc-product" id="product-${n}"[^]*?</details>\n</li>`).exec(html)[0];
   const lead = (n) => /<p class="lc-lead"[^]*?<\/p>/.exec(card(n))[0];
   const next = (n) => /<div class="lc-next">[^]*?(?=\n<p class="lc-cost|\n\n|\n<details)/.exec(card(n))?.[0] ?? "";
-  const more = (n) => /<details class="lc-more"><summary>More<\/summary>[^]*<\/details>/.exec(card(n))[0];
+  const more = (n) => /<details class="lc-more"><summary>(?:More|Terminal commands)<\/summary>[^]*<\/details>/.exec(card(n))[0];
   // Waiting at its terminal: the badge, since when, and the attach command is the one action.
   assert.match(lead("pantry"), /id="product-lead-pantry"><strong>Product Lead<\/strong> <span class="ob-badge ob-badge--info">[^]*Waiting for you<\/span><span class="muted small"> since 2025-12-31 10:05 UTC<\/span>/);
   assert.match(next("pantry"), /^<div class="lc-next"><div class="ob-command[^]*data-ob-copy-source>studio product attach pantry<\/code>/);
   assert.doesNotMatch(card("pantry"), /lead\/start/);
-  assert.match(more("pantry"), /action="\/products\/lead\/stop"[^]*name="csrf" value="tok&quot;en"[^]*name="name" value="pantry"[^]*>Stop the Product Lead</);
+  assert.match(card("pantry"), /action="\/products\/lead\/stop"[^]*name="csrf" value="tok&quot;en"[^]*name="name" value="pantry"[^]*>Stop the Product Lead</);
   // Running: no action, a plain state line; attach and Stop are under More.
   assert.match(lead("meals"), /ob-badge--success[^]*Running<\/span><span class="muted small"> since 2025-12-31 10:00 UTC/);
   assert.equal(next("meals"), "");
   assert.match(card("meals"), /<p class="lc-waiting">The Product Lead is working on Brief\.<\/p>/);
-  assert.match(more("meals"), /studio product attach meals[^]*>Stop the Product Lead</);
+  assert.match(more("meals"), /studio product attach meals/);
+  assert.match(card("meals"), />Stop the Product Lead<\/button>/, "Stop is on the card, not behind More");
+  assert.doesNotMatch(more("meals"), /Stop the Product Lead/);
   // Started, no hook yet: the folder-trust question, so the attach command leads.
   assert.match(lead("fresh"), /Waiting for you/);
   assert.match(card("fresh"), /folder-trust question first[^]*<div class="lc-next">[^]*studio product attach fresh[^]*<summary>More info<\/summary>[^]*trust the folder/);
@@ -43,7 +45,7 @@ test("card: the session's status badge, one next action from its state, the seco
   assert.match(justNow, /<span class="ob-badge">[^]*Starting<\/span>/);
   assert.match(justNow, /<p class="lc-waiting">The Product Lead is starting\.<\/p>/);
   assert.doesNotMatch(justNow, /folder-trust question first/);
-  assert.match(justNow, /<summary>More<\/summary>[^]*studio product attach fresh/);
+  assert.match(justNow, /<summary>(?:More|Terminal commands)<\/summary>[^]*studio product attach fresh/);
   // Ended at once: the terminal command is in view under Start again.
   assert.match(card("dead"), />Start the Product Lead again<\/button><\/form><div class="ob-command[^]*studio product start dead/);
   assert.doesNotMatch(card("gone"), />Start the Product Lead again<\/button><\/form><div class="ob-command/, "an ordinary exit keeps it under More info");
@@ -58,7 +60,8 @@ test("card: the session's status badge, one next action from its state, the seco
   assert.match(lead("gone"), /ob-badge--danger[^]*Ended<\/span><span class="muted small"> started 2025-12-31 10:00 UTC/);
   assert.match(next("gone"), />Start the Product Lead again</);
   assert.match(card("gone"), /The Product Lead exited\./);
-  assert.match(more("gone"), />Stop the Product Lead</);
+  assert.match(card("gone"), />Stop the Product Lead</);
+  assert.doesNotMatch(more("gone"), /Stop the Product Lead|<form/);
   assert.match(card("dead"), /The Product Lead exited before it began work\./);
   // Exactly one primary button per card at most.
   for (const n of ["pantry", "meals", "notes", "old", "gone", "fresh", "dead"]) assert.ok((card(n).match(/ob-button--primary/g) ?? []).length <= 1, n);

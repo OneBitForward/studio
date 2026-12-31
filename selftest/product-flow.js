@@ -341,13 +341,6 @@ export function cardSays(badge, state) {
   if (state === "none") return t === "Not running";
   return false;
 }
-// openMore(selector): open the card's More disclosure that holds selector (the secondary actions are inside it).
-const openMore = (page, selector) => page.call((sel) => {
-  const e = document.querySelector(sel);
-  for (let d = e?.closest("details"); d; d = d.parentElement?.closest("details")) d.open = true;
-  return Boolean(e);
-}, selector);
-
 // ---------- tmux and processes ----------
 
 function panes(w) {
@@ -570,7 +563,7 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       return `badge ${badge}, refreshed in place`;
     });
     await steps.step("Stop: the session is gone from tmux, its claude has exited, the card says not running", async () => {
-      must(await openMore(page, STOP), `no Stop for ${NAME} on the card`);
+      must(await page.call((sel) => Boolean(document.querySelector(sel)), STOP), `no Stop for ${NAME} on the card`);
       await page.submit(STOP, 30_000, "the answer of Stop");
       await page.loaded();
       const done = await page.value(doneCode);
