@@ -10,7 +10,7 @@
 import { layout } from "./pages.js";
 import { esc, codeBlock, callout, badge } from "./ui.js";
 import { createHash } from "node:crypto";
-import { readDocument, readStatus } from "../lib/research-state.js";
+import { cleanLine, DAILY_RUNS, readDocument, readStatus } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { normaliseUrl } from "../lib/web-policy.js";
 
@@ -39,7 +39,7 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = "Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; 3 runs a day.";
+export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; ${DAILY_RUNS} runs a day.`;
 
 /**
  * researchBlock(p, status, ctx) -> { line, controls }: the research parts of a product card. line: its state as one
@@ -60,7 +60,8 @@ export function researchBlock(p, status, ctx = {}) {
   const controls = status?.state !== "running" && p.location === "kickoff"
     ? `<div class="lc-research"><p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}</div>`
     : "";
-  return { line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>`, controls };
+  const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small lc-research-line">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
+  return { line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>${notes}`, controls };
 }
 
 // inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
