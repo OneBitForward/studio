@@ -1130,6 +1130,9 @@ test("file tools: path fields, unknown edit-like tools, unreadable input and nam
   refused(G.editDecision({ dir: w.dir, input: "{" }), /could not read what the tool is about to do/);
   refused(G.editDecision({ dir: w.dir, input: "[]" }), /could not read/);
   refused(G.editDecision({ dir: w.dir, input: "" }), /could not read/);
+  const big = [];
+  G.main([w.dir, "pantry"], { input: () => "x".repeat(1024 * 1024), out: (s) => big.push(s), opts: w.opts });
+  assert.match(JSON.parse(big.join("")).hookSpecificOutput.permissionDecisionReason, /larger than 1 MiB: write the file in smaller parts/);
   for (const raw of ["{", "", "x".repeat(2 * 1024 * 1024)]) {
     const out = [];
     G.main([w.dir, "pantry"], { input: () => raw, out: (s) => out.push(s), opts: w.opts });
@@ -1142,5 +1145,8 @@ test("file tools: path fields, unknown edit-like tools, unreadable input and nam
   for (const bad of [".claude/settings.json", "pkg/.claude/x", ".git/config", "a/.GIT/hooks/pre-commit", ".mcp.json", ".husky/pre-commit", ".github/workflows/ci.yml", ".npmrc", "pkg/.NPMRC", "node_modules/x/index.js", "pkg/Node_Modules/y.js"]) {
     refused(run("Write", { file_path: join(w.wt, bad) }), /is not edited with these tools/);
   }
+  // Case folding beyond ASCII (APFS opens .huſky as .husky): refused, whatever the name folds to.
+  for (const bad of [".hu\u017Fky/pre-commit", "node_module\u017F/x.js", ".mcp.j\u017Fon", "docs/caf\u00e9.md", "a/\u212Aelvin.txt"]) refused(run("Write", { file_path: join(w.wt, bad) }), /outside printable ASCII|is not edited with these tools/);
+  assert.match(run("Write", { file_path: join(w.wt, ".hu\u017Fky/x") }).reason, /outside printable ASCII/);
   for (const ok of ["src/index.js", "docs/products/pantry/STATUS.md", "packages/ui/a.ts", ".gitignore", ".prettierrc", "claude.md", "mcp.json"]) assert.equal(run("Write", { file_path: join(w.wt, ok) }), null, ok);
 });

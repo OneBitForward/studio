@@ -509,7 +509,7 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(pane && !pane.dead, "no live session after the start");
       must(!before || pane.pid !== before.pid, "the session is still the dead one");
       return oneLine(r.text);
-    }, { needs: false });
+    });
     await steps.step("session: its pane runs the real claude with exactly claudeArgs", async () => {
       const args = argsOf(pane.pid);
       const want = claudeArgs(NAME, w.settingsFile).join(" ");
