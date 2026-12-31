@@ -23,7 +23,7 @@
         "Product Lead"
       ],
       "whatYouDo": [
-        "Start the product with New product on the Products page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief. Then press Start planning on the result page or on the product's card; Stop is there too.",
+        "Start the product with New product on the Products page: a form with one field per heading of the brief, the constraints as small fields and the look. It creates the product with your brief and opens the Products page at its card. Then press Start the Product Lead on that card; Stop is under More.",
         "Or work in a terminal: studio product new NAME, fill in brief.md, then studio product start NAME. The Product Lead does not start while the brief is still the template. It runs in its own terminal session: studio product attach NAME shows it. A new working copy first asks Claude Code's folder-trust question, so attach once and answer it.",
         "Answer the Product Lead's one batch of questions in Needs you, the Console's home page (on your phone too). Correct any assumption it wrote down."
       ],
@@ -120,7 +120,7 @@
         "Product Director"
       ],
       "whatYouDo": [
-        "Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The Product Lead may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.",
+        "The Product Lead starts the research itself once the brief is done. You can also run it from More on the product's card on the Products page, or at a terminal: studio product research NAME. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.",
         "Read the research on the product's card (View research) and the Product Lead's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.",
         "Answer the Product Lead's question with go, no-go or change direction. On change direction, say in your own words what should change when the Product Lead asks."
       ],

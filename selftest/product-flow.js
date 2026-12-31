@@ -328,16 +328,25 @@ const START = actionButton("/products/lead/start");
 const STOP = actionButton("/products/lead/stop");
 const toastText = `document.querySelector("[data-toast] .ob-toast__message")?.textContent ?? ""`;
 const toastKind = `(() => { const t = document.querySelector("[data-toast]"); return t ? (t.dataset.toast || "success") : ""; })()`;
-const cardText = `document.getElementById("product-lead-${NAME}")?.innerText ?? null`;
+// The product's card (its whole text), its Product Lead badge, and its Check again button.
+const cardText = `document.getElementById("product-${NAME}")?.innerText ?? null`;
+const leadBadge = `document.querySelector("#product-lead-${NAME} .ob-badge")?.textContent.trim() ?? null`;
+const CHECK_AGAIN = `form[data-refresh-card="product-${NAME}"] button[type="submit"]`;
 const doneCode = `new URLSearchParams(location.search).get("done")`;
-/** cardSays(text, state): the card's Product Lead line says live (running / waiting for input), ended or none. */
-export function cardSays(text, state) {
-  const t = String(text ?? "").replace(/\s+/g, " ");
-  if (state === "live") return /session:? (?:running|waiting for input)\b/i.test(t);
-  if (state === "ended") return /session:? ended\b/i.test(t);
-  if (state === "none") return /session:? not running\b/i.test(t);
+/** cardSays(badge, state): the card's Product Lead badge says live (Starting, Running, Waiting for you), ended or none. */
+export function cardSays(badge, state) {
+  const t = String(badge ?? "").replace(/\s+/g, " ").trim();
+  if (state === "live") return /^(?:Starting|Running|Waiting for you)$/.test(t);
+  if (state === "ended") return t === "Ended";
+  if (state === "none") return t === "Not running";
   return false;
 }
+// openMore(selector): open the card's More disclosure that holds selector (the secondary actions are inside it).
+const openMore = (page, selector) => page.call((sel) => {
+  const e = document.querySelector(sel);
+  for (let d = e?.closest("details"); d; d = d.parentElement?.closest("details")) d.open = true;
+  return Boolean(e);
+}, selector);
 
 // ---------- tmux and processes ----------
 
@@ -457,19 +466,22 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(readFileSync(brief, "utf8").includes("shared shopping list"), "the brief does not hold what was typed");
       return `landed on ${landed}; the brief is in the kickoff working copy`;
     });
-    // Until the product card redesign (PR #113) lands, New product ends on a page of its own (/products/created);
-    // both pass, and the line says which one it was.
-    await steps.step("land on the product: the page after New product has Start planning for it", async () => {
-      must(await page.call((sel) => Boolean(document.querySelector(sel)), START), `${landed} has no Start planning for ${NAME}`);
-      return (await page.value(cardText)) !== null ? `${landed} shows the product's card` : `${landed} is the separate "created" page, not the product's card (Start planning is there)`;
+    await steps.step("land on the product: New product ends on the product's card, with Start the Product Lead as its action", async () => {
+      const at = await page.value("location.pathname + location.hash");
+      must(at === `/products#product-${NAME}`, `New product ended on ${at}, not on the product's card`);
+      must((await page.value(cardText)) !== null, `no card #product-${NAME}`);
+      must(cardSays(await page.value(leadBadge), "none"), `the card's Product Lead badge says ${await page.value(leadBadge)}`);
+      const label = await page.call((sel) => document.querySelector(sel)?.textContent.trim() ?? null, START);
+      must(label === "Start the Product Lead", `the card's start button says ${label}`);
+      return `${at}: badge Not running, button Start the Product Lead`;
     }, { needs: false });
     const pressStart = async () => {
       if (!(await page.call((sel) => Boolean(document.querySelector(sel)), START))) await page.go(`${base}/products`);
-      await page.submit(START, 90_000, "the answer of Start planning");
+      await page.submit(START, 90_000, "the answer of Start the Product Lead");
       await page.loaded();
       return { done: await page.value(doneCode), text: await page.value(toastText), kind: await page.value(toastKind) };
     };
-    await steps.step("Start planning, first try: a session that ends at once is an error toast with its line, the card says ended", async () => {
+    await steps.step("Start the Product Lead, first try: a session that ends at once is an error toast with its line, the card says ended", async () => {
       writeFileSync(w.dieOnce, "");
       const r = await pressStart();
       must(r.done === "product-lead-died", `the Console answered ${r.done}: ${oneLine(r.text)}`);
@@ -477,11 +489,15 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(r.text.includes(DIE_LINE), `the toast does not carry what the session printed: ${oneLine(r.text)}`);
       const p = panes(w).find((x) => x.session === sessionName(NAME));
       must(p?.dead, "tmux does not keep the dead session (remain-on-exit)");
-      must(cardSays(await page.value(cardText), "ended"), `the card says: ${oneLine(await page.value(cardText)).slice(0, 160)}`);
+      must(cardSays(await page.value(leadBadge), "ended"), `the card's badge says ${await page.value(leadBadge)}: ${oneLine(await page.value(cardText)).slice(0, 160)}`);
+      const card = await page.value(cardText);
+      must(card.includes(`It printed: ${DIE_LINE}`), `the card does not show what the session printed: ${oneLine(card).slice(0, 200)}`);
+      const label = await page.call((sel) => document.querySelector(sel)?.textContent.trim() ?? null, START);
+      must(label === "Start the Product Lead again", `the card's start button says ${label}`);
       return oneLine(r.text);
     });
     let pane = null;
-    await steps.step("Start planning again: the dead session is replaced and the Console reports a success", async () => {
+    await steps.step("Start the Product Lead again: the dead session is replaced and the Console reports a success", async () => {
       const before = panes(w).find((x) => x.session === sessionName(NAME));
       const r = await pressStart();
       must(r.done === "product-lead-started", `the Console answered ${r.done}: ${oneLine(r.text)}`);
@@ -535,14 +551,24 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(screen().includes(STAND_IN_REPLY), "the stand-in's answer did not show in the session");
       return `${trust ? `trust question shown${choice}, Yes chosen; ` : "no trust question; "}${api.requests.length} stand-in API call${api.requests.length === 1 ? "" : "s"}, the /product-lead prompt among them`;
     });
-    await steps.step("Products page: the card says the Product Lead is running", async () => {
+    await steps.step("Products page: the card says the Product Lead is running, also after Check again in place", async () => {
       await page.go(`${base}/products`);
-      const text = await page.value(cardText);
-      must(text !== null, `no card #product-lead-${NAME}`);
-      must(cardSays(text, "live"), `the card says: ${oneLine(text).slice(0, 160)}`);
-      return oneLine(/Product Lead session[^\n]*/.exec(text)?.[0] ?? "running");
+      must((await page.value(cardText)) !== null, `no card #product-${NAME}`);
+      must(cardSays(await page.value(leadBadge), "live"), `the card's badge says ${await page.value(leadBadge)}`);
+      // Check again swaps the card in place: the same document (a mark set on it stays), a new card element.
+      await page.call((id) => {
+        window.__selftestSame = true;
+        document.getElementById(id).__selftestOld = true;
+      }, `product-${NAME}`);
+      await page.click(CHECK_AGAIN);
+      await page.until(`(() => { const c = document.getElementById("product-${NAME}"); return Boolean(c) && !c.__selftestOld; })()`, 20_000, "the card to be read again");
+      must(await page.value("window.__selftestSame === true"), "Check again loaded a new page instead of refreshing the card");
+      const badge = await page.value(leadBadge);
+      must(cardSays(badge, "live"), `after Check again the card's badge says ${badge}`);
+      return `badge ${badge}, refreshed in place`;
     });
     await steps.step("Stop: the session is gone from tmux, its claude has exited, the card says not running", async () => {
+      must(await openMore(page, STOP), `no Stop for ${NAME} on the card`);
       await page.submit(STOP, 30_000, "the answer of Stop");
       await page.loaded();
       const done = await page.value(doneCode);
@@ -550,7 +576,7 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(!panes(w).some((p) => p.session === sessionName(NAME)), "tmux still has the session");
       for (let i = 0; i < 20 && argsOf(pane.pid).includes(w.settingsFile); i++) await wait(250);
       must(!argsOf(pane.pid).includes(w.settingsFile), "the Product Lead's claude is still running");
-      must(cardSays(await page.value(cardText), "none"), `the card says: ${oneLine(await page.value(cardText)).slice(0, 160)}`);
+      must(cardSays(await page.value(leadBadge), "none"), `the card's badge says ${await page.value(leadBadge)}`);
       return "stopped and gone";
     });
     await steps.step("Market Analyst launch: the real claude accepts researchArgs", async () => {

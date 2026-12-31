@@ -106,7 +106,7 @@ function req(port, path, { method = "GET", cookie, form } = {}) {
 }
 const FIELDS = { name: "pantry", what: "A pantry tracker.", c_currency: "EUR", character: "", accent: "" };
 
-test("the New product form opts in with data-draft; a page rendered with the Director's values says so; the created page clears the draft", async () => {
+test("the New product form opts in with data-draft; a page rendered with the Director's values says so; the Products page after a create clears the draft", async () => {
   const s = await listen({});
   const port = s.address().port;
   const cookie = (await req(port, `/?k=${s.launchKey}`)).headers["set-cookie"][0].split(";")[0];

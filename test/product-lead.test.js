@@ -483,6 +483,10 @@ test("sessions: waiting for input from the hook state, ended when the Product Le
     assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
     await sb.waitFor(join(sb.dump, "env.txt"));
     const dir = join(sb.state, "product-lead", "pantry");
+    // No hook has fired since it started (Claude Code runs none before its folder-trust question): quiet.
+    const fresh = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.equal(fresh.state, "running");
+    assert.equal(fresh.quiet, true);
     assert.equal(hookMain([dir, "pantry", "notify"], { input: () => JSON.stringify({ notification_type: "permission_prompt", message: "Claude needs permission" }), notify: () => {} }), 0);
     const waiting = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
     assert.equal(waiting.state, "waiting for input");
@@ -493,6 +497,7 @@ test("sessions: waiting for input from the hook state, ended when the Product Le
     const working = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
     assert.equal(working.state, "running");
     assert.equal(working.since, undefined);
+    assert.equal(working.quiet, undefined, "a hook fired: no longer quiet");
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
     // A Product Lead that exits at once: start reports it (not a success), and the session shows as ended.
     writeFileSync(join(sb.dump, "exit-now"), "");

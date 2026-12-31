@@ -1,4 +1,4 @@
-// Studio Console's New product form: GET/POST /products/new and /products/created, against a stub studio in a
+// Studio Console's New product form: GET/POST /products/new and the redirect to the product's card, against a stub studio in a
 // temporary folder. Never ports 4317/4318 (listen(0)), never the real studio command or state.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -8,13 +8,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
 import { createStudioCommand } from "../dashboard/studio-command.js";
-import { CONSTRAINT_LIMITS, OUTPUT_LIMIT, composeConstraints, createdFrom, failureFrom, readLooks, productLeadCommand, checkForm, formValues, newArgs, failureCommands, newProductPage, createdPage } from "../dashboard/brief-form.js";
+import { CONSTRAINT_LIMITS, OUTPUT_LIMIT, composeConstraints, createdFrom, failureFrom, readLooks, checkForm, formValues, newArgs, failureCommands, newProductPage } from "../dashboard/brief-form.js";
 import { BRIEF_FIELDS, BRIEF_LIMITS } from "../lib/product.js";
 
 const UNLINKED = createStudioCommand({ cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, ""), env: { PATH: "" }, standardDirs: [] });
 const HARNESS = { branch: "main", clean: true, commit: "abc1234", date: "2026-01-01", ahead: 0, behind: 0 };
 const LOOKS = { ok: true, repo: "acme/platform", characters: ["crisp", "soft", "editorial"], accents: ["ember", "blue", "violet", "teal"], free: ["violet", "teal"] };
 const WT = "/srv/checkouts/platform/.claude/worktrees/product-pantry";
+const PANTRY = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Brief", stages: [{ stage: "Brief", state: "in progress" }], leftover: false };
 
 const dir = mkdtempSync(join(tmpdir(), "studio-brief-form-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -32,7 +33,8 @@ const s = JSON.parse(fs.readFileSync(here + "/scenario.json", "utf8"));
 const finish = (input) => {
   fs.appendFileSync(here + "/calls.log", JSON.stringify({ args: a, input }) + "\\n");
   if (a[0] === "product" && a[1] === "looks") { process.stdout.write(typeof s.looks === "string" ? s.looks : JSON.stringify(s.looks)); process.exit(s.looks.ok === false ? 1 : 0); }
-  if (a[0] === "product" && a[1] === "list") { process.stdout.write(JSON.stringify({ ok: true, repo: "acme/platform", products: [] })); process.exit(0); }
+  if (a[0] === "product" && a[1] === "list") { process.stdout.write(JSON.stringify({ ok: true, repo: "acme/platform", products: s.products ?? [] })); process.exit(0); }
+  if (a[0] === "product" && a[1] === "sessions") { process.stdout.write(JSON.stringify({ ok: true, sessions: [] })); process.exit(0); }
   if (a[0] === "product" && a[1] === "new") {
     setTimeout(() => {
       if (s.newErr) { process.stderr.write(s.newErr); process.exit(1); }
@@ -118,7 +120,7 @@ test("GET /products/new: the form, with labels, hints, limits, the free accents 
   }
   assert.match(b, /id="f-what" name="what" rows="4" autocomplete="off" required/);
   assert.ok(!/<textarea[^>]*maxlength/.test(b), "no maxlength on textareas: it counts UTF-16 units, the server counts code points");
-  assert.match(b, /The studio prepares the product&#39;s own working copy with this brief, then you start the Product Lead\./);
+  assert.match(b, /The studio prepares its own working copy with it\. Then you start the Product Lead from its card\./);
   assert.match(b, /<input class="ob-input studio-brief__short" type="text" id="f-c_time"/);
   for (const [k, max] of Object.entries(CONSTRAINT_LIMITS)) assert.match(b, new RegExp(`id="f-${k}" name="${k}" value="" maxlength="${max}"`), k);
   assert.match(b, /<span class="ob-select"><select id="f-c_currency" name="c_currency"[^>]*><option value="EUR" selected>EUR<\/option><option value="USD">/);
@@ -271,14 +273,14 @@ test("validation: name rule, required first section, field limits, spend, other 
 
 // ---------- creating ----------
 
-test("create: runs studio product new with an argument list and the brief on stdin; 303 to the result; next step to copy", async () => {
-  setScenario({});
+test("create: runs studio product new with an argument list and the brief on stdin; 303 to the product's card, which says so once", async () => {
+  setScenario({ products: [PANTRY] });
   const c = await console_();
   const csrf = await csrfOf(c);
   clearCalls();
   const r = await post(c, { ...GOOD, what: "A pantry tracker.\r\n## Not a heading", c_other: "smart TV\nwith a newline" }, { csrf, platforms: ["web", "ios", "other"] });
   assert.equal(r.status, 303, r.body);
-  const token = /^\/products\/created\?r=([0-9a-f]{32})$/.exec(r.headers.location)?.[1];
+  const token = /^\/products\?created=([0-9a-f]{32})#product-pantry$/.exec(r.headers.location)?.[1];
   assert.ok(token, r.headers.location);
   const [call] = news();
   assert.deepEqual(call.args, ["product", "new", "pantry", "--character", "soft", "--accent", "teal", "--brief-stdin"]);
@@ -289,13 +291,22 @@ test("create: runs studio product new with an argument list and the brief on std
   assert.equal(brief.constraints, "- Time: 6 weeks\n- Monthly spend limit: 50 EUR\n- Data that must not be collected: location\n- Platforms: Web, iOS, other (smart TV with a newline)");
   const page = await request(c, r.headers.location);
   assert.equal(page.status, 200);
-  assert.match(page.body, /pantry is ready for the Product Lead/);
-  assert.match(page.body, /data-ob-copy-source>[^<]*studio product start pantry<\/code>/);
-  assert.match(page.body, /action="\/products\/lead\/start"[^]*name="csrf" value="[0-9a-f]{64}"[^]*Start planning/);
-  assert.equal((page.body.match(/<form/g) ?? []).length, 1, "one form: Start planning (POST with the CSRF token, to the Products Product Lead route)");
-  const gone = await request(c, `/products/created?r=${"0".repeat(32)}`);
-  assert.match(gone.body, /This result is no longer here/);
-  assert.match((await request(c, "/products/created?r=<script>")).body, /no longer here/);
+  // The Products page, with the card in view: a short announced notice on it, the draft cleared, one next action.
+  const card = /<li class="ob-card ob-card__body lc-product" id="product-pantry" tabindex="-1" aria-labelledby="product-pantry-h" data-created>[^]*?<\/details>\n<\/li>/.exec(page.body)?.[0];
+  assert.ok(card, "the created card, marked for focus");
+  assert.match(card, /<div class="ob-callout ob-callout--success" role="status">[^]*Product created/);
+  assert.match(page.body, /<span data-draft-clear="\/products\/new" hidden><\/span>/);
+  assert.match(card, /action="\/products\/lead\/start"[^]*name="csrf" value="[0-9a-f]{64}"[^]*>Start the Product Lead</);
+  assert.match(card, /data-ob-copy-source>[^<]*studio product start pantry<\/code>/);
+  // The token works once: a reload shows the page without the notice (and clears no newer draft).
+  const again = await request(c, r.headers.location);
+  assert.doesNotMatch(again.body, /Product created|data-draft-clear/);
+  // The old result page's address goes on to Products.
+  for (const old of [`/products/created?r=${token}`, `/products/created?r=${"0".repeat(32)}`, "/products/created?r=<script>"]) {
+    const gone = await request(c, old);
+    assert.equal(gone.status, 303);
+    assert.equal(gone.headers.location, "/products");
+  }
 });
 
 test("create: defaults leave the look to the Product Lead (no --character, no --accent)", async () => {
@@ -394,15 +405,8 @@ test("brief-form helpers: looks, constraints, created path, failure text and the
   assert.match(failureFrom({ code: 2, stdout: "", stderr: "--brief-stdin: unknown brief key x\n" }).message, /said: --brief-stdin: unknown brief key x/);
   assert.match(failureFrom({ code: null, stdout: "", stderr: "" }).message, /exit unknown/);
   const ctx = { cli: "studio" };
-  assert.equal(productLeadCommand(ctx, { name: "pantry", worktree: WT }), "studio product start pantry");
-  assert.equal(productLeadCommand({ cli: "~/s/bin/studio" }, { name: "pantry", worktree: WT }), "~/s/bin/studio product start pantry");
-  const created = createdPage({ ...ctx, csrf: "c0ffee" }, { name: "pantry", worktree: WT });
-  assert.match(created, /<form method="post" action="\/products\/lead\/start"><input type="hidden" name="csrf" value="c0ffee"><input type="hidden" name="name" value="pantry"><button type="submit" class="ob-button ob-button--primary">Start planning<\/button><\/form>/);
-  assert.doesNotMatch(created, /product-lead/);
   assert.deepEqual(newArgs({ name: "x1", character: "soft" }), ["product", "new", "x1", "--character", "soft", "--brief-stdin"]);
   assert.equal(failureCommands(ctx, { name: "x1" }, false).length, 1);
-  // No worktree path in studio's output: the page says how to find it instead of guessing.
-  assert.match(createdPage(ctx, { name: "pantry", worktree: null }), /studio product status pantry<\/code>/);
   const looks = readLooks({ code: 0, stdout: JSON.stringify(LOOKS) });
   const form = new URLSearchParams({ ...GOOD });
   const checked = checkForm(formValues(form), looks);
