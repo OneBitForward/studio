@@ -55,7 +55,7 @@ jobs:
         if: ${{ github.event_name == 'push' }}
         with:
           path: ${{ runner.temp }}/coverage-base
-          key: coverage-base-${{ hashFiles('.github/workflows/tests.yml', 'package.json', '.nvmrc') }}-${{ github.sha }}
+          key: coverage-base-v1-${{ hashFiles('.github/workflows/tests.yml', 'package.json', '.nvmrc') }}-${{ github.sha }}
 
   coverage-check:
     needs: test
@@ -131,6 +131,8 @@ jobs:
       # The key includes a hash of what determines the measurement (this workflow,
       # package.json, .nvmrc), computed from the checkout of the running commit, so a PR
       # that changes them misses and measures the base as before.
+      # The `v1` in the key is the measurement version: bump it whenever the way coverage is
+      # measured changes in a way the hash does not see.
       # Read-only restore of the coverage that main's push run stored for the
       # base commit. The file is data, parsed by the same strict lcov parser as the
       # PR's own lcov. On a miss (evicted, or the base commit had no run), the
@@ -139,7 +141,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/coverage-base
-          key: coverage-base-${{ hashFiles('.github/workflows/tests.yml', 'package.json', '.nvmrc') }}-${{ github.event.pull_request.base.sha }}
+          key: coverage-base-v1-${{ hashFiles('.github/workflows/tests.yml', 'package.json', '.nvmrc') }}-${{ github.event.pull_request.base.sha }}
       - name: Use the stored base coverage
         id: base-stored
         if: ${{ steps.base-cache.outputs.cache-hit == 'true' }}
