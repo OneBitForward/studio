@@ -1096,9 +1096,17 @@ test("studio product research: routing, usage, JSON refusals; agents other than 
   r = await run(m, ["research", "status", "pantry"]);
   assert.equal(r.code, 0);
   assert.match(r.out, /^research pantry: not run yet$/m);
-  assert.match(r.out, /^runs in the last 24 hours: 0 of 3$/m);
+  assert.match(r.out, /^runs in the last 24 hours: 0 of 10$/m);
   r = await run(m, ["research", "status", "pantry", "--json"]);
-  assert.deepEqual(JSON.parse(r.out), { ok: true, status: null, line: "not run yet", runsToday: 0, dailyRuns: 3 });
+  assert.deepEqual(JSON.parse(r.out), { ok: true, status: null, line: "not run yet", runsToday: 0, dailyRuns: 10 });
+  {
+    const { writeStatus } = await import("../lib/research-state.js");
+    writeStatus(m.env.STUDIO_STATE_DIR, "pantry", { state: "failed", reason: "x", message: "stopped", notes: ["the session lists agents beyond the known ones: web-fetch", "a\u202eb\u0007c"] });
+    r = await run(m, ["research", "status", "pantry"]);
+    assert.match(r.out, /^noted at start \(not a problem\): the session lists agents beyond the known ones: web-fetch$/m);
+    assert.match(r.out, /^noted at start \(not a problem\): abc$/m, "notes are cleaned");
+    rmSync(join(m.env.STUDIO_STATE_DIR, "research", "products", "pantry", "status.json"));
+  }
   r = await run(m, ["research", "show", "pantry"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /no research for pantry yet/);
