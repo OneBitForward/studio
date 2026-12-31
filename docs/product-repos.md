@@ -238,6 +238,18 @@ into `.studio-ci`, never from the product repo). `coverage-comment` is the only
 job with a write token and runs no repository code. All inputs reach shell
 through `env`, never interpolated into `run:`.
 
+Coverage comparison: the PR comment shows each metric against the base commit.
+A push run (the default branch) saves its lcov in the Actions cache under
+`coverage-base-<commit sha>`; `coverage-report` restores the entry for the PR's
+base commit (read-only, `actions/cache/restore`) and does not run the base
+tests. Only when there is no entry (evicted, or the base commit had no push
+run) does it check out and measure the base commit as before. Caches saved on
+the default branch are readable from PR runs, and PR runs cannot write into
+that scope. The restored file is data: it goes through the same strict lcov
+parser as the PR's own lcov, with file names sanitised, so it can add nothing
+to the comment that the PR's own lcov could not. The saving shows from the first
+PR after the change reaches the default branch.
+
 ## Onboarding
 
 Once per machine, if you use Turborepo: run `turbo telemetry disable`. Turborepo

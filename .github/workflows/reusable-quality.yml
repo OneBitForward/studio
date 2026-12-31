@@ -145,6 +145,20 @@ jobs:
           path: ${{ runner.temp }}/coverage-lcov.info
           retention-days: 3
           if-no-files-found: error
+      # On pushes only: keep this commit's coverage so later PR runs can compare
+      # against it without running the base tests again (see `coverage-report`).
+      # Caches written on the default branch are readable by PR runs; PR runs
+      # cannot write into that scope.
+      - name: Keep the coverage for later pull requests
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/coverage-base"
+          cp -- "$RUNNER_TEMP/coverage-lcov.info" "$RUNNER_TEMP/coverage-base/coverage-lcov.info"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ github.event_name == 'push' }}
+        with:
+          path: ${{ runner.temp }}/coverage-base
+          key: coverage-base-${{ github.sha }}
 
   coverage-check:
     needs: [test, resolve]
@@ -266,7 +280,21 @@ jobs:
         with:
           name: coverage-lcov
           path: ${{ runner.temp }}/lcov
-      - name: Measure the base branch
+      # Read-only restore of the coverage stored by the push run for the base
+      # commit (data, parsed by the strict lcov parser). On a miss, measure the
+      # base tests as before.
+      - id: base-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/coverage-base
+          key: coverage-base-${{ github.event.pull_request.base.sha }}
+      - name: Use the stored base coverage
+        if: ${{ steps.base-cache.outputs.cache-hit == 'true' }}
+        run: |
+          f="$RUNNER_TEMP/coverage-base/coverage-lcov.info"
+          if [ -s "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le 20971520 ]; then cp -- "$f" base-lcov.info; fi
+      - name: Measure the base branch (no stored coverage)
+        if: ${{ steps.base-cache.outputs.cache-hit != 'true' }}
         working-directory: base
         continue-on-error: true
         run: |

@@ -42,6 +42,20 @@ jobs:
           path: coverage-lcov.info
           retention-days: 3
           if-no-files-found: error
+      # On main only: keep this commit's coverage so later PR runs can compare
+      # against it without running the base tests again (see `coverage-report`).
+      # Caches written on main are readable by PR runs; PR runs cannot write
+      # into main's cache scope.
+      - name: Keep main's coverage for later pull requests
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/coverage-base"
+          cp -- coverage-lcov.info "$RUNNER_TEMP/coverage-base/coverage-lcov.info"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ github.event_name == 'push' }}
+        with:
+          path: ${{ runner.temp }}/coverage-base
+          key: coverage-base-${{ github.sha }}
 
   coverage-check:
     needs: test
@@ -114,7 +128,22 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-lcov
-      - name: Measure the base branch
+      # Read-only restore of the coverage that main's push run stored for the
+      # base commit. The file is data, parsed by the same strict lcov parser as the
+      # PR's own lcov. On a miss (evicted, or the base commit had no run), the
+      # base tests are measured as before.
+      - id: base-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/coverage-base
+          key: coverage-base-${{ github.event.pull_request.base.sha }}
+      - name: Use the stored base coverage
+        if: ${{ steps.base-cache.outputs.cache-hit == 'true' }}
+        run: |
+          f="$RUNNER_TEMP/coverage-base/coverage-lcov.info"
+          if [ -s "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le 20971520 ]; then cp -- "$f" base-lcov.info; fi
+      - name: Measure the base branch (no stored coverage)
+        if: ${{ steps.base-cache.outputs.cache-hit != 'true' }}
         working-directory: base
         continue-on-error: true
         run: |
