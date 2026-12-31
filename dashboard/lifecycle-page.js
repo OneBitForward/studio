@@ -442,7 +442,7 @@ function moreBlock(p, next, lead, ctx, remote, research) {
 // whereLine: where the product's files are (a visible muted line on the card).
 function whereLine(p) {
   const where = p.location === "main" ? `In the main checkout${p.branch ? `, on the branch ${p.branch}` : ""}.` : `In its kickoff working copy${p.branch ? `, on the branch ${p.branch}` : ""}.`;
-  return `<p class="muted small lc-where">${esc(where)}${p.leftover ? " The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>`;
+  return `<p class="muted small lc-place">${esc(where)}${p.leftover ? " The main checkout also has a copy (merged earlier); this one is read until the kickoff working copy is removed, and studio product list says how." : ""}</p>`;
 }
 
 // docLinks: compact links to the product's documents that exist (read-only views, /products/docs).
