@@ -481,7 +481,7 @@ test("character budget: reserved before each call, settled after, exact under co
   }
 });
 
-test("research hook: links from responses at once never pass the run's link cap", async () => {
+test("research hook: search results recorded at once are kept once each (the run's lock)", async () => {
   const run = realpathSync(mkdtempSync(join(tmpdir(), "studio-rlinks-")));
   try {
     writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
@@ -490,12 +490,13 @@ test("research hook: links from responses at once never pass the run's link cap"
     const one = (i) => new Promise((res) => {
       const c = spawn(process.execPath, [script, run], { stdio: ["pipe", "ignore", "ignore"] });
       c.on("exit", res);
-      const page = Array.from({ length: 50 }, (_, k) => `https://p${i}.example.org/${k}`).join("\n");
-      c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "mcp__fetch__fetch", tool_input: { url: `https://src${i}.example.org/` }, tool_response: [{ type: "text", text: page }] }));
+      const urls = [...Array.from({ length: 20 }, (_, k) => `https://shared.example.org/${k}`), ...Array.from({ length: 5 }, (_, k) => `https://p${i}.example.org/${k}`)];
+      c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "WebSearch", tool_input: { query: "q" }, tool_response: { query: "q", results: [{ tool_use_id: "s", content: urls.map((url) => ({ title: "t", url })) }], searchCount: 1 } }));
     });
     await Promise.all(Array.from({ length: 8 }, (_, i) => one(i)));
-    const pages = readFileSync(join(run, "seen.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.from === "page");
-    assert.equal(pages.length, 300, "exactly RUN_PAGE_LINKS_MAX, never more");
+    const urls = readFileSync(join(run, "seen.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url);
+    assert.equal(urls.length, 60, "20 shared and 8 x 5 of their own");
+    assert.equal(new Set(urls).size, urls.length, "none twice");
   } finally {
     rmSync(run, { recursive: true, force: true });
   }

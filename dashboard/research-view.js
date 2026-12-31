@@ -39,7 +39,7 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; ${DAILY_RUNS} runs a day.`;
+export const PRIVACY = `Search queries about this product's market go to Anthropic's web search (Claude Code's own, on the research login's Claude subscription), and the pages found are fetched from this machine and read by Claude. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; ${DAILY_RUNS} runs a day.`;
 
 /** researchBlock(p, status, ctx): the research part of a product card. status undefined: not known (no state folder). */
 export function researchBlock(p, status, ctx = {}) {

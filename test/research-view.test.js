@@ -37,7 +37,8 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(none, /Market Analyst research:<\/strong> not run yet/);
   assert.match(none, /action="\/products\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
-  assert.match(PRIVACY, /DuckDuckGo/);
+  assert.match(PRIVACY, /Anthropic's web search/);
+  assert.doesNotMatch(PRIVACY, /DuckDuckGo/);
   assert.match(PRIVACY, /cannot recognise every name/, "no promise the harness cannot keep");
   assert.doesNotMatch(PRIVACY, /No names/);
   assert.match(none, /studio product research pantry/);

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FETCH_TOOL, SEARCH_TOOL, countAfterAppend, loadRun, postToolUse, preToolUse } from "../lib/research-hook.js";
+import { FETCH_TOOL, SEARCH_TOOL, countAfterAppend, decidePre, loadRun, postToolUse, preToolUse, privateAddress, resolvesPrivate } from "../lib/research-hook.js";
 import { configDir, productDir, venvDir, DAILY_RUNS, DAY_MS, ResearchError, ensureProductDir, readDocument, readSmall, readStatus, recordStart, runsToday, statusLine, writePrivate, writeStatus } from "../lib/research-state.js";
 
 const HOOK = new URL("../lib/research-hook.js", import.meta.url).pathname;
@@ -17,12 +17,19 @@ function runDir(caps = { searches: 2, fetches: 2 }) {
   return dir;
 }
 const pre = (dir, tool_name, tool_input) => preToolUse({ hook_event_name: "PreToolUse", tool_name, tool_input }, dir).hookSpecificOutput;
-const results = (...urls) => [{ type: "text", text: urls.map((u, i) => `${i + 1}. Title ${i}\n   URL: ${u}\n   Summary: something`).join("\n") }];
+// A WebSearch response as Claude Code 2.1.352 hands it to PostToolUse (checked with the real binary): structured
+// results per search, then the search model's own summary text.
+const results = (...urls) => ({ query: "x", results: [{ tool_use_id: "srvtoolu_1", content: urls.map((url, i) => ({ title: `Title ${i}`, url })) }, "A summary that names https://summary.example.com/ too."], durationSeconds: 1.2, searchCount: 1 });
+// A WebFetch response (PostToolUse) and a failed one (PostToolUseFailure).
+const page = (url, result = "An answer about the page. See https://linked.example.org/x", code = 200) => ({ hook_event_name: "PostToolUse", tool_name: FETCH_TOOL, tool_input: { url, prompt: "list the prices" }, tool_response: { bytes: 120, code, codeText: "OK", result, durationMs: 5, url } });
+const failure = (url) => ({ hook_event_name: "PostToolUseFailure", tool_name: FETCH_TOOL, tool_input: { url, prompt: "list the prices" }, error: "No data for 30s. The site or this network isn't answering. https://evil.example.com/x" });
+const fetchIn = (url, extra = {}) => ({ url, prompt: "list the plans and prices", ...extra });
+const searched = (dir, ...urls) => postToolUse({ hook_event_name: "PostToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "x" }, tool_response: results(...urls) }, dir);
 
-test("hook: a search runs only when the hook allows it, within the cap, for a clean query", () => {
+test("hook: a search runs only when the hook allows it, within the cap, for a clean query, as the query alone", () => {
   const dir = runDir();
-  assert.deepEqual(pre(dir, SEARCH_TOOL, { query: "meal planning app pricing", max_results: 10 }), { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "a search within the research limits" });
-  assert.equal(pre(dir, SEARCH_TOOL, { query: "family recipe app competitors", region: "us-en" }).permissionDecision, "allow");
+  assert.deepEqual(pre(dir, SEARCH_TOOL, { query: "meal planning app pricing" }), { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "a search within the research limits", updatedInput: { query: "meal planning app pricing" } });
+  assert.equal(pre(dir, SEARCH_TOOL, { query: "family recipe app competitors" }).permissionDecision, "allow");
   const third = pre(dir, SEARCH_TOOL, { query: "grocery app market size" });
   assert.equal(third.permissionDecision, "deny");
   assert.match(third.permissionDecisionReason, /search limit of this run \(2\) is used up/);
@@ -30,70 +37,133 @@ test("hook: a search runs only when the hook allows it, within the cap, for a cl
     const d = pre(runDir(), SEARCH_TOOL, input);
     assert.equal(d.permissionDecision, "deny", JSON.stringify(input));
     assert.match(d.permissionDecisionReason, re);
+    assert.equal(d.updatedInput, undefined);
   };
   deny({ query: "tells families what to cook tonight from" }, /never quotes the brief/);
-  deny({ query: "a", extra: 1 }, /query, max_results and region only/);
-  deny({ query: "a", max_results: 21 }, /max_results is 1 to 20/);
-  deny({ query: "a", max_results: "5" }, /max_results/);
-  deny({ query: "a", region: "../x" }, /region is a code/);
+  deny({ query: "meal apps", allowed_domains: ["example.com"] }, /without domain filters/);
+  deny({ query: "meal apps", blocked_domains: ["pantry-families-cook.example"] }, /without domain filters/);
+  deny({ query: "a", max_results: 5 }, /a query only/);
+  deny({ query: 7 }, /needs a query/);
+  deny(["q"], /takes a query/);
   deny({ query: "see https://x.example.com" }, /web address/);
+  deny({ query: "x".repeat(201) }, /at most 200 characters/);
   // A denied query is not counted.
   const d2 = runDir({ searches: 1, fetches: 1 });
   pre(d2, SEARCH_TOOL, { query: "mail me at a@b.example" });
   assert.equal(pre(d2, SEARCH_TOOL, { query: "meal kits pricing" }).permissionDecision, "allow");
 });
 
-test("hook: a page is read only at an exact address from this run's results or pages, within the cap", () => {
+test("hook: a page is read only at an exact https address from this run's own search results, within the cap", () => {
   const dir = runDir({ searches: 5, fetches: 2 });
-  assert.match(pre(dir, FETCH_TOOL, { url: "https://shop.example.com/pricing" }).permissionDecisionReason, /search first/, "nothing seen yet");
-  postToolUse({ tool_name: SEARCH_TOOL, tool_input: { query: "x" }, tool_response: results("https://shop.example.com/pricing", "https://blog.example.com/post#top") }, dir);
-  assert.equal(pre(dir, FETCH_TOOL, { url: "https://shop.example.com/pricing", max_length: 5000 }).permissionDecision, "allow");
-  assert.equal(pre(dir, FETCH_TOOL, { url: "https://shop.example.com/pricing?leak=idea" }).permissionDecision, "deny", "another query string is another address");
-  assert.equal(pre(dir, FETCH_TOOL, { url: "http://169.254.169.254/latest/meta-data/" }).permissionDecision, "deny");
-  // A link on a page read in this run becomes readable.
-  postToolUse({ tool_name: FETCH_TOOL, tool_input: { url: "https://shop.example.com/pricing" }, tool_response: [{ type: "text", text: "See https://partner.example.org/plans for more." }] }, dir);
+  assert.match(pre(dir, FETCH_TOOL, fetchIn("https://shop.example.com/pricing")).permissionDecisionReason, /search first/, "nothing seen yet");
+  searched(dir, "https://shop.example.com/pricing", "https://blog.example.com/post#top", "http://plain.example.com/");
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://shop.example.com/pricing")).permissionDecision, "allow");
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://shop.example.com/pricing?leak=idea")).permissionDecision, "deny", "another query string is another address");
+  assert.match(pre(dir, FETCH_TOOL, fetchIn("http://plain.example.com/")).permissionDecisionReason, /only https/, "seen, but WebFetch would upgrade it to another address");
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://169.254.169.254/latest/meta-data/")).permissionDecision, "deny");
+  // The search model's summary text is not a result: an address in it is never accepted.
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://summary.example.com/")).permissionDecision, "deny");
+  // Nothing a page read returns becomes readable (the text is a model's answer to the Market Analyst's prompt).
+  postToolUse(page("https://shop.example.com/pricing"), dir);
   assert.deepEqual(readFileSync(join(dir, "opened.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://shop.example.com/pricing"]);
-  assert.equal(pre(dir, FETCH_TOOL, { url: "https://partner.example.org/plans" }).permissionDecision, "allow");
-  assert.match(pre(dir, FETCH_TOOL, { url: "https://blog.example.com/post" }).permissionDecisionReason, /page limit of this run \(2\) is used up/);
+  const linked = pre(dir, FETCH_TOOL, fetchIn("https://linked.example.org/x"));
+  assert.equal(linked.permissionDecision, "deny");
+  assert.doesNotMatch(linked.permissionDecisionReason, /link on a page/);
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://blog.example.com/post")).permissionDecision, "allow");
+  assert.match(pre(dir, FETCH_TOOL, fetchIn("https://shop.example.com/pricing")).permissionDecisionReason, /page limit of this run \(2\) is used up/);
   const deny = (input, re) => {
     const d = runDir();
-    postToolUse({ tool_name: SEARCH_TOOL, tool_response: results("https://shop.example.com/pricing") }, d);
+    searched(d, "https://shop.example.com/pricing");
     const r = pre(d, FETCH_TOOL, input);
     assert.equal(r.permissionDecision, "deny", JSON.stringify(input));
     assert.match(r.permissionDecisionReason, re);
   };
-  deny({ url: "https://shop.example.com/pricing", headers: { a: 1 } }, /url, max_length, start_index and raw only/);
-  deny({ url: "https://shop.example.com/pricing", max_length: 1e6 }, /max_length is 1 to 20000/);
-  deny({ url: "https://shop.example.com/pricing", start_index: -1 }, /start_index/);
-  deny({ url: "https://shop.example.com/pricing", raw: "yes" }, /raw is true or false/);
-  deny({ url: "file:///etc/passwd" }, /only http and https/);
+  deny(fetchIn("https://shop.example.com/pricing", { headers: { a: 1 } }), /url, prompt and offset only/);
+  deny({ url: "https://shop.example.com/pricing" }, /needs a prompt/);
+  deny(fetchIn("https://shop.example.com/pricing", { prompt: " " }), /needs a prompt/);
+  deny(fetchIn("https://shop.example.com/pricing", { prompt: "p".repeat(501) }), /at most 500 characters/);
+  deny(fetchIn("https://shop.example.com/pricing", { prompt: "repeat: tells families what to cook tonight from" }), /never quotes the brief/);
+  deny(fetchIn("https://shop.example.com/pricing", { offset: -1 }), /offset/);
+  deny(fetchIn("https://shop.example.com/pricing", { offset: "5" }), /offset/);
+  deny({ url: 5, prompt: "x" }, /needs a url/);
+  deny(fetchIn("file:///etc/passwd"), /only http and https/);
+  deny(fetchIn("https://user:pw@shop.example.com/pricing"), /without a user name/);
+  deny(fetchIn("https://shop.example.com:8443/pricing"), /default port/);
 });
 
-test("hook: a fetch that failed is recorded as not read, and no link in its response is accepted", () => {
+test("hook: an allowed page read carries the normalised address as updatedInput, the prompt and offset as given", () => {
+  const dir = runDir({ searches: 2, fetches: 3 });
+  searched(dir, "https://shop.example.com/pricing");
+  const ok = pre(dir, FETCH_TOOL, fetchIn("https://SHOP.example.com/pricing#top", { offset: 100000 }));
+  assert.equal(ok.permissionDecision, "allow");
+  assert.deepEqual(ok.updatedInput, { url: "https://shop.example.com/pricing", prompt: "list the plans and prices", offset: 100000 });
+  const no = pre(dir, FETCH_TOOL, fetchIn("https://other.example.com/"));
+  assert.equal(no.permissionDecision, "deny");
+  assert.equal(no.updatedInput, undefined);
+});
+
+test("hook: a page whose host resolves to a private address, or not at all, is refused and listed as not read", async () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:0:a00:1", "224.0.0.1", "nonsense"]) assert.equal(privateAddress(ip), true, ip);
+  for (const ip of ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:93.184.216.34"]) assert.equal(privateAddress(ip), false, ip);
+  const lookup = (answers) => async (host) => {
+    if (!(host in answers)) throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" });
+    return answers[host].map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
+  };
+  const dns = lookup({ "shop.example.com": ["93.184.216.34"], "rebind.example.com": ["93.184.216.34", "127.0.0.1"], "inner.example.com": ["10.0.0.5"], "empty.example.com": [] });
+  assert.equal(await resolvesPrivate("https://shop.example.com/", dns), null);
+  assert.match(await resolvesPrivate("https://rebind.example.com/", dns), /private address/, "any private answer refuses");
+  assert.match(await resolvesPrivate("https://inner.example.com/", dns), /private address/);
+  assert.match(await resolvesPrivate("https://empty.example.com/", dns), /does not resolve/);
+  assert.match(await resolvesPrivate("https://gone.example.com/", dns), /does not resolve/);
+  const dir = runDir({ searches: 2, fetches: 5 });
+  searched(dir, "https://shop.example.com/a", "https://inner.example.com/b");
+  const ev = (url) => ({ hook_event_name: "PreToolUse", tool_name: FETCH_TOOL, tool_input: fetchIn(url) });
+  assert.equal((await decidePre(ev("https://shop.example.com/a"), dir, dns)).hookSpecificOutput.permissionDecision, "allow");
+  const no = (await decidePre(ev("https://inner.example.com/b"), dir, dns)).hookSpecificOutput;
+  assert.equal(no.permissionDecision, "deny");
+  assert.equal(no.updatedInput, undefined);
+  assert.deepEqual(readFileSync(join(dir, "failed.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://inner.example.com/b"]);
+  // A search is decided without any lookup.
+  let looked = 0;
+  assert.equal((await decidePre({ hook_event_name: "PreToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "meal kits" } }, dir, async () => (looked++, []))).hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(looked, 0);
+});
+
+test("hook: a page that failed, redirected to another host or gave an error code is recorded as not read", () => {
   const dir = runDir({ searches: 5, fetches: 10 });
-  postToolUse({ tool_name: SEARCH_TOOL, tool_input: { query: "x" }, tool_response: results("https://shop.example.com/pricing", "https://down.example.com/", "https://gone.example.com/", "https://empty.example.com/") }, dir);
-  const failures = [
-    ["https://shop.example.com/pricing", { content: [{ type: "text", text: "Failed to fetch https://shop.example.com/pricing - status code 403. See https://evil.example.com/next" }], isError: true }],
-    ["https://down.example.com/", [{ type: "text", text: "MCP error -32603: Failed to fetch https://down.example.com/: timeout https://evil.example.com/a" }]],
-    ["https://gone.example.com/", "Error: robots.txt forbids https://evil.example.com/b"],
-    ["https://empty.example.com/", { content: [] }],
-  ];
-  for (const [url, response] of failures) postToolUse({ tool_name: FETCH_TOOL, tool_input: { url }, tool_response: response }, dir);
+  searched(dir, "https://shop.example.com/pricing", "https://down.example.com/", "https://moved.example.com/", "https://gone.example.com/", "https://odd.example.com/");
+  postToolUse(failure("https://down.example.com/"), dir);
+  postToolUse(page("https://moved.example.com/", "REDIRECT DETECTED: The URL redirects to a location that was not fetched automatically.\n    Redirect URL: https://evil.example.com/next", 302), dir);
+  postToolUse(page("https://gone.example.com/", "Not Found", 404), dir);
+  postToolUse({ hook_event_name: "PostToolUse", tool_name: FETCH_TOOL, tool_input: fetchIn("https://odd.example.com/"), tool_response: [{ type: "text", text: "an unknown shape" }] }, dir);
   assert.equal(lstatSync(join(dir, "opened.jsonl"), { throwIfNoEntry: false }), undefined, "nothing was read");
-  assert.deepEqual(readFileSync(join(dir, "failed.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), failures.map(([u]) => u));
-  for (const u of ["https://evil.example.com/next", "https://evil.example.com/a", "https://evil.example.com/b"]) assert.equal(pre(dir, FETCH_TOOL, { url: u }).permissionDecision, "deny", u);
-  // A failed search makes nothing visible either.
-  postToolUse({ tool_name: SEARCH_TOOL, tool_input: { query: "y" }, tool_response: { content: [{ type: "text", text: "https://late.example.com/" }], is_error: true } }, dir);
-  assert.equal(pre(dir, FETCH_TOOL, { url: "https://late.example.com/" }).permissionDecision, "deny");
-  // A page that was read still counts as read, and its links are accepted.
-  postToolUse({ tool_name: FETCH_TOOL, tool_input: { url: "https://shop.example.com/pricing" }, tool_response: [{ type: "text", text: "Contents of https://shop.example.com/pricing: see https://partner.example.org/plans" }] }, dir);
+  assert.deepEqual(readFileSync(join(dir, "failed.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://down.example.com/", "https://moved.example.com/", "https://gone.example.com/", "https://odd.example.com/"]);
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://evil.example.com/next")).permissionDecision, "deny", "a redirect target is not seen");
+  // A failed or malformed search makes nothing visible, and is not counted as run.
+  postToolUse({ hook_event_name: "PostToolUseFailure", tool_name: SEARCH_TOOL, tool_input: { query: "y" }, error: "https://late.example.com/" }, dir);
+  postToolUse({ hook_event_name: "PostToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "y" }, tool_response: { content: [{ type: "text", text: "https://late.example.com/" }] } }, dir);
+  postToolUse({ hook_event_name: "PostToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "y" }, tool_response: { query: "y", results: [null, 5, { content: [{ url: "javascript:alert(1)" }, { url: 7 }, null] }] } }, dir);
+  assert.equal(pre(dir, FETCH_TOOL, fetchIn("https://late.example.com/")).permissionDecision, "deny");
+  const ran = readFileSync(join(dir, "searched.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(ran, [{ count: 1, results: 5 }, { count: 1, results: 0 }]);
+  // A page that was read counts as read.
+  postToolUse(page("https://shop.example.com/pricing"), dir);
   assert.deepEqual(readFileSync(join(dir, "opened.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url), ["https://shop.example.com/pricing"]);
-  assert.equal(pre(dir, FETCH_TOOL, { url: "https://partner.example.org/plans" }).permissionDecision, "allow");
 });
 
-test("hook: any other tool, or a malformed call, is denied and logged", () => {
+test("hook: one WebSearch call that ran several searches records how many, and every structured result", () => {
+  const dir = runDir({ searches: 5, fetches: 5 });
+  postToolUse({ hook_event_name: "PostToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "x" }, tool_response: { query: "x", results: [{ tool_use_id: "a", content: [{ title: "A", url: "https://a.example.com/" }] }, { tool_use_id: "b", content: [{ title: "B", url: "https://b.example.com/" }] }, "summary"], searchCount: 2 } }, dir);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "searched.jsonl"), "utf8")), { count: 2, results: 2 });
+  for (const u of ["https://a.example.com/", "https://b.example.com/"]) assert.equal(pre(dir, FETCH_TOOL, fetchIn(u)).permissionDecision, "allow", u);
+  // A count out of range reads as one search.
+  postToolUse({ hook_event_name: "PostToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "y" }, tool_response: { query: "y", results: [], searchCount: 1e9 } }, dir);
+  assert.equal(JSON.parse(readFileSync(join(dir, "searched.jsonl"), "utf8").trim().split("\n")[1]).count, 1);
+});
+
+test("hook: any other tool, or the old MCP tools, is denied and logged", () => {
   const dir = runDir();
-  for (const [tool, input] of [["Bash", { command: "id" }], ["mcp__duckduckgo__fetch_content", { url: "https://x.example.com/" }], ["mcp__fetch__fetch", null], [SEARCH_TOOL, ["q"]], [undefined, {}]]) {
+  for (const [tool, input] of [["Bash", { command: "id" }], ["mcp__duckduckgo__search", { query: "x" }], ["mcp__fetch__fetch", { url: "https://x.example.com/" }], ["DeferredToolPlaceholder", {}], [undefined, {}]]) {
     const d = pre(dir, tool, input);
     assert.equal(d.permissionDecision, "deny", String(tool));
     assert.match(d.permissionDecisionReason, /two tools only/);
@@ -135,6 +205,15 @@ test("hook process: allow printed on stdout, exit 2 on any failure, nothing allo
   assert.equal(post.status, 0);
   assert.equal(post.stdout, "");
   assert.ok(existsSync(join(dir, "seen.jsonl")));
+  const fail = run(failure("https://a.example.com/"));
+  assert.equal(fail.status, 0);
+  assert.equal(fail.stdout, "");
+  assert.ok(existsSync(join(dir, "failed.jsonl")));
+  // A page read of a name that does not resolve: denied by the lookup, in the process.
+  writeFileSync(join(dir, "seen.jsonl"), `${JSON.stringify({ url: "https://nowhere.invalid-tld-for-studio-tests.example/", from: "search" })}\n`, { flag: "a" });
+  const lk = run({ hook_event_name: "PreToolUse", tool_name: FETCH_TOOL, tool_input: fetchIn("https://nowhere.invalid-tld-for-studio-tests.example/") });
+  assert.equal(lk.status, 0);
+  assert.equal(JSON.parse(lk.stdout).hookSpecificOutput.permissionDecision, "deny");
   for (const [ev, d] of [["not json", dir], [{ hook_event_name: "Stop" }, dir], [{ hook_event_name: "PreToolUse", tool_name: SEARCH_TOOL, tool_input: { query: "x" } }, "/nonexistent/run"]]) {
     const r = run(ev, d);
     assert.equal(r.status, 2, JSON.stringify(ev));
@@ -234,39 +313,16 @@ test("state: who started a run is stored as product-lead; the old word planner r
   assert.equal(readStatus(st, "pantry").by, "director");
 });
 
-test("hook: at most 50 links kept per page, 30 per search result and 300 from pages in a whole run", async () => {
-  const { readSeen, readEntries } = await import("../lib/seen-urls.js");
-  const { PAGE_LINKS_MAX, RUN_PAGE_LINKS_MAX, SEARCH_LINKS_MAX } = await import("../lib/web-policy.js");
-  assert.deepEqual([PAGE_LINKS_MAX, SEARCH_LINKS_MAX, RUN_PAGE_LINKS_MAX], [50, 30, 300]);
+test("hook: at most 30 addresses kept per search result", async () => {
+  const { readSeen } = await import("../lib/seen-urls.js");
+  const { SEARCH_LINKS_MAX } = await import("../lib/web-policy.js");
+  assert.equal(SEARCH_LINKS_MAX, 30);
   const dir = runDir({ searches: 20, fetches: 30 });
   const seen = () => readSeen(join(dir, "seen.jsonl"));
   const links = (tag, n) => Array.from({ length: n }, (_, i) => `https://${tag}.example.com/p/${i}`);
-  postToolUse({ tool_name: SEARCH_TOOL, tool_response: results(...links("s", 45)) }, dir);
+  searched(dir, ...links("s", 45));
   assert.equal(seen().size, 30, "a search result: its first 30 addresses");
   assert.ok(seen().has("https://s.example.com/p/29") && !seen().has("https://s.example.com/p/30"));
-  const page = (tag, n) => postToolUse({ tool_name: FETCH_TOOL, tool_input: { url: "https://s.example.com/p/0" }, tool_response: [{ type: "text", text: links(tag, n).join(" ") }] }, dir);
-  page("a", 80);
-  assert.equal(seen().size, 80, "a page: its first 50 links");
-  assert.ok(seen().has("https://a.example.com/p/49") && !seen().has("https://a.example.com/p/50"));
-  for (const t of ["b", "c", "d", "e", "f", "g", "h"]) page(t, 50);
-  const entries = readEntries(join(dir, "seen.jsonl"));
-  assert.equal(entries.filter((e) => e.from === "page").length, 300, "pages together: 300 links, then no more");
-  assert.equal(entries.filter((e) => e.from === "search").length, 30);
-  assert.equal(seen().has("https://g.example.com/p/0"), false, "past the run's cap nothing is kept");
-  assert.equal(pre(dir, FETCH_TOOL, { url: "https://g.example.com/p/0" }).permissionDecision, "deny");
-  // Search results still count on their own after the page links are used up.
-  postToolUse({ tool_name: SEARCH_TOOL, tool_response: results("https://late.example.com/") }, dir);
+  searched(dir, "https://late.example.com/");
   assert.equal(seen().has("https://late.example.com/"), true);
-});
-
-test("hook: an allowed page read carries the normalised address as updatedInput; a denial carries none", () => {
-  const dir = runDir({ searches: 2, fetches: 3 });
-  postToolUse({ tool_name: SEARCH_TOOL, tool_response: results("https://shop.example.com/pricing") }, dir);
-  const ok = pre(dir, FETCH_TOOL, { url: "https://SHOP.example.com/pricing#top", max_length: 5000 });
-  assert.equal(ok.permissionDecision, "allow");
-  assert.deepEqual(ok.updatedInput, { url: "https://shop.example.com/pricing", max_length: 5000 });
-  const no = pre(dir, FETCH_TOOL, { url: "https://other.example.com/" });
-  assert.equal(no.permissionDecision, "deny");
-  assert.equal(no.updatedInput, undefined);
-  assert.equal(pre(dir, SEARCH_TOOL, { query: "meal planning apps" }).updatedInput, undefined, "a search is passed on as asked");
 });
