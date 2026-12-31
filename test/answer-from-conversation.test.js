@@ -236,3 +236,41 @@ test("from-conversation: the Director's notice is queued with the answer, or not
   assert.equal(findQuestion(dir, "Q-1").status, "answered");
   assert.equal(notices().length, 1, "no duplicate notice on retry");
 });
+
+test("from-conversation: a notice is delivered only for the answer that was recorded, and says that answer", async () => {
+  const { flush, queueReceiptLocked } = await import("../lib/notify.js");
+  const env = { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111", TELEGRAM_BOT_TOKEN: "x" };
+  const texts = [];
+  const fetchImpl = async (_u, o) => { texts.push(JSON.parse(o.body).text); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  const T = new Date();
+  const dir = tmp();
+  target(dir);
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick one", "--option", "A", "--option", "B");
+  // The notice is queued, then the answer line fails to be written: nothing may be delivered while the question is open.
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "A", source: "conversation", by: "product-lead:pantry", beforeAppend: (qq, a) => { queueReceiptLocked(paths(dir), { ok: true, ref: "Q-1", project: qq.project, answer: a.answer, via: "conversation", key: "conversation:Q-1" }); throw new Error("crash"); } }), /crash/);
+  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  await flush({ stateDir: dir, env, now: T, fetchImpl });
+  assert.deepEqual(texts, [], "no notice for an answer that was not recorded");
+  assert.equal(readLines(paths(dir).outbox).filter((e) => e.conv).length, 1, "it waits");
+  // The retry records another answer: exactly one notice, carrying the recorded one.
+  const c = cli(dir);
+  assert.equal(await c.run("answer", "from-conversation", "Q-1", "B"), 0, c.err());
+  await flush({ stateDir: dir, env, now: T, fetchImpl });
+  await flush({ stateDir: dir, env, now: T, fetchImpl });
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /Q-1 answered in the Product Lead's conversation \(recorded by the Product Lead\): B\b/);
+  assert.doesNotMatch(texts[0], /: A\b/);
+  // A normal path: one notice.
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick two", "--option", "A", "--option", "B");
+  assert.equal(await cli(dir).run("answer", "from-conversation", "Q-2", "A"), 0);
+  await flush({ stateDir: dir, env, now: T, fetchImpl });
+  assert.equal(texts.length, 2);
+  assert.match(texts[1], /Q-2 answered in the Product Lead's conversation[^]*: A\b/);
+  // A notice whose question the Director answered another way is dropped, never sent.
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick three", "--option", "A", "--option", "B");
+  assert.throws(() => record(dir, { ref: "Q-3", answer: "A", source: "conversation", by: "product-lead:pantry", beforeAppend: (qq, a) => { queueReceiptLocked(paths(dir), { ok: true, ref: "Q-3", project: qq.project, answer: a.answer, via: "conversation", key: "conversation:Q-3" }); throw new Error("crash"); } }), /crash/);
+  record(dir, { ref: "Q-3", answer: "B", source: "console", by: "console", confirm: { method: "console", at: new Date().toISOString() } });
+  await flush({ stateDir: dir, env, now: T, fetchImpl });
+  assert.equal(texts.length, 2, "dropped");
+  assert.equal(readLines(paths(dir).outbox).filter((e) => e.conv && e.conv.ref === "Q-3").length, 0);
+});

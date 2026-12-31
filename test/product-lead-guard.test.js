@@ -1150,3 +1150,33 @@ test("file tools: path fields, unknown edit-like tools, unreadable input and nam
   assert.match(run("Write", { file_path: join(w.wt, ".hu\u017Fky/x") }).reason, /outside printable ASCII/);
   for (const ok of ["src/index.js", "docs/products/pantry/STATUS.md", "packages/ui/a.ts", ".gitignore", ".prettierrc", "claude.md", "mcp.json"]) assert.equal(run("Write", { file_path: join(w.wt, ok) }), null, ok);
 });
+
+test("file tools: the target of a protected name that is a link is protected too", () => {
+  const w = worktree();
+  mkdirSync(join(w.wt, "config"));
+  writeFileSync(join(w.wt, "config", "npmrc"), "x\n");
+  mkdirSync(join(w.wt, "ci"));
+  writeFileSync(join(w.wt, "ci", "x.yml"), "x\n");
+  mkdirSync(join(w.wt, "pkg", "conf"), { recursive: true });
+  writeFileSync(join(w.wt, "pkg", "conf", "npmrc"), "x\n");
+  symlinkSync("config/npmrc", join(w.wt, ".npmrc"));
+  symlinkSync("ci", join(w.wt, ".github"));
+  symlinkSync("conf/npmrc", join(w.wt, "pkg", ".npmrc"));
+  symlinkSync("nothing-here", join(w.wt, ".mcp.json")); // dangling
+  w.baseline();
+  const run = (path) => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: { file_path: path } }) });
+  const refused = (path) => assert.match(run(path)?.reason ?? "", /links to|is not edited with these tools|may only change/, path);
+  refused(join(w.wt, "config", "npmrc"));
+  refused(join(w.wt, "ci", "x.yml"));
+  refused(join(w.wt, "ci", "new", "y.yml"));
+  refused(join(w.wt, "pkg", "conf", "npmrc"));
+  refused(join(w.wt, ".npmrc"));
+  refused(join(w.wt, "nothing-here"));
+  assert.match(run(join(w.wt, "config", "npmrc")).reason, /what \.npmrc links to/);
+  // Ordinary files stay editable, also next to an alias and in a folder with a dangling protected link.
+  for (const ok of ["src.js", "config/other.json", "pkg/conf/other.js", "pkg/index.js", "ci2/x.yml"]) assert.equal(run(join(w.wt, ok)), null, ok);
+  // No alias at all: unchanged.
+  const w2 = worktree();
+  w2.baseline();
+  assert.equal(G.editDecision({ dir: w2.dir, input: JSON.stringify({ cwd: w2.wt, tool_name: "Write", tool_input: { file_path: join(w2.wt, "src.js") } }) }), null);
+});
