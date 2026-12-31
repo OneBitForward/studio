@@ -592,13 +592,15 @@ test("runSession: the answer on success; stopped on a bad init or a tool outside
   assert.equal((await session(`out(INIT); out({ type: "result", subtype: "error", is_error: true, result: "Claude usage limit reached" }); process.exit(1);`)).reason, "usage-limit");
   const r3 = await session(`process.stderr.write("boom\\n"); process.exit(3);`);
   assert.deepEqual([r3.reason, r3.detail], ["claude-failed", "boom"]);
-  assert.equal((await session(`out(INIT); out({ type: "result", subtype: "success", result: "  " });`)).reason, "empty-result");
+  assert.equal((await session(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: "  " });`)).reason, "empty-result");
   assert.equal((await session(`process.stdout.write("not json\\n");`)).reason, "init-unexpected");
-  assert.equal((await session(`out(INIT); out({ type: "result", subtype: "success", result: input.includes("brief") ? ANSWER : "" });`)).reason, null, "the brief arrives on stdin");
+  assert.equal((await session(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: input.includes("brief") ? ANSWER : "" });`)).reason, null, "the brief arrives on stdin");
 });
 
 // ---------- the worker ----------
 
+// A fake session line that leaves one page read, so a run that answers is not a run without sources.
+const READ1 = `require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); `;
 async function startedRun({ script, env = {} } = {}) {
   const co = checkout();
   const { st, ctx, notes } = startCtx({ claude: fakeClaude(script ?? `require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`), env });
@@ -676,7 +678,7 @@ test("worker: agents, skills or commands beyond the known ones are kept as notes
 
 test("worker: a run the launch check refuses (nothing started) is not counted against the daily limit", async () => {
   const co = checkout();
-  const { st, ctx } = startCtx({ claude: fakeClaude(`out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  const { st, ctx } = startCtx({ claude: fakeClaude(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
   fakeVenv(st);
   R.start({ name: "pantry" }, ctx, deps(co));
   assert.equal(runsToday(st, "pantry"), 1);
@@ -697,6 +699,7 @@ const q = (i) => JSON.stringify({ ts: "2026-12-31T10:00:00.000Z", query: "market
 let a = ""; for (let i = 0; i < 12000; i++) a += q(i); fs.writeFileSync("searches.jsonl", a);
 let b = ""; for (let i = 0; i < 21000; i++) b += JSON.stringify({ ts: "2026-12-31T10:00:00.000Z", url: "https://p" + i + ".example.com/" + "x".repeat(150) }) + "\\n"; fs.writeFileSync("fetches.jsonl", b + "{torn");
 let c = ""; for (let i = 0; i < 400; i++) c += JSON.stringify({ url: "https://f" + i + ".example.com/" }) + "\\n"; fs.writeFileSync("failed.jsonl", c);
+fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://p0.example.com/" }) + "\\n");
 out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
   const { st } = await startedRun({ script });
   const s = readStatus(st, "pantry");
@@ -907,7 +910,7 @@ test("stop during a launch, worker first: a request that lands before the sessio
   assert.deepEqual([s.state, s.reason], ["stopped", "stopped"]);
   await until(() => gone(sessionPid));
   // A request for another run (an older token) stops nothing.
-  const other = launchingRun({ claude: fakeClaude(`out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  const other = launchingRun({ claude: fakeClaude(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
   R_state.writeStopRequest(other.st, "pantry", { token: "0".repeat(16), runId: "x" });
   await R.worker("pantry", { env: other.ctx.env, notify: other.ctx.notify });
   assert.equal(readStatus(other.st, "pantry").state, "done");
@@ -915,7 +918,7 @@ test("stop during a launch, worker first: a request that lands before the sessio
 
 test("stop while the document is being built: nothing is published, the last good document stays", async () => {
   // The session answers normally, but the Director's stop request arrives before the worker publishes.
-  const script = `const fs = require("fs"); const st = JSON.parse(fs.readFileSync("../status.json", "utf8")); fs.writeFileSync("../stop-request.json", JSON.stringify({ v: 1, token: st.token, runId: st.runId })); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const script = `const fs = require("fs"); const st = JSON.parse(fs.readFileSync("../status.json", "utf8")); fs.writeFileSync("../stop-request.json", JSON.stringify({ v: 1, token: st.token, runId: st.runId })); ${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
   const co = checkout();
   const { st, ctx, notes } = startCtx({ claude: fakeClaude(script) });
   fakeVenv(st);
@@ -1016,7 +1019,7 @@ test("worker: a stop asked before the session starts ends the run at once, as st
 });
 
 test("worker: failures are recorded in the Director's words and reported", async () => {
-  const bad = await startedRun({ script: `out(INIT); out({ type: "result", subtype: "success", result: "## Recommendation\\nmaybe" });` });
+  const bad = await startedRun({ script: `${READ1}out(INIT); out({ type: "result", subtype: "success", result: "## Recommendation\\nmaybe" });` });
   const s = readStatus(bad.st, "pantry");
   assert.equal(s.state, "failed");
   assert.equal(s.reason, "output-shape");
@@ -1138,4 +1141,57 @@ test("lockfile age: compiled with the recorded cutoff, at least 14 days before i
   assert.match(lockAgeProblems({ inText, lockText: late, changedOn: "2027-06-01" }).join(), /regex==2026\.12\.32 names a release date \(2026-12-31\) on or after the cutoff/);
   assert.match(lockAgeProblems({ inText, lockText: lockText.replace(/^mcp-server-fetch==\S+/m, "mcp-server-fetch==2026.1.1"), changedOn: "2027-06-01" }).join(), /mcp-server-fetch==2026\.12\.11 from requirements\.in is not in the lockfile/);
   assert.match(lockAgeProblems({ inText, lockText: `${lockText}\nbroken line\n`, changedOn: "2027-06-01" }).join(), /not an exact pin with hashes/);
+});
+
+test("worker: a run that read no page is failed no-sources, never done; the last good document stays and cannot be approved", async () => {
+  const co = checkout();
+  // Searches were sent (the engine answered nothing usable), no page was read, and the model still answered.
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(`require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  fakeVenv(st);
+  mkdirSync(join(st, "research", "products", "pantry"), { recursive: true });
+  writeFileSync(join(st, "research", "products", "pantry", "validation.md"), "# the last good document\n");
+  R.start({ name: "pantry" }, ctx, deps(co));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, stallMs: 5000 });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason, s.recommendation, s.docSha, s.searches, s.fetches], ["failed", "no-sources", undefined, undefined, 1, 0]);
+  assert.match(s.message, /read no pages/);
+  assert.equal(readDocument(st, "pantry"), "# the last good document\n");
+  assert.match(notes.at(-1), /failed: the Market Analyst read no pages/);
+  assert.equal(runsToday(st, "pantry"), 1, "the session ran: it counts");
+  // The Validation approval request is refused while the latest run is not done.
+  const r = R_state.researchProvenance.bind({ stateDir: st, name: "pantry", cov: { state: [] }, now: new Date(), committed: () => null });
+  assert.deepEqual([r.ok, r.code], [false, "research-not-done"]);
+  assert.match(r.message, /not done \(no-sources\)/);
+});
+
+test("take-backs: a run stopped before it did anything is uncounted, at most five a day; then such runs count", () => {
+  const st = tmp("studio-rtb-");
+  const now = Date.parse("2026-12-31T12:00:00.000Z");
+  assert.equal(R_state.TAKEBACKS_MAX, 5);
+  for (let i = 0; i < 7; i++) R_state.recordStart(st, "pantry", "director", now - 1000 * (10 - i), `run${i}`);
+  assert.equal(runsToday(st, "pantry", now), 7);
+  const taken = [0, 1, 2, 3, 4, 5, 6].map((i) => R_state.takeBackStart(st, "pantry", `run${i}`, now));
+  assert.deepEqual(taken, [true, true, true, true, true, false, false], "the sixth and seventh stay counted");
+  assert.equal(runsToday(st, "pantry", now), 2);
+  assert.equal(R_state.takeBackStart(st, "pantry", "run0", now), false, "the cap is reached; nothing more is taken back");
+  assert.equal(R_state.takeBackStart(st, "pantry", "nope", now + 2 * 86_400_000), false, "no such run");
+  // A day later the old take-backs have aged out: a new one is possible again.
+  const later = now + 86_400_000 + 60_000;
+  R_state.recordStart(st, "pantry", "director", later, "fresh");
+  assert.equal(R_state.takeBackStart(st, "pantry", "fresh", later), true);
+  assert.equal(runsToday(st, "pantry", later), 0);
+});
+
+test("worker: a session file that cannot be written is a launch that failed, taken back from the daily count", async () => {
+  const co = checkout();
+  const { st, ctx } = startCtx({ claude: fakeClaude(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  // A folder where settings.json goes: the write fails.
+  mkdirSync(join(st, "research", "products", "pantry", "settings.json"));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, stallMs: 5000 });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason], ["failed", "launch"]);
+  assert.match(s.message, /not counted against the daily limit$/);
+  assert.equal(runsToday(st, "pantry"), 0);
 });
