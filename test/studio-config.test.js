@@ -168,5 +168,5 @@ test("renamed keys: an old STUDIO_PLANNER_* line is read as its STUDIO_PRODUCT_L
   assert.equal(readFileSync(file, "utf8"), "");
   // studio product reads the old value through the alias (lib/product.sh passes the effective value on).
   const sh = readFileSync(resolve("lib/product.sh"), "utf8");
-  for (const [key] of pairs) assert.match(sh, new RegExp(`${key}="\\$\\(config_effective ${key}\\)"`));
+  for (const [key] of pairs) assert.match(sh, new RegExp(`${key}="\\$\\(config_${key.endsWith("REMOTE_CONTROL") ? "explicit" : "effective"} ${key}\\)"`));
 });

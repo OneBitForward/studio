@@ -780,7 +780,7 @@
           ]
         },
         {
-          "text": "If you turned on Remote Control (off by default), the Product Lead asks routine questions right in its conversation in the Claude app on your phone, and your reply there is the answer. Such a question has no number, so it does not appear in Needs you or on the Questions page: only numbered questions do. The Telegram ping tells you the Product Lead is waiting in the Claude app. Approvals and every high-stakes question still come as numbered questions, and a typed approve in the conversation never counts.",
+          "text": "With Remote Control (on by default), you can also read the Product Lead's conversation in the Claude app on your phone and talk to it there. It is an addition: every question still comes as a numbered question with its Telegram ping and its place in Needs you and on the Questions page, and the Product Lead also writes it in the conversation. A routine answer typed there counts; a typed approve never counts for approvals or high-stakes questions. The question stays open in the Console until you answer it there.",
           "who": [
             "Product Lead",
             "Product Director"

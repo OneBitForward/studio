@@ -55,7 +55,7 @@ Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_REVIEWER`, `STUDIO_SECRE
 | `STUDIO_PRODUCT_LEAD_MAX_SESSIONS` | `1` | `1` to `4` (Product Lead sessions at once) |
 | `STUDIO_PRODUCT_LEAD_LOCAL_PORTS` | `off` | `off`, `on` (cli-only; local ports for a Product Lead's sandboxed commands) |
 | `STUDIO_BUILD_COST` | empty (amount not given) | one line of at most 80 characters, e.g. `108 EUR a month` (cli-only; what the flat AI subscription that builds every product costs: the Market Analyst's prompt and the Product Lead count it as shared overhead, with no salaries or hired team; a value with other characters is ignored) |
-| `STUDIO_PRODUCT_LEAD_REMOTE_CONTROL` | `off` | `off`, `on` (cli-only; Product Leads start with Claude Code's Remote Control, [product-kickoff.md](product-kickoff.md#talking-to-a-product-lead-from-your-phone)) |
+| `STUDIO_PRODUCT_LEAD_REMOTE_CONTROL` | `on` | `on`, `off` (cli-only; Product Leads start with Claude Code's Remote Control unless `off`; a start without the setting goes ahead without it when something switches it off, [product-kickoff.md](product-kickoff.md#talking-to-a-product-lead-from-your-phone)) |
 
 **Renamed keys.** The three `STUDIO_PRODUCT_LEAD_*` keys were called `STUDIO_PLANNER_*` before the planner was renamed the Product Lead. A settings file that still has an old name keeps working: the old line is read as the new key while the new one is not set, `config get` and `config set` take the old name too (and a cli-only key stays cli-only under it), `config set` writes the new name and drops the old line, and `config list` shows only the new names.
 

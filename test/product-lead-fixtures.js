@@ -66,6 +66,7 @@ export function sandbox({ max } = {}) {
     ...m.env,
     PATH: `${bin}:/usr/bin:/bin`,
     STUDIO_BIN_DIRS: "",
+    STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "off", // tests that are not about Remote Control start without it (it is on by default)
     STUDIO_STATE_DIR: state,
     STUDIO_TEST: "1",
     STUDIO_TEST_PRODUCT_LEAD_SOCKET: socket,

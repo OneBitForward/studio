@@ -579,6 +579,18 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(cardSays(await page.value(leadBadge), "none"), `the card's badge says ${await page.value(leadBadge)}`);
       return "stopped and gone";
     });
+    await steps.step("Remote Control is on by default but the throwaway world's settings switch it off: the start goes ahead without it and says why", async () => {
+      const cli = (args) => execFileSync(join(ROOT, "bin", "studio"), ["product", ...args], { env: consoleEnv(w, env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+      const started = JSON.parse(cli(["start", NAME, "--detach", "--json"]));
+      try {
+        must(started.ok === true && started.remote === false && started.remoteControl === "off", `the start answered ${JSON.stringify(started)}`);
+        must(/which switches it off in Claude Code$/.test(started.remoteNote ?? ""), `no fallback note: ${started.remoteNote}`);
+        must(JSON.parse(readFileSync(join(w.state, "product-lead", NAME, "target.json"), "utf8")).remote === false, "the record does not say Remote Control was off");
+      } finally {
+        cli(["stop", NAME]);
+      }
+      return oneLine(started.remoteNote);
+    });
     await steps.step("Market Analyst launch: the real claude accepts researchArgs", async () => {
       must(claude, "claude is not installed");
       const r = await researchLaunch({ claude: realpathSync(claude) });
