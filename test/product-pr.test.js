@@ -1569,3 +1569,35 @@ test("ship: the secret-history question records its request key before asking, a
   refusedWith(await ship(k, {}, { ctx: { ask, findRequest } }), /\(Q-70\)/);
   assert.equal(store.length, 1);
 });
+
+test("worker: a post that landed although the runner saw an error is found by its marker: one review, the harness's own", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  let lost = true;
+  const runReview = async (a) => {
+    const r = await fake.deps(k).runReview(a);
+    if (!(lost && a.kind === "code")) return r;
+    lost = false;
+    // GitHub kept the review; the answer never reached the runner (a timeout), so it reports no id.
+    return reviewResult({ v: 1, pr: a.pr, sha: a.sha, prompt: a.kind, confined: true, results: [{ reviewer: "claude", ok: true, parsed: true, posted: false, uncertain: true, reviewId: null, findings: [] }] }, a.sha);
+  };
+  assert.equal(await work(k, fake, { runReview }), "merged");
+  assert.equal(fake.S.posted.filter((p) => p[0] === "code").length, 1, "exactly one code review");
+  assert.ok(current(k).reviewIds.includes(fake.S.posted.find((p) => p[0] === "code")[2]), "recorded as the harness's own");
+  assert.equal(fake.S.asked.length, 0, "never foreign");
+  // A definite refusal (a 4xx) renews the nonce; an uncertain one that did not land keeps it for the next look.
+  const k2 = await kickoff();
+  commitIn(k2.wt, DOCS);
+  await ship(k2);
+  const f2 = fakeGitHub(k2.m);
+  const fail = (uncertain) => async (a) => reviewResult({ v: 1, pr: a.pr, sha: a.sha, prompt: a.kind, confined: true, results: [{ reviewer: "claude", ok: true, parsed: true, posted: false, uncertain, reviewId: null, findings: [] }] }, a.sha);
+  assert.equal(await work(k2, f2, { runReview: fail(true) }), "review-failed");
+  const n1 = current(k2).reviewNonce;
+  assert.match(n1, /^[0-9a-f]{32}$/);
+  assert.equal(await work(k2, f2, { runReview: fail(true) }), "review-failed");
+  assert.equal(current(k2).reviewNonce, n1, "kept while the outcome is unknown");
+  assert.equal(await work(k2, f2, { runReview: fail(false) }), "review-failed");
+  assert.equal(current(k2).reviewNonce, null, "renewed after a definite refusal");
+});

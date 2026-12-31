@@ -26,6 +26,7 @@
 REVIEW_TMP=""
 REVIEW_TOP=""
 REVIEW_TREE=""
+REVIEW_UNCERTAIN=false
 
 review_cleanup() {
   [ -n "$REVIEW_TREE" ] && rm -rf "$REVIEW_TREE"
@@ -234,15 +235,26 @@ review_head_still() {
 # review_post PR PAYLOAD_FILE FALLBACK_FILE: post one review. Only when GitHub rejects the
 # inline positions (HTTP 422) retry once with the FALLBACK_FILE, which has every finding in the body.
 # The new review's id lands in PAYLOAD_FILE.id (empty when GitHub did not say).
+# A failure is definite only when GitHub answered with a 4xx (the review was refused); anything else (no answer, a
+# timeout, a 5xx) may have landed, and REVIEW_UNCERTAIN says so in the result, so studio product pr looks for it on
+# GitHub by its marker before posting again.
 review_post() {
   local pr="$1" payload="$2" fallback="$3" resp url errf="$2.err"
   : >"$payload.id"
+  REVIEW_UNCERTAIN=false
   if ! resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$payload" 2>"$errf")"; then
-    grep -q 'HTTP 422' "$errf" 2>/dev/null || return 1
-    resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$fallback" 2>/dev/null)" || return 1
+    if ! grep -q 'HTTP 422' "$errf" 2>/dev/null; then
+      grep -Eq 'HTTP 4[0-9][0-9]' "$errf" 2>/dev/null || REVIEW_UNCERTAIN=true
+      return 1
+    fi
+    if ! resp="$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --method POST --input "$fallback" 2>"$errf")"; then
+      grep -Eq 'HTTP 4[0-9][0-9]' "$errf" 2>/dev/null || REVIEW_UNCERTAIN=true
+      return 1
+    fi
   fi
   url="$(printf '%s' "$resp" | jq -r '.html_url // empty' 2>/dev/null || true)"
   printf '%s' "$resp" | jq -r '(.id // empty) | select(type == "number") | floor' >"$payload.id" 2>/dev/null || : >"$payload.id"
+  [ -s "$payload.id" ] || REVIEW_UNCERTAIN=true
   [ -n "$url" ] && say "posted  $url"
   return 0
 }
@@ -250,8 +262,8 @@ review_post() {
 # review_result LABEL MODEL OK PARSED POSTED ID FINDINGS [SECRET]: one result line for --json-out. An unknown
 # severity counts as high.
 review_result() {
-  jq -nc --arg reviewer "$1" --arg model "$2" --argjson ok "$3" --argjson parsed "$4" --argjson posted "$5" --arg id "$6" --argjson f "$7" --argjson secret "${8:-false}" '
-    {reviewer: $reviewer, model: $model, ok: $ok, parsed: $parsed, secret: $secret, posted: $posted,
+  jq -nc --arg reviewer "$1" --arg model "$2" --argjson ok "$3" --argjson parsed "$4" --argjson posted "$5" --arg id "$6" --argjson f "$7" --argjson secret "${8:-false}" --argjson uncertain "${REVIEW_UNCERTAIN:-false}" '
+    {reviewer: $reviewer, model: $model, ok: $ok, parsed: $parsed, secret: $secret, posted: $posted, uncertain: $uncertain,
      reviewId: (if $id == "" then null else ($id | tonumber) end),
      counts: {high: ($f | map(select(.severity == "high" or .severity == "unknown")) | length), medium: ($f | map(select(.severity == "medium")) | length), low: ($f | map(select(.severity == "low")) | length)},
      findings: $f}' >>"$REVIEW_TMP/results.jsonl"
@@ -394,6 +406,7 @@ cmd_review() {
       { cat "$REVIEW_TMP/prompt.md"; printf '\nYou have no shell. The output of that git diff command is in the file .studio-pr.diff in the current directory. Read it, and read other files for context.\n'; } >"$REVIEW_TMP/prompt.claude.md"
     fi
     local parsed=true secret=false guard ran=0
+    REVIEW_UNCERTAIN=false
     if [ "$confined" = 1 ]; then
       review_run_confined "$tree" "$REVIEW_TMP/prompt.claude.md" "$out" && ran=1
     else

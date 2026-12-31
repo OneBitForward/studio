@@ -22,6 +22,7 @@ if [ "$1" = pr ]; then
 elif [ "$1" = api ]; then
   if [ -n "$STUB_422" ] && [ ! -e "$STUB_LOG/422.done" ]; then touch "$STUB_LOG/422.done"; echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1; fi
   if [ -n "$STUB_500" ]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
+  if [ -n "$STUB_403" ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
   n=$(ls "$STUB_LOG" | grep -c '^payload-')
   while [ $# -gt 0 ]; do
     if [ "$1" = --input ]; then cp "$2" "$STUB_LOG/payload-$n.json"; fi
@@ -501,4 +502,16 @@ test("a head that moved while the reviewer ran: the review is not posted (exit 5
   assert.match(r.stdout + r.stderr, /moved while the codex reviewer ran; nothing was posted/);
   assert.equal(f.payloads().length, 0);
   assert.equal(JSON.parse(readFileSync(out, "utf8")).results[0].posted, false);
+});
+
+test("a post that may have landed (5xx) is marked uncertain; a definite refusal (4xx) is not", opts, () => {
+  for (const [flag, uncertain] of [["STUB_500", true], ["STUB_403", false]]) {
+    const f = fixture("STUDIO_REVIEWER=codex\n", { codexOut: findings });
+    const out = join(f.root, "r.json");
+    const r = spawnSync(studio, ["review", "7", "--json-out", out], { cwd: f.work, env: { ...f.env, [flag]: "1" }, encoding: "utf8" });
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    const res = JSON.parse(readFileSync(out, "utf8")).results[0];
+    assert.equal(res.posted, false);
+    assert.equal(res.uncertain, uncertain, flag);
+  }
 });
