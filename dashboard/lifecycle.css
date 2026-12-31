@@ -91,7 +91,7 @@
   /* The Product Lead's status and Check again share a row; the badge carries the state in words. */
   .lc-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ob-space-1) var(--ob-space-3); }
   .lc-lead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-1) var(--ob-space-2); margin: 0; }
-  .lc-waiting { margin: 0; }
+  .lc-waiting, .lc-where { margin: 0; }
   .lc-next { display: grid; gap: var(--ob-space-2); justify-items: start; }
   .lc-next > .ob-code, .lc-next > .lc-more { justify-self: stretch; }
   /* More info and More: native disclosures; only their own content moves when they open. */

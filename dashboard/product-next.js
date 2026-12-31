@@ -106,7 +106,7 @@ function stageLine(p, w) {
 }
 
 // openRef: the first open approval question of the product, if the product list names one.
-function openRef(p) {
+export function openRef(p) {
   for (const a of Object.values(p.approvals ?? {})) for (const o of a.open ?? []) if (o.ref) return o.ref;
   return null;
 }

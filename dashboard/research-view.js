@@ -49,14 +49,14 @@ export function readResearch(stateDir, names, { reap = {} } = {}) {
 export const PRIVACY = `Search queries about this product's market go to Anthropic's web search (Claude Code's own, on the research login's Claude subscription), and the pages found are fetched from this machine and read by Claude. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. There is no limit on search calls (Anthropic's web search may run up to 8 searches for one), pages or time, so a thorough run can take an hour or more and sends many queries; it is stopped only if it shows no activity for ${STALL_MINUTES} minutes, or when you stop it. At most ${DAILY_RUNS} runs a day.`;
 
 /**
- * researchBlock(p, status, ctx) -> { line, controls }: the research parts of a product card. line: its state as one
+ * researchBlock(p, status, ctx) -> { line, controls, button, note, command }: the research parts of a product card. line: its state as one
  * status line (not run, running, done with the recommendation and the link to read it, failed with the reason);
  * controls: the Director's own Run research, with the privacy note and the terminal command (a secondary action, in
  * the card's More area; lead: the card's one main action instead, a primary button, when the latest run failed).
- * status undefined: not known (no state folder): both empty.
+ * button, note and command are the parts of controls: the card shows the button in its action row and the note under it. status undefined: not known (no state folder): both empty.
  */
 export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
-  if (status === undefined) return { line: "", controls: "" };
+  if (status === undefined) return { line: "", controls: "", button: "", note: "", command: "", stop: "" };
   let line;
   if (!status) line = "not run yet";
   else if (status.state === "running") line = `running since ${esc(when(status.startedAt))}`;
@@ -72,13 +72,16 @@ export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
   const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
-  const controls = status?.state !== "running" && p.location === "kickoff"
-    ? `<div class="lc-research"><p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}</div>`
-    : "";
+  const can = status?.state !== "running" && p.location === "kickoff";
+  const button = can ? `<form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}">${status ? "Run research again" : "Run research"}</button></form>` : "";
+  // One short line by the button; the full text of what leaves the machine is behind More info.
+  const note = can ? `<p class="muted small">Sends searches about the market to Anthropic.</p><details class="lc-more"><summary>More info</summary><div class="lc-more__body"><p class="muted small">${esc(PRIVACY)}</p></div></details>` : "";
+  const command = can ? cmd(`studio product research ${p.name}`, ctx, "Or at a terminal") : "";
+  const controls = can ? `<div class="lc-research">${button}${note}${command}</div>` : "";
   // A run has no time limit: while it runs, the Director's way to end it (a terminal command, Director only).
   const stopCmd = status?.state === "running" ? `<div class="lc-research">${cmd(`studio product research stop ${p.name}`, ctx, "Stop it at a terminal")}</div>` : "";
   const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small lc-research-line">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
-  return { line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>${notes}`, controls: `${controls}${stopCmd}` };
+  return { button, note, command, stop: stopCmd, line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>${notes}`, controls };
 }
 
 // inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
