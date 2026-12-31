@@ -49,7 +49,7 @@ import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
-import { PRODUCT_DOCS_VIEW, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
+import { PRODUCT_DOCS_VIEW, docHref, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
@@ -76,6 +76,7 @@ import { CREATED, NEW_PRODUCT, checkForm, createdFrom, failureCommands, failureF
 import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
 import { LessonError, addLesson, listLessons, removeLesson } from "../lib/lessons.js";
 import { knownProductNames } from "../lib/products-known.js";
+import { readTarget } from "../lib/product-lead.js";
 import { COSTS, COSTS_ADD, COSTS_EDIT, COSTS_END, costQuery, costsPage, parseCostFilter } from "./costs-page.js";
 import { CostError, addCost, costView, editCost, endCost, localDay, readLedger, syncApprovals } from "../lib/costs.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
@@ -905,6 +906,17 @@ export function createServer({
     if (path === "/architecture" && url.searchParams.get("tour") === "1") q.set("tour", "1");
     if (path === LESSONS) for (const [k, v] of new URLSearchParams(filterQuery(parseLessonFilter((k) => url.searchParams.get(k))))) q.set(k, v);
     if (path === COSTS) for (const [k, v] of new URLSearchParams(costQuery(parseCostFilter((k) => url.searchParams.get(k))))) q.set(k, v);
+    // A product's research and documents: the product (and document, repository) they show, validated the way their
+    // routes read them, so a link opened from the phone lands on that page.
+    // Without a valid one they would only answer 400: the Products page instead.
+    if (path === RESEARCH_VIEW) {
+      const name = url.searchParams.get("name");
+      return typeof name === "string" && NAME_RE.test(name) && !name.includes("--") ? `${RESEARCH_VIEW}?name=${encodeURIComponent(name)}` : "/products";
+    }
+    if (path === PRODUCT_DOCS_VIEW) {
+      const want = docsRequest(url);
+      return want ? docHref(want.name, want.id, want.repo) : "/products";
+    }
     const query = q.toString();
     return `${path}${query ? `?${query}` : ""}`;
   }
@@ -996,8 +1008,20 @@ export function createServer({
   // "commits"; read from `studio product list --json`, which recomputes it), so the question cards can warn. It runs
   // only when an open question carries an approval binding; otherwise an empty map without running anything.
   async function drifted(list) {
-    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return new Map();
-    return readDrifted(await productList());
+    return (await questionFacts(list)).drifted;
+  }
+
+  // questionFacts LIST -> { drifted, products }: drifted as above; products: Map of the products whose questions get
+  // a "Read the brief" link -> their repository (owner/name, "" when not known). Those with a Product Lead record
+  // (read in-process), and, when the product list runs anyway for drifted, every product it lists. It never runs
+  // the product list only for the links.
+  async function questionFacts(list) {
+    const products = docProducts();
+    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return { drifted: new Map(), products };
+    const result = await productList();
+    const r = readProducts(result);
+    if (r.state === "ok") for (const p of r.products) if (!products.has(p.name) || !products.get(p.name)) products.set(p.name, r.repo);
+    return { drifted: readDrifted(result), products };
   }
 
   // lifecycle: the read-only Product lifecycle page (which = "lifecycle": explanation, diagram, stages) and the
@@ -1039,9 +1063,21 @@ export function createServer({
     return html(200, productsPage(model, products, { ...ctx, needs: needs(), leads: readLeads(sessionList), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
-  // docProducts: the products whose questions get a "Read the brief" link: those with a Product Lead record (the
-  // Product Lead asks them), read from the state folder in-process, so these pages start no command for it.
-  const docProducts = () => knownProductNames([], stateDir);
+  // docProducts: the products with a Product Lead record (the Product Lead asks their questions) -> the repository it
+  // was started for ("" when its record cannot be read), from the state folder in-process: no command runs for it.
+  const docProducts = () => {
+    const out = new Map();
+    for (const name of knownProductNames([], stateDir)) {
+      let repo = "";
+      try {
+        repo = readTarget(stateDir, name)?.repo ?? "";
+      } catch {
+        repo = ""; // an unreadable record names no repository
+      }
+      out.set(name, typeof repo === "string" ? repo : "");
+    }
+    return out;
+  };
 
   // productDocsRoute: GET /products/docs?name=<product>[&doc=<id>]: one of the product's documents, read by
   // `studio product docs <name> <id> --json` (an argument list, never a shell; read-only) and rendered escaped.
@@ -1052,8 +1088,8 @@ export function createServer({
     const want = docsRequest(url);
     if (!want) return await page(400, "Not a product document", "That is not a product name or one of its documents.");
     const ctx = await context(url);
-    const r = readDocsResult(await studio(["product", "docs", want.name, want.id, "--json"], PRODUCTS_TIMEOUT_MS));
-    return html(200, productDocsPage(want.name, want.id, r, { ...ctx, needs: needs() }));
+    const r = readDocsResult(await studio(["product", "docs", want.name, want.id, ...(want.repo ? ["--repo", want.repo] : []), "--json"], PRODUCTS_TIMEOUT_MS));
+    return html(200, productDocsPage(want.name, want.id, r, { ...ctx, needs: needs() }, want.repo));
   }
 
   // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
@@ -1130,7 +1166,7 @@ export function createServer({
     const status = board.view();
     const waiting = waitingKinds();
     const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, productLeads: productLeadsWaiting } };
-    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, drifted: await drifted(list), products: docProducts() }));
+    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, ...(await questionFacts(list)) }));
   }
 
   // productLeadAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
@@ -1322,7 +1358,7 @@ export function createServer({
       // stays null
     }
     if (!list) return html(502, errorPage("Questions unavailable", "Could not read the Director questions.", ctx, { command: cliCommand(ctx, "questions"), retry: "/questions", current: "questions" }));
-    return html(200, questionsPage(list, { ...ctx, drifted: await drifted(list), products: docProducts() }));
+    return html(200, questionsPage(list, { ...ctx, ...(await questionFacts(list)) }));
   }
 
   const redirect = (send, location) => send(303, "text/plain; charset=utf-8", "", { Location: location });

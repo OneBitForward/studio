@@ -4,14 +4,15 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DOC_MAX, docsPresent, readDoc } from "../lib/product-docs.js";
+import { DOC_MAX, docsPresent, openedInside, readDoc, terminalText } from "../lib/product-docs.js";
 import { docHref, docsRequest, productDocsPage, readDocsResult } from "../dashboard/product-docs-view.js";
 import { productsPage, readProducts } from "../dashboard/lifecycle-page.js";
 import { questionsPage } from "../dashboard/pages.js";
 import { createServer } from "../dashboard/server.js";
+import { ask } from "../lib/director.js";
 
 const MODEL = JSON.parse(readFileSync(new URL("../lifecycle/model.json", import.meta.url), "utf8"));
 const HOSTILE = '<script>alert("x")</script><img src="https://evil.example/x.png">';
@@ -69,10 +70,61 @@ test("view: the text escaped (no HTML, no remote image), links to the other docu
   assert.match(refused, /The document could not be read/);
   for (const bad of [null, { timedOut: true }, { stdout: "x" }, { stdout: '{"ok":true,"doc":{"id":"x"}}' }]) assert.equal(readDocsResult(bad).ok, false);
   const req = (q) => docsRequest(new URL(`http://h/products/docs?${q}`));
-  assert.deepEqual(req("name=pantry"), { name: "pantry", id: "brief" });
-  assert.deepEqual(req("name=pantry&doc=status"), { name: "pantry", id: "status" });
-  for (const q of ["name=../x", "name=a--b", "name=pantry&doc=notes", "doc=brief", "name=Pantry"]) assert.equal(req(q), null, q);
+  assert.deepEqual(req("name=pantry"), { name: "pantry", id: "brief", repo: "" });
+  assert.deepEqual(req("name=pantry&doc=status"), { name: "pantry", id: "status", repo: "" });
+  assert.deepEqual(req("name=pantry&repo=acme/platform.js"), { name: "pantry", id: "brief", repo: "acme/platform.js" });
+  for (const q of ["name=../x", "name=a--b", "name=pantry&doc=notes", "doc=brief", "name=Pantry", "name=pantry&repo=-x/y", "name=pantry&repo=acme", "name=pantry&repo=a/b/c", "name=pantry&repo=a/--x%20y"]) assert.equal(req(q), null, q);
   assert.equal(docHref("pantry", "spec"), "/products/docs?name=pantry&doc=spec");
+  assert.equal(docHref("pantry", "brief", "acme/platform"), "/products/docs?name=pantry&repo=acme%2Fplatform");
+  assert.equal(docHref("pantry", "brief", "not a repo"), "/products/docs?name=pantry", "an invalid repository is never carried");
+  // Several product repositories: the repository goes into the links and the terminal command.
+  const two = productDocsPage("pantry", "brief", ok, { cli: "studio" }, "acme/platform");
+  assert.match(two, /href="\/products\/docs\?name=pantry&amp;doc=spec&amp;repo=acme%2Fplatform">Spec/);
+  assert.match(two, /data-ob-copy-source>studio product docs pantry brief --repo acme\/platform<\/code>/);
+});
+
+test("view: the whole accepted document, no line or length cut", () => {
+  const long = "w".repeat(9000);
+  const lines = Array.from({ length: 6000 }, (_, i) => `line ${i + 1}`).join("\n\n");
+  const text = `# Spec\n\n${long}end-of-long\n\n${lines}`;
+  assert.ok(Buffer.byteLength(text) <= DOC_MAX);
+  const html = productDocsPage("pantry", "spec", readDocsResult({ code: 0, stdout: JSON.stringify({ ok: true, location: "main", present: ["spec"], doc: { id: "spec", text } }) }), {});
+  assert.match(html, /w{9000}end-of-long/);
+  assert.match(html, /<p>line 6000<\/p>/);
+});
+
+test("lib: terminalText strips escape sequences, C1, bidi and invisible characters, keeps LF and tab", () => {
+  assert.equal(terminalText("a\x1b]52;c;eA==\x07b\x1b[2Jc\r\nd\re\tf\u0085g\u202eh\u2066i\u200bj\ufeffk\u2028l"), "a]52;c;eA==b[2Jc\nd\ne\tfghijkl");
+});
+
+test("lib: after the open, the descriptor must be the file at the real path, inside the product's real docs folder", () => {
+  const root = join(dir, "race");
+  const d = product(root, "pantry", { "brief.md": "real" });
+  const elsewhere = join(dir, "race-elsewhere");
+  product(elsewhere, "pantry", { "brief.md": "elsewhere" });
+  const path = join(d, "brief.md");
+  const opened = (p) => {
+    const fd = openSync(p, "r");
+    try {
+      return fstatSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  assert.equal(openedInside(opened(path), path, root, "pantry"), true);
+  // The open reached a file elsewhere (a folder on the way was a link at that moment): refused.
+  assert.equal(openedInside(opened(join(elsewhere, "docs", "products", "pantry", "brief.md")), path, root, "pantry"), false);
+  // The file was replaced after the open (another inode at the path now): refused.
+  const before = opened(path);
+  rmSync(path);
+  writeFileSync(path, "new");
+  assert.equal(openedInside(before, path, root, "pantry"), false);
+  // The products folder is now a link elsewhere: the real path is outside the product's real docs folder.
+  rmSync(join(root, "docs", "products"), { recursive: true });
+  symlinkSync(join(elsewhere, "docs", "products"), join(root, "docs", "products"));
+  const there = join(root, "docs", "products", "pantry", "brief.md");
+  assert.equal(openedInside(opened(there), there, root, "pantry"), false);
+  assert.equal(readDoc(root, "pantry", "brief").problem, "unsafe-folder");
 });
 
 test("card: compact links to the documents that exist; questions of a known product link to its brief", () => {
@@ -80,10 +132,11 @@ test("card: compact links to the documents that exist; questions of a known prod
   const p = readProducts(list);
   assert.deepEqual(p.products[0].docs, ["brief", "status"], "known ids only, in order");
   const html = productsPage(MODEL, p, { cli: "studio" }, new Map());
-  assert.match(html, /<p class="small lc-docs"><strong>Documents:<\/strong> <a class="ob-link" href="\/products\/docs\?name=pantry">Brief<\/a> &middot; <a class="ob-link" href="\/products\/docs\?name=pantry&amp;doc=status">Status<\/a><\/p>/);
+  assert.match(html, /<p class="small lc-docs"><strong>Documents:<\/strong> <a class="ob-link" href="\/products\/docs\?name=pantry&amp;repo=acme%2Fplatform">Brief<\/a> &middot; <a class="ob-link" href="\/products\/docs\?name=pantry&amp;doc=status&amp;repo=acme%2Fplatform">Status<\/a><\/p>/);
   const q = { ref: "Q-18", project: "pantry", kind: "question", action: "question", tier: "chat", summary: "Brief for pantry (1/3, scope)", status: "open", ageSeconds: 30 };
-  assert.match(questionsPage([q], { csrf: "t", products: ["pantry"] }), /<a class="ob-link" href="\/products\/docs\?name=pantry">Read the brief<\/a>/);
-  assert.doesNotMatch(questionsPage([{ ...q, project: "example-project" }], { csrf: "t", products: ["pantry"] }), /Read the brief/);
+  assert.match(questionsPage([q], { csrf: "t", products: new Map([["pantry", ""]]) }), /<a class="ob-link" href="\/products\/docs\?name=pantry">Read the brief<\/a>/);
+  assert.match(questionsPage([q], { csrf: "t", products: new Map([["pantry", "acme/platform"]]) }), /<a class="ob-link" href="\/products\/docs\?name=pantry&amp;repo=acme%2Fplatform">Read the brief<\/a>/);
+  assert.doesNotMatch(questionsPage([{ ...q, project: "example-project" }], { csrf: "t", products: new Map([["pantry", ""]]) }), /Read the brief/);
   assert.doesNotMatch(questionsPage([q], { csrf: "t" }), /Read the brief/);
 });
 
@@ -118,6 +171,12 @@ process.exit(9);
     assert.match(page.body, /<h1 class="studio-title">pantry: Brief<\/h1>/);
     assert.ok(!page.body.includes("<script>alert"));
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((a) => a[1] === "docs"), [["product", "docs", "pantry", "brief", "--json"]]);
+    // Several product repositories: the validated repository goes on as --repo; a bad one is refused before any run.
+    const two = await request("/products/docs?name=pantry&doc=spec&repo=acme%2Fplatform", { cookie });
+    assert.equal(two.status, 200);
+    assert.match(two.body, /studio product docs pantry spec --repo acme\/platform/);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((a) => a[1] === "docs").at(-1), ["product", "docs", "pantry", "spec", "--repo", "acme/platform", "--json"]);
+    assert.equal((await request("/products/docs?name=pantry&repo=--checkout%2Fx", { cookie })).status, 400);
     assert.equal((await request("/products/docs?name=pantry&doc=notes", { cookie })).status, 400);
     assert.equal((await request("/products/docs?name=..%2Fx", { cookie })).status, 400);
     assert.equal((await request("/products/docs?name=pantry", { cookie, headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
@@ -125,5 +184,46 @@ process.exit(9);
     assert.notEqual((await request("/products/docs?name=pantry")).status, 200, "a signed-in session only");
   } finally {
     server.close();
+  }
+});
+
+test("questions page: a product with a Product Lead record links to its brief in its repository; no product list runs for it", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "studio-product-docs-state-"));
+  try {
+    const checkout = join(stateDir, "checkouts", "platform");
+    mkdirSync(join(stateDir, "product-lead", "pantry"), { recursive: true });
+    writeFileSync(join(stateDir, "product-lead", "pantry", "target.json"), JSON.stringify({ repo: "acme/platform", checkout, worktree: join(checkout, ".claude", "worktrees", "product-pantry") }));
+    ask(stateDir, { project: "pantry", action: "question", tier: "chat", summary: "Brief for pantry (1/3, scope)" });
+    ask(stateDir, { project: "meals", action: "question", tier: "chat", summary: "Brief for meals (1/3, scope)" });
+    const log = join(stateDir, "calls.log");
+    writeFileSync(log, "");
+    const stub = join(stateDir, "studio");
+    const cli = new URL("../lib/director-cli.js", import.meta.url).pathname;
+    writeFileSync(stub, `#!/usr/bin/env node
+const a = process.argv.slice(2);
+require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + "\\n");
+if (a[0] === "questions") { const r = require("node:child_process").spawnSync(process.execPath, [${JSON.stringify(cli)}, ...a], { env: { PATH: process.env.PATH, STUDIO_STATE_DIR: ${JSON.stringify(stateDir)} }, encoding: "utf8" }); process.stdout.write(r.stdout); process.exit(r.status); }
+process.exit(9);
+`);
+    chmodSync(stub, 0o755);
+    const server = createServer({ stateDir, studioBin: stub, studioCommand: () => "studio", harnessStatus: async () => null });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const port = server.address().port;
+    assert.ok(port !== 4317 && port !== 4318);
+    try {
+      const get = (path, cookie) => new Promise((resolve) => http.get({ host: "127.0.0.1", port, path, headers: { Host: `127.0.0.1:${port}`, ...(cookie ? { Cookie: cookie } : {}) } }, (res) => {
+        let data = "";
+        res.setEncoding("utf8").on("data", (c) => (data += c)).on("end", () => resolve({ headers: res.headers, body: data }));
+      }));
+      const cookie = (await get(`/?k=${server.launchKey}`)).headers["set-cookie"][0].split(";")[0];
+      const page = (await get("/questions", cookie)).body;
+      assert.match(page, /<a class="ob-link" href="\/products\/docs\?name=pantry&amp;repo=acme%2Fplatform">Read the brief<\/a>/);
+      assert.equal((page.match(/Read the brief/g) ?? []).length, 1, "meals has no Product Lead record and no approval question: no product list runs, so no link");
+      assert.ok(!readFileSync(log, "utf8").includes('["product","list"'), "no product list for the links");
+    } finally {
+      server.close();
+    }
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
   }
 });

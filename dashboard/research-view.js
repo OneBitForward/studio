@@ -82,8 +82,12 @@ export function inline(text) {
 }
 const plain = (s) => esc(s).replace(/\*\*([^*\n]{1,400})\*\*/g, "<strong>$1</strong>");
 
-/** renderDocument(text) -> HTML of the stored document: every character escaped, a few line shapes recognised. */
-export function renderDocument(text) {
+/**
+ * renderDocument(text, { max }) -> HTML of the stored document: every character escaped, a few line shapes
+ * recognised. max: at most this many lines, each at most this many characters (research documents are checked to
+ * fit; a product document passes Infinity and is shown whole).
+ */
+export function renderDocument(text, { max = 4000 } = {}) {
   const out = [];
   let para = [];
   let listItems = [];
@@ -96,8 +100,8 @@ export function renderDocument(text) {
     listItems = [];
     quote = [];
   };
-  for (const raw of String(text).split("\n").slice(0, 4000)) {
-    const line = raw.slice(0, 4000);
+  for (const raw of String(text).split("\n").slice(0, max)) {
+    const line = raw.slice(0, max);
     let m;
     if (!line.trim()) flush();
     else if ((m = /^(#{1,3}) (.*)$/.exec(line))) {

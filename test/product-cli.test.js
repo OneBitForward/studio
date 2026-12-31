@@ -1132,6 +1132,18 @@ test("docs: one document of the product from the working copy that holds it, as 
   r = await run(m, ["docs", "nothing-here", "--json"]);
   assert.equal(r.code, 1);
   assert.equal(JSON.parse(r.out).ok, false);
+  // Plain text at a terminal: no escape sequence (OSC 52 clipboard write, screen clear), C1, bidi or invisible
+  // character reaches it; LF and tab stay.
+  writeFileSync(join(wtOf(m, "pantry"), "docs/products/pantry/brief.md"), "# Brief\r\n\x1b]52;c;ZXZpbA==\x07copied\x1b[2J\tcleared\u009b31m\u202eevil\u200b\ufeff.\n");
+  r = await run(m, ["docs", "pantry"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, "# Brief\n]52;c;ZXZpbA==copied[2J\tcleared31mevil.");
+  assert.match(JSON.parse((await run(m, ["docs", "pantry", "--json"])).out).doc.text, /\x1b\]52;/, "JSON keeps the text as it is (the Console escapes it)");
+  // A Product Lead session reads its own product's documents only.
+  r = await run(m, ["docs", "meals", "--json"], { env: { ...m.env, STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } });
+  assert.equal(r.code, 1);
+  assert.equal(JSON.parse(r.out).code, "other-product");
+  assert.match((await run(m, ["docs", "meals"], { env: { ...m.env, STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } })).err, /works on pantry: it reads that product's documents only/);
   // The product list says which documents exist, for the Console's card.
   const listed = JSON.parse((await run(m, ["list", "--json"])).out).products.find((p) => p.name === "pantry");
   assert.deepEqual(listed.docs, ["brief", "spec", "status"]);
