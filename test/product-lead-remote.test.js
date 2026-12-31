@@ -323,6 +323,10 @@ test("start: refused, with nothing launched, for both flags, a bad setting, or s
     await sb.waitFor(join(sb.dump, "env.txt"));
     assert.ok(!argvOf(sb).includes("--remote-control"), "started without Remote Control");
     assert.match((await sb.run(["sessions"])).out, /\trunning\tremote control: off$/m);
+    // The record keeps the reason, and the sessions list carries it for the card.
+    const listed = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.equal(listed.remoteControl, "off");
+    assert.equal(listed.remoteNote, j.remoteNote);
     await sb.run(["stop", "pantry"]);
     r = await sb.run(["start", "pantry", "--detach"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "" } });
     assert.equal(r.code, 0, r.err);
@@ -418,4 +422,19 @@ test("docs: the phone section, the threat model paragraph and the first live run
   const tm = read("docs/threat-model.md");
   assert.match(tm, /\*\*Product Lead sessions over Remote Control\*\*[^\n]*The way in is the Director's Claude account[^\n]*The reach is what that Product Lead session can do[^\n]*High-stakes approvals are unaffected/);
   for (const f of ["docs/product-kickoff.md", "docs/threat-model.md", "claude/skills/product-lead/SKILL.md", "lib/product-lead.js"]) assert.doesNotMatch(read(f), /\/Users\/|[a-z0-9._-]+@[a-z0-9-]+\.(?:com|net|org|io)\b/i, f);
+});
+
+test("Console: the card shows why a default-on Remote Control was not used, escaped, next to off", async () => {
+  const { readRemoteNotes } = await import("../dashboard/lifecycle-page.js");
+  const MODEL = JSON.parse(read("lifecycle/model.json"));
+  const stages = ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: i ? "not started" : "in progress" }));
+  const products = readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: ["pantry", "meals"].map((name) => ({ name, location: "kickoff", branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages, problems: [] })) }) });
+  const note = "the env block of ~/.claude/settings.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code";
+  const r = { code: 0, stdout: JSON.stringify({ ok: true, sessions: [{ name: "pantry", state: "running", remoteControl: "off", remoteNote: `${note} <b>x</b>` }, { name: "meals", state: "running", remoteControl: "requested", remoteNote: "ignored" }] }) };
+  assert.deepEqual([...readRemoteNotes(r)], [["pantry", `${note} <b>x</b>`]], "only an off session has a note");
+  const page = productsPage(MODEL, products, { csrf: "t", remoteNotes: readRemoteNotes(r) }, readSessions(r), null, readRemoteControl(r));
+  const card = (n) => new RegExp(`id="product-lead-${n}">[^]*?(?=id="product-lead-|$)`).exec(page)[0];
+  assert.match(card("pantry"), /<p class="small muted"><strong>Remote control:<\/strong> off\. On by default, but not used here: the env block of ~\/\.claude\/settings\.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code &lt;b&gt;x&lt;\/b&gt;<\/p>/);
+  assert.doesNotMatch(card("meals"), /not used here/);
+  assert.ok(!page.includes("<b>x</b>"));
 });

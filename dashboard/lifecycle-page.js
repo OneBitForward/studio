@@ -259,7 +259,7 @@ export function readSessionList(result) {
     const since = x.state === "waiting for input" && typeof x.since === "string" && ISO.test(x.since) ? Date.parse(x.since) : NaN;
     const guard = readGuard(x.guard);
     const pending = readPending(x.pending);
-    const remote = REMOTE_STATES.includes(x.remoteControl) ? { remoteControl: x.remoteControl } : {};
+    const remote = REMOTE_STATES.includes(x.remoteControl) ? { remoteControl: x.remoteControl, ...(x.remoteControl === "off" && typeof x.remoteNote === "string" && x.remoteNote ? { remoteNote: x.remoteNote.replace(/\s+/g, " ").trim().slice(0, 300) } : {}) } : {};
     const web = readWeb(x.web);
     const started = typeof x.started === "string" && ISO.test(x.started) ? Date.parse(x.started) : NaN;
     out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(Number.isFinite(started) ? { started } : {}), ...(x.quiet === true ? { quiet: true } : {}), ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote, ...(web ? { web } : {}) });
@@ -326,11 +326,17 @@ export function readRemoteControl(result) {
   return new Map(list.filter((x) => x.remoteControl).map((x) => [x.name, x.remoteControl]));
 }
 
+// readRemoteNotes: name -> why a start that had Remote Control only by default went ahead without it (plain text, escape on display).
+export function readRemoteNotes(result) {
+  const list = readSessionList(result) ?? [];
+  return new Map(list.filter((x) => x.remoteNote).map((x) => [x.name, x.remoteNote]));
+}
+
 // remoteLine: the card's Remote Control line. "requested" is what the start asked for; whether the session is
 // connected is only visible in the Claude app.
-export function remoteLine(r) {
+export function remoteLine(r, note) {
   if (r === "requested") return `<p class="small"><strong>Remote control:</strong> requested at start. Look for it in the Claude app; its conversation is stored on Anthropic's servers while it is connected.</p>`;
-  if (r === "off") return `<p class="small muted"><strong>Remote control:</strong> off.</p>`;
+  if (r === "off") return `<p class="small muted"><strong>Remote control:</strong> off.${typeof note === "string" && note ? ` On by default, but not used here: ${esc(note)}` : ""}</p>`;
   return "";
 }
 
@@ -436,7 +442,7 @@ function moreBlock(p, next, lead, ctx, remote, research) {
   const a = next.primary;
   if (isLive(lead) && a?.type !== "attach") cmds.push(cmd(`studio product attach ${p.name}`, ctx, "Attach to the Product Lead"));
   if (research.command && a?.type !== "research") cmds.push(research.command);
-  if (lead.state !== "none" && lead.state !== "unknown") notes.push(remoteLine(remote?.get(p.name)) + webLine(p.name, ctx.webUse?.get(p.name), ctx));
+  if (lead.state !== "none" && lead.state !== "unknown") notes.push(remoteLine(remote?.get(p.name), ctx.remoteNotes?.get(p.name)) + webLine(p.name, ctx.webUse?.get(p.name), ctx));
   if (a?.type !== "status") cmds.push(cmd(`studio product status ${p.name}`, ctx, "See its stage table"));
   const explain = notes.filter(Boolean);
   return `<details class="lc-more"><summary>${explain.length ? "More" : "Terminal commands"}</summary><div class="lc-more__body">${[...explain, ...cmds].join("")}</div></details>`;

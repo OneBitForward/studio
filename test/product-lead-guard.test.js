@@ -1056,3 +1056,52 @@ test("file tools: Edit, Write, MultiEdit and NotebookEdit are denied outside the
   G.main([w.dir, "pantry"], { input: () => mk("Write", join(w.wt, "src.js")), out: (s) => inside.push(s), opts: w.opts });
   assert.equal(inside.join(""), "");
 });
+
+test("file tools: the path is walked in file-system order, so a link before .. cannot hide an outside target", () => {
+  const w = worktree();
+  w.baseline();
+  const outside = join(w.base, "outside");
+  mkdirSync(join(outside, "sub"), { recursive: true });
+  writeFileSync(join(outside, "target"), "x");
+  mkdirSync(join(w.wt, "inner"));
+  // link -> outside/sub: wt/link/../target is outside/target, though text collapsing gives wt/target.
+  symlinkSync(join(outside, "sub"), join(w.wt, "link"));
+  symlinkSync("link", join(w.wt, "link2")); // a link to a link (relative)
+  symlinkSync(w.base, join(w.wt, "up")); // the worktree's parent
+  symlinkSync(w.wt, join(outside, "back")); // outside, pointing into the worktree
+  symlinkSync("loop2", join(w.wt, "loop1"));
+  symlinkSync("loop1", join(w.wt, "loop2"));
+  symlinkSync(join(w.wt, "inner"), join(w.wt, "okdir")); // inside, to inside
+  writeFileSync(join(w.wt, "inner", "f.js"), "1");
+  const J = (...a) => a.join("/"); // never normalised, unlike path.join
+  const run = (path, cwd = w.wt, tool = "Write") => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd, tool_name: tool, tool_input: tool === "NotebookEdit" ? { notebook_path: path } : { file_path: path } }) });
+  const denied = (path, why, cwd) => assert.match(run(path, cwd)?.reason ?? "", /may only change files inside the product's worktree/, why ?? path);
+  const allowed = (path, why, cwd) => assert.equal(run(path, cwd), null, why ?? path);
+  denied(J(w.wt, "link", "..", "target"), "the reviewer's case");
+  denied("link/../target", "relative form");
+  denied("link/../../x", "one more ..");
+  denied(J(w.wt, "link2", "..", "target"), "nested links");
+  denied(join(w.wt, "link", "new", "file"), "a new file under an outside-pointing link");
+  denied(J(w.wt, "link", "..", "..", "x"));
+  denied(join(w.wt, "up", "outside", "x"), "a link to the parent, then outside");
+  denied(join(w.wt, "up", "wt"), "the worktree itself through a link");
+  denied(w.wt, "the worktree itself");
+  denied(`${w.wt}/.`, "the worktree itself with a dot");
+  denied(J(w.wt, "inner", "..", ".."), "above the worktree");
+  denied(join(w.wt, "loop1", "x"), "a loop");
+  denied(J(w.wt, "new", "..", "..", "x"), "a missing folder, then ..");
+  denied(J(w.wt, "nofile", "..", "x"), "a missing name then ..: not walked");
+  denied(`${w.wt}//src.js`, "an empty part");
+  denied(join(w.wt, "src.js", "x"), "a file in the way");
+  // Inside by the real location: allowed.
+  allowed(join(w.wt, "up", "wt", "src.js"), "a link to the parent and back in");
+  allowed(join(outside, "back", "src.js"), "an outside link that points into the worktree");
+  allowed(join(w.wt, "okdir", "g.js"), "a link inside the worktree to a folder inside it");
+  allowed(J(w.wt, "okdir", "..", "src.js"), ".. applied to the real location (inner), landing in the worktree");
+  allowed("inner/../src.js", "relative");
+  allowed("src.js", "relative to the cwd");
+  allowed("../src.js", "relative from a folder inside", join(w.wt, "inner"));
+  denied("../../x", "relative above the worktree", join(w.wt, "inner"));
+  allowed(join(w.wt, "a", "b", "new.js"), "a new file in new folders");
+  assert.match(run("rel.js", "relative-cwd")?.reason ?? "", /may only change/);
+});
