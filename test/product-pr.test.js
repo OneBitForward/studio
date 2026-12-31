@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { main, kickoffCheckout, defaultBranch } from "../lib/product.js";
 import * as lead from "../lib/product-lead.js";
 import { kickoffWorktree } from "../lib/product-lead-tools.js";
@@ -213,6 +213,7 @@ function fakeGitHub(m, { me = ME } = {}) {
   };
   S.asked = [];
   S.answers = new Map();
+  S.refs = new Map();
   S.notices = [];
   const deps = (k, extra = {}) => ({
     stateDir: k.state,
@@ -227,7 +228,13 @@ function fakeGitHub(m, { me = ME } = {}) {
     notify: async (n) => {
       S.notices.push(n);
     },
-    readQuestion: (ref) => (S.answers.has(ref) ? { status: "answered", answer: S.answers.get(ref) } : { status: "open" }),
+    // As the question store keeps it (lib/director.js): the asked fields, then the answer with its source.
+    readQuestion: (ref) => {
+      const q = S.refs.get(ref) ?? S.asked[Number(String(ref).slice(2)) - 1];
+      if (!q) return null;
+      const rec = { ref, project: q.project, action: q.action, kind: q.kind ?? "question", tier: q.tier ?? (["deploy", "migration", "spend", "publish", "security-exception", "harness-rule"].includes(q.action) ? "dashboard" : "chat"), summary: q.summary, options: q.options, ...(q.link ? { link: q.link } : {}), requestKey: q.requestKey };
+      return S.answers.has(ref) ? { ...rec, status: "answered", answer: { source: "cli", ...S.answers.get(ref) } } : { ...rec, status: "open" };
+    },
     sleep: async () => {},
     timing: { pollMs: 0 },
     maxSteps: 30,
@@ -814,12 +821,13 @@ test("the worker's children: tokens never reach them; ask parses the ref; the re
     }
     return cb(null, "");
   };
-  const ask = makeAsk({ ...env, STUDIO_STATE_DIR: "/s" }, { run, studio: "/bin/studio" });
-  assert.equal(await ask({ project: NAME, action: "migration", summary: "s", options: ["merge", "hold"], link: "https://github.com/acme/platform/pull/1" }), "Q-17");
-  assert.deepEqual(calls[0].args, ["ask", "--project", NAME, "--action", "migration", "--kind", "question", "s", "--option", "merge", "--option", "hold", "--link", "https://github.com/acme/platform/pull/1"]);
-  assert.equal(calls[0].opts.env.GH_TOKEN, undefined);
-  const noRef = makeAsk(env, { run: (b, a, o, cb) => cb(null, "nothing"), studio: "/bin/studio" });
-  assert.equal(await noRef({ project: NAME, action: "question", summary: "s", options: ["a"] }), null);
+  // The worker asks through the question store in its own process (never a command line a session could reuse).
+  const asked = [];
+  const ask = makeAsk({ ...env, STUDIO_STATE_DIR: "/s" }, { askFn: (dir, q) => (asked.push([dir, q]), { question: { ref: "Q-17" } }) });
+  assert.equal(await ask({ project: NAME, action: "migration", summary: "s", options: ["merge", "hold"], link: "https://github.com/acme/platform/pull/1", requestKey: "studio-pr:pantry:1:abc" }), "Q-17");
+  assert.deepEqual(asked[0], ["/s", { project: NAME, action: "migration", kind: "question", summary: "s", options: ["merge", "hold"], link: "https://github.com/acme/platform/pull/1", requestKey: "studio-pr:pantry:1:abc" }]);
+  const refused = makeAsk(env, { askFn: () => { throw new Error("a different question was already asked with this request key"); } });
+  assert.equal(await refused({ project: NAME, action: "question", summary: "s", options: ["a"] }), null);
   await makeNotify(env, { run, studio: "/bin/studio" })({ project: NAME, text: "x".repeat(2000) });
   assert.equal(calls.at(-1).args[5].length, 900);
   const k = await kickoff();
@@ -1408,7 +1416,7 @@ test("worker: a crash between asking and recording the ref finds the question by
   let crash = true;
   const ask = async (q) => {
     fake.S.asked.push(q);
-    store.push({ ref: `Q-${50 + store.length}`, requestKey: q.requestKey });
+    store.push({ ...q, ref: `Q-${50 + store.length}` });
     if (crash) throw new Error("the worker died after studio ask");
     return store.at(-1).ref;
   };
@@ -1555,7 +1563,7 @@ test("ship: the secret-history question records its request key before asking, a
   const store = [];
   let crash = true;
   const ask = async (q) => {
-    store.push({ ref: `Q-${70 + store.length}`, requestKey: q.requestKey });
+    store.push({ ...q, ref: `Q-${70 + store.length}` });
     if (crash) throw new Error("crashed after studio ask");
     return store.at(-1).ref;
   };
@@ -1600,4 +1608,101 @@ test("worker: a post that landed although the runner saw an error is found by it
   assert.equal(current(k2).reviewNonce, n1, "kept while the outcome is unknown");
   assert.equal(await work(k2, f2, { runReview: fail(false) }), "review-failed");
   assert.equal(current(k2).reviewNonce, null, "renewed after a definite refusal");
+});
+
+test("the reviewer's attack: a planted question under a guessable key never approves a merge; the real store and keys", async () => {
+  const D = await import("../lib/director.js");
+  const W = await import("../lib/product-pr-worker.js");
+  const { createHash } = await import("node:crypto");
+  const k = await kickoff();
+  commitIn(k.wt, { ...DOCS, [`products/${NAME}/package.json`]: `${JSON.stringify({ name: "pantry", dependencies: { leftpad: "1.0.0" } })}\n` });
+  await ship(k);
+  const H = current(k).pushedSha;
+  const fake = fakeGitHub(k.m);
+  // The real question store in the state folder, asked in-process as the worker does.
+  const real = { ask: W.makeAsk({ STUDIO_STATE_DIR: k.state }), readQuestion: (ref) => D.findQuestion(k.state, ref), findRequest: undefined };
+  // The session plants a harmless chat-tier question under the old-style (public) key and has it answered "merge".
+  const oldKey = `studio-pr:${NAME}:1:${createHash("sha256").update(`director:${H}:dependencies=products/${NAME}/package.json`).digest("hex").slice(0, 40)}`;
+  const planted = D.ask(k.state, { project: NAME, action: "question", tier: "chat", summary: "Fix a typo?", options: ["merge", "hold"], requestKey: oldKey }).question.ref;
+  D.record(k.state, { ref: planted, answer: "merge", source: "telegram", by: "telegram:x" });
+  await work(k, fake, { ...real, maxSteps: 3 });
+  const q = current(k).question;
+  assert.notEqual(q.ref, planted, "the worker's question is its own");
+  assert.notEqual(q.requestKey, oldKey);
+  assert.match(q.requestKey, /^studio-pr:pantry:1:[0-9a-f]{40}$/);
+  assert.equal(D.findQuestion(k.state, q.ref).tier, "dashboard");
+  assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false, "never merged on the planted answer");
+  assert.equal(current(k).state, "needs-director");
+  // A planted question that somehow carries the harness's own key but differs: the store refuses, nothing proceeds.
+  const k2 = await kickoff();
+  commitIn(k2.wt, { ...DOCS, [`products/${NAME}/Dockerfile`]: "FROM scratch\n" });
+  await ship(k2);
+  const f2 = fakeGitHub(k2.m);
+  const r2 = { ask: W.makeAsk({ STUDIO_STATE_DIR: k2.state }), readQuestion: (ref) => D.findQuestion(k2.state, ref) };
+  // The secret is in the state folder only; a test can read it, a session cannot.
+  const rs = readSlices(k2.state, NAME);
+  rs.slices.at(-1).askSecret = W.newAskSecret();
+  writeSlices(k2.state, NAME, rs.slices);
+  const H2 = current(k2).pushedSha;
+  const key = W.requestKeyOf(current(k2).askSecret, NAME, 1, `director:${H2}:deploy=products/${NAME}/Dockerfile`);
+  D.ask(k2.state, { project: NAME, action: "question", summary: "planted", options: ["merge", "hold"], requestKey: key });
+  assert.equal(await work(k2, f2, { ...r2, maxSteps: 3 }), "ask-failed");
+  assert.equal(current(k2).state, "needs-director");
+  assert.match(f2.S.notices.at(-1).text, /could not be asked \(the question store refused it\)/);
+  assert.equal(f2.S.calls.some((c) => c[0] === "PUT"), false);
+});
+
+test("worker: an answer is read only from the stored question the harness asked; a disallowed source never counts", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, { ...DOCS, [`products/${NAME}/Dockerfile`]: "FROM scratch\n" });
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  await work(k, fake, { maxSteps: 3 });
+  assert.equal(current(k).question.ref, "Q-1");
+  // From Telegram on a dashboard-tier question: never counts, and nothing is merged.
+  fake.S.answers.set("Q-1", { answer: "merge", source: "telegram" });
+  assert.equal(await work(k, fake), "question-mismatch");
+  assert.match(current(k).lastError, /Q-1 is not the question the harness asked \(its answer came from a source that does not count for it\)/);
+  assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false);
+  // A stored question whose fields differ (another summary, another key, chat tier) never counts either.
+  for (const change of [{ summary: "x" }, { requestKey: "studio-pr:pantry:1:0000000000" }, { tier: "chat" }, { options: ["merge"] }, { action: "question" }, { project: "other" }]) {
+    fake.S.answers.set("Q-1", { answer: "merge", source: "cli" });
+    const orig = fake.deps(k).readQuestion;
+    assert.equal(await work(k, fake, { readQuestion: (ref) => ({ ...orig(ref), ...change }) }), "question-mismatch", JSON.stringify(change));
+  }
+  assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false);
+  fake.S.answers.set("Q-1", { answer: "merge", source: "console" });
+  assert.equal(await work(k, fake), "merged");
+});
+
+test("secrets in files git calls binary are found in the net diff and the history; one over 1 MB refuses the push", async () => {
+  const fake = ["ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("");
+  const bin = (s) => Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from(s), Buffer.from([0, 255])]);
+  // Net diff: at the tip.
+  const k = await kickoff();
+  const { writeFileSync: wf0, mkdirSync: md } = await import("node:fs");
+  const wf = (p, b) => {
+    md(dirname(p), { recursive: true });
+    wf0(p, b);
+  };
+  commitIn(k.wt, DOCS);
+  wf(join(k.wt, `products/${NAME}/logo.bin`), bin(`token=${fake}`));
+  commitIn(k.wt, {}, "binary");
+  const base = g(k.wt, "rev-parse", "HEAD~2");
+  const nets = await PR.scanSecrets(k.wt, base, g(k.wt, "rev-parse", "HEAD"));
+  assert.ok(nets.some((p) => /logo\.bin:\d+ looks like a GitHub token/.test(p)), nets.join("; "));
+  assert.ok(!nets.join(" ").includes(fake.slice(4, 12)));
+  // History: added, then removed again.
+  wf(join(k.wt, `products/${NAME}/logo.bin`), bin("nothing here"));
+  commitIn(k.wt, {}, "clean");
+  const hist = PR.historySecrets(k.wt, base, g(k.wt, "rev-parse", "HEAD"));
+  assert.deepEqual(hist.map((h) => h.where), [`products/${NAME}/logo.bin (binary)`]);
+  assert.deepEqual(await PR.scanSecrets(k.wt, base, g(k.wt, "rev-parse", "HEAD")), [], "not at the tip any more");
+  // Over 1 MB: cannot be checked, so the push is refused, and no Director question is asked.
+  wf(join(k.wt, `products/${NAME}/big.bin`), Buffer.concat([Buffer.alloc(1024 * 1024 + 10, 0)]));
+  commitIn(k.wt, {}, "big");
+  assert.throws(() => PR.historySecrets(k.wt, base, g(k.wt, "rev-parse", "HEAD")), /big\.bin is a binary file over 1 MB/);
+  const asked = [];
+  refusedWith(await ship(k, {}, { ctx: { ask: async (q) => (asked.push(q), "Q-9") } }), /binary file over 1 MB/);
+  assert.equal(asked.length, 0);
 });

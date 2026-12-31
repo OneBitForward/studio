@@ -97,7 +97,7 @@ test("cleanSummary and the PR texts: plain text only, nobody mentioned, nothing 
   assert.match(body, /- security: y$/m);
   assert.match(R.mergeMessage({ name: "pantry", n: 2, slug: "first-screen" }), /^Slice 02 of pantry \(first screen\)/);
   const f = R.cleanFinding({ severity: "medium", path: "a\nb", line: -1, title: "", body: "x\u0000y\n".repeat(30) });
-  assert.deepEqual([f.severity, f.path, f.line, f.title], ["medium", "a b", null, "(untitled)"]);
+  assert.deepEqual([f.severity, f.path, f.line, f.title], ["medium", "a_b", null, "(untitled)"]);
   assert.ok(f.body.split("\n").length <= 20);
   assert.equal(R.cleanFinding(null).severity, "high");
 });
@@ -214,4 +214,17 @@ test("addedSecrets: an added line that starts with ++ or -- is content, read by 
   const diff = ["diff --git a/x.md b/x.md", "--- a/x.md", "+++ b/x.md", "@@ -1 +1,3 @@", "-old", `+++ ${key}`, `+-- b/${key}`, "+ok", "\\ No newline at end of file", "diff --git a/y.md b/y.md", "--- a/y.md", "+++ b/y.md", "@@ -2,2 +2 @@", "-a", "-b", `+${key}`].join("\n");
   const hits = R.addedSecrets(diff);
   assert.deepEqual(hits.map((h) => `${h.path}:${h.line}`), ["x.md:1", "x.md:2", "y.md:2"]);
+});
+
+test("review findings are safe for GitHub Markdown: no link, image, autolink, address, mention, reference or HTML; a safe path", async () => {
+  const { cleanReviewFindings } = await import("../lib/review-guard.js");
+  const evil = "See [here](https://evil.example/x) and [ref][1]\n[1]: https://evil.example\n![img](https://evil.example/i.png) <https://evil.example> https://evil.example/y www.evil.example @someone #12 GH-3 <b>x</b>";
+  const [f] = cleanReviewFindings([{ path: "src/a b`](https://x)/c.js", line: 2, severity: "high", title: evil.split("\n")[0], body: evil }]);
+  for (const text of [f.title, f.body]) {
+    for (const bad of ["](", "][", "[", "]", "://", "www.", "<", ">", "@", "#", "GH-3"]) assert.ok(!text.includes(bad), `${bad} in ${text}`);
+  }
+  assert.match(f.path, /^[A-Za-z0-9._/+-]+$/);
+  assert.equal(R.cleanFinding({ path: "a`b", title: "[x](https://y)", body: "www.z" }).path, "a_b");
+  assert.equal(R.cleanFinding({ title: "[x](https://y)" }).title.includes("]("), false);
+  assert.equal(R.mdSafe(R.mdSafe("[a] https://b")), R.mdSafe("[a] https://b"), "idempotent");
 });

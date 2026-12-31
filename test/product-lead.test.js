@@ -708,3 +708,8 @@ test("start: refuses, naming studio link, while the product-lead skill is not th
     sb.kill();
   }
 });
+
+test("catalogue: a Product Lead never passes --request-key to studio ask, in any spelling", () => {
+  const c = P.loadCatalogue();
+  for (const sp of ["", "bin/", "./bin/", "/*/bin/", "~/*/bin/", "../*/bin/"]) assert.ok(c.deny.includes(`Bash(${sp}studio ask *--request-key*)`), sp);
+});
