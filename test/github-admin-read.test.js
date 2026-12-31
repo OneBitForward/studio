@@ -138,7 +138,8 @@ test("token absent: exactly today's behaviour", async () => {
   }
   assert.equal(byId(without, "admin-read-token"), undefined);
   const plain = await R.checkRepo(PRODUCT, { gh: fakeGh(hiddenRoutes()), rules, catalogue, harness: HARNESS, loadPins: CLEAN_PINS });
-  assert.deepEqual(plain, without);
+  // the stored verdicts carry the time of each check (carryInProgress); everything else is identical
+  assert.deepEqual({ ...plain, carry: undefined }, { ...without, carry: undefined });
 });
 
 test("token works: all six become real checks that pass", async () => {

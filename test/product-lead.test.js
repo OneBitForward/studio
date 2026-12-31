@@ -106,6 +106,9 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   bad((c) => (c.args[3] = "user,project,local"), "sources");
   bad((c) => c.args.pop(), "no prompt");
   bad((c) => c.args.push("/product-lead pantry"), "two prompts");
+  // The prompt straight after --mcp-config <file> (no --) would be read as a second MCP config file.
+  bad((c) => c.args.splice(c.args.indexOf("--"), 1), "a prompt without -- after the variadic --mcp-config");
+  bad((c) => c.args.splice(c.args.indexOf("--"), 0, "--name", "x"), "-- not just before the prompt");
   bad((c) => (c.settings.permissions.defaultMode = "bypassPermissions"), "bypass");
   bad((c) => (c.settings.permissions.defaultMode = "acceptEdits"), "acceptEdits");
   bad((c) => delete c.settings.permissions.disableBypassPermissionsMode, "no disable");
@@ -307,7 +310,7 @@ test("start: pinned flags and settings even when the Director's own settings say
     await sb.waitFor(join(sb.dump, "env.txt"));
     const file = join(sb.state, "product-lead", "pantry", "settings.json");
     const mcpFile = join(sb.state, "product-lead", "pantry", "mcp.json");
-    assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "--strict-mcp-config", "--mcp-config", mcpFile, "/product-lead pantry"]);
+    assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "--strict-mcp-config", "--mcp-config", mcpFile, "--", "/product-lead pantry"]);
     // The locked servers are not installed here: no MCP server at all, never the Director's own.
     assert.deepEqual(readJson(mcpFile), { mcpServers: {} });
     assert.equal(lstatSync(mcpFile).mode & 0o777, 0o600);

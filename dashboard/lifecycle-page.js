@@ -13,7 +13,7 @@ import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/product-lead-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
-import { LEAD_STATUS, leadStatus, nextAction } from "./product-next.js";
+import { LEAD_STATUS, isLive, leadStatus, nextAction } from "./product-next.js";
 import { docHref } from "./product-docs-view.js";
 import { DOC_IDS, PRODUCT_DOCS } from "../lib/product-docs.js";
 import { costLines } from "./product-costs.js";
@@ -374,7 +374,7 @@ const when = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 
 // leadLine: the card's Product Lead line: a status badge and when.
 function leadLine(p, lead) {
   const s = LEAD_STATUS[lead.state];
-  const at = lead.state === "waiting" && lead.since ? ` since ${when(lead.since)}` : (lead.state === "running" || lead.state === "starting") && lead.started ? ` since ${when(lead.started)}` : lead.state === "ended" && lead.started ? ` started ${when(lead.started)}` : "";
+  const at = lead.state === "waiting" && lead.since ? ` since ${when(lead.since)}` : (lead.state === "running" || lead.state === "starting" || lead.state === "trust") && lead.started ? ` since ${when(lead.started)}` : lead.state === "ended" && lead.started ? ` started ${when(lead.started)}` : "";
   return `<p class="lc-lead" id="product-lead-${esc(p.name)}"><strong>Product Lead</strong> ${badge(s.badge, s.label)}${at ? `<span class="muted small">${esc(at)}</span>` : ""}</p>`;
 }
 
@@ -388,7 +388,10 @@ function primaryBlock(p, next, lead, ctx) {
   const attach = `studio product attach ${p.name}`;
   if (a.type === "start") {
     const label = a.again ? "Start the Product Lead again" : "Start the Product Lead";
-    return `<div class="lc-next">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, label, true)}${moreInfo(`<p class="small">It runs in the background, in the product's working copy. It reads your brief and sends you its questions.</p><p class="small">A new working copy first asks Claude Code's folder-trust question. Attach once and answer it; this card then shows the attach command.</p><p class="small">Or start it at a terminal, attached to it:</p>${cmd(`studio product start ${p.name}`, ctx, "Start the Product Lead")}`)}</div>`;
+    const start = cmd(`studio product start ${p.name}`, ctx, "Or at a terminal");
+    // Where the button just failed (it ended at once) or the session list cannot be trusted, the terminal command is
+    // in view: running it attached shows why. Elsewhere it is under More info.
+    return `<div class="lc-next">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, label, true)}${a.command ? start : ""}${moreInfo(`<p class="small">It runs in the background, in the product's working copy. It reads your brief and sends you its questions.</p><p class="small">A new working copy first asks Claude Code's folder-trust question. Attach once and answer it; this card then shows the attach command.</p>${a.command ? "" : `<p class="small">Or start it at a terminal, attached to it:</p>${start}`}`)}</div>`;
   }
   if (a.type === "attach") {
     // The state line already says it waits; only the checks guard's reason adds something.
@@ -408,7 +411,8 @@ function moreBlock(p, next, lead, ctx, guards, remote, research) {
   const parts = [];
   const a = next.primary;
   const g = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name) : null;
-  if (lead.state === "running" && a?.type !== "attach") parts.push(cmd(`studio product attach ${p.name}`, ctx, "Attach to the Product Lead"));
+  // Any live session's attach command, when it is not the lead action (Codex review: never without a way to answer).
+  if (isLive(lead) && a?.type !== "attach") parts.push(cmd(`studio product attach ${p.name}`, ctx, "Attach to the Product Lead"));
   if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false)}</div>`);
   if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") parts.push(`<div class="ob-cluster">${productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false)}</div>`);
   if (lead.state !== "none" && lead.state !== "unknown") {
@@ -458,7 +462,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const w = waitingFor(p);
   // The whole session entry when the page has it (ctx.leads); otherwise its state and the guard's record.
   const entry = ctx.leads ? ctx.leads.get(p.name) : sessions?.has(p.name) ? { state: sessions.get(p.name), guard: guards?.get(p.name)?.guard ?? undefined } : undefined;
-  const lead = leadStatus(entry, Boolean(sessions));
+  const lead = leadStatus(entry, Boolean(sessions), ctx.now ?? Date.now());
   const next = nextAction(p, w, lead);
   const you = next.primary !== null && next.primary.type !== "status";
   const research = ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : { line: "", controls: "" };
