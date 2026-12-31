@@ -14,7 +14,7 @@ Use lower-cost agents for well-scoped work when delegation saves tokens without 
 
 Use local Qwen3 Coder 30B for bounded routine tasks when it can meet the same quality, security, maintainability and efficiency standards. Verify its output before using it. The official Telegram channel plugin for Claude Code carries the Product Director's conversation with the studio.
 
-Agents and reviewers can open Chrome to test local changes. A change to the product flow, to how any agent session is launched, or to the Console's product pages runs `studio selftest product-flow` before merge ([docs/product-kickoff.md](docs/product-kickoff.md#testing-the-product-flow)).
+Agents and reviewers can open Chrome to test local changes. A change to the product flow, to how any agent session is launched, or to the Console's product pages runs `studio selftest product-flow` before merge ([docs/product-kickoff.md](docs/product-kickoff.md#testing-the-product-flow)). A change to the Market Analyst's launch, tools or hook also runs `studio selftest research-live` before merge (the real search service on a fixed generic topic; approved by the Director, Q-22).
 
 Capture durable instructions and decisions from the Product Director when they are given. Update this file for working agreements and the relevant plan, specification or backlog for product decisions. When a correction exposes a recurring failure, record the rule that prevents it and add a regression check when the behavior can be tested. Record such corrections, sent-back reviews and costly failures as lessons with `studio lesson add` ([docs/lessons.md](docs/lessons.md)). Replace superseded guidance and leave private details and conversation transcripts out of Git.
 
