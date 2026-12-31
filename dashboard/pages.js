@@ -630,7 +630,8 @@ function questionItem(q, ctx, from) {
   return `<li class="ob-card studio-question" data-kind="${kind}">
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${sum.lead}</h2></header>
 <div class="ob-card__body ob-stack">
->>>>>>> origin/main
+${sum.rest}${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}${ctx.products instanceof Map && ctx.products.has(q.project) ? ` &middot; <a class="ob-link" href="${esc(docHref(q.project, "brief", ctx.products.get(q.project)))}">Read the brief</a>` : ""}</p>
+${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
 ${ref ? withdrawForm(ref, ctx, from) : ""}

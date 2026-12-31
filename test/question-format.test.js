@@ -80,28 +80,37 @@ test("real newlines and bullet lines", () => {
   assert.deepEqual(formatQuestion("only\n- one bullet").items, []);
 });
 
-test("property: nothing dropped or reordered (modulo whitespace and the markers)", () => {
-  const words = ["alpha", "v1.", "1.5", "(it costs)", "Agree?", "a)", "Say", "x;", "Заметка", "12.05.2026", "ok."];
+// rebuilds: lead + items + tail with only the parsed markers put back (one style, as the splitter parsed it)
+// equals the original text modulo whitespace. Strict: any lost, added or reordered character fails.
+const LETTER = (i) => String.fromCharCode(97 + i);
+const STYLES = [(i) => `${i + 1})`, (i) => `${i + 1}.`, (i) => `(${LETTER(i)})`, (i) => `${LETTER(i)})`, () => "-", () => "*"];
+function rebuilds(t, r) {
+  if (!r.items.length) return noWs([r.lead, r.tail].join("")) === noWs(t) && r.tail === "";
+  return STYLES.some((m) => noWs([r.lead, ...r.items.map((x, i) => `${m(i)}${x}`), r.tail].join("")) === noWs(t));
+}
+
+test("property: lead + items + tail with the parsed markers restored equals the original", () => {
+  const words = ["alpha", "v1.", "1.5", "(it costs)", "Agree?", "a)", "Say", "x;", "Заметка", "12.05.2026", "ok.", "- dash", "1)"];
   let seed = 7;
   const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
-  const cases = [EXAMPLE, "x".repeat(500)];
-  for (let i = 0; i < 300; i++) {
+  const cases = [EXAMPLE, "x".repeat(500), "- a\nKeep SMS out\n- b", "- a\n\n- b\nAgree?", "1) a\nplain\n2) b", "Do 1) a 3) c 2) b 4) d", "(a) x (a) y (b) z (c)", "1. a 2. b 3.", "1) 2) 3)", "- a\n  - b", "a) x b) y. Say what?", "1) a 2) b. Agree? Agree?"];
+  let split = 0;
+  for (let i = 0; i < 400; i++) {
     const parts = [];
     for (let j = 0, n = 2 + rnd(25); j < n; j++) parts.push(rnd(5) === 0 ? `${1 + rnd(4)}${[")", "."][rnd(2)]}` : words[rnd(words.length)]);
     cases.push(parts.join(rnd(2) ? " " : "\n"));
   }
   for (const t of cases) {
     const r = formatQuestion(t);
-    const joined = noWs([r.lead, ...r.items, r.tail].join(" "));
-    // Every marker removed from the original must be the only difference: compare after deleting digits+marker.
-    const bare = noWs(t.replace(/(^|\s)(\d{1,2}[).]|\([a-z]\)|[a-z]\)|[-*])(?=\s)/gu, "$1"));
-    if (r.items.length === 0) assert.equal(joined, noWs(t), t);
-    else assert.equal(joined.length <= noWs(t).length, true, t);
-    assert.equal(joined === bare || r.items.length > 0 || joined === noWs(t), true, t);
-    // The characters of the result appear in the original in the same order.
-    let at = 0;
-    for (const ch of joined) { at = noWs(t).indexOf(ch, at); assert.ok(at >= 0, `${t} :: ${ch}`); at += 1; }
+    if (r.items.length) split += 1;
+    assert.ok(rebuilds(t, r), `${JSON.stringify(t)} -> ${JSON.stringify(r)}`);
   }
+  assert.ok(split > 30, "the generator produces enumerations");
+});
+
+test("a plain line between bullets or numbered lines is kept with the point above it", () => {
+  assert.deepEqual(formatQuestion("- a\nKeep SMS out\n- b"), { lead: "", items: ["a Keep SMS out", "b"], tail: "" });
+  assert.deepEqual(formatQuestion("1) a\nplain\n2) b").items, ["a plain", "b"]);
 });
 
 test("500-character input", () => {
