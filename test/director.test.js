@@ -78,6 +78,44 @@ test("refs count up, survive torn lines and never repeat, even if refs/ is ahead
   assert.equal(ask(dir, { project: "p", summary: "skips the claimed ref" }, T0).question.ref, "Q-6");
 });
 
+test("a request key names one question: parallel asks with it create it once; asks without one are unchanged", async () => {
+  const dir = tmp();
+  const lib = resolve("lib/director.js");
+  const key = "studio-pr:load:1:abcdef0123456789";
+  const script = `import { ask } from ${JSON.stringify(lib)};
+const { question, existing } = ask(process.argv[1], { project: "load", action: "question", summary: "same question", requestKey: process.argv[2] });
+process.stdout.write(question.ref + (existing ? " existing" : " new"));`;
+  const run = () =>
+    new Promise((done, fail) => {
+      const c = spawn(process.execPath, ["--input-type=module", "-e", script, dir, key], { stdio: ["ignore", "pipe", "pipe"] });
+      let o = "";
+      let e = "";
+      c.stdout.on("data", (d) => (o += d));
+      c.stderr.on("data", (d) => (e += d));
+      c.on("close", (code) => (code === 0 ? done(o) : fail(new Error(e))));
+    });
+  const outs = await Promise.all(Array.from({ length: 8 }, run));
+  assert.equal(new Set(outs.map((o) => o.split(" ")[0])).size, 1, outs.join(", "));
+  assert.equal(outs.filter((o) => o.endsWith(" new")).length, 1);
+  const lines = readFileSync(paths(dir).questions, "utf8").trim().split("\n");
+  assert.equal(lines.length, 1);
+  // Only the very same question comes back; anything that differs under the key is refused and nothing is asked.
+  assert.equal(rawAsk(dir, { project: "load", action: "question", summary: "same question", requestKey: key }).existing, true);
+  for (const diff of [{ project: "other" }, { action: "deploy" }, { tier: "dashboard" }, { kind: "blocker" }, { summary: "x" }, { options: ["merge", "hold"] }, { link: "https://example.com/x" }]) {
+    assert.throws(() => rawAsk(dir, { project: "load", action: "question", summary: "same question", requestKey: key, ...diff }), /a different question was already asked with this request key/, JSON.stringify(diff));
+  }
+  assert.equal(readFileSync(paths(dir).questions, "utf8").trim().split("\n").length, 1, "nothing asked");
+  // Asks without a key are unchanged: each creates a question.
+  const a = rawAsk(dir, { project: "load", action: "question", summary: "no key" }).question.ref;
+  const b = rawAsk(dir, { project: "load", action: "question", summary: "no key" }).question.ref;
+  assert.notEqual(a, b);
+  // An agent or CI session cannot pass --request-key to studio ask.
+  const c = cli(dir, { CLAUDECODE: "1" });
+  assert.equal(await c.run("ask", "--project", "load", "--action", "question", "planted", "--request-key", key), 2);
+  assert.match(c.err(), /Asking with --request-key refused: this looks like an agent or CI session/);
+  assert.equal(readFileSync(paths(dir).questions, "utf8").trim().split("\n").length, 3);
+});
+
 test("concurrent writers never interleave lines or reuse a ref", async () => {
   const dir = tmp();
   const lib = resolve("lib/director.js");

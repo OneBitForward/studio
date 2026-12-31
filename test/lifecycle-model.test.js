@@ -127,7 +127,7 @@ test("channels: Telegram answers steer only the question they answer, and a laun
 
 test("commands: every stage and loop command is a real studio command; planned ones must not exist yet", () => {
   const inv = commandInventory(ROOT);
-  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "approval", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "preview", "research", "sessions", "start", "status", "stop", "web-log"]);
+  assert.deepEqual(productSubcommands(readFileSync(join(ROOT, "lib/product.js"), "utf8")), ["accept-check-files", "approval", "attach", "check", "commit", "doctor-line", "install", "list", "looks", "new", "pr", "preview", "research", "sessions", "start", "status", "stop", "web-log"]);
   const m = model();
   for (const s of [...m.stages, ...m.loops]) for (const c of s.commands ?? []) assert.ok(commandExists(c, inv), c);
   assert.equal(commandExists("studio product start NAME", inv), true);
@@ -353,21 +353,21 @@ test("Build is run by the Software Factory: its title, its own steps in order, a
     ["Plan a slice", "Product Lead", "live"],
     ["Implement", "Senior Engineer+Engineer+Product Lead", "live"],
     ["Security and Architecture Reviewers", "Security Reviewer+Architecture Reviewer", "live"],
-    ["Open the pull request", "Product Director", "planned"],
+    ["Open the pull request", "Product Lead", "live"],
     ["Checks", "CI", "live"],
-    ["Code Reviewer", "Code Reviewer+Product Director", "planned"],
-    ["Merge", "Product Director", "planned"],
+    ["Code Reviewer and a security review", "Code Reviewer+Security Reviewer", "live"],
+    ["Merge", "Product Lead", "live"],
   ]);
-  assert.equal(build.status, "partly", "a stage with a planned step is not live");
+  assert.equal(build.status, "partly", "the Console's pull request list and stacked slices are not built yet");
   assert.match(build.factory.steps[1].text, /studio product commit/);
-  assert.match(build.factory.steps[3].text, /git push is denied/);
-  assert.match(build.factory.steps[6].text, /gh pr merge is denied/);
+  assert.match(build.factory.steps[3].text, /studio product pr ship/);
+  assert.match(build.factory.steps[6].text, /squash-merges exactly that commit/);
   assert.equal(m.stages.filter((s) => s.factory).length, 1, "only Build has factory steps");
   for (const r of ["Senior Engineer", "Engineer", "Code Reviewer", "Security Reviewer", "Architecture Reviewer"]) assert.match(m.roles[r], /Software Factory/, r);
   const docs = renderDocs(m);
   assert.match(docs, /^### 5\. Build \(Software Factory\)$/m);
   assert.match(docs, /^1\. Plan a slice: [^\n]*_\(Product Lead\)_$/m);
-  assert.match(docs, /^7\. Merge: [^\n]* \*\*Planned\.\*\* _\(you\)_$/m);
+  assert.match(docs, /^7\. Merge: [^\n]*[^*] _\(Product Lead\)_$/m);
   assert.match(docs, /^5\. Checks: [^\n]*[^*] _\(CI\)_$/m, "a live step has no tag");
   // The factory is the architecture's group of the same name.
   const arch = JSON.parse(readFileSync(new URL("../architecture/model.json", import.meta.url), "utf8"));
@@ -389,7 +389,7 @@ test("Build is run by the Software Factory: its title, its own steps in order, a
   bad((s) => { s.factory.steps[0].extra = 1; }, /stage build factory step 1: unknown field extra/);
   bad((s) => { s.factory.steps[0].status = "soon"; }, /stage build factory step 1: status must be one of live, planned/);
   bad((s) => { s.factory.steps[0] = null; }, /stage build factory step 1: needs a text/);
-  bad((s) => { Object.assign(s, { status: "live", wouldBe: undefined }); }, /stage build: a stage with a planned factory step is not live \(make it partly\)/);
+  bad((s) => { Object.assign(s, { status: "live", wouldBe: undefined }); s.factory.steps[6].status = "planned"; }, /stage build: a stage with a planned factory step is not live \(make it partly\)/);
   // Every step live: the stage may be live.
   const ok = clone(m);
   const b2 = ok.stages.find((s) => s.id === "build");
