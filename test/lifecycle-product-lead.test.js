@@ -125,7 +125,11 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
 });
 
 test("start: a session that ended at once is an error toast with its last line; a success toast stays a success", async () => {
-  const toastOf = (body) => /<div class="(ob-toast(?: ob-toast--success)?)"( role="alert")? data-toast(?:="error")?>[^]*?<span class="ob-toast__message">([^<]*)<\/span>/.exec(body);
+  // [0] the toast, [1] its class, [2] role alert, [3] its text with the command's line after it, [4] that line alone.
+const toastOf = (body) => {
+  const m = /<div class="(ob-toast(?: ob-toast--success)?)"( role="alert")? data-toast(?:="error")?>[^]*?<span class="ob-toast__message">([^<]*)(?: <code>([^<]*)<\/code>)?<\/span>/.exec(body);
+  return m && [m[0], m[1], m[2], m[4] === undefined ? m[3] : `${m[3]} ${m[4]}`, m[4]];
+};
   writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "died", message: "The Product Lead session ended at once: Error: MCP config file not found: ~/x <b>" }));
   const r = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
   assert.equal(r.status, 303);
@@ -136,6 +140,8 @@ test("start: a session that ended at once is an error toast with its last line; 
   assert.match(t[0], /data-toast="error"/);
   assert.equal(t[2], " role=\"alert\"");
   assert.equal(t[3], "The Product Lead did not start: its session ended as soon as it began. It printed: Error: MCP config file not found: ~/x &lt;b&gt;");
+  // What the session printed is shown apart from the fixed sentence, as code, still escaped.
+  assert.equal(t[4], "Error: MCP config file not found: ~/x &lt;b&gt;");
   // The line belongs to that product only; the fixed text alone otherwise, and for a name that is not one.
   assert.equal(toastOf((await request("/products?done=product-lead-died&product=meals")).body)[3], "The Product Lead did not start: its session ended as soon as it began.");
   assert.equal(toastOf((await request("/products?done=product-lead-died&product=..%2Fx")).body)[3], "The Product Lead did not start: its session ended as soon as it began.");
@@ -148,6 +154,7 @@ test("start: a session that ended at once is an error toast with its last line; 
   assert.match(ut[3], /^The Product Lead command did not succeed: tmux failed: duplicate session: studio-product-pantry x+$/);
   assert.ok(ut[3].length <= "The Product Lead command did not succeed: ".length + 200);
   assert.doesNotMatch(ut[3], /terminal to see why/);
+  assert.match(ut[4], /^tmux failed: duplicate session/, "the unexpected error's line is the code part");
   // A refusal with a fixed toast gets its line after it.
   writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "cap", message: "1 Product Lead session is running and at most 1 may run at once" }));
   const c = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });

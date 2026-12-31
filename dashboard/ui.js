@@ -115,12 +115,14 @@ ${action}
 }
 
 // toast MESSAGE: a short confirmation. Messages are fixed strings chosen by the server, never request text.
-// toast MESSAGE [KIND]: success (the default) goes away by itself; error says why something did not happen, so it
-// is announced at once (role alert) and stays until dismissed.
-export function toast(message, kind = "success") {
+// toast MESSAGE [KIND] [DETAIL]: success (the default) goes away by itself; error says why something did not happen,
+// so it is announced at once (role alert) and stays until dismissed. DETAIL: what a command printed, shown apart from
+// the fixed sentence as code (escaped like everything else).
+export function toast(message, kind = "success", detail = "") {
   if (!message) return "";
-  if (kind === "error") return `<div class="ob-toast" role="alert" data-toast="error">${icon("fail")}<span class="ob-toast__message">${esc(message)}</span><button type="button" class="ob-toast__action" aria-label="Dismiss" data-dismiss>${icon("close")}</button></div>`;
-  return `<div class="ob-toast ob-toast--success" data-toast>${icon("pass")}<span class="ob-toast__message">${esc(message)}</span><button type="button" class="ob-toast__action" aria-label="Dismiss" data-dismiss>${icon("close")}</button></div>`;
+  const text = `<span class="ob-toast__message">${esc(message)}${detail ? ` <code>${esc(detail)}</code>` : ""}</span>`;
+  if (kind === "error") return `<div class="ob-toast" role="alert" data-toast="error">${icon("fail")}${text}<button type="button" class="ob-toast__action" aria-label="Dismiss" data-dismiss>${icon("close")}</button></div>`;
+  return `<div class="ob-toast ob-toast--success" data-toast>${icon("pass")}${text}<button type="button" class="ob-toast__action" aria-label="Dismiss" data-dismiss>${icon("close")}</button></div>`;
 }
 
 // tableScroll LABEL TABLE: a focusable scroll container, so wide tables scroll instead of breaking the page.

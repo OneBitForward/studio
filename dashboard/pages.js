@@ -228,7 +228,7 @@ ${body}
 </main>
 </div>
 </div>
-<div class="ob-toast-region" role="status">${toast(ctx.toast, ctx.toastKind)}</div>
+<div class="ob-toast-region" role="status">${toast(ctx.toast, ctx.toastKind, ctx.toastDetail)}</div>
 <p class="ob-visually-hidden" aria-live="polite" data-announce></p>
 ${LOADING}
 ${dialog ? CONFIRM_DIALOG : ""}

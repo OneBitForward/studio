@@ -266,8 +266,8 @@ export function failureLine(r, out) {
   if (home && home.length > 1) line = line.split(home).join("~");
   return shown(line.replace(/\s+/g, " "), 200).trim();
 }
-// With the line: the toast's own text, then what the command said.
-const WITH_LINE = { "product-lead-died": (l) => `The Product Lead did not start: its session ended as soon as it began. It printed: ${l}`, "product-lead-failed": (l) => `The Product Lead command did not succeed: ${l}` };
+// With the line: the toast's own sentence, then what the command said (shown apart, as code).
+const WITH_LINE = { "product-lead-died": "The Product Lead did not start: its session ended as soon as it began. It printed:", "product-lead-failed": "The Product Lead command did not succeed:" };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is product-lead-failed.
 const START_TOASTS = { died: "product-lead-died", "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
 const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
@@ -548,8 +548,12 @@ export function createServer({
     let message = code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "";
     const name = url?.searchParams.get("product") ?? "";
     const f = message && ERROR_TOASTS.has(code) && NAME_RE.test(name) ? failures.get(name) : undefined;
-    if (f && f.code === code && f.line && Date.now() - f.at < FAILURE_MS) message = WITH_LINE[code] ? WITH_LINE[code](f.line) : `${message} It said: ${f.line}`;
-    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: message, toastKind: message && ERROR_TOASTS.has(code) ? "error" : "success" };
+    let detail = "";
+    if (f && f.code === code && f.line && Date.now() - f.at < FAILURE_MS) {
+      message = WITH_LINE[code] ?? `${message} It said:`;
+      detail = f.line;
+    }
+    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: message, toastDetail: detail, toastKind: message && ERROR_TOASTS.has(code) ? "error" : "success" };
   }
   // What the last failed Product Lead action said, per product (productLeadAction writes it).
   const failures = new Map();
