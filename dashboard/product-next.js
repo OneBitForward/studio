@@ -10,35 +10,43 @@
 export const LEAD_STATUS = Object.freeze({
   unknown: { badge: "warn", label: "Session unknown" },
   none: { badge: "info", label: "Not running" },
-  starting: { badge: "manual", label: "Waiting for you" },
+  starting: { badge: "info", label: "Starting" },
+  trust: { badge: "manual", label: "Waiting for you" },
   waiting: { badge: "manual", label: "Waiting for you" },
   running: { badge: "pass", label: "Running" },
   ended: { badge: "fail", label: "Ended" },
 });
 
+/** How long a just-started session may report nothing before the card says it shows the folder-trust question. */
+export const TRUST_AFTER_MS = 20_000;
+
 /**
- * leadStatus(entry, known) -> { state, started, since, guard, atOnce }: the Product Lead session of one product.
+ * leadStatus(entry, known, now) -> { state, started, since, guard, atOnce }: the Product Lead session of one product.
  * entry: one `studio product sessions --json` entry as readSessionList keeps it (or undefined: no session);
  * known: false when the session list could not be read.
  *   unknown  the list could not be read
  *   none     no session
- *   starting running, but no hook has fired since it started: Claude Code's folder-trust question (or it is just starting)
+ *   starting running, no hook has fired yet, started less than TRUST_AFTER_MS ago
+ *   trust    running, still no hook TRUST_AFTER_MS after it started: Claude Code's folder-trust question (Claude Code
+ *            runs no hooks before it is answered)
  *   waiting  waiting for input at its terminal (guard: the checks guard's prompt, when that is why)
  *   running  running
  *   ended    the session's process exited (atOnce: before any hook fired, so before it began work)
  */
-export function leadStatus(entry, known = true) {
+export function leadStatus(entry, known = true, now = Date.now()) {
   if (!known) return { state: "unknown" };
   if (!entry) return { state: "none" };
   const started = Number.isFinite(entry.started) ? entry.started : null;
   if (entry.state === "ended") return { state: "ended", started, atOnce: entry.quiet === true };
   if (entry.state === "waiting for input") return { state: "waiting", started, since: Number.isFinite(entry.since) ? entry.since : null, guard: entry.guard?.waiting ? entry.guard : null };
-  if (entry.state === "running" && entry.quiet === true) return { state: "starting", started };
+  if (entry.state === "running" && entry.quiet === true) return { state: started !== null && now - started < TRUST_AFTER_MS ? "starting" : "trust", started };
   if (entry.state === "running") return { state: "running", started };
   return { state: "unknown" };
 }
 
-const isLead = (s) => s === "running" || s === "waiting" || s === "starting";
+const LIVE = new Set(["running", "waiting", "starting", "trust"]);
+/** isLive(lead): a session that is there and not ended (its attach command and Stop apply). */
+export const isLive = (lead) => LIVE.has(lead.state);
 
 /**
  * nextAction(p, w, lead) -> { primary, line }. p: the product (readProducts), w: waitingFor(p) (its stage
@@ -46,22 +54,31 @@ const isLead = (s) => s === "running" || s === "waiting" || s === "starting";
  *   { type: "status" }                  the product's files cannot be read or verified: its stage table command
  *   { type: "attach", why }             the Product Lead waits at its terminal (why: "trust", "guard" or "input")
  *   { type: "question", ref }           a question waits for the Director (ref: the open approval question, or null)
- *   { type: "start", again }            no session, or it ended, and work remains (a kickoff working copy only)
- * line: the card's state line, plain text, never claiming the Product Lead works when no session runs.
+ *   { type: "start", again, command }   no session, or it ended (or the list is unreadable), and work remains, in a
+ *                                       kickoff working copy only; command: show the terminal command under the button
+ *                                       (it ended at once, or the session list cannot be trusted)
+ * A session waiting at its terminal comes first whatever the stage, then an open question (also on a stopped or
+ * launched product), then the stage's own end. line: the card's state line, plain text, never claiming the Product
+ * Lead works when no session runs.
  */
 export function nextAction(p, w, lead) {
-  const running = isLead(lead.state);
+  const running = isLive(lead);
   if (p.status !== "ok" || w.unverified) return { primary: { type: "status" }, line: w.text };
-  if (w.final) return { primary: null, line: w.text };
-  if (lead.state === "starting") return { primary: { type: "attach", why: "trust" }, line: "The Product Lead started. It shows Claude Code's folder-trust question first: attach and answer it." };
+  if (lead.state === "trust") return { primary: { type: "attach", why: "trust" }, line: "The Product Lead started. It shows Claude Code's folder-trust question first: attach and answer it." };
   if (lead.state === "waiting") return { primary: { type: "attach", why: lead.guard ? "guard" : "input" }, line: "The Product Lead is waiting for you at its terminal." };
-  if (w.you) return { primary: { type: "question", ref: openRef(p) }, line: running || lead.state === "unknown" ? w.text : `${w.text} No Product Lead is running.` };
-  if (lead.state === "unknown") return { primary: null, line: `${stageLine(p, w)} Its Product Lead session could not be read.` };
+  const ref = openRef(p);
+  if (w.you || ref) {
+    const text = w.you ? w.text : `${w.text} ${ref} waits for your answer.`;
+    return { primary: { type: "question", ref }, line: running || lead.state === "unknown" ? text : `${text} No Product Lead is running.` };
+  }
+  if (w.final) return { primary: null, line: w.text };
+  if (lead.state === "starting") return { primary: null, line: "The Product Lead is starting." };
+  if (lead.state === "unknown") return { primary: p.location === "kickoff" ? { type: "start", again: false, command: true } : null, line: `${stageLine(p, w)} Its Product Lead session could not be read.` };
   if (!running) {
     const line = lead.state === "ended"
       ? (lead.atOnce ? "The Product Lead exited before it began work." : "The Product Lead exited.")
       : `${stageLine(p, w)} No Product Lead is running.`;
-    return { primary: p.location === "kickoff" ? { type: "start", again: lead.state === "ended" } : null, line };
+    return { primary: p.location === "kickoff" ? { type: "start", again: lead.state === "ended", command: lead.state === "ended" && lead.atOnce === true } : null, line };
   }
   return { primary: null, line: w.text };
 }

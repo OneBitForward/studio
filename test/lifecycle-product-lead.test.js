@@ -16,8 +16,8 @@ const sess = (sessions) => ({ code: 0, stdout: JSON.stringify({ ok: true, sessio
 
 test("card: the session's status badge, one next action from its state, the secondary actions under More", () => {
   const products = readProducts(ok([PRODUCT("pantry"), PRODUCT("meals"), PRODUCT("notes"), PRODUCT("old", "main"), PRODUCT("gone"), PRODUCT("fresh"), PRODUCT("dead")]));
-  const T = "2026-12-31T10:00:00.000Z";
-  const list = sess([{ name: "pantry", started: T, state: "waiting for input", since: "2026-12-31T10:05:00.000Z" }, { name: "meals", started: T, state: "running" }, { name: "gone", started: T, state: "ended" }, { name: "fresh", started: T, state: "running", quiet: true }, { name: "dead", started: T, state: "ended", quiet: true }, { name: "<b>", state: "running" }, { name: "notes", state: "weird" }]);
+  const T = "2025-12-31T10:00:00.000Z";
+  const list = sess([{ name: "pantry", started: T, state: "waiting for input", since: "2025-12-31T10:05:00.000Z" }, { name: "meals", started: T, state: "running" }, { name: "gone", started: T, state: "ended" }, { name: "fresh", started: T, state: "running", quiet: true }, { name: "dead", started: T, state: "ended", quiet: true }, { name: "<b>", state: "running" }, { name: "notes", state: "weird" }]);
   const sessions = readSessions(list);
   assert.deepEqual([...sessions.keys()], ["pantry", "meals", "gone", "fresh", "dead"]);
   const html = productsPage(MODEL, products, { cli: "studio", csrf: "tok\"en", leads: readLeads(list) }, sessions);
@@ -26,18 +26,27 @@ test("card: the session's status badge, one next action from its state, the seco
   const next = (n) => /<div class="lc-next">[^]*?(?=\n<p class="lc-cost|\n\n|\n<details)/.exec(card(n))?.[0] ?? "";
   const more = (n) => /<details class="lc-more"><summary>More<\/summary>[^]*<\/details>/.exec(card(n))[0];
   // Waiting at its terminal: the badge, since when, and the attach command is the one action.
-  assert.match(lead("pantry"), /id="product-lead-pantry"><strong>Product Lead<\/strong> <span class="ob-badge ob-badge--info">[^]*Waiting for you<\/span><span class="muted small"> since 2026-12-31 10:05 UTC<\/span>/);
+  assert.match(lead("pantry"), /id="product-lead-pantry"><strong>Product Lead<\/strong> <span class="ob-badge ob-badge--info">[^]*Waiting for you<\/span><span class="muted small"> since 2025-12-31 10:05 UTC<\/span>/);
   assert.match(next("pantry"), /^<div class="lc-next"><div class="ob-command[^]*data-ob-copy-source>studio product attach pantry<\/code>/);
   assert.doesNotMatch(card("pantry"), /lead\/start/);
   assert.match(more("pantry"), /action="\/products\/lead\/stop"[^]*name="csrf" value="tok&quot;en"[^]*name="name" value="pantry"[^]*>Stop the Product Lead</);
   // Running: no action, a plain state line; attach and Stop are under More.
-  assert.match(lead("meals"), /ob-badge--success[^]*Running<\/span><span class="muted small"> since 2026-12-31 10:00 UTC/);
+  assert.match(lead("meals"), /ob-badge--success[^]*Running<\/span><span class="muted small"> since 2025-12-31 10:00 UTC/);
   assert.equal(next("meals"), "");
   assert.match(card("meals"), /<p class="lc-waiting">The Product Lead is working on Brief\.<\/p>/);
   assert.match(more("meals"), /studio product attach meals[^]*>Stop the Product Lead</);
   // Started, no hook yet: the folder-trust question, so the attach command leads.
   assert.match(lead("fresh"), /Waiting for you/);
   assert.match(card("fresh"), /folder-trust question first[^]*<div class="lc-next">[^]*studio product attach fresh[^]*<summary>More info<\/summary>[^]*trust the folder/);
+  // Just started (no hook yet, a few seconds ago): Starting, no folder-trust wording, attach under More.
+  const justNow = productsPage(MODEL, readProducts(ok([PRODUCT("fresh")])), { cli: "studio", csrf: "t", now: Date.parse(T) + 5_000, leads: readLeads(sess([{ name: "fresh", started: T, state: "running", quiet: true }])) }, new Map([["fresh", "running"]]));
+  assert.match(justNow, /<span class="ob-badge">[^]*Starting<\/span>/);
+  assert.match(justNow, /<p class="lc-waiting">The Product Lead is starting\.<\/p>/);
+  assert.doesNotMatch(justNow, /folder-trust question first/);
+  assert.match(justNow, /<summary>More<\/summary>[^]*studio product attach fresh/);
+  // Ended at once: the terminal command is in view under Start again.
+  assert.match(card("dead"), />Start the Product Lead again<\/button><\/form><div class="ob-command[^]*studio product start dead/);
+  assert.doesNotMatch(card("gone"), />Start the Product Lead again<\/button><\/form><div class="ob-command/, "an ordinary exit keeps it under More info");
   // Not running: Start the Product Lead leads, the terminal command and the explanations are under More info.
   assert.match(lead("notes"), /<span class="ob-badge">[^]*Not running<\/span><\/p>/);
   assert.match(card("notes"), /<p class="lc-waiting is-you">Brief is in progress\. No Product Lead is running\.<\/p>/, "never says it works when no session runs");
@@ -46,7 +55,7 @@ test("card: the session's status badge, one next action from its state, the seco
   // In the main checkout there is no kickoff copy to start in.
   assert.doesNotMatch(card("old"), /lead\/start/);
   // Ended: start it again; when it ended before any hook fired, the line says it exited before it began.
-  assert.match(lead("gone"), /ob-badge--danger[^]*Ended<\/span><span class="muted small"> started 2026-12-31 10:00 UTC/);
+  assert.match(lead("gone"), /ob-badge--danger[^]*Ended<\/span><span class="muted small"> started 2025-12-31 10:00 UTC/);
   assert.match(next("gone"), />Start the Product Lead again</);
   assert.match(card("gone"), /The Product Lead exited\./);
   assert.match(more("gone"), />Stop the Product Lead</);
@@ -57,7 +66,10 @@ test("card: the session's status badge, one next action from its state, the seco
   const unknown = productsPage(MODEL, products, { cli: "studio", csrf: "t" }, null);
   assert.match(unknown, /Session unknown/);
   assert.match(unknown, /Its Product Lead session could not be read\./);
-  assert.doesNotMatch(unknown, /\/products\/lead\//);
+  // Unreadable: Start is offered with the terminal command in view (Codex review), never Stop (nothing known to stop).
+  const notes = new RegExp('<li class="ob-card ob-card__body lc-product" id="product-notes"[^]*?</details>\\n</li>').exec(unknown)[0];
+  assert.match(notes, /<div class="lc-next"><form method="post" action="\/products\/lead\/start"[^]*>Start the Product Lead<\/button><\/form><div class="ob-command[^]*Or at a terminal[^]*data-ob-copy-source>studio product start notes<\/code>/);
+  assert.doesNotMatch(unknown, /\/products\/lead\/stop/);
   for (const bad of [null, { timedOut: true }, { code: 1, stdout: "{}" }, { code: 0, stdout: "x" }, { code: 0, stdout: '{"ok":false}' }]) assert.equal(readSessions(bad), null);
 });
 
@@ -153,16 +165,16 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
 
 test("start: the redirect lands on the card, which shows the session as it is now (read again, not cached)", async () => {
   writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: true, session: "studio-product-pantry" }));
-  writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ name: "pantry", started: "2026-12-31T10:00:00.000Z", state: "running", quiet: true }]));
+  writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ name: "pantry", started: "2025-12-31T10:00:00.000Z", state: "running", quiet: true }]));
   try {
     const r = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
     assert.equal(r.headers.location, "/products?done=product-lead-started#product-pantry");
     const page = await request(r.headers.location.split("#")[0]);
     assert.match(page.body, /id="product-pantry"/);
-    assert.match(page.body, /Waiting for you<\/span><span class="muted small"> since 2026-12-31 10:00 UTC/);
+    assert.match(page.body, /Waiting for you<\/span><span class="muted small"> since 2025-12-31 10:00 UTC/);
     assert.match(page.body, /folder-trust question first: attach and answer it\.[^]*studio product attach pantry/);
     // It died at once: the card says so, and Start again is the action.
-    writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ name: "pantry", started: "2026-12-31T10:00:00.000Z", state: "ended", quiet: true }]));
+    writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ name: "pantry", started: "2025-12-31T10:00:00.000Z", state: "ended", quiet: true }]));
     await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
     const dead = await request("/products");
     assert.match(dead.body, /Ended<\/span>[^]*The Product Lead exited before it began work\.[^]*>Start the Product Lead again</);

@@ -2,18 +2,22 @@
 // Product Lead session, one case per state.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LEAD_STATUS, leadStatus, nextAction } from "../dashboard/product-next.js";
+import { LEAD_STATUS, TRUST_AFTER_MS, isLive, leadStatus, nextAction } from "../dashboard/product-next.js";
 import { waitingFor } from "../dashboard/lifecycle-page.js";
 
 const stagesOf = (states) => ["Brief", "Validation", "Spec and prototype", "Architecture", "Build", "Launch", "Maintain"].map((stage, i) => ({ stage, state: states[i] ?? "not started" }));
 const P = (o = {}) => ({ name: "reminders", location: "kickoff", branch: "product/reminders-kickoff", status: "ok", current: "Brief", stages: stagesOf(["in progress"]), unverified: 0, leftover: false, ...o });
 const T = Date.parse("2026-12-31T10:00:00.000Z");
-const decide = (p, entry, known = true) => nextAction(p, waitingFor(p), leadStatus(entry, known));
+const NOW = T + 60_000;
+const decide = (p, entry, known = true, now = NOW) => nextAction(p, waitingFor(p), leadStatus(entry, known, now));
 
-test("leadStatus: unknown, none, starting (no hook yet: folder trust), waiting, running, ended (at once or later)", () => {
+test("leadStatus: unknown, none, starting, trust (no hook 20 s after start), waiting, running, ended (at once or later)", () => {
   assert.deepEqual(leadStatus(undefined, false), { state: "unknown" });
   assert.deepEqual(leadStatus(undefined), { state: "none" });
-  assert.deepEqual(leadStatus({ state: "running", started: T, quiet: true }), { state: "starting", started: T });
+  assert.deepEqual(leadStatus({ state: "running", started: T, quiet: true }, true, T + 5_000), { state: "starting", started: T }, "just started: no folder-trust wording yet");
+  assert.deepEqual(leadStatus({ state: "running", started: T, quiet: true }, true, T + TRUST_AFTER_MS), { state: "trust", started: T });
+  assert.deepEqual(leadStatus({ state: "running", quiet: true }), { state: "trust", started: null }, "when it started is unknown");
+  assert.ok(isLive({ state: "starting" }) && isLive({ state: "trust" }) && isLive({ state: "waiting" }) && !isLive({ state: "ended" }) && !isLive({ state: "none" }));
   assert.deepEqual(leadStatus({ state: "running", started: T }), { state: "running", started: T });
   assert.deepEqual(leadStatus({ state: "waiting for input", started: T, since: T + 1 }), { state: "waiting", started: T, since: T + 1, guard: null });
   const guard = { files: ["package.json scripts"], at: T, waiting: true };
@@ -22,18 +26,21 @@ test("leadStatus: unknown, none, starting (no hook yet: folder trust), waiting, 
   assert.deepEqual(leadStatus({ state: "ended", started: T, quiet: true }), { state: "ended", started: T, atOnce: true });
   assert.deepEqual(leadStatus({ state: "ended" }), { state: "ended", started: null, atOnce: false });
   assert.deepEqual(leadStatus({ state: "weird" }), { state: "unknown" });
-  for (const s of ["unknown", "none", "starting", "waiting", "running", "ended"]) assert.ok(LEAD_STATUS[s].label, s);
+  for (const s of ["unknown", "none", "starting", "trust", "waiting", "running", "ended"]) assert.ok(LEAD_STATUS[s].label, s);
 });
 
 test("just created, no session: Start the Product Lead, and the line does not claim it works", () => {
   const d = decide(P(), undefined);
-  assert.deepEqual(d.primary, { type: "start", again: false });
+  assert.deepEqual(d.primary, { type: "start", again: false, command: false });
   assert.equal(d.line, "Brief is in progress. No Product Lead is running.");
   assert.equal(decide(P({ stages: stagesOf(["not started"]) }), undefined).line, "Brief is next. No Product Lead is running.");
   assert.equal(decide(P({ location: "main" }), undefined).primary, null, "no kickoff working copy to start in");
 });
 
-test("started, no hook has fired yet: the folder-trust question, attach is the action", () => {
+test("started, no hook has fired yet: Starting for 20 s, then the folder-trust question with attach as the action", () => {
+  const early = decide(P(), { state: "running", started: T, quiet: true }, true, T + 3_000);
+  assert.equal(early.primary, null);
+  assert.equal(early.line, "The Product Lead is starting.");
   const d = decide(P(), { state: "running", started: T, quiet: true });
   assert.deepEqual(d.primary, { type: "attach", why: "trust" });
   assert.match(d.line, /folder-trust question/);
@@ -44,6 +51,9 @@ test("waiting at its terminal: attach, with why (the checks guard, or input)", (
   assert.deepEqual(decide(P(), { state: "waiting for input", since: T, guard: { files: [], at: T, waiting: true } }).primary, { type: "attach", why: "guard" });
   // A terminal prompt blocks the Product Lead, so it leads even when a question is open too.
   assert.equal(decide(P({ stages: stagesOf(["waiting for Director"]) }), { state: "waiting for input", since: T }).primary.type, "attach");
+  // Whatever the stage: also on a stopped or launched product (Codex review).
+  assert.equal(decide(P({ current: "Validation", stages: stagesOf(["done", "stopped"]) }), { state: "waiting for input", since: T }).primary.type, "attach");
+  assert.equal(decide(P({ current: "launched" }), { state: "waiting for input", since: T }).primary.type, "attach");
 });
 
 test("a question waits for the Director: the link to it (the open approval question when the list names one)", () => {
@@ -67,14 +77,16 @@ test("running, nothing needed from the Director: no action, a plain state line",
 });
 
 test("ended: start it again; ended at once says it exited before it began", () => {
-  assert.deepEqual(decide(P(), { state: "ended", started: T }).primary, { type: "start", again: true });
+  assert.deepEqual(decide(P(), { state: "ended", started: T }).primary, { type: "start", again: true, command: false });
+  assert.deepEqual(decide(P(), { state: "ended", started: T, quiet: true }).primary, { type: "start", again: true, command: true }, "it ended at once: the terminal command in view");
   assert.equal(decide(P(), { state: "ended", started: T }).line, "The Product Lead exited.");
   assert.equal(decide(P(), { state: "ended", started: T, quiet: true }).line, "The Product Lead exited before it began work.");
 });
 
-test("sessions unknown: no action, and the line says so instead of guessing", () => {
+test("sessions unknown: Start with the terminal command in view (Codex review), and the line says so instead of guessing", () => {
   const d = decide(P(), undefined, false);
-  assert.equal(d.primary, null);
+  assert.deepEqual(d.primary, { type: "start", again: false, command: true });
+  assert.equal(decide(P({ location: "main" }), undefined, false).primary, null);
   assert.equal(d.line, "Brief is in progress. Its Product Lead session could not be read.");
 });
 
@@ -85,4 +97,8 @@ test("files unreadable or approval not verified: the stage table command; stoppe
   assert.equal(stopped.primary, null);
   assert.match(stopped.line, /no-go/);
   assert.equal(decide(P({ current: "launched" }), undefined).primary, null);
+  // A stopped product with a newer open question: the question leads (Codex review).
+  const again = decide(P({ current: "Validation", stages: stagesOf(["done", "stopped"]), approvals: { validation: { state: "stopped", ref: "Q-3", date: "2026-12-30", open: [{ ref: "Q-9", drifted: false }] } } }), undefined);
+  assert.deepEqual(again.primary, { type: "question", ref: "Q-9" });
+  assert.match(again.line, /no-go[^]*Q-9 waits for your answer\. No Product Lead is running\.$/);
 });
