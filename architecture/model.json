@@ -666,6 +666,10 @@
           "value": "lib/notify.js"
         },
         {
+          "type": "file",
+          "value": "lib/question-format.js"
+        },
+        {
           "type": "config",
           "value": "STUDIO_STATE_DIR"
         },
