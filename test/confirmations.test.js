@@ -421,9 +421,11 @@ test("cache and doctor: each confirmation counts until its own expiry", async ()
   const res = await run(PRODUCT, routes(), records, T0);
   R.writeCache(file, { at: new Date(T0).toISOString(), repos: [res] });
   const cache = R.readCache(file);
-  assert.deepEqual(cache.repos[0], {
+  assert.deepEqual(Object.keys(cache.repos[0].carry.verdicts).sort(), [...R.CARRY_IDS].sort(), "the verdicts for in-progress runs are kept");
+  assert.deepEqual({ ...cache.repos[0], carry: undefined }, {
     repo: PRODUCT, kind: "product", status: "pass", counts: { pass: 19, warn: 0, fail: 0, manual: 2, info: 1, confirmed: 2 }, repoId: REPO_ID,
     confirmations: [{ checkId: "secret-scanning", expiresAt: records[0].expiresAt }, { checkId: "push-protection", expiresAt: records[1].expiresAt }],
+    carry: undefined,
   });
   const line = (now) => R.doctorLines([PRODUCT], cache, now)[0];
   assert.equal(line(T0), `pass\texample-org/example-repo\tall 19 pass, 2 confirmed by you\t0h ago\t${new Date(T0).toISOString()}`);
@@ -434,7 +436,7 @@ test("cache and doctor: each confirmation counts until its own expiry", async ()
   // A plain repository keeps the old slim shape (plus its id).
   const plain = await run(PRODUCT, routes(), [], T0);
   R.writeCache(file, { at: new Date(T0).toISOString(), repos: [plain] });
-  assert.deepEqual(Object.keys(R.readCache(file).repos[0]), ["repo", "kind", "status", "counts", "repoId"]);
+  assert.deepEqual(Object.keys(R.readCache(file).repos[0]), ["repo", "kind", "status", "counts", "repoId", "carry"]);
   // A cache that claims confirmations without their check ids and expiries counts only those it can expire.
   const until = records[0].expiresAt;
   for (const [bad, left] of [[{}, 0], [{ confirmations: "x" }, 0], [{ confirmations: [{ checkId: "BAD", expiresAt: until }, { checkId: "x", expiresAt: "never" }, null] }, 0], [{ confirmations: [{ checkId: "secret-scanning", expiresAt: until }] }, 1]]) {
