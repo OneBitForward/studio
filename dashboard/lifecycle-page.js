@@ -4,7 +4,7 @@
 // every stage's details are on the page as sections the diagram links to. dashboard/app.js (with
 // lifecycle-client.js) only shows the selected stage's section and hides the others until found.
 import { layout, cliCommand, titlebar } from "./pages.js";
-import { esc, icon, codeBlock, callout, emptyState, badge } from "./ui.js";
+import { esc, icon, codeBlock, callout, emptyState, badge, plural } from "./ui.js";
 import { renderLifecycleSvg, renderLifecycleStack, layoutLifecycle, lifecycleDescription, lcBadge, lcStatus, LC_STATUS, gateLabel } from "./lifecycle-map.js";
 import { STAGE_TITLES, gateFacts, stageTitle, factoryStepStatus } from "../lib/lifecycle.js";
 import { NAME_RE, STATES } from "../lib/product-check.js";
@@ -13,6 +13,7 @@ import { APPROVAL_ACTIONS } from "../lib/product.js";
 import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LABELS } from "../lib/product-lead-guard.js";
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
+import { costLines } from "./product-costs.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
 const APPROVAL_STAGES = new Set(Object.keys(APPROVAL_ACTIONS));
@@ -265,7 +266,8 @@ export function readSessionList(result) {
     const guard = readGuard(x.guard);
     const pending = readPending(x.pending);
     const remote = REMOTE_STATES.includes(x.remoteControl) ? { remoteControl: x.remoteControl } : {};
-    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote });
+    const web = readWeb(x.web);
+    out.push({ name: x.name, state: x.state, since: Number.isFinite(since) ? since : null, ...(guard ? { guard } : {}), ...(pending ? { pending } : {}), ...remote, ...(web ? { web } : {}) });
   }
   return out;
 }
@@ -286,6 +288,28 @@ function readPending(v) {
   if (!Number.isInteger(v.more) || v.more < 0 || v.more > 1e6 || typeof v.digest !== "string" || !DIGEST_RE.test(v.digest)) return null;
   if (!v.files.length && !v.more) return null;
   return { files: [...v.files], more: v.more, digest: v.digest };
+}
+
+// readWeb: the sessions entry's web part ({searches, reads, refused, refusedCap, chars} of the current session), or null.
+function readWeb(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const n = (k, max = 1e6) => Number.isSafeInteger(v[k]) && v[k] >= 0 && v[k] <= max;
+  if (!(n("searches") && n("reads") && n("refused"))) return null;
+  return { searches: v.searches, reads: v.reads, refused: v.refused, refusedCap: v.refusedCap === true, ...(n("chars", 1e9) ? { chars: v.chars } : {}) };
+}
+
+// readWebUse: name -> {searches, reads, refused}, the web use of each listed session that has a record.
+export function readWebUse(result) {
+  const list = readSessionList(result) ?? [];
+  return new Map(list.filter((x) => x.web).map((x) => [x.name, x.web]));
+}
+
+// webLine: the card's web line: the current session's counts and the command that shows every query and address.
+export function webLine(name, web, ctx) {
+  if (!web) return "";
+  const refused = web.refusedCap ? `, ${esc(String(web.refused))} refused (its limit: further calls are refused)` : web.refused ? `, ${esc(String(web.refused))} refused` : "";
+  const chars = Number.isSafeInteger(web.chars) && web.chars > 0 ? `, ${esc(plural(web.chars, "character", "characters"))}` : "";
+  return `<p class="small"><strong>Web:</strong> ${esc(plural(web.searches, "search", "searches"))}, ${esc(plural(web.reads, "page read allowed", "page reads allowed"))}${chars}${refused} in this session.</p>${cmd(`studio product web-log ${name}`, ctx, "See what it searched and read")}`;
 }
 
 // readGuards: name -> { guard, pending } for the Lifecycle page's cards (empty when the sessions cannot be read).
@@ -363,7 +387,7 @@ function productLeadBlock(p, sessions, ctx, guards, remote) {
   // Once it changed a check file, every check command asks until the Director accepts the change: say so on the
   // card, with the button.
   if (pending) detail += acceptBlock(p.name, pending, ctx);
-  if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail;
+  if (state !== "none") detail = remoteLine(remote?.get(p.name)) + detail + webLine(p.name, ctx.webUse?.get(p.name), ctx);
   const hint = state === "none" && p.location === "kickoff" ? `<p class="muted small">It starts in the background. A new working copy first asks Claude Code's folder-trust question: attach once and answer it.</p>` : "";
   return `<div class="lc-product-lead" id="product-lead-${esc(p.name)}"><p><strong>Product Lead session:</strong> ${esc(words)}</p>${detail}${hint}${actions.length ? `<div class="ob-cluster">${actions.join("")}</div>` : ""}</div>`;
 }
@@ -385,6 +409,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 ${approvalList(p)}
 <p class="lc-waiting${w.you ? " is-you" : ""}"><strong>Waiting for:</strong> ${esc(w.text)}${w.you ? ' <a class="ob-link" href="/questions">Open Questions</a>' : ""}</p>
+${costLines(ctx.costs, p.name)}
 ${cmd(`studio product status ${p.name}`, ctx, "See its stage table")}
 ${ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : ""}
 ${productLeadBlock(p, sessions, ctx, guards, remote)}

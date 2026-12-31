@@ -86,7 +86,7 @@ test("launch: pinned flags and settings pass; any bypass, auto-accept, extra fla
   for (const d of [`Edit(/${WT}/.claude/**)`, `Edit(/${ST}/**)`, `Read(/${ST}/**)`, "Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.claude/.credentials.json)", "Bash(studio confirm*)"]) assert.ok(s.permissions.deny.includes(d), d);
   const other = P.productLeadSettings({ wt: WT, stateDir: ST, dir: `${ST}/product-lead/pantry`, name: "pantry", node: "/usr/bin/node", catalogue, harnessDeny: [], others: ["/work/co/.claude/worktrees/product-meals"], sandbox: SB });
   for (const d of ["Read(//work/co/.claude/worktrees/product-meals/**)", "Edit(//work/co/.claude/worktrees/product-meals/**)"]) assert.ok(other.permissions.deny.includes(d), d);
-  assert.equal(Object.keys(s).sort().join(), "hooks,permissions,sandbox");
+  assert.equal(Object.keys(s).sort().join(), "disableClaudeAiConnectors,hooks,permissions,sandbox");
   assert.deepEqual(Object.keys(s.hooks).sort(), ["Notification", "PostToolUse", "PreToolUse", "UserPromptSubmit"]);
   assert.match(s.hooks.Notification[0].hooks[0].command, /^'\/usr\/bin\/node' '.*\/lib\/product-lead-hook\.js' '\/state\/product-lead\/pantry' 'pantry' notify \|\| true$/);
   // The checks guard: every tool (Monitor runs commands too), failing closed, within its timeout.
@@ -302,12 +302,18 @@ test("start: pinned flags and settings even when the Director's own settings say
     const r = await sb.run(["start", "pantry", "--detach"]);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /your own defaultMode \(bypassPermissions\) does not apply/);
-    assert.match(r.out, /MCP allow rules from .*settings\.json also apply: mcp__fetch__\*, mcp__duckduckgo__search/);
+    assert.match(r.out, /MCP allow rules from .*settings\.json have no effect here \(a Product Lead loads only the harness's own MCP servers\): mcp__fetch__\*, mcp__duckduckgo__search/);
+    assert.match(r.out, /web: none in this session, because the harness's web search and page reader are not installed .*your own MCP servers are never used here\. Install them with: studio update/);
     await sb.waitFor(join(sb.dump, "env.txt"));
     const file = join(sb.state, "product-lead", "pantry", "settings.json");
-    assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "/product-lead pantry"]);
+    const mcpFile = join(sb.state, "product-lead", "pantry", "mcp.json");
+    assert.deepEqual(readFileSync(join(sb.dump, "argv.txt"), "utf8").trim().split("\n"), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "--strict-mcp-config", "--mcp-config", mcpFile, "/product-lead pantry"]);
+    // The locked servers are not installed here: no MCP server at all, never the Director's own.
+    assert.deepEqual(readJson(mcpFile), { mcpServers: {} });
+    assert.equal(lstatSync(mcpFile).mode & 0o777, 0o600);
     const s = readJson(file);
-    P.assertSafeLaunch({ args: P.claudeArgs("pantry", file), settings: s, name: "pantry", settingsFile: file, wt, catalogue: P.loadCatalogue() });
+    P.assertSafeLaunch({ args: P.claudeArgs("pantry", file), settings: s, name: "pantry", settingsFile: file, wt, catalogue: P.loadCatalogue(), mcp: readJson(mcpFile), stateDir: sb.state });
+    assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ["*", "mcp__.*"], "the checks guard, then the web hook");
     assert.equal(lstatSync(file).mode & 0o777, 0o600);
     assert.equal(lstatSync(join(sb.state, "product-lead", "pantry")).mode & 0o777, 0o700);
     assert.ok(!JSON.stringify(s).includes("mcp__fetch"), "the Director's own rules are not copied in");
@@ -600,7 +606,12 @@ test("user settings check: missing, unreadable, MCP-only and broader allow rules
   writeFileSync(f, "{");
   assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-settings" && /cannot read/.test(e.message));
   writeFileSync(f, JSON.stringify({ permissions: { defaultMode: "default", allow: ["mcp__fetch__*"] } }));
-  assert.deepEqual(P.userSettingsCheck({ HOME: home }), [`MCP allow rules from ${f} also apply: mcp__fetch__*`]);
+  assert.deepEqual(P.userSettingsCheck({ HOME: home }), [`MCP allow rules from ${f} have no effect here (a Product Lead loads only the harness's own MCP servers): mcp__fetch__*`]);
+  // A rule for the harness's own web servers would let a call run when the web hook cannot answer: refused.
+  for (const r of ["mcp__studio-search__search", "mcp__studio-fetch__*", "mcp__studio-fetch"]) {
+    writeFileSync(f, JSON.stringify({ permissions: { allow: ["mcp__fetch__*", r] } }));
+    assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-allow" && e.message.includes(r) && /only the Product Lead's web hook may allow them/.test(e.message), r);
+  }
   writeFileSync(f, JSON.stringify({ permissions: { allow: ["Bash(*)"] } }));
   assert.throws(() => P.userSettingsCheck({ HOME: home }), (e) => e.code === "user-allow" && e.message.includes("Bash(*)"));
   for (const r of ["mcp__", "mcp__x__y z", "mcp__x(y)", 7, "WebFetch", "Edit(//**)"]) {
