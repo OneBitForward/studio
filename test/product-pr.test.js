@@ -100,9 +100,16 @@ function fakeGitHub(m, { me = ME } = {}) {
   const files = (p) => {
     const head = p.merged ? p.mergedHead : rev(`refs/heads/${p.head}`);
     const out = g(bare, "diff", "--name-status", "--no-renames", mbOf(head), head);
+    const counts = new Map();
+    const ns = g(bare, "diff", "--numstat", "--no-renames", mbOf(head), head);
+    for (const l of ns ? ns.split("\n") : []) {
+      const [ad, de, path] = l.split("\t");
+      counts.set(path, [ad === "-" ? 0 : Number(ad), de === "-" ? 0 : Number(de)]);
+    }
     return out ? out.split("\n").map((l) => {
       const [st, filename] = l.split("\t");
-      return { filename, status: st === "A" ? "added" : st === "D" ? "removed" : "modified" };
+      const [additions, deletions] = (S.lines ?? {})[filename] ?? counts.get(filename) ?? [0, 0];
+      return { filename, status: st === "A" ? "added" : st === "D" ? "removed" : "modified", additions, deletions };
     }) : [];
   };
   const view = (p) => {
@@ -1705,4 +1712,43 @@ test("secrets in files git calls binary are found in the net diff and the histor
   const asked = [];
   refusedWith(await ship(k, {}, { ctx: { ask: async (q) => (asked.push(q), "Q-9") } }), /binary file over 1 MB/);
   assert.equal(asked.length, 0);
+});
+
+test("worker: the size limits apply to GitHub's own file list, at step 4 and just before the merge: back to the session, no question", async () => {
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  await ship(k);
+  const fake = fakeGitHub(k.m);
+  // GitHub lists more changed lines than ship counted (a lockfile does not count).
+  fake.S.lines = { [`docs/products/${NAME}/brief.md`]: [1600, 0] };
+  assert.equal(await work(k, fake), "changes-needed");
+  assert.match(current(k).lastError, /at most 40 files and 1500 lines go in one pull request\. Split it/);
+  assert.equal(fake.S.asked.length, 0);
+  assert.equal(fake.S.calls.some((c) => c[0] === "PUT"), false);
+  // Just before the merge: the second read of the file list is over the limit.
+  const k2 = await kickoff();
+  commitIn(k2.wt, DOCS);
+  await ship(k2);
+  const f2 = fakeGitHub(k2.m);
+  let reads = 0;
+  const gh = async (path) => {
+    if (/pulls\/1\/files/.test(path) && ++reads === 2) f2.S.lines = { [`docs/products/${NAME}/brief.md`]: [0, 1501] };
+    return f2.gh(path);
+  };
+  assert.equal(await work(k2, f2, { gh }), "changes-needed");
+  assert.equal(reads, 2);
+  assert.equal(f2.S.asked.length, 0);
+  assert.equal(f2.S.calls.some((c) => c[0] === "PUT"), false);
+  // No line counts from GitHub: refused, never merged.
+  const k3 = await kickoff();
+  commitIn(k3.wt, DOCS);
+  await ship(k3);
+  const f3 = fakeGitHub(k3.m);
+  const gh3 = async (path) => {
+    const r = await f3.gh(path);
+    return /pulls\/1\/files/.test(path) && r.ok ? { ...r, data: r.data.map(({ additions, ...f }) => f) } : r;
+  };
+  await work(k3, f3, { gh: gh3, maxSteps: 3 });
+  assert.equal(f3.S.calls.some((c) => c[0] === "PUT"), false);
+  assert.match(String(current(k3).lastError), /no line counts/);
 });
