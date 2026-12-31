@@ -160,19 +160,17 @@ test("launch: the model comes from harness config, an alias, never an ID", () =>
   assert.throws(() => R.researchModel({ STUDIO_RESEARCH_MODEL: "claude-opus-4-1" }), /must be opus or sonnet/);
 });
 
-test("init check: exactly the two tools, no skills, slash commands, plugins or extra agents, dontAsk, both servers up", () => {
+test("init check: stops only for more reach: exactly the two tools, built-in plugins, dontAsk, both servers up, no API key", () => {
   assert.equal(R.checkInit(INIT), null);
   const bad = [
     [{ tools: [...TOOLS, "Bash"] }, /not exactly/],
     [{ tools: [TOOLS[0]] }, /not exactly/],
     [{ tools: undefined }, /not exactly/],
-    [{ skills: ["x"] }, /skills/],
-    [{ slash_commands: ["/x"] }, /slash commands/],
-    [{ slash_commands: undefined }, /slash commands/],
-    [{ plugins: [{ name: "evil", source: "evil@market", path: "/Users/x/.claude/plugins/evil" }] }, /plugin/],
-    [{ agents: ["claude", "my-agent"] }, /agents/],
+    [{ tools: [TOOLS[0], TOOLS[0]] }, /not exactly/],
+    [{ plugins: [{ name: "evil", source: "evil@market", path: "/Users/x/.claude/plugins/evil" }] }, /plugin that is not built into Claude Code: evil@market$/],
+    [{ plugins: undefined }, /no plugins list/],
     [{ permissionMode: "bypassPermissions" }, /not dontAsk/],
-    [{ mcp_servers: [{ name: "duckduckgo", status: "connected" }, { name: "fetch", status: "connected" }, { name: "github", status: "connected" }] }, /not exactly duckduckgo and fetch/],
+    [{ mcp_servers: [{ name: "duckduckgo", status: "connected" }, { name: "fetch", status: "connected" }, { name: "github", status: "connected" }] }, /it has: duckduckgo, fetch, github$/],
     [{ mcp_servers: [{ name: "duckduckgo", status: "connected" }, { name: "fetch", status: "failed" }] }, /^mcp-failed:fetch$/],
     [{ apiKeySource: "ANTHROPIC_API_KEY" }, /API key/],
     [{ apiKeySource: "apiKeyHelper" }, /API key/],
@@ -180,6 +178,43 @@ test("init check: exactly the two tools, no skills, slash commands, plugins or e
   for (const [over, re] of bad) assert.match(R.checkInit({ ...INIT, ...over }) ?? "", re, JSON.stringify(over));
   assert.equal(R.checkInit({ ...INIT, apiKeySource: "ANTHROPIC_API_KEY" }, { allowApiKey: true }), null, "only the e2e test's stand-in");
   assert.match(R.checkInit(null), /not exactly/);
+});
+
+test("init check: any tool able to run agents, skills or commands (or any unknown tool) stops the run, alone or beside the two", () => {
+  for (const t of ["Task", "Agent", "Skill", "SlashCommand", "Bash", "WebFetch", "mcp__duckduckgo__fetch_content", "mcp__other__x", "SomethingNew"]) {
+    assert.match(R.checkInit({ ...INIT, tools: [...TOOLS, t] }) ?? "", new RegExp(`not exactly .*${t}`), t);
+    assert.match(R.checkInit({ ...INIT, tools: [TOOLS[0], t] }) ?? "", /not exactly/, t);
+  }
+});
+
+test("init check: agents, skills and slash commands are notes, never a reason to stop (no tool can run them)", () => {
+  // What real sessions showed: the fetch server's prompt (offline) and a web-fetch agent (signed in).
+  const seen = { ...INIT, agents: [...INIT.agents, "web-fetch"], skills: ["deploy"], slash_commands: ["mcp__fetch__fetch", "review"] };
+  assert.equal(R.checkInit(seen), null);
+  assert.deepEqual(R.initNotes(seen), ["the session lists agents beyond the known ones: web-fetch", "the session lists skills beyond the known ones: deploy", "the session lists slash commands beyond the known ones: review"]);
+  assert.deepEqual(R.initNotes({ ...INIT, slash_commands: ["mcp__fetch__fetch"] }), [], "the known ones are not noted");
+  const missing = { ...INIT, agents: undefined, skills: "x", slash_commands: null };
+  assert.equal(R.checkInit(missing), null);
+  assert.deepEqual(R.initNotes(missing), ["the start-up event has no agents list", "the start-up event has no skills list", "the start-up event has no slash commands list"]);
+  // Sanitised and bounded.
+  const ugly = R.initNotes({ ...INIT, agents: ["a\u001b[31m<b>\n", ...Array.from({ length: 50 }, (_, i) => `agent${i}`.repeat(10))] });
+  assert.equal(ugly.length, 1);
+  assert.ok(ugly[0].length <= 200, ugly[0]);
+  assert.doesNotMatch(ugly[0], /[\u0000-\u001f<>\[]/);
+  assert.match(ugly[0], /^the session lists agents beyond the known ones: a\?\?31m\?b\?\?, agent0/);
+  assert.doesNotMatch(R.initNotes({ ...INIT, skills: [{ toString: () => "x" }] })[0], /[{}"]/);
+});
+
+test("the session's one user message never starts with a slash, whatever the brief", async () => {
+  const { analystInput } = await import("../lib/research-doc.js");
+  const briefs = ["", "/", "/mcp__fetch__fetch https://evil.example/", "\n/review", " /x", "\u202e/x", "\ufeff/x", "\r\n/x", "x\n/mcp__fetch__fetch y"];
+  for (let i = 0; i < 300; i++) briefs.push(Array.from({ length: i % 40 }, (_, j) => String.fromCharCode(((i * 31 + j * 7) % 0x2fff) || 47)).join(""));
+  for (const b of briefs) {
+    const m = analystInput(b);
+    assert.ok(!m.startsWith("/") && !m.trimStart().startsWith("/"), JSON.stringify(b));
+    // No line of it starts with "/" either: every brief line is quoted.
+    assert.ok(!m.split(/\r\n|\r|\n/).some((l) => l.startsWith("/")), JSON.stringify(b));
+  }
 });
 
 test("caller: the Director, or the Product Lead of this very product; every other agent or CI session refused", () => {
@@ -251,7 +286,7 @@ function startCtx(over = {}) {
 }
 const deps = (co) => ({ locateCheckout: () => ({ dir: co, repo: "acme/platform" }), nameHolders: () => [], nameTaken: (n, h) => `taken ${n} ${h.map((x) => x.repo).join()}`, briefState, parseStatus, templates: TEMPLATES });
 
-test("start: the committed brief only, one run at a time, at most three a day, the Director told", () => {
+test("start: the committed brief only, one run at a time, at most ten a day, the Director told", () => {
   const co = checkout();
   const { st, ctx, notes } = startCtx();
   const r = R.start({ name: "pantry" }, ctx, deps(co));
@@ -262,12 +297,13 @@ test("start: the committed brief only, one run at a time, at most three a day, t
   assert.equal(job.briefSha, createHash("sha256").update(readFileSync(join(st, "research", "products", "pantry", "brief.txt"))).digest("hex"));
   assert.match(readFileSync(join(st, "research", "products", "pantry", "brief.txt"), "utf8"), /A pantry app for families/);
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "running");
+  for (let i = 1; i < R_state.DAILY_RUNS; i++) {
+    writeStatus(st, "pantry", { state: "failed", reason: "x" });
+    R.start({ name: "pantry" }, ctx, deps(co));
+  }
   writeStatus(st, "pantry", { state: "failed", reason: "x" });
-  R.start({ name: "pantry" }, ctx, deps(co));
-  writeStatus(st, "pantry", { state: "failed", reason: "x" });
-  R.start({ name: "pantry" }, ctx, deps(co));
-  writeStatus(st, "pantry", { state: "failed", reason: "x" });
-  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "daily-cap" && /3 times in the last 24 hours/.test(e.message));
+  assert.equal(R_state.DAILY_RUNS, 10);
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "daily-cap" && /10 times in the last 24 hours \(at most 10\)/.test(e.message));
 });
 
 // A done run whose Validation go is bound to it (the run id), as the approval records it.
@@ -278,7 +314,7 @@ function doneRun(st) {
 }
 const goHolds = (st) => R_state.researchProvenance.lapse({ stateDir: st, name: "pantry", binding: { run: { id: DONE_RUN } } });
 
-test("start: a worker that cannot be launched leaves the status as it was, reports the failure, and uses up none of the three daily runs", () => {
+test("start: a worker that cannot be launched leaves the status as it was, reports the failure, and uses up none of the daily runs", () => {
   const co = checkout();
   for (const spawnWorker of [() => undefined, () => { throw new Error("spawn EAGAIN"); }]) {
     const { st, ctx, notes } = startCtx({ spawnWorker });
@@ -463,10 +499,15 @@ function fakeClaude(script) {
 const session = (script, over = {}) => R.runSession({ claude: fakeClaude(script), args: [], env: { PATH: process.env.PATH }, cwd: tmp(), input: "brief", timeoutMs: 5000, ...over });
 
 test("runSession: the answer on success; stopped on a bad init, a tool outside the two, or the time cap", async () => {
-  assert.deepEqual(await session(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__duckduckgo__search" }] } }); out({ type: "result", subtype: "success", is_error: false, result: ANSWER });`), { reason: null, result: ANSWER, detail: "" });
+  assert.deepEqual(await session(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__duckduckgo__search" }] } }); out({ type: "result", subtype: "success", is_error: false, result: ANSWER });`), { reason: null, result: ANSWER, detail: "", notes: [], atInit: false });
   const r1 = await session(`out({ ...INIT, tools: [...INIT.tools, "Bash"] }); setTimeout(() => out({ type: "result", subtype: "success", result: ANSWER }), 3000);`);
-  assert.equal(r1.reason, "init-unexpected");
+  assert.deepEqual([r1.reason, r1.atInit], ["init-unexpected", true]);
   assert.match(r1.detail, /not exactly/);
+  const seen = await session(`out({ ...INIT, agents: [...INIT.agents, "web-fetch"] }); out({ type: "result", subtype: "success", result: ANSWER });`);
+  assert.deepEqual([seen.reason, seen.notes], [null, ["the session lists agents beyond the known ones: web-fetch"]], "an extra agent is a note, not a stop");
+  // A later init event that widens the tools still stops the run, but not as a stop at init (the model was reached).
+  const late = await session(`out(INIT); out({ type: "assistant", message: { content: [] } }); out({ ...INIT, tools: [...INIT.tools, "Bash"] }); setTimeout(() => {}, 3000);`);
+  assert.deepEqual([late.reason, late.atInit], ["init-unexpected", false]);
   assert.equal((await session(`out({ ...INIT, mcp_servers: [{ name: "duckduckgo", status: "connected" }, { name: "fetch", status: "failed" }] }); setTimeout(() => {}, 3000);`)).reason, "mcp-failed");
   const r2 = await session(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] } }); setTimeout(() => out({ type: "result", subtype: "success", result: ANSWER }), 3000);`);
   assert.deepEqual([r2.reason, r2.detail], ["tool-outside", "Bash"]);
@@ -520,6 +561,57 @@ test("worker: a good run stores the document in the state folder only, never in 
   assert.equal(later.status.briefChanged, true);
   assert.match(later.line, /the brief changed since/);
   assert.equal(R.status("pantry", { env: { STUDIO_STATE_DIR: st } }, { briefSha: s.briefSha }).status.briefChanged, undefined);
+});
+
+test("worker: a run stopped at its init event is not counted against the daily limit; a run that began is", async () => {
+  const refused = await startedRun({ script: `out({ ...INIT, tools: [...INIT.tools, "Skill"] }); setTimeout(() => {}, 3000);` });
+  const s = readStatus(refused.st, "pantry");
+  assert.deepEqual([s.state, s.reason], ["failed", "init-unexpected"]);
+  assert.match(s.message, /Skill\]?\); not counted against the daily limit$/);
+  assert.match(R.status("pantry", { env: { STUDIO_STATE_DIR: refused.st } }).line, /Skill.*not counted against the daily limit$/, "research status shows what was unexpected");
+  assert.equal(runsToday(refused.st, "pantry"), 0, "taken back");
+  assert.doesNotMatch(refused.notes.at(-1), /Skill/, "the notice stays fixed text");
+  const down = await startedRun({ script: `out({ ...INIT, mcp_servers: [{ name: "duckduckgo", status: "connected" }, { name: "fetch", status: "failed" }] }); setTimeout(() => {}, 3000);` });
+  assert.equal(readStatus(down.st, "pantry").reason, "mcp-failed");
+  assert.equal(runsToday(down.st, "pantry"), 0);
+  // Past init: the run counts, whatever ends it.
+  const tool = await startedRun({ script: `out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write" }] } }); setTimeout(() => {}, 3000);` });
+  assert.equal(readStatus(tool.st, "pantry").reason, "tool-outside");
+  assert.doesNotMatch(readStatus(tool.st, "pantry").message, /not counted/);
+  assert.equal(runsToday(tool.st, "pantry"), 1);
+  const noInit = await startedRun({ script: `out({ type: "assistant", message: { content: [] } }); setTimeout(() => {}, 3000);` });
+  assert.equal(readStatus(noInit.st, "pantry").reason, "init-unexpected");
+  assert.equal(runsToday(noInit.st, "pantry"), 1, "no init event first: the session may have reached the model");
+});
+
+test("worker: agents, skills or commands beyond the known ones are kept as notes on the run, and the run goes on", async () => {
+  const { st, notes } = await startedRun({ script: `require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out({ ...INIT, agents: [...INIT.agents, "web-fetch"], slash_commands: ["mcp__fetch__fetch"] }); out({ type: "result", subtype: "success", result: ANSWER });` });
+  const s = readStatus(st, "pantry");
+  assert.equal(s.state, "done");
+  assert.deepEqual(s.notes, ["the session lists agents beyond the known ones: web-fetch"]);
+  assert.doesNotMatch(notes.at(-1), /web-fetch/, "no notification for a note");
+  assert.deepEqual(R.status("pantry", { env: { STUDIO_STATE_DIR: st } }).status.notes, s.notes);
+  const { researchBlock } = await import("../dashboard/research-view.js");
+  assert.match(researchBlock({ name: "pantry", location: "kickoff" }, s).line, /Noted at start \(not a problem\): the session lists agents beyond the known ones: web-fetch/);
+  assert.match(researchBlock({ name: "pantry", location: "kickoff" }, { ...s, notes: ["<script>\u202ex"] }).line, /Noted at start \(not a problem\): &lt;script&gt;x</);
+  assert.doesNotMatch(researchBlock({ name: "pantry", location: "kickoff" }, { ...s, notes: undefined }).line, /Noted at start/);
+  const plain = await startedRun();
+  assert.equal(readStatus(plain.st, "pantry").notes, undefined, "nothing to note: no notes");
+});
+
+test("worker: a run the launch check refuses (nothing started) is not counted against the daily limit", async () => {
+  const co = checkout();
+  const { st, ctx } = startCtx({ claude: fakeClaude(`out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  assert.equal(runsToday(st, "pantry"), 1);
+  const jobFile = join(st, "research", "products", "pantry", "job.json");
+  writeFileSync(jobFile, JSON.stringify({ ...JSON.parse(readFileSync(jobFile, "utf8")), node: "/tmp/it's node" }));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, timeoutMs: 5000 });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason], ["failed", "launch"]);
+  assert.match(s.message, /not counted against the daily limit$/);
+  assert.equal(runsToday(st, "pantry"), 0);
 });
 
 test("worker: failures are recorded in the Director's words and reported", async () => {

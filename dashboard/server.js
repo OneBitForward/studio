@@ -46,12 +46,13 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
+import { PRODUCT_DOCS_VIEW, docHref, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
-import { NAME_RE } from "../lib/product-check.js";
+import { NAME_RE, shown } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -71,10 +72,11 @@ import { DIRECTOR_CHANGES, DirectorError, LIMITS, WITHDRAWN, cleanNote, cleanRea
 import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
-import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
+import { CREATED, NEW_PRODUCT, checkForm, createdFrom, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
 import { LessonError, addLesson, listLessons, removeLesson } from "../lib/lessons.js";
 import { knownProductNames } from "../lib/products-known.js";
+import { readTarget } from "../lib/product-lead.js";
 import { COSTS, COSTS_ADD, COSTS_EDIT, COSTS_END, costQuery, costsPage, parseCostFilter } from "./costs-page.js";
 import { CostError, addCost, costView, editCost, endCost, localDay, readLedger, syncApprovals } from "../lib/costs.js";
 import { createRemoteReader, MAX_DEVICES, findTailscale, isRemoteHost, liveCheck, parseStatus, readRemote, remoteIdentity } from "../lib/console-remote.js";
@@ -217,8 +219,8 @@ const GALLERY = join(HERE, "vendor", "design-system", "gallery", "index.html");
 // Toasts after a redirect: a fixed code in the URL picks a fixed message; request text is never shown.
 const TOASTS = {
   checked: "Checked again just now.",
-  "product-lead-started": "The Product Lead started. Attach to it to answer its first prompt.",
-  "product-lead-started-remote": "The Product Lead started with Remote Control requested: look for it in the Claude app as <product> Product Lead. Its conversation is stored on Anthropic's servers while it is connected. Attach to it once to answer its first prompt.",
+  "product-lead-started": "Start requested. The product's card shows what the Product Lead is doing now.",
+  "product-lead-started-remote": "Start requested, with Remote Control: look for it in the Claude app as <product> Product Lead. Its conversation is stored on Anthropic's servers while it is connected. The product's card shows what it is doing now.",
   "product-lead-stopped": "The Product Lead session was stopped.",
   "product-lead-remote": "The Product Lead did not start: Remote Control was requested but your Claude Code settings would switch it off, or turn it on although it was not requested. Run studio product start in a terminal to see which setting.",
   "product-lead-brief": "The Product Lead did not start: fill in the brief first.",
@@ -228,6 +230,7 @@ const TOASTS = {
   "product-lead-user-allow": "The Product Lead did not start: your Claude Code user settings allow tools beyond MCP. Run studio product start in a terminal to see which rules.",
   "product-lead-user-settings": "The Product Lead did not start: your Claude Code user settings file could not be read. Run studio product start in a terminal to see why.",
   "product-lead-failed": "The Product Lead command did not succeed. Run it in a terminal to see why.",
+  "product-lead-died": "The Product Lead did not start: its session ended as soon as it began.",
   "product-lead-hooks-off": "The Product Lead did not start: Claude Code hooks are switched off in your settings or by policy, so the checks guard would not run. Run studio product start in a terminal to see which setting.",
   "product-lead-accepted": "Accepted the check files as they are now. The Product Lead's check commands run without asking until they change again.",
   "product-lead-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
@@ -249,8 +252,26 @@ const TOASTS = {
   "cost-saved": "Cost saved as a new revision.",
   "cost-ended": "Cost ended.",
 };
+// The toasts that report a failure or a refusal: shown as errors (role alert, they stay until dismissed).
+const ERROR_TOASTS = new Set(["product-lead-remote", "product-lead-brief", "product-lead-cap", "product-lead-login", "product-lead-user-allow", "product-lead-user-settings", "product-lead-failed", "product-lead-died", "product-lead-hooks-off", "product-lead-accept-stale", "product-lead-accept-failed", "research-daily-cap", "research-login", "research-mcp", "research-brief", "research-failed", "withdrawn-unsent"]);
+// What a failed Start planning, Stop or Accept said, per product, for the toast after the redirect: the command's
+// own message (studio product start --json carries one for every failure), else the last line it printed; one
+// line, control characters removed, the home folder as ~, at most 200 characters, escaped where it is shown.
+// Kept FAILURE_MS, and shown only with the toast code it was recorded for.
+const FAILURE_MS = 10 * 60_000;
+const DIED_PREFIX = "The Product Lead session ended at once: ";
+export function failureLine(r, out) {
+  const last = (t) => String(t ?? "").split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "";
+  let line = typeof out?.message === "string" && out.message.trim() ? out.message : r?.timedOut ? `it did not finish within ${PRODUCT_LEAD_TIMEOUT_MS / 1000} s` : last(r?.stderr) || last(r?.stdout);
+  if (line.startsWith(DIED_PREFIX)) line = line.slice(DIED_PREFIX.length);
+  const home = homedir();
+  if (home && home.length > 1) line = line.split(home).join("~");
+  return shown(line.replace(/\s+/g, " "), 200).trim();
+}
+// With the line: the toast's own sentence, then what the command said (shown apart, as code).
+const WITH_LINE = { "product-lead-died": "The Product Lead did not start: its session ended as soon as it began. It printed:", "product-lead-failed": "The Product Lead command did not succeed:" };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is product-lead-failed.
-const START_TOASTS = { "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
+const START_TOASTS = { died: "product-lead-died", "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
 const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
 // The fixed toast for each refusal code of `studio product research <name> --json`; any other outcome is research-failed.
 const RESEARCH_TOASTS = { running: "research-running", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
@@ -263,7 +284,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, LESSONS, COSTS];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, PRODUCT_DOCS_VIEW, LESSONS, COSTS];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -526,8 +547,21 @@ export function createServer({
   // Product Lead sessions waiting for input as of the last session read (the home and Products pages).
   async function context(url) {
     const code = url ? url.searchParams.get("done") : null;
-    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
+    let message = code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "";
+    const name = url?.searchParams.get("product") ?? "";
+    const f = message && ERROR_TOASTS.has(code) && NAME_RE.test(name) ? failures.get(name) : undefined;
+    let detail = "";
+    if (f && f.code === code && f.line && Date.now() - f.at < FAILURE_MS) {
+      message = WITH_LINE[code] ?? `${message} It said:`;
+      detail = f.line;
+    }
+    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: message, toastDetail: detail, toastKind: message && ERROR_TOASTS.has(code) ? "error" : "success" };
   }
+  // What the last failed Product Lead action said, per product (productLeadAction writes it).
+  const failures = new Map();
+  // diedLines: product -> what a session that ended at once printed (the last start's own line, while fresh), for
+  // the card's "ended" state.
+  const diedLines = () => new Map([...failures].filter(([, f]) => f.code === "product-lead-died" && f.line && Date.now() - f.at < FAILURE_MS).map(([n, f]) => [n, f.line]));
 
   // readQuestions: every question with its status (lib/director.js state, what `studio questions --json`
   // prints), or null without a state folder or when the store cannot be read.
@@ -701,6 +735,7 @@ export function createServer({
       const productLeadPath = Object.hasOwn(PRODUCT_LEAD_OLD, url.pathname) ? PRODUCT_LEAD_OLD[url.pathname] : url.pathname;
       if (productLeadPath === PRODUCT_LEAD_START || productLeadPath === PRODUCT_LEAD_STOP || productLeadPath === PRODUCT_LEAD_ACCEPT) return productLeadAction(req, res, { pathname: productLeadPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (url.pathname === RESEARCH_VIEW) return researchPageRoute(req, url, html, text, page);
+      if (url.pathname === PRODUCT_DOCS_VIEW) return productDocsRoute(req, url, html, text, page);
       if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
@@ -756,7 +791,8 @@ export function createServer({
         if (url.pathname === COSTS) return costsView(html, ctx, { filter: parseCostFilter((k) => url.searchParams.get(k)) });
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
         if (url.pathname === NEW_PRODUCT) return newProduct(html, ctx);
-        if (url.pathname === CREATED) return html(200, createdPage(ctx, createdResult(url.searchParams.get("r"))));
+        // The old result page: its address (a tab opened before an update) goes on to the product's card.
+        if (url.pathname === CREATED) return send(303, "text/plain; charset=utf-8", "", { Location: createdLocation(url.searchParams.get("r")) });
         return settings(html, ctx);
       }
 
@@ -902,6 +938,17 @@ export function createServer({
     if (path === "/architecture" && url.searchParams.get("tour") === "1") q.set("tour", "1");
     if (path === LESSONS) for (const [k, v] of new URLSearchParams(filterQuery(parseLessonFilter((k) => url.searchParams.get(k))))) q.set(k, v);
     if (path === COSTS) for (const [k, v] of new URLSearchParams(costQuery(parseCostFilter((k) => url.searchParams.get(k))))) q.set(k, v);
+    // A product's research and documents: the product (and document, repository) they show, validated the way their
+    // routes read them, so a link opened from the phone lands on that page.
+    // Without a valid one they would only answer 400: the Products page instead.
+    if (path === RESEARCH_VIEW) {
+      const name = url.searchParams.get("name");
+      return typeof name === "string" && NAME_RE.test(name) && !name.includes("--") ? `${RESEARCH_VIEW}?name=${encodeURIComponent(name)}` : "/products";
+    }
+    if (path === PRODUCT_DOCS_VIEW) {
+      const want = docsRequest(url);
+      return want ? docHref(want.name, want.id, want.repo) : "/products";
+    }
     const query = q.toString();
     return `${path}${query ? `?${query}` : ""}`;
   }
@@ -921,6 +968,13 @@ export function createServer({
   const createdResult = (token) => {
     for (const [k, v] of created) if (Date.now() - v.at > CREATED_MS) created.delete(k);
     return typeof token === "string" && /^[0-9a-f]{32}$/.test(token) ? created.get(token) ?? null : null;
+  };
+
+  // createdLocation: after a create (POST-redirect-GET), the Products page with that product's card in view and a
+  // one-time token that makes the card say it was created (and clear the form's draft). No valid token: the page.
+  const createdLocation = (token) => {
+    const r = createdResult(token);
+    return r ? `/products?created=${token}#product-${r.name}` : "/products";
   };
 
   async function newProduct(html, ctx) {
@@ -950,7 +1004,7 @@ export function createServer({
       const token = randomBytes(16).toString("hex");
       created.set(token, { name: checked.name, worktree: createdFrom(checked.name, r.stdout), at: Date.now() });
       while (created.size > MAX_CREATED) created.delete(created.keys().next().value);
-      return send(303, "text/plain; charset=utf-8", "", { Location: `${CREATED}?r=${token}` });
+      return send(303, "text/plain; charset=utf-8", "", { Location: createdLocation(token) });
     } finally {
       creating = false;
     }
@@ -986,8 +1040,20 @@ export function createServer({
   // "commits"; read from `studio product list --json`, which recomputes it), so the question cards can warn. It runs
   // only when an open question carries an approval binding; otherwise an empty map without running anything.
   async function drifted(list) {
-    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return new Map();
-    return readDrifted(await productList());
+    return (await questionFacts(list)).drifted;
+  }
+
+  // questionFacts LIST -> { drifted, products }: drifted as above; products: Map of the products whose questions get
+  // a "Read the brief" link -> their repository (owner/name, "" when not known). Those with a Product Lead record
+  // (read in-process), and, when the product list runs anyway for drifted, every product it lists. It never runs
+  // the product list only for the links.
+  async function questionFacts(list) {
+    const products = docProducts();
+    if (!Array.isArray(list) || !list.some((q) => q && q.status === "open" && q.approval !== undefined)) return { drifted: new Map(), products };
+    const result = await productList();
+    const r = readProducts(result);
+    if (r.state === "ok") for (const p of r.products) if (!products.has(p.name) || !products.get(p.name)) products.set(p.name, r.repo);
+    return { drifted: readDrifted(result), products };
   }
 
   // lifecycle: the read-only Product lifecycle page (which = "lifecycle": explanation, diagram, stages) and the
@@ -1016,12 +1082,46 @@ export function createServer({
     if (which === "lifecycle") return html(200, lifecyclePage(model, { ...ctx, needs: needs() }));
     const [list, sessionList] = await Promise.all([productList(), productLeadSessions()]);
     const products = readProducts(list);
+    // A product created a moment ago (the token of its create): its card says so, once. (The Products page is never
+    // prefetched, so only a real page load uses the token up.)
+    const token = url.searchParams.get("created");
+    const made = createdResult(token);
+    if (made) created.delete(token);
     // Each product's research state, read from the state folder in-process (small files, no command).
     const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
     // What each product costs: a read of the ledger only (no approval sync, nothing written on a GET).
     const costs = stateDir && products.state === "ok" ? readProductCosts(stateDir, readQuestions(), localDay(stamp())) : null;
     // The menu's count after this read, not the one from before it.
-    return html(200, productsPage(model, products, { ...ctx, needs: needs(), webUse: readWebUse(sessionList), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+  }
+
+  // docProducts: the products with a Product Lead record (the Product Lead asks their questions) -> the repository it
+  // was started for ("" when its record cannot be read), from the state folder in-process: no command runs for it.
+  const docProducts = () => {
+    const out = new Map();
+    for (const name of knownProductNames([], stateDir)) {
+      let repo = "";
+      try {
+        repo = readTarget(stateDir, name)?.repo ?? "";
+      } catch {
+        repo = ""; // an unreadable record names no repository
+      }
+      out.set(name, typeof repo === "string" ? repo : "");
+    }
+    return out;
+  };
+
+  // productDocsRoute: GET /products/docs?name=<product>[&doc=<id>]: one of the product's documents, read by
+  // `studio product docs <name> <id> --json` (an argument list, never a shell; read-only) and rendered escaped.
+  async function productDocsRoute(req, url, html, text, page) {
+    if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const want = docsRequest(url);
+    if (!want) return await page(400, "Not a product document", "That is not a product name or one of its documents.");
+    const ctx = await context(url);
+    const r = readDocsResult(await studio(["product", "docs", want.name, want.id, ...(want.repo ? ["--repo", want.repo] : []), "--json"], PRODUCTS_TIMEOUT_MS));
+    return html(200, productDocsPage(want.name, want.id, r, { ...ctx, needs: needs() }, want.repo));
   }
 
   // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
@@ -1055,7 +1155,7 @@ export function createServer({
       out = null;
     }
     const done = r.code === 0 && out?.ok === true ? "research-started" : out && Object.hasOwn(RESEARCH_TOASTS, out.code) ? RESEARCH_TOASTS[out.code] : "research-failed";
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#research-${name}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-${name}` });
   }
 
   // productLeadSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
@@ -1098,7 +1198,7 @@ export function createServer({
     const status = board.view();
     const waiting = waitingKinds();
     const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, productLeads: productLeadsWaiting } };
-    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, drifted: await drifted(list) }));
+    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, ...(await questionFacts(list)) }));
   }
 
   // productLeadAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
@@ -1126,6 +1226,7 @@ export function createServer({
         out = null;
       }
       done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "product-lead-started-remote" : "product-lead-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "product-lead-failed");
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now() });
     } else if (url.pathname === PRODUCT_LEAD_ACCEPT) {
       // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
       // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
@@ -1139,13 +1240,17 @@ export function createServer({
         out = null;
       }
       done = r.code === 0 && out?.ok === true && out.accepted === true ? "product-lead-accepted" : out?.code === "stale" ? "product-lead-accept-stale" : "product-lead-accept-failed";
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now() });
     } else {
       const r = await studio(["product", "stop", name, ...source], PRODUCT_LEAD_TIMEOUT_MS);
       done = r.code === 0 ? "product-lead-stopped" : "product-lead-failed";
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, null), at: Date.now() });
     }
     forgetSessions(); // the sessions changed: the next view reads them again
-    if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-lead-${name}` });
+    // A failure names the product, so the toast can show what the command said (failures).
+    const about = ERROR_TOASTS.has(done) ? `&product=${name}` : "";
+    if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}${about}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}${about}#product-${name}` });
   }
 
   // readForm: parse a small urlencoded body (at most max bytes). Too large: answer 413 at once, drop the
@@ -1290,7 +1395,7 @@ export function createServer({
       // stays null
     }
     if (!list) return html(502, errorPage("Questions unavailable", "Could not read the Director questions.", ctx, { command: cliCommand(ctx, "questions"), retry: "/questions", current: "questions" }));
-    return html(200, questionsPage(list, { ...ctx, drifted: await drifted(list) }));
+    return html(200, questionsPage(list, { ...ctx, ...(await questionFacts(list)) }));
   }
 
   const redirect = (send, location) => send(303, "text/plain; charset=utf-8", "", { Location: location });

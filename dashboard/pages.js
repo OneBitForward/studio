@@ -1,5 +1,6 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
+import { docHref } from "./product-docs-view.js";
 import { COSTS_ICON, PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
@@ -229,7 +230,7 @@ ${body}
 </main>
 </div>
 </div>
-<div class="ob-toast-region" role="status">${toast(ctx.toast)}</div>
+<div class="ob-toast-region" role="status">${toast(ctx.toast, ctx.toastKind, ctx.toastDetail)}</div>
 <p class="ob-visually-hidden" aria-live="polite" data-announce></p>
 ${LOADING}
 ${dialog ? CONFIRM_DIALOG : ""}
@@ -325,8 +326,9 @@ ${callout("info", head, text, { role: "alert", extra: full ? "" : savedNote(back
 // remoteSessionPage: the hop after a session started on the ts.net address from a cross-site or same-site page
 // load, or for an address that is not a known page (see server.js). No Console content: it moves on at once to
 // `to`, a path and query the server rebuilt from validated parts; anything else (a second slash, a scheme,
-// other characters) goes to the home page.
-export const REMOTE_HOP_RE = /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?(?:\?[A-Za-z0-9_=&-]+)?$/;
+// other characters) goes to the home page. A query may hold dots and percent-encoded bytes (a repository such as
+// owner%2Fname.js); the path may not.
+export const REMOTE_HOP_RE = /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?(?:\?(?:[A-Za-z0-9_.=&-]|%[0-9A-F]{2})+)?$/;
 export function remoteSessionPage(to) {
   if (typeof to !== "string" || !REMOTE_HOP_RE.test(to)) to = HOME;
   const body = `${titlebar("Opening Studio Console")}
@@ -628,8 +630,7 @@ function questionItem(q, ctx, from) {
   return `<li class="ob-card studio-question" data-kind="${kind}">
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${sum.lead}</h2></header>
 <div class="ob-card__body ob-stack">
-${sum.rest}${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
-${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
+>>>>>>> origin/main
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
 ${ref ? withdrawForm(ref, ctx, from) : ""}

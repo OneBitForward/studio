@@ -87,11 +87,23 @@
   .lc-track .is-done .ob-icon { color: var(--arch-live); }
   .lc-track .is-current a { border: 2px solid var(--ob-color-accent); background: var(--arch-tint); color: var(--ob-color-text); font-weight: var(--ob-font-weight-semibold); }
   .lc-track__num { font-variant-numeric: tabular-nums; font-weight: var(--ob-font-weight-bold); }
-  .lc-approvals { display: grid; gap: var(--ob-space-1); margin: 0; padding: 0; list-style: none; }
-  .lc-approvals__gate { color: var(--ob-color-text-secondary); }
+  .lc-approvals { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-1) var(--ob-space-2); margin: 0; padding: 0; list-style: none; }
+  /* The Product Lead's status and Check again share a row; the badge carries the state in words. */
+  .lc-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ob-space-1) var(--ob-space-3); }
+  .lc-lead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ob-space-1) var(--ob-space-2); margin: 0; }
+  .lc-waiting { margin: 0; }
+  .lc-next { display: grid; gap: var(--ob-space-2); justify-items: start; }
+  .lc-next > .ob-code, .lc-next > .lc-more { justify-self: stretch; }
+  /* More info and More: native disclosures; only their own content moves when they open. */
+  .lc-more > summary { cursor: pointer; color: var(--ob-color-text-secondary); width: fit-content; }
+  .lc-more__body { display: grid; gap: var(--ob-space-2); padding-block-start: var(--ob-space-2); }
+  .lc-more__body p { margin: 0; }
   .lc-waiting.is-you { padding: var(--ob-space-2) var(--ob-space-3); border-inline-start: 3px solid var(--ob-color-accent); background: var(--arch-tint); }
   .lc-cost { margin: 0; }
   .lc-research { display: grid; gap: var(--ob-space-2); }
+  .lc-research-line, .lc-docs { margin: 0; }
+  /* A product document's own documents, as a row of links */
+  .lc-doc-links { display: flex; flex-wrap: wrap; gap: var(--ob-space-1) var(--ob-space-4); margin: 0; padding: 0; list-style: none; }
 
   /* The research page: untrusted text, read comfortably; long addresses wrap. */
   .lc-research-page { display: grid; gap: var(--ob-space-4); max-inline-size: 72ch; }

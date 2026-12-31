@@ -17,7 +17,8 @@ export const TMUX = which("tmux");
 export const hasTmux = Boolean(TMUX);
 
 // stubClaude(dir): `claude auth status --json` prints <dir>/auth.json; otherwise it records its environment and
-// arguments and sleeps (or exits at once when <dir>/exit-now exists).
+// arguments and sleeps, or exits at once: with status 0 and no output when <dir>/exit-now exists, and as Claude Code
+// does on a refused argument when <dir>/die-now exists (its text on stderr, status 1).
 function stubClaude(bin, dump) {
   const f = join(bin, "claude");
   writeFileSync(
@@ -27,6 +28,7 @@ if [ "$1" = auth ]; then cat '${dump}/auth.json'; exit 0; fi
 env > '${dump}/env.txt.tmp' && mv '${dump}/env.txt.tmp' '${dump}/env.txt'
 printf '%s\\n' "$@" > '${dump}/argv.txt'
 [ -f '${dump}/exit-now' ] && exit 0
+[ -f '${dump}/die-now' ] && { cat '${dump}/die-now' >&2; exit 1; }
 exec sleep 60
 `,
   );
@@ -92,7 +94,9 @@ export function sandbox({ max } = {}) {
     const err = [];
     use(m);
     // sandboxCheck: Claude Code's sandbox counts as available (a CI runner has no bubblewrap); a test passes its own.
-    const code = await main(argv, { env: { ...env, ...(extra.env ?? {}) }, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), sandboxCheck: () => null, ...extra, ...(extra.env ? { env: { ...env, ...extra.env } } : {}) });
+    // startWatchMs: how long start watches a new session for one that ends at once (3 s outside tests); the stub
+    // exits within milliseconds, so a short watch is enough here (a test of a dying session passes its own).
+    const code = await main(argv, { env: { ...env, ...(extra.env ?? {}) }, cwd: m.root, out: (s) => out.push(s), err: (s) => err.push(s), sandboxCheck: () => null, startWatchMs: 250, ...extra, ...(extra.env ? { env: { ...env, ...extra.env } } : {}) });
     return { code, out: out.join("\n"), err: err.join("\n") };
   }
   async function product(name, { brief = true } = {}) {

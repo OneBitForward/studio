@@ -1,5 +1,5 @@
-// Studio Console: the Validation research of a product. The product card's research block (state, Run research,
-// the terminal command) and the page that shows the stored document. Node built-ins and the studio's own
+// Studio Console: the Validation research of a product. The product card's research parts (its state line, and Run
+// research with the terminal command) and the page that shows the stored document. Node built-ins and the studio's own
 // modules only.
 //
 // The document is untrusted research written by a model from web pages (lib/research-doc.js already removed every
@@ -10,7 +10,7 @@
 import { layout } from "./pages.js";
 import { esc, codeBlock, callout, badge } from "./ui.js";
 import { createHash } from "node:crypto";
-import { readDocument, readStatus } from "../lib/research-state.js";
+import { cleanLine, DAILY_RUNS, readDocument, readStatus } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { normaliseUrl } from "../lib/web-policy.js";
 
@@ -39,11 +39,16 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = "Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; 3 runs a day.";
+export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; ${DAILY_RUNS} runs a day.`;
 
-/** researchBlock(p, status, ctx): the research part of a product card. status undefined: not known (no state folder). */
+/**
+ * researchBlock(p, status, ctx) -> { line, controls }: the research parts of a product card. line: its state as one
+ * status line (not run, running, done with the recommendation and the link to read it, failed with the reason);
+ * controls: the Director's own Run research, with the privacy note and the terminal command (a secondary action, in
+ * the card's More area). status undefined: not known (no state folder): both empty.
+ */
 export function researchBlock(p, status, ctx = {}) {
-  if (status === undefined) return "";
+  if (status === undefined) return { line: "", controls: "" };
   let line;
   if (!status) line = "not run yet";
   else if (status.state === "running") line = `running since ${esc(when(status.startedAt))}`;
@@ -52,10 +57,11 @@ export function researchBlock(p, status, ctx = {}) {
   const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
-  const button = status?.state !== "running" && p.location === "kickoff"
-    ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
+  const controls = status?.state !== "running" && p.location === "kickoff"
+    ? `<div class="lc-research"><p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}</div>`
     : "";
-  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${button}</div>`;
+  const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small lc-research-line">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
+  return { line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>${notes}`, controls };
 }
 
 // inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
@@ -77,8 +83,12 @@ export function inline(text) {
 }
 const plain = (s) => esc(s).replace(/\*\*([^*\n]{1,400})\*\*/g, "<strong>$1</strong>");
 
-/** renderDocument(text) -> HTML of the stored document: every character escaped, a few line shapes recognised. */
-export function renderDocument(text) {
+/**
+ * renderDocument(text, { max }) -> HTML of the stored document: every character escaped, a few line shapes
+ * recognised. max: at most this many lines, each at most this many characters (research documents are checked to
+ * fit; a product document passes Infinity and is shown whole).
+ */
+export function renderDocument(text, { max = 4000 } = {}) {
   const out = [];
   let para = [];
   let listItems = [];
@@ -91,8 +101,8 @@ export function renderDocument(text) {
     listItems = [];
     quote = [];
   };
-  for (const raw of String(text).split("\n").slice(0, 4000)) {
-    const line = raw.slice(0, 4000);
+  for (const raw of String(text).split("\n").slice(0, max)) {
+    const line = raw.slice(0, max);
     let m;
     if (!line.trim()) flush();
     else if ((m = /^(#{1,3}) (.*)$/.exec(line))) {

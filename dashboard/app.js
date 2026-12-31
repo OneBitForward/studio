@@ -199,6 +199,59 @@ document.addEventListener("submit", (ev) => {
   recheckInPlace(form);
 });
 
+// ---------- Products: a card's Check again, in place ----------
+// The form is a plain GET of the Products page (it works without script). With script only that card is fetched
+// again and replaced: the rest of the page, its open disclosures and the scroll position stay. One at a time.
+let refreshing = false;
+document.addEventListener("submit", async (ev) => {
+  const form = ev.target;
+  if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-refresh-card") || ev.defaultPrevented || typeof fetch !== "function" || typeof DOMParser !== "function") return;
+  ev.preventDefault();
+  if (refreshing) return;
+  const m = await client;
+  const part = m.pendingPart(form.dataset.refreshCard);
+  if (!part || part.main) return;
+  refreshing = true;
+  const btn = form.querySelector("button[type=submit]");
+  const label = btn ? btn.textContent : "";
+  if (btn) {
+    btn.setAttribute("aria-disabled", "true");
+    btn.textContent = "Checking";
+  }
+  try {
+    const res = await fetch("/products", { credentials: "same-origin", redirect: "error", cache: "no-store" });
+    if (!res.ok) throw new Error("unexpected answer");
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    const fresh = doc.getElementById(part.id);
+    const old = document.getElementById(part.id);
+    if (!fresh || !old) throw new Error("card gone");
+    const open = [...old.querySelectorAll("details")].map((d) => d.open);
+    const card = document.importNode(fresh, true);
+    card.querySelectorAll("details").forEach((d, i) => (d.open = Boolean(open[i])));
+    card.querySelectorAll("[data-draft-clear]").forEach((el) => el.remove());
+    old.replaceWith(card);
+    const nav = doc.querySelector('.ob-sidebar nav[aria-label="Console"]');
+    if (nav) document.querySelector('.ob-sidebar nav[aria-label="Console"]')?.replaceWith(nav);
+    syncBarCount();
+    card.querySelector("[data-refresh-card] button")?.focus();
+    announce(`Checked again. ${card.querySelector(".lc-lead")?.textContent ?? ""}. ${card.querySelector(".lc-waiting")?.textContent ?? ""}`);
+  } catch {
+    if (btn) {
+      btn.removeAttribute("aria-disabled");
+      btn.textContent = label;
+    }
+    announce("Could not check again. Reload the page.");
+  } finally {
+    refreshing = false;
+  }
+});
+// A product created a moment ago: the address's fragment brings its card into view (and Tab starts there); the
+// notice is announced once more, since a live region present at load is not read by every screen reader.
+{
+  const made = document.querySelector(".lc-product[data-created] .ob-callout--success");
+  if (made) announce(`${made.textContent.trim()} ${made.closest(".lc-product").querySelector(".lc-waiting")?.textContent ?? ""}`);
+}
+
 // ---------- Narrow screens: the menu sheet (a popover opened by the Menu button, no script needed to open) ----------
 // The popover gives Escape, focus return to the button and the top layer. Script adds what it lacks: the page
 // behind is inert while the sheet is open, the sheet is announced as a dialog, a link closes it at once, and a
@@ -443,7 +496,8 @@ addEventListener("pageshow", (ev) => {
 for (const t of document.querySelectorAll("[data-toast]")) {
   const remove = () => t.remove();
   t.querySelector("[data-dismiss]")?.addEventListener("click", remove);
-  setTimeout(remove, 6000);
+  // An error stays until it is dismissed: it says why something did not happen.
+  if (t.dataset.toast !== "error") setTimeout(remove, 6000);
 }
 
 // Architecture page: the logic lives in architecture-client.js (pure, tested); this only touches the DOM.

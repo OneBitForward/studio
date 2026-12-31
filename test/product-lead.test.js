@@ -483,6 +483,10 @@ test("sessions: waiting for input from the hook state, ended when the Product Le
     assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
     await sb.waitFor(join(sb.dump, "env.txt"));
     const dir = join(sb.state, "product-lead", "pantry");
+    // No hook has fired since it started (Claude Code runs none before its folder-trust question): quiet.
+    const fresh = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.equal(fresh.state, "running");
+    assert.equal(fresh.quiet, true);
     assert.equal(hookMain([dir, "pantry", "notify"], { input: () => JSON.stringify({ notification_type: "permission_prompt", message: "Claude needs permission" }), notify: () => {} }), 0);
     const waiting = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
     assert.equal(waiting.state, "waiting for input");
@@ -493,23 +497,117 @@ test("sessions: waiting for input from the hook state, ended when the Product Le
     const working = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
     assert.equal(working.state, "running");
     assert.equal(working.since, undefined);
+    assert.equal(working.quiet, undefined, "a hook fired: no longer quiet");
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
+    // A Product Lead that exits at once: start reports it (not a success), and the session shows as ended.
     writeFileSync(join(sb.dump, "exit-now"), "");
     rmSync(join(sb.dump, "env.txt"));
-    assert.equal((await sb.run(["start", "pantry", "--detach"])).code, 0);
+    const died = await sb.run(["start", "pantry", "--detach"], { startWatchMs: 3000 });
+    assert.notEqual(died.code, 0);
+    assert.match(died.err, /The Product Lead session ended at once: it exited with status 0 and printed nothing/);
     await sb.waitFor(join(sb.dump, "env.txt"));
-    let state;
-    for (let i = 0; i < 100 && state !== "ended"; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      state = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0]?.state;
-    }
-    assert.equal(state, "ended");
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0]?.state, "ended");
     rmSync(join(sb.dump, "exit-now"));
     const again = await sb.run(["start", "pantry", "--detach"]);
     assert.equal(again.code, 0, again.err);
   } finally {
     sb.kill();
   }
+});
+
+test("start: a Product Lead that dies at once fails the start with its last line (sanitised), in text and --json", { skip }, async () => {
+  const sb = sandbox();
+  try {
+    await sb.product("pantry");
+    // What Claude Code 2.1.352 printed when the prompt was read as an --mcp-config value, with a path in the home
+    // folder, a control character and a long tail.
+    writeFileSync(join(sb.dump, "die-now"), `starting\n\nError: MCP config file not found: ${sb.env.HOME}/x/product-lead pantry\u0007 ${"z".repeat(300)}\n\n`);
+    const r = await sb.run(["start", "pantry", "--detach"], { startWatchMs: 3000 });
+    assert.equal(r.code, 1, r.err);
+    const line = /The Product Lead session ended at once: (.*)$/m.exec(r.err)?.[1] ?? "";
+    assert.match(line, /^Error: MCP config file not found: ~\/x\/product-lead pantry z+$/);
+    assert.ok(line.length <= 200, String(line.length));
+    assert.ok(!line.includes(sb.env.HOME), "the home folder is not shown raw");
+    assert.ok(!/[\u0000-\u001f]/.test(line));
+    assert.doesNotMatch(r.out, /started the Product Lead/);
+    // The Console's form: --json, ok false, code died, the same line.
+    const j = await sb.run(["start", "pantry", "--detach", "--json"], { startWatchMs: 3000 });
+    assert.equal(j.code, 1);
+    const out = JSON.parse(j.out);
+    assert.equal(out.ok, false);
+    assert.equal(out.code, "died");
+    assert.match(out.message, /^The Product Lead session ended at once: Error: MCP config file not found: ~\/x/);
+    // The dead session stays listed as ended, and a working start replaces it.
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].state, "ended");
+    rmSync(join(sb.dump, "die-now"));
+    const ok = await sb.run(["start", "pantry", "--detach"], { startWatchMs: 600 });
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].state, "running");
+  } finally {
+    sb.kill();
+  }
+});
+
+test("without a UTF-8 locale (the Console under launchd): sessions are listed, and a dead session is replaced", { skip }, async () => {
+  const sb = sandbox();
+  // The Console service's environment has no LANG or LC_*: tmux then prints a tab in a format as "_".
+  const launchd = { LANG: undefined, LC_ALL: undefined, LC_CTYPE: undefined, TERM: undefined };
+  try {
+    await sb.product("pantry");
+    writeFileSync(join(sb.dump, "die-now"), "Error: the previous start failed\n");
+    assert.equal((await sb.run(["start", "pantry", "--detach"], { startWatchMs: 3000, env: launchd })).code, 1);
+    const listed = JSON.parse((await sb.run(["sessions", "--json"], { env: launchd })).out).sessions;
+    assert.deepEqual(listed.map((x) => [x.name, x.state]), [["pantry", "ended"]], "the dead session is listed without a locale");
+    rmSync(join(sb.dump, "die-now"));
+    const again = await sb.run(["start", "pantry", "--detach", "--json", "--source", "console"], { env: launchd });
+    assert.equal(again.code, 0, again.out);
+    assert.equal(JSON.parse(again.out).ok, true);
+    assert.equal(JSON.parse((await sb.run(["sessions", "--json"], { env: launchd })).out).sessions[0].state, "running");
+    assert.equal(sb.tmux(["list-sessions", "-F", "#{session_name}"]).trim(), "studio-product-pantry", "one session, the new one");
+  } finally {
+    sb.kill();
+  }
+});
+
+test("start --json: an unexpected failure still answers ok false, code error, with its message", { skip }, async () => {
+  const sb = sandbox();
+  try {
+    await sb.product("pantry");
+    const r = await sb.run(["start", "pantry", "--detach", "--json"], { sandboxCheck: () => { throw new TypeError(`cannot read ${sb.env.HOME}/x`); } });
+    assert.equal(r.code, 1);
+    assert.deepEqual(JSON.parse(r.out), { ok: false, code: "error", message: "cannot read ~/x" });
+  } finally {
+    sb.kill();
+  }
+});
+
+test("paneLastLine: the last line worth showing, one line, no raw home folder, at most 200 characters", () => {
+  assert.equal(P.paneLastLine("a\nb\n\n  \nPane is dead (status 1, Thu Dec 31 06:00:00 2026)\n", "/Users/x"), "b");
+  assert.equal(P.paneLastLine("open /Users/x/.claude/settings.json failed", "/Users/x"), "open ~/.claude/settings.json failed");
+  assert.equal(P.paneLastLine("see /home/someone/a and /private/Users/other/b", "/Users/x"), "see ~/a and ~/b");
+  assert.equal(P.paneLastLine("tab\there\u001b[31mred\u202e", undefined), "tab here [31mred");
+  assert.equal(P.paneLastLine("", "/Users/x"), "");
+  assert.equal(P.paneLastLine("y".repeat(500)).length, 200);
+});
+
+test("watchStart: alive for the whole watch resolves; dead or gone refuses with code died", async () => {
+  // listSessions and capture-pane go through tmuxRun; a fake tmux binary keeps this a unit test.
+  const dir = mkdtempSync(join(tmpdir(), "studio-watch-"));
+  const tmux = join(dir, "tmux");
+  writeFileSync(tmux, `#!/bin/sh\ncase "$3" in list-sessions) cat '${dir}/rows' ;; capture-pane) cat '${dir}/capture' ;; esac\n`);
+  chmodSync(tmux, 0o755);
+  const t = { tmux, socket: "s", env: { PATH: "/usr/bin:/bin" } };
+  writeFileSync(join(dir, "rows"), "studio-product-pantry|1700000000|0|\n");
+  writeFileSync(join(dir, "capture"), "");
+  await P.watchStart(t, "pantry", { ms: 150 });
+  writeFileSync(join(dir, "rows"), "studio-product-pantry|1700000000|1|2\n");
+  writeFileSync(join(dir, "capture"), "Error: bad flag\nPane is dead (status 2)\n");
+  await assert.rejects(P.watchStart(t, "pantry", { ms: 150 }), (e) => e.code === "died" && e.message === "The Product Lead session ended at once: Error: bad flag");
+  writeFileSync(join(dir, "capture"), "\n");
+  await assert.rejects(P.watchStart(t, "pantry", { ms: 150 }), /exited with status 2 and printed nothing/);
+  writeFileSync(join(dir, "rows"), "");
+  await assert.rejects(P.watchStart(t, "pantry", { ms: 150 }), /tmux closed it before its output could be kept/);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("start without --detach attaches in the foreground; the next steps of new name the start command", { skip }, async () => {

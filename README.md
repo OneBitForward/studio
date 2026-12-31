@@ -43,7 +43,7 @@ bin/studio update    # pull the latest harness and re-apply every step
 
 ## Daily use
 
-Open Studio Console and fill in the new product form on the Product lifecycle page. Choose Start planning on the product's card, and the Product Lead starts working. Then answer on the Needs you page, which is where the Console opens: questions, and Product Leads waiting for you. The same flow works from the terminal:
+Open Studio Console and fill in the new product form on the Product lifecycle page. The Console opens the product's card: choose Start the Product Lead there, and it starts working. Then answer on the Needs you page, which is where the Console opens: questions, and Product Leads waiting for you. The same flow works from the terminal:
 
 ```sh
 studio product new <name>        # a worktree, the brief, the spec and the stage tracker
