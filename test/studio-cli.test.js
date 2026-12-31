@@ -401,7 +401,7 @@ test("update warns about running Product Lead sessions (stop before, start after
   const fake = join(dir, "fakebin");
   mkdirSync(fake);
   // A fake tmux that lists two Product Lead sessions, one of them ended, and an unrelated session.
-  writeFileSync(join(fake, "tmux"), `#!/bin/sh\ncase "$*" in *list-sessions*) printf 'studio-product-pantry\\t1767000000\\t0\\nstudio-product-atlas\\t1767000000\\t1\\nother\\t1\\t0\\n' ;; esac\nexit 0\n`);
+  writeFileSync(join(fake, "tmux"), `#!/bin/sh\ncase "$*" in *list-sessions*) printf 'studio-product-pantry|1767000000|0|\\nstudio-product-atlas|1767000000|1|0\\nother|1|0|\\n' ;; esac\nexit 0\n`);
   chmodSync(join(fake, "tmux"), 0o755);
   const home = join(dir, "home");
   mkdirSync(home);
