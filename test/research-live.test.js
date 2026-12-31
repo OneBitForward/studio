@@ -19,7 +19,7 @@ function fakeClaude(session) {
   chmodSync(f, 0o755);
   return f;
 }
-const GOOD = `fs.writeFileSync("searches.jsonl", JSON.stringify({ query: "document expiry reminder apps" }) + "\\n"); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 2, results: 3 }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); fs.writeFileSync("refused.jsonl", JSON.stringify({ tool: "WebSearch", reason: "the research uses mode \\"standard\\" only", keys: ["mode"] }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+const GOOD = `fs.writeFileSync("searches.jsonl", JSON.stringify({ query: "document expiry reminder apps" }) + "\\n"); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 2, results: 3 }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); fs.writeFileSync("refused.jsonl", JSON.stringify({ tool: "WebSearch", reason: "the research uses mode \\"standard\\" only", keys: ["mode"] }) + "\\n"); out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "secret" } }, { type: "tool_use", name: "WebFetch" }] } }); out({ type: "result", subtype: "success", result: ANSWER });`;
 
 function world() {
   const st = tmp("studio-rl-st-");
@@ -55,7 +55,8 @@ test("research-live: a good run passes every step with the real launch, the rese
   assert.equal(code, 0, lines.join("\n"));
   assert.deepEqual(lines.map((l) => l.slice(4, 8)).slice(0, 6), ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS"]);
   assert.match(lines[1], /1 call accepted by the hook, 1 answered with results, 2 searches run by the service/);
-  assert.match(lines[3], /refused calls: 1 \(the research uses mode "standard" only\)/);
+  assert.match(lines[3], /refused calls: 1 \(the research uses mode "standard" only\); tool calls the model made: WebSearch 1, WebFetch 1$/);
+  assert.ok(!lines.join("\n").includes("secret"), "never a tool input");
   assert.match(lines[4], /10 of 10 headings, 1 source read in this run/);
   assert.match(lines.at(-1), /^selftest research-live: PASS \(6 of 6 steps/);
   const a = JSON.parse(readFileSync(w.argsFile, "utf8"));

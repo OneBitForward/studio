@@ -179,5 +179,6 @@ test("analystPrompt: who builds the product and what it costs, with and without 
   assert.equal(buildCost("€108 / month (shared)"), "€108 / month (shared)");
   assert.equal(buildCost(108), null);
   assert.equal(buildCost("a\u202eb"), null);
-  assert.match(analystPrompt(caps), /WebSearch, a query only, no domain filters\) and a page reader \(WebFetch\)/);
+  assert.match(analystPrompt(caps), /WebSearch: a query, with mode "standard" when the tool asks for a mode; no domain filters\) and a page reader \(WebFetch\)/);
+  assert.match(analystPrompt(caps), /A search result is a list of pages, not a source: .* a run that reads no page is not stored/);
 });

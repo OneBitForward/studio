@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { emptyMcpConfig, TOOLS } from "../lib/research-backend.js";
+import { emptyMcpConfig, keyName, TOOLS } from "../lib/research-backend.js";
 import { analystInput, analystPrompt, buildDocument, HEADINGS, sha256 } from "../lib/research-doc.js";
 import { assertLoggedIn, assertSafeResearchLaunch, checkInit, findClaude, researchArgs, researchSessionEnv, researchSettings, runSession } from "../lib/research.js";
 import { configDir, privateDir, readSmall, researchRoot } from "../lib/research-state.js";
@@ -131,22 +131,29 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     writeFileSync(mcpFile, `${JSON.stringify(mcp)}\n`, { mode: 0o600 });
     let init = null;
     let buf = "";
+    const used = {}; // tool calls the model made, by tool name (names only, never inputs)
+    let denials = [];
     const r = await runSession({
       claude: bin, args, env: researchSessionEnv(env, configDir(stateDir)), cwd: dir, input: analystInput(cfg.brief), timeoutMs: TIMEOUT_MS,
       spawnFn: (cmd, a, o) => {
         const c = spawn(cmd, a, o);
         c.stdout.on("data", (d) => {
-          if (init) return;
           buf += d;
-          for (const l of buf.split("\n")) {
+          const parts = buf.split("\n");
+          buf = parts.pop().slice(-4 * 1024 * 1024);
+          for (const l of parts) {
+            let ev;
             try {
-              const ev = JSON.parse(l);
-              if (ev?.type === "system" && ev.subtype === "init") init = ev;
+              ev = JSON.parse(l);
             } catch {
-              // not a whole event line yet
+              continue;
             }
+            if (!init && ev?.type === "system" && ev.subtype === "init") init = ev;
+            if (ev?.type === "assistant" && Array.isArray(ev.message?.content)) {
+              for (const b of ev.message.content) if (b?.type === "tool_use") used[keyName(b.name)] = (used[keyName(b.name)] ?? 0) + 1;
+            }
+            if (ev?.type === "result" && Array.isArray(ev.permission_denials)) denials = ev.permission_denials.map((x) => keyName(x?.tool_name ?? "?")).slice(0, 20);
           }
-          if (buf.length > 1024 * 1024) buf = "";
         });
         return c;
       },
@@ -160,10 +167,11 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     step(calls >= 1 && answered >= 1, `search: ${calls} call${calls === 1 ? "" : "s"} accepted by the hook, ${answered} answered with results, ${ran} searches run by the service`);
     const opened = lines(join(dir, "opened.jsonl")).map((o) => normaliseUrl(o.url)).filter(Boolean);
     const failed = lines(join(dir, "failed.jsonl")).length;
-    step(opened.length >= 1, `pages: ${opened.length} read, ${failed} could not be read`);
+    const tried = lines(join(dir, "fetches.jsonl")).length;
+    step(opened.length >= 1, `pages: ${tried} page-read call${tried === 1 ? "" : "s"} accepted by the hook, ${opened.length} read, ${failed} could not be read`);
     const refused = lines(join(dir, "refused.jsonl"));
     const reasons = [...new Set(refused.map((l) => String(l.reason ?? "").slice(0, 160)))];
-    step(true, `refused calls: ${refused.length}${reasons.length ? ` (${reasons.join("; ")})` : ""}`);
+    step(true, `refused calls: ${refused.length}${reasons.length ? ` (${reasons.join("; ")})` : ""}; tool calls the model made: ${Object.entries(used).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}${denials.length ? `; denied by Claude Code: ${denials.join(", ")}` : ""}`);
     let docOk = false;
     let docDetail = r.reason ? `the session ended ${r.reason}${r.detail ? ` (${String(r.detail).slice(0, 160)})` : ""}` : "";
     if (!r.reason) {
