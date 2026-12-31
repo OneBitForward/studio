@@ -167,7 +167,10 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   }
   const web = W.readWebLog(dir);
   assert.deepEqual(web.filter((e) => e.decision === "refused").map((e) => e.tool), ["fetch", "search"]);
-  assert.deepEqual(W.webUse(dir), { searches: 1, reads: 2, refused: 2 });
+  // Both pages were cut to their allowance: 5000 + 20000 characters, plus what the search brought in.
+  const use = W.webUse(dir);
+  assert.deepEqual({ ...use, chars: undefined }, { searches: 1, reads: 2, refused: 2, refusedCap: false, chars: undefined });
+  assert.ok(use.chars > 25000 && use.chars < 25300, String(use.chars));
 
   // A web hook that never answers (killed at its timeout): the harness's PermissionRequest hook refuses the call.
   const stalled = structuredClone(settings);

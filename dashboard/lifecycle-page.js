@@ -290,11 +290,12 @@ function readPending(v) {
   return { files: [...v.files], more: v.more, digest: v.digest };
 }
 
-// readWeb: the sessions entry's web part ({searches, reads, refused} of the current session), or null.
+// readWeb: the sessions entry's web part ({searches, reads, refused, refusedCap, chars} of the current session), or null.
 function readWeb(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const n = (k) => Number.isSafeInteger(v[k]) && v[k] >= 0 && v[k] <= 1e6;
-  return n("searches") && n("reads") && n("refused") ? { searches: v.searches, reads: v.reads, refused: v.refused } : null;
+  const n = (k, max = 1e6) => Number.isSafeInteger(v[k]) && v[k] >= 0 && v[k] <= max;
+  if (!(n("searches") && n("reads") && n("refused"))) return null;
+  return { searches: v.searches, reads: v.reads, refused: v.refused, refusedCap: v.refusedCap === true, ...(n("chars", 1e9) ? { chars: v.chars } : {}) };
 }
 
 // readWebUse: name -> {searches, reads, refused}, the web use of each listed session that has a record.
@@ -306,7 +307,9 @@ export function readWebUse(result) {
 // webLine: the card's web line: the current session's counts and the command that shows every query and address.
 export function webLine(name, web, ctx) {
   if (!web) return "";
-  return `<p class="small"><strong>Web:</strong> ${esc(plural(web.searches, "search", "searches"))}, ${esc(plural(web.reads, "page read", "pages read"))}${web.refused ? `, ${esc(String(web.refused))} refused` : ""} in this session.</p>${cmd(`studio product web-log ${name}`, ctx, "See what it searched and read")}`;
+  const refused = web.refusedCap ? `, ${esc(String(web.refused))} refused (its limit: further calls are refused)` : web.refused ? `, ${esc(String(web.refused))} refused` : "";
+  const chars = Number.isSafeInteger(web.chars) && web.chars > 0 ? `, ${esc(plural(web.chars, "character", "characters"))}` : "";
+  return `<p class="small"><strong>Web:</strong> ${esc(plural(web.searches, "search", "searches"))}, ${esc(plural(web.reads, "page read", "pages read"))}${chars}${refused} in this session.</p>${cmd(`studio product web-log ${name}`, ctx, "See what it searched and read")}`;
 }
 
 // readGuards: name -> { guard, pending } for the Lifecycle page's cards (empty when the sessions cannot be read).

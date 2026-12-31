@@ -223,7 +223,7 @@ test("start: with a planted user MCP server and allow rules, the session gets on
     assert.ok(existsSync(join(dir, "web", "sessions", hook.session)));
     // The listing carries the current session's counts for the card.
     const list = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions;
-    assert.deepEqual(list[0].web, { searches: 0, reads: 0, refused: 0 });
+    assert.deepEqual(list[0].web, { searches: 0, reads: 0, refused: 0, refusedCap: false, chars: 0 });
     assert.equal((await sb.run(["stop", "pantry"])).code, 0);
     // Not installed: no server at all, and the note says how to get them.
     rmSync(join(sb.dump, "argv.txt"));
@@ -324,7 +324,10 @@ test("hook: a page is read only from this session's own search results or a docu
     const log = W.readWebLog(s.dir);
     assert.ok(log.some((e) => e.tool === "fetch" && e.decision === "read" && e.url === "https://shop.example.org/pricing"));
     assert.ok(log.some((e) => e.tool === "other" && e.decision === "refused"));
-    assert.deepEqual(W.webUse(s.dir), { searches: 1, reads: 1, refused: log.filter((e) => e.decision === "refused").length });
+    // Counts come from the session's quota records: pages allowed (3), characters read or still reserved.
+    const use = W.webUse(s.dir);
+    assert.deepEqual({ ...use, chars: undefined }, { searches: 1, reads: 3, refused: log.filter((e) => e.decision === "refused").length, refusedCap: false, chars: undefined });
+    assert.ok(use.chars > 0);
     assert.ok(W.formatWebLog(log).some((l) => / fetch {2}allowed +https:\/\/developer\.mozilla\.org\//.test(l)));
   } finally {
     rmSync(s.base, { recursive: true, force: true });
@@ -678,7 +681,8 @@ test("web log: rotated at its size bound, read back from both files; studio prod
     const out = [];
     const env = { STUDIO_STATE_DIR: join(s.base, "state"), PATH: process.env.PATH };
     assert.equal(await main(["web-log", "pantry"], { env, out: (x) => out.push(x), err: () => {} }), 0);
-    assert.match(out.join("\n"), /current session: 1 searches, 0 pages read, 1 refused[\s\S]*search allowed  "old entry"[\s\S]*fetch  refused/);
+    // The log alone drives no counts (they come from the session's quota records, empty here).
+    assert.match(out.join("\n"), /current session: 0 searches, 0 pages read, 0 characters, 0 refused[\s\S]*search allowed  "old entry"[\s\S]*fetch  refused/);
     const json = [];
     assert.equal(await main(["web-log", "pantry", "--json", "--limit", "1"], { env, out: (x) => json.push(x), err: () => {} }), 0);
     const j = JSON.parse(json[0]);
@@ -688,6 +692,53 @@ test("web log: rotated at its size bound, read back from both files; studio prod
     assert.equal(await main(["web-log", "meals"], { env, out: (x) => none.push(x), err: () => {} }), 0);
     assert.deepEqual(none, ["no web use recorded for meals"]);
     for (const bad of [["web-log"], ["web-log", "Bad Name"], ["web-log", "pantry", "--limit", "0"], ["web-log", "pantry", "--limit", "x"]]) assert.equal(await main(bad, { env, out: () => {}, err: () => {} }), 2, bad.join(" "));
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("refusal cap: after 50 refusals one cap line, then every call refused unlogged; counts survive log rotation", () => {
+  const s = session();
+  try {
+    const log = join(s.webDir, W.LOG_FILE);
+    for (let i = 0; i < H.REFUSAL_CAP; i++) assert.equal(decision(H.preToolUse(pre(`mcp__other__t${i}`, {}), s.webDir)), "deny");
+    assert.equal(W.readWebLog(s.dir).length, H.REFUSAL_CAP);
+    // The 51st refusal is logged once as the cap; after it, every call (even one that would be allowed) is refused
+    // without a log line or a count.
+    assert.equal(decision(H.preToolUse(pre("mcp__other__x", {}), s.webDir)), "deny");
+    const capped = W.readWebLog(s.dir);
+    assert.equal(capped.length, H.REFUSAL_CAP + 1);
+    assert.equal(capped.at(-1).why, H.REFUSAL_CAP_WHY);
+    const size = statSync(log).size;
+    for (let i = 0; i < 200; i++) {
+      const a = H.preToolUse(pre(i % 2 ? W.SEARCH_TOOL : "mcp__other__y", { query: "vite config" }), s.webDir);
+      assert.equal(reason(a), H.REFUSAL_CAP_WHY);
+    }
+    assert.equal(statSync(log).size, size, "nothing more is logged");
+    assert.deepEqual(W.webUse(s.dir), { searches: 0, reads: 0, refused: H.REFUSAL_CAP, refusedCap: true, chars: 0 });
+    // The counts come from the session's records: rotating the log away leaves them.
+    rmSync(log);
+    assert.deepEqual(W.webUse(s.dir), { searches: 0, reads: 0, refused: H.REFUSAL_CAP, refusedCap: true, chars: 0 });
+    // A new session starts with a fresh count.
+    W.prepareWebSession(s.dir, { name: "pantry", wt: s.wt, config: s.config });
+    assert.equal(decision(H.preToolUse(pre(W.SEARCH_TOOL, { query: "vite config" }), s.webDir)), "allow");
+    assert.deepEqual({ ...W.webUse(s.dir), chars: 0 }, { searches: 1, reads: 0, refused: 0, refusedCap: false, chars: 0 });
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test("web log: three rotated files are kept and read back, oldest first", () => {
+  const s = session();
+  try {
+    const log = join(s.webDir, W.LOG_FILE);
+    for (let i = 1; i <= 5; i++) {
+      H.appendLog(s.webDir, { ts: `2026-12-30T10:0${i}:00.000Z`, session: s.id, tool: "search", query: `entry ${i}`, decision: "allowed" });
+      writeFileSync(log, `${"x".repeat(W.LOG_ROTATE_BYTES + 10)}\n`, { flag: "a" });
+    }
+    H.appendLog(s.webDir, { ts: "2026-12-30T10:09:00.000Z", session: s.id, tool: "search", query: "entry 6", decision: "allowed" });
+    assert.deepEqual([1, 2, 3, 4].map((i) => existsSync(`${log}.${i}`)), [true, true, true, false]);
+    assert.deepEqual(W.readWebLog(s.dir).map((e) => e.query), ["entry 3", "entry 4", "entry 5", "entry 6"]);
   } finally {
     rmSync(s.base, { recursive: true, force: true });
   }
@@ -720,6 +771,9 @@ test("Console: the card shows the session's web counts and the web-log command; 
   assert.match(html, /2 searches, 1 page read, 3 refused in this session/);
   assert.match(html, /studio product web-log pantry<\/code>/);
   assert.equal(webLine("pantry", undefined, {}), "");
+  const capped = readWebUse(result([{ name: "pantry", state: "running", web: { searches: 1, reads: 2, refused: 50, refusedCap: true, chars: 12000 } }, { name: "meals", state: "running", web: { searches: 0, reads: 0, refused: 0, chars: -5 } }]));
+  assert.match(webLine("pantry", capped.get("pantry"), {}), /1 search, 2 pages read, 12000 characters, 50 refused \(its limit: further calls are refused\) in this session/);
+  assert.deepEqual(capped.get("meals"), { searches: 0, reads: 0, refused: 0, refusedCap: false }, "a malformed character count is dropped");
 });
 
 test("docs and skill: web use for documentation, untrusted pages, caps, refusals reported; the threat model's new bound", () => {
