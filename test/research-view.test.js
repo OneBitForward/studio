@@ -36,13 +36,14 @@ test("card: running, done (with the view link), failed, never run; the button wi
   // The state line and the controls (which the card puts under More) together.
   const parts = researchBlock(P, null, ctx);
   assert.doesNotMatch(parts.line, /<form|DuckDuckGo/, "the line is only the state");
-  assert.match(parts.controls, /DuckDuckGo[^]*<form[^]*Or at a terminal/);
+  assert.match(parts.controls, /Anthropic&#39;s web search[^]*<form[^]*Or at a terminal/);
   assert.deepEqual(researchBlock(P, undefined, ctx), { line: "", controls: "" }, "no state folder: no block");
   const none = rb(P, null, ctx);
   assert.match(none, /<p class="small lc-research-line" id="research-pantry"><strong>Market research:<\/strong> not run yet/);
   assert.match(none, /action="\/products\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
-  assert.match(PRIVACY, /DuckDuckGo/);
+  assert.match(PRIVACY, /Anthropic's web search/);
+  assert.doesNotMatch(PRIVACY, /DuckDuckGo/);
   assert.match(PRIVACY, /cannot recognise every name/, "no promise the harness cannot keep");
   assert.doesNotMatch(PRIVACY, /No names/);
   assert.match(none, /studio product research pantry/);
@@ -61,7 +62,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(page, /id="research-pantry"/);
   assert.match(page, /The Market Analyst is researching the market, or the Product Lead is summarising it/);
   // The Director's own Run research is a secondary action: inside the card's collapsed More, never the lead.
-  assert.match(page, /<details class="lc-more"><summary>More<\/summary>[^]*DuckDuckGo[^]*action="\/products\/research\/start"[^]*<\/details>/);
+  assert.match(page, /<details class="lc-more"><summary>More<\/summary>[^]*Anthropic&#39;s web search[^]*action="\/products\/research\/start"[^]*<\/details>/);
   assert.doesNotMatch(page, /<details class="lc-more" open/);
   assert.doesNotMatch(page, /ob-button--primary[^"]*">Run research/);
 });
@@ -212,4 +213,16 @@ test("research page: the document's short digest, as a Validation question names
   const d = createHash("sha256").update(doc).digest("hex").slice(0, 7);
   assert.match(html, new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>, from the run that finished 2026-12-30 10:00 UTC\\. A Validation question names the same digest`));
   assert.match(researchPage("pantry", doc, { state: "failed", message: "x" }, {}), new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>\\. `), "no run date when the latest run did not write it");
+});
+
+test("researchBlock: the card shows the calls the hook refused, and a no-sources failure with its message", async () => {
+  const { FAILURES } = await import("../lib/research.js");
+  const P = { name: "pantry", location: "kickoff" };
+  const failed = researchBlock(P, { state: "failed", reason: "no-sources", message: FAILURES["no-sources"], refused: { count: 2, reasons: ["the web search takes query and mode only (refused: <b>)", "only https addresses can be read"] } }).line;
+  assert.match(failed, /failed: the Market Analyst read no pages/);
+  assert.match(failed, /; 2 calls refused: the web search takes query and mode only \(refused: &lt;b&gt;\); only https addresses can be read/);
+  assert.ok(!failed.includes("<b>"));
+  const done = researchBlock(P, { state: "done", finishedAt: "2026-12-31T10:00:00Z", recommendation: "go", refused: { count: 1, reasons: [] } }).line;
+  assert.match(done, /recommendation <strong>go<\/strong>; 1 call refused /);
+  assert.doesNotMatch(researchBlock(P, { state: "done", finishedAt: "2026-12-31T10:00:00Z", recommendation: "go" }).line, /refused/);
 });

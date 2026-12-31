@@ -39,7 +39,7 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; ${DAILY_RUNS} runs a day.`;
+export const PRIVACY = `Search queries about this product's market go to Anthropic's web search (Claude Code's own, on the research login's Claude subscription), and the pages found are fetched from this machine and read by Claude. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 search calls (Anthropic's web search may run up to 8 searches for one) and 30 pages; ${DAILY_RUNS} runs a day.`;
 
 /**
  * researchBlock(p, status, ctx) -> { line, controls }: the research parts of a product card. line: its state as one
@@ -54,6 +54,12 @@ export function researchBlock(p, status, ctx = {}) {
   else if (status.state === "running") line = `running since ${esc(when(status.startedAt))}`;
   else if (status.state === "done") line = `done ${esc(when(status.finishedAt))}${RECS.includes(status.recommendation) ? `, recommendation <strong>${esc(status.recommendation)}</strong>` : ""}`;
   else line = `failed: ${esc(String(status.message ?? status.reason ?? "unknown").slice(0, 240))}`;
+  // The calls the hook refused in the run (the status record's refused: a count and the harness's own reasons).
+  const r = status?.refused;
+  if (status && status.state !== "running" && r && Number.isSafeInteger(r.count) && r.count > 0) {
+    const reasons = (Array.isArray(r.reasons) ? r.reasons : []).slice(0, 3).map((x) => cleanLine(String(x)).slice(0, 160)).filter(Boolean);
+    line += `; ${esc(String(r.count))} call${r.count === 1 ? "" : "s"} refused${reasons.length ? `: ${esc(reasons.join("; "))}` : ""}`;
+  }
   const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";

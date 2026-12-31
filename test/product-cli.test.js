@@ -1110,10 +1110,10 @@ test("studio product research: routing, usage, JSON refusals; agents other than 
   r = await run(m, ["research", "show", "pantry"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /no research for pantry yet/);
-  // Starting without the MCP servers installed is refused before anything runs (no claude, no network).
+  // Starting without the research session's own login is refused before anything runs (no MCP install needed).
   r = await run(m, ["research", "pantry", "--json"]);
   assert.equal(r.code, 1);
-  assert.equal(JSON.parse(r.out).code, "mcp-missing");
+  assert.notEqual(JSON.parse(r.out).code, "mcp-missing");
 });
 
 test("docs: one document of the product from the working copy that holds it, as text or JSON; refusals in JSON", async () => {

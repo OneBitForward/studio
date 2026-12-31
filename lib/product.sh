@@ -17,10 +17,11 @@ cmd_product() {
     STUDIO_PRODUCT_LEAD_MAX_SESSIONS="$(config_effective STUDIO_PRODUCT_LEAD_MAX_SESSIONS)" \
     STUDIO_PRODUCT_LEAD_LOCAL_PORTS="$(config_effective STUDIO_PRODUCT_LEAD_LOCAL_PORTS)" \
     STUDIO_PRODUCT_LEAD_REMOTE_CONTROL="$(config_effective STUDIO_PRODUCT_LEAD_REMOTE_CONTROL)" \
-    STUDIO_RESEARCH_MODEL="$(config_effective STUDIO_RESEARCH_MODEL)" env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
+    STUDIO_RESEARCH_MODEL="$(config_effective STUDIO_RESEARCH_MODEL)" STUDIO_BUILD_COST="$(config_effective STUDIO_BUILD_COST)" \
+    env -u NODE_OPTIONS node "$REPO/lib/product.js" "$@"
 }
 
-# step_research_mcp: install the research session's two web MCP servers from config/research-mcp/requirements.txt
+# step_research_mcp: install the two web MCP servers (the Product Lead's web tools) from config/research-mcp/requirements.txt
 # into the state folder (hash-locked, wheels only; lib/research-mcp.js). Skipped when they already match.
 step_research_mcp() {
   if [ "$DRY_RUN" = 1 ]; then
@@ -36,12 +37,12 @@ step_research_mcp() {
   case "$rc" in
     0) return 0 ;;
     3) say "warn    the research MCP servers are not installed: a prerequisite is missing (above; studio doctor shows it too)"; return 0 ;;
-    *) say "warn    the research MCP servers could not be installed (offline?); studio product research needs them"; return 1 ;;
+    *) say "warn    the web MCP servers could not be installed (offline?); the Product Lead's web tools need them"; return 1 ;;
   esac
 }
 
-# doctor_research: the research session's MCP servers match their lockfile, and its own Claude Code login is a
-# subscription one (lib/research.js doctor; read-only, no network).
+# doctor_research: the research session's own Claude Code login is a subscription one, then the locked MCP servers
+# (the Product Lead's web tools) match their lockfile (lib/research.js doctor; read-only, no network).
 doctor_research() {
   if ! have node; then
     info research agents "research session not checked: node is not installed"

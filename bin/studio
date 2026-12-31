@@ -742,8 +742,16 @@ cmd_selftest() {
   have node || { say "node is required: brew install node"; return 1; }
   [ "$DRY_RUN" = 1 ] && { say "studio selftest has no --dry-run" >&2; return 2; }
   case "${1:-}" in
-    product-flow) [ $# -eq 1 ] || { say "usage: studio selftest product-flow"; return 2; } ;;
-    *) say "usage: studio selftest product-flow"; return 2 ;;
+    product-flow) [ $# -eq 1 ] || { say "usage: studio selftest product-flow | research-live"; return 2; } ;;
+    research-live)
+      # The real Market Analyst on a fixed generic topic (selftest/research-live.js; approved, Q-22). It takes no
+      # arguments: never a product name or a brief.
+      [ $# -eq 1 ] || { say "usage: studio selftest research-live (no arguments: the topic is fixed)"; return 2; }
+      state_dir_safe || return 1
+      STUDIO_STATE_DIR="$(state_dir)" env -u NODE_OPTIONS node "$REPO/selftest/research-live.js"
+      return $?
+      ;;
+    *) say "usage: studio selftest product-flow | research-live"; return 2 ;;
   esac
   env -u NODE_OPTIONS node "$REPO/selftest/product-flow.js" "$1"
 }
@@ -810,6 +818,8 @@ Commands:
   selftest    selftest product-flow: the product flow end to end (New product, Start planning with the real claude,
               the card, Stop; the research and reviewer launches) in a throwaway world, PASS/FAIL per step.
               Touches nothing real; needs claude, tmux and Chrome. Run it before merging a product-flow change
+              selftest research-live: the real Market Analyst with real web searches on a fixed generic topic,
+              at most 5 search calls and 5 pages, 5 runs a day, with the research login (approved, Q-22).
   version     Print the short git SHA and date
   help        Show this help
 
