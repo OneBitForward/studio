@@ -69,7 +69,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(page, /The Market Analyst is researching the market, or the Product Lead is summarising it/);
   // The Director's own Run research is a visible secondary button with one short privacy line; the full text and
   // the terminal command are behind More info and the card's disclosure.
-  assert.match(page, /ob-cluster lc-actions"><form method="post" action="\/products\/research\/start"[^]*ob-button--secondary">Run research<\/button><\/form>[^]*<\/div><p class="muted small">Sends searches about the market to Anthropic\.<\/p><details class="lc-more"><summary>More info<\/summary>[^]*Anthropic&#39;s web search/);
+  assert.match(page, /lc-actions"><div class="lc-research"><form method="post" action="\/products\/research\/start"[^]*ob-button--secondary">Run research<\/button><\/form><p class="muted small">Sends searches about the market to Anthropic\.<\/p><details class="lc-more"><summary>What is sent<\/summary>[^]*Anthropic&#39;s web search/);
   assert.match(page, /<summary>(?:More|Terminal commands)<\/summary>[^]*studio product research pantry/);
   assert.doesNotMatch(page, /<details class="lc-more" open/);
   assert.doesNotMatch(page, /ob-button--primary[^"]*">Run research/);
@@ -299,7 +299,7 @@ test("Products card: a failed research run makes Run research again the one main
   const ok = card({ state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 });
   assert.match(ok, /Research done/);
   assert.doesNotMatch(ok, /ob-button--primary">Run research/);
-  assert.match(ok.slice(0, ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /ob-cluster lc-actions[^]*ob-button--secondary">Run research again</);
+  assert.match(ok.slice(0, ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /lc-actions[^]*ob-button--secondary">Run research again</);
   assert.doesNotMatch(ok.slice(ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /action="\/products\/research\/start"/);
 });
 
@@ -317,14 +317,23 @@ test("Products card: failed research while the Product Lead waits keeps one seco
     assert.equal(count(main), 1, "outside More");
     assert.match(main, /Market research:[^]*<form method="post" action="\/products\/research\/start"[^]*ob-button--secondary">Run research again</);
     assert.doesNotMatch(page, /ob-button--primary">Run research/);
+    const acts = /<div class="lc-actions">[^]*?<\/div>\n/.exec(main)?.[0] ?? main;
+    assert.ok(main.indexOf("Sends searches") < main.indexOf('<div class="lc-stop">'), "Stop is after the research button and its privacy line, on its own line");
+    assert.ok(main.indexOf("What is sent") < main.indexOf("lead/stop"), "What is sent stays with the research button");
+    assert.equal((main.match(/<summary>More info<\/summary>/g) ?? []).length, 1, "no second disclosure called More info");
+    assert.ok(acts);
     assert.match(more, /studio product research pantry/, "the terminal command stays in More");
     assert.match(main, /studio product attach pantry/, "the attach command stays the lead action");
   }
   // Running state of the research, done research, and a product outside kickoff: no button under the line.
   assert.equal(count(card({ state: "running", startedAt: "2026-12-31T10:00:00.000Z" })), 0);
   const ok = card({ state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 });
-  assert.equal(count(ok.slice(0, ok.indexOf('<details class="lc-more">'))), 0);
-  assert.equal(count(ok.slice(ok.indexOf('<details class="lc-more">'))), 1);
+  // Completed research: the button is a visible secondary one, outside the card's last disclosure (More or Terminal commands).
+  const last = ok.search(/<details class="lc-more"><summary>(?:More|Terminal commands)<\/summary>/);
+  assert.ok(last > 0, "the card's final disclosure exists");
+  assert.equal(count(ok.slice(0, last)), 1, "the button is on the card, once");
+  assert.equal(count(ok.slice(last)), 0, "and not inside the final disclosure");
+  assert.match(ok.slice(0, last), /ob-button--secondary">Run research again</);
   assert.equal(count(card({ state: "failed", reason: "stalled", message: "x" }, "waiting for input", "main")), 0);
 });
 

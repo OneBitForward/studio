@@ -414,15 +414,18 @@ function primaryBlock(p, next, lead, ctx) {
 // Stop the Product Lead. The lead action (primaryBlock) is above it and is not repeated here.
 function actionsRow(p, next, lead, ctx, research) {
   const a = next.primary;
-  const items = [];
-  if (a?.type !== "research" && research.button) items.push(research.button);
-  if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") items.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false));
-  if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") items.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false));
+  const groups = [];
+  // Run research with its privacy line and What is sent, together under the button.
+  if (a?.type !== "research" && research.button) groups.push(`<div class="lc-research">${research.button}${research.note}</div>`);
+  const row = [];
+  if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") row.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false));
+  if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") row.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false));
   const ref = openRef(p);
-  if (ref && a?.type !== "question") items.push(`<a class="ob-button ob-button--secondary" href="${esc(`/questions#q-${ref}-h`)}">${esc(`Answer ${ref}`)}</a>`);
-  if (lead.state !== "none" && lead.state !== "unknown") items.push(productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop the Product Lead", false).replace("ob-button--secondary", "ob-button--ghost"));
-  if (!items.length) return "";
-  return `<div class="ob-cluster lc-actions">${items.join("")}</div>${a?.type !== "research" ? research.note : ""}`;
+  if (ref && a?.type !== "question") row.push(`<a class="ob-button ob-button--secondary" href="${esc(`/questions#q-${ref}-h`)}">${esc(`Answer ${ref}`)}</a>`);
+  if (row.length) groups.push(`<div class="ob-cluster">${row.join("")}</div>`);
+  // Stop is last, on its own line with space above, quieter than the rest (no confirmation step, as before).
+  if (lead.state !== "none" && lead.state !== "unknown") groups.push(`<div class="lc-stop">${productLeadForm(PRODUCT_LEAD_STOP, p.name, ctx.csrf, "Stop the Product Lead", false).replace("ob-button--secondary", "ob-button--ghost")}</div>`);
+  return groups.length ? `<div class="lc-actions">${groups.join("")}</div>` : "";
 }
 
 // moreBlock: what is left behind the disclosure: terminal commands and explanations, never an action button.

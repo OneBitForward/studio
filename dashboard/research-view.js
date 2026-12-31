@@ -75,7 +75,7 @@ export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
   const can = status?.state !== "running" && p.location === "kickoff";
   const button = can ? `<form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}">${status ? "Run research again" : "Run research"}</button></form>` : "";
   // One short line by the button; the full text of what leaves the machine is behind More info.
-  const note = can ? `<p class="muted small">Sends searches about the market to Anthropic.</p><details class="lc-more"><summary>More info</summary><div class="lc-more__body"><p class="muted small">${esc(PRIVACY)}</p></div></details>` : "";
+  const note = can ? `<p class="muted small">Sends searches about the market to Anthropic.</p><details class="lc-more"><summary>What is sent</summary><div class="lc-more__body"><p class="muted small">${esc(PRIVACY)}</p></div></details>` : "";
   const command = can ? cmd(`studio product research ${p.name}`, ctx, "Or at a terminal") : "";
   const controls = can ? `<div class="lc-research">${button}${note}${command}</div>` : "";
   // A run has no time limit: while it runs, the Director's way to end it (a terminal command, Director only).
