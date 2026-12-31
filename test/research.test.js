@@ -182,6 +182,31 @@ test("init check: exactly the two tools, no skills, slash commands, plugins or e
   assert.match(R.checkInit(null), /not exactly/);
 });
 
+test("init check: the fetch server's own prompt is the one slash command allowed; refusals name what was unexpected", () => {
+  // What Claude Code 2.1.352 reports with the real locked servers (the fetch server defines a `fetch` prompt).
+  assert.equal(R.checkInit({ ...INIT, slash_commands: ["mcp__fetch__fetch"] }), null);
+  const named = [
+    [{ slash_commands: ["mcp__fetch__fetch", "mcp__duckduckgo__search"] }, /^the session has slash commands: mcp__duckduckgo__search$/],
+    [{ slash_commands: ["/mcp__fetch__fetch"] }, /slash commands: \/mcp__fetch__fetch$/],
+    [{ slash_commands: ["mcp__Fetch__fetch"] }, /slash commands: mcp__Fetch__fetch$/],
+    [{ slash_commands: ["review", "mcp__fetch__fetch"] }, /slash commands: review$/],
+    [{ slash_commands: "mcp__fetch__fetch" }, /no slash commands list/],
+    [{ skills: ["deploy"] }, /skills: deploy$/],
+    [{ skills: undefined }, /no skills list/],
+    [{ tools: [...TOOLS, "Bash"] }, /Bash/],
+    [{ plugins: [{ name: "evil", source: "evil@market", path: "/x" }] }, /plugin that is not built into Claude Code: evil@market$/],
+    [{ agents: ["claude", "my-agent"] }, /agents beyond Claude Code's built-in ones: my-agent$/],
+    [{ mcp_servers: [{ name: "duckduckgo", status: "connected" }, { name: "fetch", status: "connected" }, { name: "github", status: "connected" }] }, /it has: duckduckgo, fetch, github$/],
+  ];
+  for (const [over, re] of named) assert.match(R.checkInit({ ...INIT, ...over }) ?? "", re, JSON.stringify(over));
+  // Sanitised and bounded: control characters and markup never reach the status line; at most 200 characters.
+  const ugly = R.checkInit({ ...INIT, slash_commands: ["a\u001b[31m<b>\n", ...Array.from({ length: 50 }, (_, i) => `cmd${i}`.repeat(10))] });
+  assert.ok(ugly.length <= 200, ugly);
+  assert.doesNotMatch(ugly, /[\u0000-\u001f<>]/);
+  assert.match(ugly, /^the session has slash commands: a\?\?31m\?b\?\?, cmd0/);
+  assert.doesNotMatch(R.checkInit({ ...INIT, skills: [{ toString: () => "x" }] }), /[{}"]/);
+});
+
 test("caller: the Director, or the Product Lead of this very product; every other agent or CI session refused", () => {
   assert.equal(R.caller({ PATH: "/bin" }, "pantry"), "director");
   assert.equal(R.caller({ STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", CLAUDECODE: "1" }, "pantry"), "product-lead");
