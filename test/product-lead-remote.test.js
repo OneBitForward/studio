@@ -43,10 +43,10 @@ const settings = () => P.productLeadSettings({ wt: WT, stateDir: ST, dir: `${ST}
 
 test("launch: --remote-control \"<name> Product Lead\" only when requested, before the prompt, everything else unchanged", () => {
   const off = P.claudeArgs("pantry", SETTINGS);
-  assert.deepEqual(off, ["--permission-mode", "default", "--setting-sources", "user", "--settings", SETTINGS, "--name", "studio-product-pantry", "--strict-mcp-config", "--mcp-config", MCP, "/product-lead pantry"]);
+  assert.deepEqual(off, ["--permission-mode", "default", "--setting-sources", "user", "--settings", SETTINGS, "--name", "studio-product-pantry", "--strict-mcp-config", "--mcp-config", MCP, "--", "/product-lead pantry"]);
   assert.deepEqual(P.claudeArgs("pantry", SETTINGS, { remote: false }), off);
   const on = P.claudeArgs("pantry", SETTINGS, { remote: true });
-  assert.deepEqual(on, ["--permission-mode", "default", "--setting-sources", "user", "--settings", SETTINGS, "--name", "studio-product-pantry", "--remote-control", "pantry Product Lead", "--strict-mcp-config", "--mcp-config", MCP, "/product-lead pantry"]);
+  assert.deepEqual(on, ["--permission-mode", "default", "--setting-sources", "user", "--settings", SETTINGS, "--name", "studio-product-pantry", "--remote-control", "pantry Product Lead", "--strict-mcp-config", "--mcp-config", MCP, "--", "/product-lead pantry"]);
   assert.equal(P.remoteName("meal-plan2"), "meal-plan2 Product Lead");
   for (const bad of ["Pantry", "a b", "x;y", "../x", "", "pantry\nProduct Lead", 42, null]) assert.throws(() => P.remoteName(bad), /not a product name/, String(bad));
   assert.throws(() => P.claudeArgs("a b", SETTINGS, { remote: true }), /not a product name/);
@@ -235,7 +235,7 @@ test("start: the setting, --remote and --no-remote decide the launch, the pane's
     assert.match(r.out, /note {4}Remote Control requested: this session will be reachable from your Claude apps \(claude\.ai\/code and the Claude app\) as "pantry Product Lead", and its conversation is stored on Anthropic's servers while it is connected\./);
     assert.equal(r.out.split("\n").filter((l) => l.includes("Remote Control requested")).length, 1, "one note");
     let env = await sb.waitFor(join(sb.dump, "env.txt"));
-    assert.deepEqual(argvOf(sb), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "--remote-control", "pantry Product Lead", "--strict-mcp-config", "--mcp-config", join(dirname(file), "mcp.json"), "/product-lead pantry"]);
+    assert.deepEqual(argvOf(sb), ["--permission-mode", "default", "--setting-sources", "user", "--settings", file, "--name", "studio-product-pantry", "--remote-control", "pantry Product Lead", "--strict-mcp-config", "--mcp-config", join(dirname(file), "mcp.json"), "--", "/product-lead pantry"]);
     assert.match(env, /^STUDIO_PRODUCT_LEAD_REMOTE=1$/m);
     assert.match(env, /^STUDIO_AGENT=1$/m);
     assert.ok(!/^(CLAUDE_CODE_DISABLE|ANTHROPIC_|DISABLE_TELEMETRY)/m.test(env), "no variable that switches it off, and no telemetry switch");
