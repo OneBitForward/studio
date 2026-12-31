@@ -1,0 +1,5 @@
+# The gitleaks configuration studio product pr ship uses when gitleaks is installed: gitleaks' own default rules and
+# nothing else. It is passed explicitly, so a .gitleaks.toml or .gitleaksignore in a product repository never weakens
+# the scan of what is about to be pushed (lib/product-pr.js scanSecrets).
+[extend]
+useDefault = true

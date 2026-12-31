@@ -38,6 +38,7 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
     "studio ask *", "studio answer get *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
     "studio product status *", "studio product check *", "studio product preview *", "studio product approval status *", "studio product list", "studio product list *", "studio notify *",
     "studio product commit pantry -m *", "studio product install pantry", "studio product research pantry", "studio product research status pantry", "studio product research show pantry",
+    "studio product pr ship pantry *", "studio product pr status pantry", "studio product pr status pantry --json", "studio product pr findings pantry", "studio product pr next pantry",
     "studio product approval request pantry *", "studio lesson add *", "studio costs list", "studio costs list *",
   ]);
   // Each is an allow rule of the session, so an exclusion never runs anything that would otherwise ask.
@@ -54,6 +55,8 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
   for (const r of ["Bash(studio product commit *)", "Bash(studio product commit pantry -m *)", "Bash(studio product install *)", "Bash(studio product install <name> *)", "Bash(studio product commit <name> *)", "Bash(npm ci --ignore-scripts)", "Bash(git commit -m *)"]) assert.equal(P.allowFamilyOf(r), null, r);
   // Research: this product only, the three exact forms; never another product, never any arguments.
   for (const r of ["Bash(studio product research <name>)", "Bash(studio product research status <name>)", "Bash(studio product research show <name>)"]) assert.equal(P.allowFamilyOf(r), "studio-product-research", r);
+  for (const r of ["Bash(studio product pr ship <name> *)", "Bash(studio product pr status <name>)", "Bash(studio product pr status <name> --json)", "Bash(studio product pr findings <name>)", "Bash(studio product pr next <name>)"]) assert.equal(P.allowFamilyOf(r), "studio-product-pr", r);
+  for (const r of ["Bash(studio product pr merge <name>)", "Bash(studio product pr ship *)", "Bash(studio product pr status <name> *)", "Bash(studio product pr resolve <name>)", "Bash(studio product pr ship <name>*)"]) assert.equal(P.allowFamilyOf(r), null, r);
   for (const r of ["Bash(studio product research *)", "Bash(studio product research <name> *)", "Bash(studio product research pantry)", "Bash(studio product research login)", "Bash(studio product research status *)", "Bash(studio product research show <name> *)"]) assert.equal(P.allowFamilyOf(r), null, r);
 });
 
