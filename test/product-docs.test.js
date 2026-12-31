@@ -4,7 +4,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DOC_MAX, docsPresent, openedInside, readDoc, terminalText } from "../lib/product-docs.js";
@@ -115,8 +115,9 @@ test("lib: after the open, the descriptor must be the file at the real path, ins
   // The open reached a file elsewhere (a folder on the way was a link at that moment): refused.
   assert.equal(openedInside(opened(join(elsewhere, "docs", "products", "pantry", "brief.md")), path, root, "pantry"), false);
   // The file was replaced after the open (another inode at the path now): refused.
+  // (Moved aside, not deleted: Linux reuses a freed inode at once.)
   const before = opened(path);
-  rmSync(path);
+  renameSync(path, join(d, "brief.old"));
   writeFileSync(path, "new");
   assert.equal(openedInside(before, path, root, "pantry"), false);
   // The products folder is now a link elsewhere: the real path is outside the product's real docs folder.
