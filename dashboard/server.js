@@ -46,7 +46,7 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
@@ -71,7 +71,7 @@ import { DIRECTOR_CHANGES, DirectorError, LIMITS, WITHDRAWN, cleanNote, cleanRea
 import { queueWithdrawNotice } from "../lib/notify.js";
 import { ConfirmError, EXPIRY_NOTICE_DAYS, daysLeft } from "../lib/confirmations.js";
 import { confirmRepoCheck, confirmRepoChecks, parseDays } from "../lib/confirm-cli.js";
-import { CREATED, NEW_PRODUCT, checkForm, createdFrom, createdPage, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
+import { CREATED, NEW_PRODUCT, checkForm, createdFrom, failureCommands, failureFrom, formValues, newArgs, newProductPage, readLooks } from "./brief-form.js";
 import { LESSONS, LESSONS_ADD, LESSONS_REMOVE, filterQuery, lessonsPage, parseLessonFilter } from "./lessons-page.js";
 import { LessonError, addLesson, listLessons, removeLesson } from "../lib/lessons.js";
 import { knownProductNames } from "../lib/products-known.js";
@@ -217,8 +217,8 @@ const GALLERY = join(HERE, "vendor", "design-system", "gallery", "index.html");
 // Toasts after a redirect: a fixed code in the URL picks a fixed message; request text is never shown.
 const TOASTS = {
   checked: "Checked again just now.",
-  "product-lead-started": "The Product Lead started. Attach to it to answer its first prompt.",
-  "product-lead-started-remote": "The Product Lead started with Remote Control requested: look for it in the Claude app as <product> Product Lead. Its conversation is stored on Anthropic's servers while it is connected. Attach to it once to answer its first prompt.",
+  "product-lead-started": "Start requested. The product's card shows what the Product Lead is doing now.",
+  "product-lead-started-remote": "Start requested, with Remote Control: look for it in the Claude app as <product> Product Lead. Its conversation is stored on Anthropic's servers while it is connected. The product's card shows what it is doing now.",
   "product-lead-stopped": "The Product Lead session was stopped.",
   "product-lead-remote": "The Product Lead did not start: Remote Control was requested but your Claude Code settings would switch it off, or turn it on although it was not requested. Run studio product start in a terminal to see which setting.",
   "product-lead-brief": "The Product Lead did not start: fill in the brief first.",
@@ -756,7 +756,8 @@ export function createServer({
         if (url.pathname === COSTS) return costsView(html, ctx, { filter: parseCostFilter((k) => url.searchParams.get(k)) });
         if (url.pathname === "/design-system") return html(200, designSystemPage(ctx, vendored));
         if (url.pathname === NEW_PRODUCT) return newProduct(html, ctx);
-        if (url.pathname === CREATED) return html(200, createdPage(ctx, createdResult(url.searchParams.get("r"))));
+        // The old result page: its address (a tab opened before an update) goes on to the product's card.
+        if (url.pathname === CREATED) return send(303, "text/plain; charset=utf-8", "", { Location: createdLocation(url.searchParams.get("r")) });
         return settings(html, ctx);
       }
 
@@ -923,6 +924,13 @@ export function createServer({
     return typeof token === "string" && /^[0-9a-f]{32}$/.test(token) ? created.get(token) ?? null : null;
   };
 
+  // createdLocation: after a create (POST-redirect-GET), the Products page with that product's card in view and a
+  // one-time token that makes the card say it was created (and clear the form's draft). No valid token: the page.
+  const createdLocation = (token) => {
+    const r = createdResult(token);
+    return r ? `/products?created=${token}#product-${r.name}` : "/products";
+  };
+
   async function newProduct(html, ctx) {
     const looks = readLooks(await looksRun());
     return html(looks.state === "error" ? 502 : 200, newProductPage(ctx, { looks }));
@@ -950,7 +958,7 @@ export function createServer({
       const token = randomBytes(16).toString("hex");
       created.set(token, { name: checked.name, worktree: createdFrom(checked.name, r.stdout), at: Date.now() });
       while (created.size > MAX_CREATED) created.delete(created.keys().next().value);
-      return send(303, "text/plain; charset=utf-8", "", { Location: `${CREATED}?r=${token}` });
+      return send(303, "text/plain; charset=utf-8", "", { Location: createdLocation(token) });
     } finally {
       creating = false;
     }
@@ -1016,12 +1024,17 @@ export function createServer({
     if (which === "lifecycle") return html(200, lifecyclePage(model, { ...ctx, needs: needs() }));
     const [list, sessionList] = await Promise.all([productList(), productLeadSessions()]);
     const products = readProducts(list);
+    // A product created a moment ago (the token of its create): its card says so, once. (The Products page is never
+    // prefetched, so only a real page load uses the token up.)
+    const token = url.searchParams.get("created");
+    const made = createdResult(token);
+    if (made) created.delete(token);
     // Each product's research state, read from the state folder in-process (small files, no command).
     const research = stateDir && products.state === "ok" ? readResearch(stateDir, products.products.map((p) => p.name)) : null;
     // What each product costs: a read of the ledger only (no approval sync, nothing written on a GET).
     const costs = stateDir && products.state === "ok" ? readProductCosts(stateDir, readQuestions(), localDay(stamp())) : null;
     // The menu's count after this read, not the one from before it.
-    return html(200, productsPage(model, products, { ...ctx, needs: needs(), webUse: readWebUse(sessionList), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, needs: needs(), leads: readLeads(sessionList), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
@@ -1055,7 +1068,7 @@ export function createServer({
       out = null;
     }
     const done = r.code === 0 && out?.ok === true ? "research-started" : out && Object.hasOwn(RESEARCH_TOASTS, out.code) ? RESEARCH_TOASTS[out.code] : "research-failed";
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#research-${name}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-${name}` });
   }
 
   // productLeadSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
@@ -1145,7 +1158,7 @@ export function createServer({
     }
     forgetSessions(); // the sessions changed: the next view reads them again
     if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-lead-${name}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-${name}` });
   }
 
   // readForm: parse a small urlencoded body (at most max bytes). Too large: answer 413 at once, drop the

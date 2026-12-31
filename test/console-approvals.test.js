@@ -19,15 +19,15 @@ const PRODUCT = { name: "pantry", location: "kickoff", branch: "product/pantry-k
 const ok = (products) => ({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products }), timedOut: false });
 const AT = "2026-12-30T10:00:00.000Z";
 
-test("product card: Approved <date>, Changed since approval, Not approved yet, per gate", () => {
+test("product card: Approved <date> and Changed since approval as compact badges; a gate not approved and not asked is left out", () => {
   const approvals = { spec: { state: "approved", ref: "Q-4", approvedAt: AT }, architecture: { state: "changed", ref: "Q-7", approvedAt: AT, changed: 2 }, launch: { state: "not-approved" } };
   const p = readProducts(ok([{ ...PRODUCT, approvals }]));
   assert.deepEqual(p.products[0].approvals, { spec: { state: "approved", ref: "Q-4", date: "2026-12-30" }, architecture: { state: "changed", ref: "Q-7", date: "2026-12-30" }, launch: { state: "not-approved" } });
   const html = productsPage(MODEL, p, { cli: "studio" });
   assert.match(html, /<ul class="lc-approvals small" aria-label="Approvals of pantry">/);
-  assert.match(html, /<span class="lc-approvals__gate">Spec and prototype:<\/span> <span class="ob-badge[^"]*"><svg[^]*?<\/svg>Approved 2026-12-30<\/span> <span class="muted small">\(Q-4\)<\/span>/);
-  assert.match(html, /Architecture:<\/span> <span class="ob-badge[^"]*"><svg[^]*?<\/svg>Changed since approval — needs a new approval<\/span>/);
-  assert.match(html, /Launch:<\/span> <span class="muted">Not approved yet<\/span><\/li>/);
+  assert.match(html, /<li><span class="ob-badge ob-badge--success"><svg[^]*?<\/svg>Spec and prototype approved 2026-12-30<\/span> <span class="muted small">\(Q-4\)<\/span><\/li>/);
+  assert.match(html, /<span class="ob-badge ob-badge--warning"><svg[^]*?<\/svg>Architecture changed since approval, needs a new approval<\/span>/);
+  assert.doesNotMatch(html, /Launch approved|Not approved yet/, "only approvals that exist or are asked for");
 });
 
 test("product card: anything not in the exact shape is left out; no approvals, no list", () => {
@@ -85,7 +85,7 @@ test("drift: an open approval question whose files changed carries the warning o
   assert.match(confirmAnswerPage(question({ ref: "Q-9", action: "deploy", tier: "dashboard" }), "approve", { csrf: "t", drifted }), warn);
   const html = productsPage(MODEL, readProducts(list), { cli: "studio" });
   assert.match(html, /Q-9 open, files changed since it was asked/);
-  assert.match(html, /<span class="muted">Q-10 waiting for you<\/span>/);
+  assert.match(html, /<svg[^]*?<\/svg>Architecture: Q-10 waiting for you<\/span>/);
 });
 
 test("telegram: a spec or architecture approval question gets the harness's coverage line after the summary", () => {

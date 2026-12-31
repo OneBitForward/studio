@@ -1,4 +1,5 @@
-// New product: the guided brief form (GET/POST /products/new) and its result page (/products/created).
+// New product: the guided brief form (GET/POST /products/new). After a create the server redirects to the
+// product's card on the Products page (/products/created, the old result page, redirects there too).
 // Server-rendered, works without JavaScript. The form writes nothing itself: server.js runs
 // `studio product new <name> [--character C] [--accent A] --brief-stdin` with the brief as JSON on stdin,
 // and lib/product.js is the authority on every rule (name, look, text, limits, structure). The checks here
@@ -10,7 +11,6 @@ import { layout, titlebar, cliCommand } from "./pages.js";
 import { esc, icon, codeBlock, callout } from "./ui.js";
 import { BRIEF_FIELDS, BRIEF_LIMITS, TEMPLATES, briefFromInput, homeAsTilde, normalizeBriefText, render, titleOf, validateName } from "../lib/product.js";
 import { NAME_RE } from "../lib/product-check.js";
-import { PRODUCT_LEAD_START } from "./lifecycle-page.js";
 
 export const NEW_PRODUCT = "/products/new";
 export const CREATED = "/products/created";
@@ -167,9 +167,6 @@ export function failureFrom(r) {
   return { message, output };
 }
 
-/** productLeadCommand(ctx, result): the next step after a product was created, as the Director types it. */
-export const productLeadCommand = (ctx, result) => cliCommand(ctx, `product start ${result.name}`);
-
 // ---------- the page ----------
 
 const fid = (k) => `f-${k}`;
@@ -264,7 +261,7 @@ ${textInput("c_ruled", "Ruled out", "Anything that is out of the question for th
 export function newProductPage(ctx, { looks, values = EMPTY, errors = [], failure = null } = {}) {
   const v = { ...EMPTY, ...values };
   const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/products">Products</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
-  const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares the product's own working copy with this brief, then you start the Product Lead.", above);
+  const head = titlebar("New product", "", "Write the brief for a new product. The studio prepares its own working copy with it. Then you start the Product Lead from its card.", above);
   let notice = "";
   if (looks?.state === "several-repos") {
     notice = callout("info", "More than one product repository is managed", "The Console cannot tell which repository the product belongs to. Create it in a terminal, naming the repository:", {
@@ -325,29 +322,4 @@ export function failureCommands(ctx, { name, character, accent }, timedOut) {
   return timedOut
     ? [["See whether it was created", cliCommand(ctx, `product status ${name}`)], ["Or create it in a terminal, then fill in brief.md there", create]]
     : [["Or create it in a terminal, then fill in brief.md there", create]];
-}
-
-/** createdPage(ctx, result): the product exists and its brief is filled; the next step as a command to copy. */
-export function createdPage(ctx, result) {
-  const above = `<nav class="ob-breadcrumb" aria-label="Breadcrumb"><ol class="ob-breadcrumb__list"><li class="ob-breadcrumb__item"><a href="/products">Products</a></li><li class="ob-breadcrumb__item" aria-current="page">New product</li></ol></nav>`;
-  if (!result) {
-    const body = `${titlebar("New product", "", "", above)}
-${callout("info", "This result is no longer here", "The Console keeps the result of a new product for an hour, until it restarts. Your products and their next steps are on the Products page.", { role: "status" })}
-<p><a class="ob-button ob-button--primary" href="/products">Your products</a></p>`;
-    return layout({ title: "New product", current: "products", body, ctx });
-  }
-  const body = `${titlebar(`${result.name} is ready for the Product Lead`, "", "", above)}
-<span data-draft-clear="${NEW_PRODUCT}" hidden></span>
-${callout("success", "Product created", `The working copy of ${result.name} is ready, with your brief in docs/products/${result.name}/brief.md. Nothing was committed or pushed.`, { role: "status" })}
-<section class="ob-card ob-card__body ob-stack studio-brief__next" aria-labelledby="next-h">
-<h2 id="next-h">Next: start the Product Lead</h2>
-<p>Start planning runs the Product Lead in the background, in the product's working copy, with the studio's permission allowlist; the Product Lead reads your brief and sends you its questions. A new working copy first asks Claude Code's folder-trust question: attach once and answer it (the product's card on the Products page shows the command).</p>
-<form method="post" action="${PRODUCT_LEAD_START}"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(result.name)}"><button type="submit" class="ob-button ob-button--primary">Start planning</button></form>
-<p>Or start it in a terminal on this machine, attached to it:</p>
-${codeBlock(productLeadCommand(ctx, result), { label: "Start the Product Lead" })}
-${result.worktree ? "" : `<p>The studio did not say where the working copy is. This command shows it:</p>${codeBlock(cliCommand(ctx, `product status ${result.name}`), { label: "Find the working copy" })}`}
-<p class="ob-text-secondary">To read or add to the brief first, open <code>docs/products/${esc(result.name)}/brief.md</code> in that folder.</p>
-</section>
-<p class="ob-cluster"><a class="ob-button ob-button--secondary" href="/products">See it in Products</a><a class="ob-link" href="${NEW_PRODUCT}">Start another product</a></p>`;
-  return layout({ title: `${result.name} created`, current: "products", body, ctx });
 }
