@@ -445,7 +445,8 @@ test("coverage: only GitHub Actions check runs count", async () => {
   const cov = (v) => run(PRODUCT, healthyRoutes(PRODUCT, "product", { [path]: v }));
   const N = "quality / coverage-check";
   assert.equal(byId(await cov(ok(crOf({ name: N, conclusion: "failure" }))), "coverage").status, "fail");
-  assert.equal(byId(await cov(ok(crOf({ name: N, status: "in_progress", conclusion: null }))), "coverage").status, "info");
+  // running, but not part of a run in progress on the head: not trusted
+  assert.equal(byId(await cov(ok(crOf({ name: N, status: "in_progress", conclusion: null }))), "coverage").status, "warn");
   assert.equal(byId(await cov(ok(crOf())), "coverage").status, "info");
   assert.equal(byId(await cov(ok({ total_count: 150, check_runs: [] })), "coverage").status, "warn");
   assert.equal(byId(await cov(err("timeout")), "coverage").status, "warn");
@@ -728,9 +729,10 @@ test("the lint gate decides whether other actions are pinned", async () => {
   assert.equal(byId(r, "workflows-other-unpinned").status, "fail");
   r = await goP(lint({ app: { id: 999 } }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn"); // not from GitHub Actions: fall back to the text scan
+  // running in a suite that no run in progress owns: not this check's evidence
   r = await goP(lint({ status: "in_progress", conclusion: null }));
   assert.equal(byId(r, "workflows-other-unpinned").status, "warn");
-  assert.match(byId(r, "workflows-other-unpinned").detail, /still running/);
+  assert.match(byId(r, "workflows-other-unpinned").detail, /could not be tied to the security workflow run in progress/);
   // scan findings stay a failure when the gate has not run
   const bad = file("old.yml", LOOSE_OTHER);
   r = await goP({ ...TEXT, ...listAll([...base2, bad]) });
@@ -939,18 +941,19 @@ test("a second, unpinned caller of a shared workflow makes workflows-pinned fail
   assert.equal(byId(two, "workflows-current").status, "fail");
 });
 
-test("runs still running on the head: main-runs and the run-based checks are at most warn", async () => {
-  const runs = (extra) => ({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success" }, { name: "Security", conclusion: "success" }, { name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150 }, ...extra])) });
+test("runs still running on the head: no new verdict, and an unrelated run does not touch coverage", async () => {
+  const runs = (extra) => ({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, { name: "Slow", status: "in_progress", conclusion: null, workflow_id: 77, id: 150 }, ...extra])) });
   const r = await goP(runs([]));
-  assert.equal(byId(r, "main-runs").status, "warn");
-  assert.match(byId(r, "main-runs").detail, /still running/);
-  for (const id of ["workflows-present", "workflows-pinned", "workflows-current"]) {
-    assert.equal(byId(r, id).status, "warn", id);
-    assert.match(byId(r, id).detail, /still running/);
+  for (const id of ["main-runs", "workflows-present", "workflows-pinned", "workflows-current"]) {
+    assert.equal(byId(r, id).status, "info", id);
+    assert.match(byId(r, id).detail, /First run in progress on ccccccc/, id);
   }
+  assert.equal(byId(r, "coverage").status, "pass", "the coverage check and its run are complete");
+  assert.equal(byId(r, "workflows-other-unpinned").status, "pass", "the gate and the scan are complete");
   // only unfinished runs
   const only = await goP({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Slow", status: "queued", conclusion: null }])) });
-  assert.equal(byId(only, "main-runs").status, "warn");
+  assert.equal(byId(only, "main-runs").status, "info");
+  assert.equal(R.RUN_STUCK_MS, 60 * 60_000);
 });
 
 test("truncated lists (runs, check runs, jobs) never pass", async () => {
@@ -1041,8 +1044,12 @@ test("coverage: limits cap it, and it must belong to a completed push run on the
   assert.equal((await cov({})).status, "pass");
   const base = crOf({ name: "quality / coverage-check", check_suite: { id: SUITE_Q } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } });
   assert.equal((await cov({ [crPath(PRODUCT)]: ok({ ...base, total_count: 250 }) })).status, "warn");
+  // an unrelated run in progress is not the coverage check's evidence
   const pend = await cov({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, { name: "Later", status: "in_progress", conclusion: null }])) });
-  assert.equal(pend.status, "warn");
+  assert.equal(pend.status, "pass");
+  // a run stuck for more than 60 minutes caps it
+  const stuckRun = await cov({ [runsPath(PRODUCT)]: ok(runsOf(PRODUCT, [{ name: "Tests", conclusion: "success", check_suite_id: SUITE_Q }, { name: "Security", conclusion: "success", check_suite_id: SUITE_S }, { name: "Later", status: "in_progress", conclusion: null, run_started_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }])) });
+  assert.equal(stuckRun.status, "warn");
   // a same-named check from another event or run (a suite that no completed push run owns)
   const other = await cov({ [crPath(PRODUCT)]: ok(crOf({ name: "quality / coverage-check", check_suite: { id: 7777 } }, { name: "quality / test", check_suite: { id: SUITE_Q } }, { name: "security / workflow-lint", check_suite: { id: SUITE_S } })) });
   assert.equal(other.status, "warn");
