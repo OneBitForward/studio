@@ -34,7 +34,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
   let m; try { m = JSON.parse(l); } catch { return; }
   if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "1" } } });
   else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: names.split(",").map((n) => ({ name: n, description: n, inputSchema: { type: "object", properties: { query: { type: "string" }, url: { type: "string" }, max_length: { type: "number" } } } })) } });
-  else if (m.method === "tools/call") { appendFileSync(calls, JSON.stringify(m.params) + "\\n"); const page = names === "fetch" ? "P".repeat((m.params.arguments?.max_length ?? 100) + 50) : "1. Pricing\\n   URL: https://shop.example.org/pricing\\n2. Blog\\n   URL: https://blog.example.org/post"; send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: page }] } }); }
+  else if (m.method === "tools/call") { appendFileSync(calls, JSON.stringify(m.params) + "\\n"); if (names === "fetch" && String(m.params.arguments?.url ?? "").includes("/fail")) { send({ jsonrpc: "2.0", id: m.id, result: { isError: true, content: [{ type: "text", text: "Failed to fetch" }] } }); return; } const page = names === "fetch" ? "P".repeat((m.params.arguments?.max_length ?? 100) + 50) : "1. Pricing\\n   URL: https://shop.example.org/pricing\\n2. Blog\\n   URL: https://blog.example.org/post"; send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: page }] } }); }
   else if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
 });
 `;
@@ -119,6 +119,7 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
     { name: W.FETCH_TOOL, input: { url: "https://SHOP.example.org/pricing#plans", max_length: 5000 } },
     { name: W.FETCH_TOOL, input: { url: "https://nodejs.org/api/fs.html" } },
     { name: W.SEARCH_TOOL, input: { query: "which groceries expire this week so nothing" } },
+    { name: W.FETCH_TOOL, input: { url: "https://nodejs.org/fail" } },
   ];
   const log = [];
   const server = await standIn(steps, log);
@@ -158,7 +159,7 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   assert.match(text(8), /never quotes the product's brief, spec or architecture/);
   const lines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   assert.deepEqual(lines(calls("search")).map((c) => c.arguments), [{ query: "react server components caching" }]);
-  assert.deepEqual(lines(calls("fetch")).map((c) => c.arguments), [{ url: "https://shop.example.org/pricing", max_length: 5000 }, { url: "https://nodejs.org/api/fs.html", max_length: 20000 }], "the page reader got the normalised addresses and a max_length, and nothing unseen");
+  assert.deepEqual(lines(calls("fetch")).map((c) => c.arguments), [{ url: "https://shop.example.org/pricing", max_length: 5000 }, { url: "https://nodejs.org/api/fs.html", max_length: 20000 }, { url: "https://nodejs.org/fail", max_length: 20000 }], "the page reader got the normalised addresses and a max_length, and nothing unseen");
   // The stand-in page reader answers 50 characters over max_length: what reaches the model is cut to the
   // allowance (updatedMCPToolOutput), and the ledger holds exactly what was let through.
   for (const [n, max] of [[6, 5000], [7, 20000]]) {
@@ -167,9 +168,11 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   }
   const web = W.readWebLog(dir);
   assert.deepEqual(web.filter((e) => e.decision === "refused").map((e) => e.tool), ["fetch", "search"]);
-  // Both pages were cut to their allowance: 5000 + 20000 characters, plus what the search brought in.
+  // Both pages were cut to their allowance: 5000 + 20000 characters, plus what the search brought in. The failed
+  // page (an MCP error: PostToolUseFailure) settled its 20000 reserved to the 15 characters of its error.
+  assert.ok(web.some((e) => e.decision === "failed" && e.url === "https://nodejs.org/fail"), "the failure hook ran");
   const use = W.webUse(dir);
-  assert.deepEqual({ ...use, chars: undefined }, { searches: 1, reads: 2, refused: 2, refusedCap: false, chars: undefined });
+  assert.deepEqual({ ...use, chars: undefined }, { searches: 1, reads: 3, refused: 2, refusedCap: false, chars: undefined });
   assert.ok(use.chars > 25000 && use.chars < 25300, String(use.chars));
 
   // A web hook that never answers (killed at its timeout): the harness's PermissionRequest hook refuses the call.
@@ -197,7 +200,7 @@ test("web e2e: only the harness's two servers load, the web hook decides, the pa
   const last = JSON.stringify(JSON.parse(log2.at(-1).messages).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((c) => c.type === "tool_result" && c.tool_use_id === "toolu_web_0")?.content ?? "");
   t.diagnostic(`stalled hook: ${last.slice(0, 200)}`);
   assert.ok(last.includes(W.PERMISSION_DENY_MESSAGE), last);
-  assert.equal(lines(calls("fetch")).length, 2, "the page reader was not called");
+  assert.equal(lines(calls("fetch")).length, 3, "the page reader was not called");
 
   // The control: without --strict-mcp-config the planted user and plugin servers do load, so the plant is real.
   const server3 = await standIn([], []);

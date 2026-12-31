@@ -188,6 +188,9 @@ test("launch: settings add the web hook and deny rules; no rule allows an MCP to
   bad((c) => (c.settings.permissions.deny = c.settings.permissions.deny.filter((r) => r !== "mcp__studio-search__fetch_content")), "the search server's page reader");
   bad((c) => (c.settings.disableClaudeAiConnectors = false), "claude.ai connectors");
   bad((c) => delete c.settings.hooks.PermissionRequest, "no PermissionRequest deny");
+  bad((c) => delete c.settings.hooks.PostToolUseFailure, "no PostToolUseFailure web hook");
+  bad((c) => (c.settings.hooks.PostToolUseFailure[0].matcher = "mcp__.*"), "a PostToolUseFailure hook with another matcher");
+  bad((c) => (c.settings.hooks.PostToolUseFailure[0].hooks[0].command = "true"), "a PostToolUseFailure hook that is not the web hook");
   bad((c) => (c.settings.hooks.PermissionRequest[0].hooks[0].command = "printf '%s' '{}'"), "a PermissionRequest hook that does not deny");
   bad((c) => (c.settings.hooks.PermissionRequest[0].matcher = "mcp__studio-fetch__.*"), "a narrower PermissionRequest matcher");
   bad((c) => c.settings.hooks.PermissionRequest.push(structuredClone(c.settings.hooks.PermissionRequest[0])), "two PermissionRequest hooks");
@@ -531,6 +534,50 @@ test("user and managed allow rules that could match the harness's web servers re
     assert.throws(() => P.hooksCheck(env), (e) => e.code === "user-allow" && e.message.includes(`the managed settings file ${dropIn}`) && e.message.includes('"mcp__studio-*"'));
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("character budget: a failed call settles to its error text, a stale reservation expires, an unreadable answer is never passed", () => {
+  const s = session({ caps: { sessionChars: 3000, pageChars: 1000, fetchesPerSession: 30 } });
+  try {
+    const sum = () => readFileSync(join(s.webDir, "sessions", s.id, "chars.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).reduce((n, r) => n + r.chars, 0);
+    const fetch = (id, now) => H.preToolUse(pre(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, id), s.webDir, now);
+    const t0 = Date.now();
+    // PostToolUseFailure: the reservation is settled to the error text's length, once.
+    assert.equal(decision(fetch("toolu_f1", t0)), "allow");
+    assert.equal(sum(), 1000);
+    const fail = { hook_event_name: "PostToolUseFailure", tool_name: W.FETCH_TOOL, tool_use_id: "toolu_f1", tool_input: { url: "https://nodejs.org/api/" }, error: "Connection closed" };
+    assert.equal(H.postToolUseFailure(fail, s.webDir), null);
+    assert.equal(sum(), "Connection closed".length);
+    H.postToolUseFailure(fail, s.webDir);
+    assert.equal(sum(), "Connection closed".length, "settled once");
+    assert.equal(W.readWebLog(s.dir).at(-1).decision, "failed");
+    assert.equal(H.postToolUseFailure({ ...fail, tool_name: "mcp__other__x" }, s.webDir), null);
+    // A call with no answer at all: after RESERVATION_MS its reservation is given back in full, once; a late
+    // answer is then cut to nothing.
+    assert.equal(decision(fetch("toolu_f2", t0)), "allow");
+    assert.equal(decision(fetch("toolu_f3", t0 + H.RESERVATION_MS - 1000)), "allow");
+    const base = "Connection closed".length;
+    assert.equal(sum(), base + 2000);
+    assert.equal(decision(fetch("toolu_f4", t0 + H.RESERVATION_MS + 1)), "allow");
+    assert.equal(sum(), base + 2000, "f2 given back, f4 reserved, f3 not yet expired");
+    const late = H.postToolUse({ ...post(W.FETCH_TOOL, { url: "https://nodejs.org/api/" }, "late page"), tool_use_id: "toolu_f2" }, s.webDir);
+    assert.equal(late.hookSpecificOutput.updatedMCPToolOutput[0].text, H.CUT_NOTE, "a late answer after expiry is cut to nothing");
+    assert.equal(sum(), base + 2000, "and gives nothing back twice");
+    // A settled call is never expired (nothing given back twice), and f3 still settles normally.
+    assert.equal(decision(fetch("toolu_f5", t0 + 2 * H.RESERVATION_MS)), "allow");
+    assert.equal(sum(), base + 2000, "f3 expired (-1000), f5 reserved (+1000); f1, f2 and f4 not touched");
+    // An answer the hook cannot read is replaced by the note alone.
+    assert.equal(decision(fetch("toolu_u1", t0 + 2 * H.RESERVATION_MS)), "allow");
+    for (const response of [{ weird: "x".repeat(50) }, [{ type: "image", data: "AAAA" }], 42]) {
+      const a = H.postToolUse({ hook_event_name: "PostToolUse", tool_name: W.FETCH_TOOL, tool_use_id: "toolu_u1", tool_input: { url: "https://nodejs.org/api/" }, tool_response: response }, s.webDir);
+      assert.deepEqual(a?.hookSpecificOutput?.updatedMCPToolOutput, [{ type: "text", text: H.CUT_NOTE }], JSON.stringify(response));
+    }
+    // A response that is empty is left as it is.
+    assert.equal(decision(fetch("toolu_e1", t0 + 2 * H.RESERVATION_MS)), "allow");
+    assert.equal(H.postToolUse({ hook_event_name: "PostToolUse", tool_name: W.FETCH_TOOL, tool_use_id: "toolu_e1", tool_input: { url: "https://nodejs.org/api/" }, tool_response: [] }, s.webDir), null);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
   }
 });
 
