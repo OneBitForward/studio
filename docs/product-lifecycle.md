@@ -135,6 +135,7 @@ Commands:
 - `studio product research NAME`
 - `studio product research status NAME`
 - `studio product research show NAME`
+- `studio product research stop NAME`
 - `studio product research login`
 - `studio questions --open`
 - `studio product approval status NAME validation`
@@ -144,6 +145,7 @@ In the studio now:
 - Command `studio product research`
 - File `lib/research.js`
 - File `lib/research-hook.js`
+- File `lib/research-seen.js`
 - File `lib/web-policy.js`
 - File `lib/research-doc.js`
 - File `lib/research-backend.js`
@@ -153,7 +155,7 @@ Not built yet:
 
 - A first real run is recorded: Claude Code's built-in web search and page reader, the research session's own subscription sign-in (studio product research login) and the configured model.
 - That run shows real search results reach the hook with their addresses, and pages at those addresses are read.
-- The real model writes the ten-heading document with a go, no-go or change direction recommendation within 15 minutes, 20 searches and 30 pages.
+- The real model writes the ten-heading document with a go, no-go or change direction recommendation researching without a limit on search calls, pages or time (the Director's decision of 2026-12-31) until further searching stops changing the conclusion, and the stall stop (60 minutes without any output) never stops an active run, including the long final answer.
 - The start-up event of a subscription session is checked (its apiKeySource value), and the Director's go or no-go on a real studio product approval request is recorded and verified by studio product approval status and studio product status.
 
 ### 3. Spec and prototype

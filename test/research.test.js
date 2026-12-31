@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../lib/research.js";
@@ -291,23 +291,24 @@ function startCtx(over = {}) {
 }
 const deps = (co) => ({ locateCheckout: () => ({ dir: co, repo: "acme/platform" }), nameHolders: () => [], nameTaken: (n, h) => `taken ${n} ${h.map((x) => x.repo).join()}`, briefState, parseStatus, templates: TEMPLATES });
 
-test("start: the committed brief only, one run at a time, at most ten a day, the Director told", () => {
+test("start: the committed brief only, one run at a time, at most DAILY_RUNS a day, the Director told", () => {
   const co = checkout();
   const { st, ctx, notes } = startCtx();
   const r = R.start({ name: "pantry" }, ctx, deps(co));
   assert.equal(r.by, "director");
   assert.equal(r.status.state, "running");
-  assert.match(notes[0], /^Research for pantry started \(by you; opus; at most 15 minutes, 20 search calls, 30 pages\)/);
+  assert.match(notes[0], /^Research for pantry started \(by you; opus; no limit on searches, pages or time: it runs until the Market Analyst judges the validation complete\)/);
+  assert.doesNotMatch(notes[0], /at most/);
   const job = JSON.parse(readFileSync(join(st, "research", "products", "pantry", "job.json"), "utf8"));
   assert.equal(job.briefSha, createHash("sha256").update(readFileSync(join(st, "research", "products", "pantry", "brief.txt"))).digest("hex"));
   assert.match(readFileSync(join(st, "research", "products", "pantry", "brief.txt"), "utf8"), /A pantry app for families/);
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "running");
+  assert.equal(R_state.DAILY_RUNS, 10, "room for a normal day of re-runs");
   for (let i = 1; i < R_state.DAILY_RUNS; i++) {
     writeStatus(st, "pantry", { state: "failed", reason: "x" });
     R.start({ name: "pantry" }, ctx, deps(co));
   }
   writeStatus(st, "pantry", { state: "failed", reason: "x" });
-  assert.equal(R_state.DAILY_RUNS, 10);
   assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "daily-cap" && /10 times in the last 24 hours \(at most 10\)/.test(e.message));
 });
 
@@ -500,10 +501,85 @@ function fakeClaude(script) {
   chmodSync(f, 0o755);
   return f;
 }
-const session = (script, over = {}) => R.runSession({ claude: fakeClaude(script), args: [], env: { PATH: process.env.PATH }, cwd: tmp(), input: "brief", timeoutMs: 5000, ...over });
+const session = (script, over = {}) => R.runSession({ claude: fakeClaude(script), args: [], env: { PATH: process.env.PATH }, cwd: tmp(), input: "brief", ...over });
 
-test("runSession: the answer on success; stopped on a bad init, a tool outside the two, or the time cap", async () => {
-  assert.deepEqual(await session(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch" }, { type: "tool_use", name: "WebFetch" }] } }); out({ type: "result", subtype: "success", is_error: false, result: ANSWER });`), { reason: null, result: ANSWER, detail: "", notes: [], atInit: false });
+/**
+ * virtualTimers(gapMs): stand-in timers for runSession's stall stop, on a clock of their own. Every time the stall
+ * timer is re-armed (output arrived) the clock first moves on by gapMs, as if that much quiet time had passed
+ * since the previous output; advance(ms) moves it on by hand. Nothing waits in real time.
+ */
+function virtualTimers(gapMs = 0) {
+  let now = 0;
+  let id = 0;
+  let armed = 0;
+  const due = new Map();
+  const advance = (ms) => {
+    now += ms;
+    for (const [k, t] of [...due]) if (t.at <= now) {
+      due.delete(k);
+      t.fn();
+    }
+  };
+  return {
+    advance,
+    now: () => now,
+    armed: () => armed,
+    setTimeout: (fn, ms) => {
+      armed++;
+      due.set(++id, { fn, at: now + ms });
+      return id;
+    },
+    clearTimeout: (k) => {
+      if (due.has(k)) advance(gapMs);
+      due.delete(k);
+    },
+  };
+}
+const until = async (cond) => {
+  for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setImmediate(r));
+  while (!cond()) await new Promise((r) => setTimeout(r, 5));
+};
+
+test("runSession: the stall stop fires on a silent run, and never on an active run however long it takes", async () => {
+  const MIN = 60_000;
+  assert.equal(R.STALL_MINUTES, 60, "long enough for a long final answer, which arrives as one event");
+  // Silent after its init event: still running after 59 quiet minutes, stopped at 60.
+  const quiet = virtualTimers();
+  let settled = false;
+  const p = session(`out(INIT); setInterval(() => {}, 1000);`, { timers: quiet }).then((r) => ((settled = true), r));
+  await until(() => quiet.armed() >= 2);
+  quiet.advance(59 * MIN);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(settled, false, "59 quiet minutes: still running");
+  quiet.advance(1 * MIN);
+  const r = await p;
+  assert.equal(r.reason, "stalled");
+  assert.match(R.FAILURES.stalled, /no activity for 60 minutes/);
+  // Silent from the start (no init event either): stopped too.
+  const mute = virtualTimers();
+  const p2 = session(`setInterval(() => {}, 1000);`, { timers: mute });
+  await until(() => mute.armed() >= 1);
+  mute.advance(60 * MIN);
+  assert.equal((await p2).reason, "stalled");
+  // Active: an event every 59 virtual minutes, for many hours, then the answer: never stopped.
+  const ACTIVE = `out(INIT); let i = 0; const t = setInterval(() => { if (++i < 12) out({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch" }] } }); else { clearInterval(t); out({ type: "result", subtype: "success", result: ANSWER }); } }, 25);`;
+  const busy = virtualTimers(59 * MIN);
+  const ok = await session(ACTIVE, { timers: busy });
+  assert.deepEqual(ok, { reason: null, result: ANSWER, detail: "", notes: [], atInit: false });
+  assert.ok(busy.now() >= 3 * 59 * MIN, `ran ${busy.now() / MIN} virtual minutes, far past the old 15-minute cap`);
+  // The same run with a 61-minute gap between two events is stopped at that gap.
+  const gappy = virtualTimers(61 * MIN);
+  assert.equal((await session(ACTIVE, { timers: gappy })).reason, "stalled");
+  // A custom quiet period is honoured (the worker passes ctx.stallMs through).
+  const short = virtualTimers();
+  const p3 = session(`out(INIT); setInterval(() => {}, 1000);`, { timers: short, stallMs: 5 * MIN });
+  await until(() => short.armed() >= 2);
+  short.advance(5 * MIN);
+  assert.equal((await p3).reason, "stalled");
+});
+
+test("runSession: the answer on success; stopped on a bad init or a tool outside the two", async () => {
+  assert.deepEqual(await session(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch" }] } }); out({ type: "result", subtype: "success", is_error: false, result: ANSWER });`), { reason: null, result: ANSWER, detail: "", notes: [], atInit: false });
   const r1 = await session(`out({ ...INIT, tools: [...INIT.tools, "Bash"] }); setTimeout(() => out({ type: "result", subtype: "success", result: ANSWER }), 3000);`);
   assert.deepEqual([r1.reason, r1.atInit], ["init-unexpected", true]);
   assert.match(r1.detail, /not exactly/);
@@ -517,24 +593,25 @@ test("runSession: the answer on success; stopped on a bad init, a tool outside t
   const r2 = await session(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] } }); setTimeout(() => out({ type: "result", subtype: "success", result: ANSWER }), 3000);`);
   assert.deepEqual([r2.reason, r2.detail], ["tool-outside", "Bash"]);
   assert.equal((await session(`out({ type: "assistant", message: { content: [] } }); setTimeout(() => {}, 3000);`)).reason, "init-unexpected", "no init first");
-  assert.equal((await session(`out(INIT); setInterval(() => {}, 1000);`, { timeoutMs: 400 })).reason, "timeout");
   assert.equal((await session(`out(INIT); out({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" }); process.exit(1);`)).reason, "not-logged-in");
   assert.equal((await session(`out(INIT); out({ type: "result", subtype: "error", is_error: true, result: "Claude usage limit reached" }); process.exit(1);`)).reason, "usage-limit");
   const r3 = await session(`process.stderr.write("boom\\n"); process.exit(3);`);
   assert.deepEqual([r3.reason, r3.detail], ["claude-failed", "boom"]);
-  assert.equal((await session(`out(INIT); out({ type: "result", subtype: "success", result: "  " });`)).reason, "empty-result");
+  assert.equal((await session(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: "  " });`)).reason, "empty-result");
   assert.equal((await session(`process.stdout.write("not json\\n");`)).reason, "init-unexpected");
-  assert.equal((await session(`out(INIT); out({ type: "result", subtype: "success", result: input.includes("brief") ? ANSWER : "" });`)).reason, null, "the brief arrives on stdin");
+  assert.equal((await session(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: input.includes("brief") ? ANSWER : "" });`)).reason, null, "the brief arrives on stdin");
 });
 
 // ---------- the worker ----------
 
+// A fake session line that leaves one search answered with results and one page read, so a run that answers is not a run without sources.
+const READ1 = `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n"); require("fs").writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); `;
 async function startedRun({ script, env = {} } = {}) {
   const co = checkout();
-  const { st, ctx, notes } = startCtx({ claude: fakeClaude(script ?? `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 2 }) + "\\n"); require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`), env });
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(script ?? `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 2 }) + "\\n"); require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); require("fs").writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`), env });
   fakeVenv(st);
   R.start({ name: "pantry" }, ctx, deps(co));
-  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, timeoutMs: 5000 });
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, stallMs: 5000 });
   return { st, notes, co };
 }
 
@@ -544,7 +621,7 @@ test("worker: a good run stores the document in the state folder only, never in 
   assert.equal(s.state, "done");
   assert.equal(s.recommendation, "change direction");
   assert.equal(s.searches, 1);
-  assert.equal(s.fetches, 0);
+  assert.equal(s.fetches, 1);
   assert.equal(s.committed, undefined, "never committed anywhere");
   assert.equal(execFileSync("git", ["-C", co, "log", "--all", "--format=%s"], { encoding: "utf8" }).includes("Validation research"), false);
   assert.equal(existsSync(join(co, "docs/products/pantry/validation.md")), false);
@@ -589,7 +666,7 @@ test("worker: a run stopped at its init event is not counted against the daily l
 });
 
 test("worker: agents, skills or commands beyond the known ones are kept as notes on the run, and the run goes on", async () => {
-  const { st, notes } = await startedRun({ script: `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out({ ...INIT, agents: [...INIT.agents, "web-fetch"], slash_commands: [] }); out({ type: "result", subtype: "success", result: ANSWER });` });
+  const { st, notes } = await startedRun({ script: `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n"); require("fs").writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out({ ...INIT, agents: [...INIT.agents, "web-fetch"], slash_commands: [] }); out({ type: "result", subtype: "success", result: ANSWER });` });
   const s = readStatus(st, "pantry");
   assert.equal(s.state, "done");
   assert.deepEqual(s.notes, ["the session lists agents beyond the known ones: web-fetch"]);
@@ -605,21 +682,469 @@ test("worker: agents, skills or commands beyond the known ones are kept as notes
 
 test("worker: a run the launch check refuses (nothing started) is not counted against the daily limit", async () => {
   const co = checkout();
-  const { st, ctx } = startCtx({ claude: fakeClaude(`out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  const { st, ctx } = startCtx({ claude: fakeClaude(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
   fakeVenv(st);
   R.start({ name: "pantry" }, ctx, deps(co));
   assert.equal(runsToday(st, "pantry"), 1);
   const jobFile = join(st, "research", "products", "pantry", "job.json");
   writeFileSync(jobFile, JSON.stringify({ ...JSON.parse(readFileSync(jobFile, "utf8")), node: "/tmp/it's node" }));
-  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, timeoutMs: 5000 });
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, stallMs: 5000 });
   const s = readStatus(st, "pantry");
   assert.deepEqual([s.state, s.reason], ["failed", "launch"]);
   assert.match(s.message, /not counted against the daily limit$/);
   assert.equal(runsToday(st, "pantry"), 0);
 });
 
+test("worker: thousands of records, past the old 4 MB read limit, are all counted and listed", async () => {
+  // 12,000 searches of 190-character queries (over 2.5 MB), 21,000 pages read records (over 4 MB together with
+  // the padding), 400 failed reads: the counts are exact and every query is in the document.
+  const script = `const fs = require("fs");
+const q = (i) => JSON.stringify({ ts: "2026-12-31T10:00:00.000Z", query: "market " + i + " " + "w".repeat(170) }) + "\\n";
+let a = ""; for (let i = 0; i < 12000; i++) a += q(i); fs.writeFileSync("searches.jsonl", a);
+let b = ""; for (let i = 0; i < 21000; i++) b += JSON.stringify({ ts: "2026-12-31T10:00:00.000Z", url: "https://p" + i + ".example.com/" + "x".repeat(150) }) + "\\n"; fs.writeFileSync("fetches.jsonl", b + "{torn");
+let c = ""; for (let i = 0; i < 400; i++) c += JSON.stringify({ url: "https://f" + i + ".example.com/" }) + "\\n"; fs.writeFileSync("failed.jsonl", c);
+fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://p0.example.com/" }) + "\\n");
+fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 3 }) + "\\n");
+out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const { st } = await startedRun({ script });
+  const s = readStatus(st, "pantry");
+  assert.equal(s.state, "done", s.message);
+  assert.deepEqual([s.searches, s.fetches], [12000, 21000], "exact counts, the torn last line skipped");
+  assert.ok(statSync(join(st, "research", "products", "pantry", "run", "fetches.jsonl")).size > 4 * 1024 * 1024);
+  const doc = readDocument(st, "pantry");
+  assert.match(doc, /Search calls 12000, searches run by the service 1, pages read 21000\./);
+  assert.doesNotMatch(doc, / of \d+/, "no \"of N\" anywhere");
+  assert.match(doc, /one per search call \(12000\)/);
+  assert.match(doc, /^- "market 11999 w+"$/m, "the last query is listed");
+  assert.match(doc, /^- https:\/\/f399\.example\.com\/$/m, "every failed read is listed");
+  assert.match(readStatus(st, "pantry").docSha, /^[0-9a-f]{64}$/);
+  // Counting and reading stay cheap.
+  const t0 = Date.now();
+  assert.equal(R.countRecords(join(st, "research", "products", "pantry", "run", "fetches.jsonl")), 21000);
+  assert.ok(Date.now() - t0 < 2000, `counted in ${Date.now() - t0} ms`);
+  assert.equal(R.countRecords(join(st, "nothing.jsonl")), 0);
+  const dirRec = join(tmp(), "d.jsonl");
+  mkdirSync(dirRec);
+  assert.equal(R.countRecords(dirRec), 0, "not a plain file: no records");
+  // A multi-byte character split across the 1 MB read boundary still parses.
+  const edge = join(tmp(), "e.jsonl");
+  const pad = "a".repeat(1024 * 1024 - 13);
+  writeFileSync(edge, `${JSON.stringify({ q: pad })}\n${JSON.stringify({ q: "é漢字" })}\n`);
+  assert.deepEqual(R.readLines(edge).map((o) => o.q.length), [pad.length, 3]);
+});
+
+test("worker: a run that goes silent is stopped by the stall stop and says so", async () => {
+  const quiet = virtualTimers();
+  const co = checkout();
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(`out(INIT); setInterval(() => {}, 1000);`) });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  const w = R.worker("pantry", { env: ctx.env, notify: ctx.notify, timers: quiet });
+  await until(() => quiet.armed() >= 2);
+  quiet.advance(R.STALL_MINUTES * 60_000);
+  await w;
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason], ["failed", "stalled"]);
+  assert.match(notes.at(-1), /^Research for pantry failed: the Market Analyst session showed no activity for 60 minutes/);
+});
+
+// A worker started for real by start(), whose session is a fake claude that hangs after one search; signals is the
+// worker's SIGTERM source (an EventEmitter, so the test process gets no signal).
+async function hangingRun() {
+  const { EventEmitter } = await import("node:events");
+  const signals = new EventEmitter();
+  const co = checkout();
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(`require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); out(INIT); setInterval(() => {}, 1000);`) });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  const done = R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
+  await until(() => Number.isSafeInteger(readStatus(st, "pantry")?.sessionPid) && existsSync(join(st, "research", "products", "pantry", "run", "searches.jsonl")));
+  return { st, ctx, notes, signals, done };
+}
+const gone = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return e.code === "ESRCH";
+  }
+};
+
+test("stop: the worker ends its session and records stopped with the counts so far; no document; startable again", async () => {
+  const { st, ctx, notes, signals, done } = await hangingRun();
+  const running = readStatus(st, "pantry");
+  assert.equal(running.state, "running");
+  const sessionPid = running.sessionPid;
+  const sent = [];
+  const res = await R.stop("pantry", {
+    env: ctx.env,
+    notify: ctx.notify,
+    command: (pid) => (pid === running.pid ? `/usr/local/bin/node /studio/lib/research-worker.js pantry` : null),
+    kill: (pid, sig) => {
+      sent.push([pid, sig]);
+      if (pid === running.pid && sig === "SIGTERM") signals.emit("SIGTERM");
+    },
+    wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+  });
+  await done;
+  assert.deepEqual(sent, [[running.pid, "SIGTERM"]], "only the worker is signalled, and only once");
+  assert.deepEqual([res.status.state, res.signalled, res.requested], ["stopped", true, true]);
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason, s.searches, s.fetches], ["stopped", "stopped", 1, 0]);
+  assert.equal(s.runId, running.runId);
+  assert.ok(s.finishedAt);
+  assert.equal(readDocument(st, "pantry"), null, "no document is written");
+  await until(() => gone(sessionPid));
+  assert.match(notes.at(-1), /^Research for pantry was stopped by you \(1 search calls, 0 pages so far\); no document was written/);
+  assert.match(R_state.statusLine(s), /^stopped by the Director .* UTC \(1 search calls, 0 pages so far; no document written\)$/);
+  assert.match(R.status("pantry", ctx).line, /^stopped by the Director/);
+  // Not running any more: a second stop is refused, and the product may be researched again.
+  await assert.rejects(R.stop("pantry", { env: ctx.env }), (e) => e.code === "not-running");
+  assert.equal(R.start({ name: "pantry" }, ctx, deps(checkout())).status.state, "running");
+  // A newer run that was stopped lapses a Validation go bound to the older one.
+  assert.match(R_state.researchProvenance.lapse({ stateDir: st, name: "pantry", binding: { run: { id: "0".repeat(16) } } }), /started and is running/);
+  writeStatus(st, "pantry", { ...readStatus(st, "pantry"), state: "stopped" });
+  assert.match(R_state.researchProvenance.lapse({ stateDir: st, name: "pantry", binding: { run: { id: "0".repeat(16) } } }), /started and was stopped/);
+});
+
+test("stop: a worker that does not answer is ended with its session, and the stop is recorded for it", async () => {
+  const { spawn: spawnChild } = await import("node:child_process");
+  const st = tmp("studio-rstop-");
+  const notes = [];
+  // A stand-in session: a detached process group, as runSession starts it.
+  const session = spawnChild(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  session.unref();
+  mkdirSync(join(st, "research", "products", "pantry", "run"), { recursive: true });
+  writeFileSync(join(st, "research", "products", "pantry", "run", "searches.jsonl"), `${JSON.stringify({ query: "a" })}\n${JSON.stringify({ query: "b" })}\n`);
+  writeFileSync(join(st, "research", "products", "pantry", "run", "fetches.jsonl"), `${JSON.stringify({ url: "https://a.example.com/" })}\n`);
+  writeStatus(st, "pantry", { state: "running", token: "t", runId: "r".repeat(16), by: "director", pid: process.pid, sessionPid: session.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  const sent = [];
+  const res = await R.stop("pantry", {
+    env: { STUDIO_STATE_DIR: st, PATH: process.env.PATH },
+    notify: (env, name, text) => notes.push(text),
+    command: (pid) => (pid === process.pid ? "node /x/lib/research-worker.js pantry" : pid === session.pid ? "/opt/homebrew/bin/claude -p --restricted --tools  --strict-mcp-config --mcp-config m" : null),
+    kill: (pid, sig) => {
+      sent.push([pid, sig]);
+      if (pid < 0) process.kill(pid, sig);
+    },
+    wait: () => Promise.resolve(),
+    waitMs: 1000,
+  });
+  assert.deepEqual(sent, [[process.pid, "SIGTERM"], [-session.pid, "SIGKILL"], [process.pid, "SIGKILL"]]);
+  await until(() => gone(session.pid));
+  assert.equal(res.signalled, true);
+  assert.deepEqual([res.status.state, res.status.searches, res.status.fetches, res.status.sessionPid], ["stopped", 2, 1, undefined]);
+  assert.equal(res.status.runId, "r".repeat(16));
+  assert.match(notes.at(-1), /stopped by you \(2 search calls, 1 pages so far\)/);
+});
+
+test("stop: a recorded pid that is no longer the worker or a session is never signalled", async () => {
+  const st = tmp("studio-rstop-");
+  writeStatus(st, "pantry", { state: "running", token: "t", runId: "r".repeat(16), pid: process.pid, sessionPid: process.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  const sent = [];
+  const res = await R.stop("pantry", { env: { STUDIO_STATE_DIR: st }, notify: () => {}, command: () => "/usr/bin/vim notes.txt", kill: (...a) => sent.push(a), wait: () => Promise.resolve(), waitMs: 500 });
+  assert.deepEqual(sent, [], "pid reuse never makes stop signal another process");
+  assert.deepEqual([res.status.state, res.signalled, res.requested], ["stopped", false, true]);
+  // Refusals: agent sessions (any, also this product's own Product Lead), a bad name, a bad state folder.
+  for (const env of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" }, { CI: "true" }]) {
+    await assert.rejects(R.stop("pantry", { env: { STUDIO_STATE_DIR: st, ...env } }), (e) => e.code === "agent" && /Director's/.test(e.message), JSON.stringify(env));
+  }
+  await assert.rejects(R.stop("../x", { env: { STUDIO_STATE_DIR: st } }), (e) => e.code === "usage");
+  await assert.rejects(R.stop("pantry", { env: { STUDIO_STATE_DIR: "relative" } }), (e) => e.code === "state");
+  // The command checks: what a worker and a session look like.
+  assert.equal(R.isWorkerCommand("node /s/lib/research-worker.js pantry", "pantry"), true);
+  assert.equal(R.isWorkerCommand("node /s/lib/research-worker.js pantry2", "pantry"), false);
+  assert.equal(R.isWorkerCommand("node /s/lib/other.js pantry", "pantry"), false);
+  assert.equal(R.isSessionCommand("claude -p --restricted --tools  --strict-mcp-config x"), true);
+  assert.equal(R.isSessionCommand("claude -p"), false);
+  assert.equal(R.processCommand(0), null);
+  assert.match(R.processCommand(process.pid), /node/);
+  assert.equal(R.processCommand(process.pid, () => { throw new Error("no ps"); }), null);
+});
+
+// A started run whose worker has not run yet (its status names the starter's pid, as during a launch), and the
+// worker's options: its session is a fake claude that leaves a marker when it runs at all.
+function launchingRun(extra = {}) {
+  const co = checkout();
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(`require("fs").writeFileSync("session-ran", "1"); out(INIT); setInterval(() => {}, 1000);`), ...extra });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  return { st, ctx, notes, ran: () => existsSync(join(st, "research", "products", "pantry", "run", "session-ran")) };
+}
+const nonWorker = { command: () => "node /studio/bin/studio product research pantry", kill: () => assert.fail("nothing may be signalled"), wait: () => Promise.resolve(), waitMs: 250 };
+
+test("stop during a launch, stop first: recorded as stopped, and the worker that starts later never launches its session", async () => {
+  const { st, ctx, notes, ran } = launchingRun();
+  const runId = readStatus(st, "pantry").runId;
+  const res = await R.stop("pantry", { env: ctx.env, notify: ctx.notify, ...nonWorker });
+  assert.deepEqual([res.status.state, res.signalled, res.requested], ["stopped", false, true], "a request was left; nothing signalled");
+  const notices = notes.length;
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.runId], ["stopped", runId], "the worker never writes running over the stop");
+  assert.equal(ran(), false, "its session was never launched");
+  assert.equal(notes.length, notices, "one notice only, from stop");
+  // A new start clears the old request: the next run is not stopped by it.
+  assert.equal(R.start({ name: "pantry" }, ctx, deps(checkout())).status.state, "running");
+  assert.equal(existsSync(join(st, "research", "products", "pantry", "stop-request.json")), false);
+});
+
+test("stop during a launch, worker first: a request that lands before the session starts, or while it is launched, ends it", async () => {
+  // Before: the request is there when the worker begins (stop's command is still waiting).
+  const before = launchingRun();
+  R_state.writeStopRequest(before.st, "pantry", readStatus(before.st, "pantry"));
+  await R.worker("pantry", { env: before.ctx.env, notify: before.ctx.notify });
+  assert.equal(readStatus(before.st, "pantry").state, "stopped");
+  assert.equal(before.ran(), false, "the session is never launched while a stop is asked");
+  assert.match(before.notes.at(-1), /was stopped by you/);
+  // During: the request lands while the session is being launched; the check right after the launch ends it.
+  const during = launchingRun();
+  const { spawn: realSpawn } = await import("node:child_process");
+  let sessionPid = null;
+  await R.worker("pantry", {
+    env: during.ctx.env,
+    notify: during.ctx.notify,
+    spawnFn: (cmd, args, opts) => {
+      R_state.writeStopRequest(during.st, "pantry", readStatus(during.st, "pantry", { isAlive: () => true }));
+      const child = realSpawn(cmd, args, opts);
+      sessionPid = child.pid;
+      return child;
+    },
+  });
+  const s = readStatus(during.st, "pantry");
+  assert.deepEqual([s.state, s.reason], ["stopped", "stopped"]);
+  await until(() => gone(sessionPid));
+  // A request for another run (an older token) stops nothing.
+  const other = launchingRun({ claude: fakeClaude(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  R_state.writeStopRequest(other.st, "pantry", { token: "0".repeat(16), runId: "x" });
+  await R.worker("pantry", { env: other.ctx.env, notify: other.ctx.notify });
+  assert.equal(readStatus(other.st, "pantry").state, "done");
+});
+
+test("stop while the document is being built: nothing is published, the last good document stays", async () => {
+  // The session answers normally, but the Director's stop request arrives before the worker publishes.
+  const script = `const fs = require("fs"); const st = JSON.parse(fs.readFileSync("../status.json", "utf8")); fs.writeFileSync("../stop-request.json", JSON.stringify({ v: 1, token: st.token, runId: st.runId })); ${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const co = checkout();
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(script) });
+  fakeVenv(st);
+  mkdirSync(join(st, "research", "products", "pantry"), { recursive: true });
+  writeFileSync(join(st, "research", "products", "pantry", "validation.md"), "# the last good document\n");
+  R.start({ name: "pantry" }, ctx, deps(co));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason, s.docSha, s.recommendation], ["stopped", "stopped", undefined, undefined]);
+  assert.equal(readDocument(st, "pantry"), "# the last good document\n", "the stopped run replaced nothing");
+  assert.match(notes.at(-1), /was stopped by you/);
+});
+
+test("start clears the previous run's records before the run can be stopped", async () => {
+  const co = checkout();
+  const { st, ctx } = startCtx();
+  const run = join(st, "research", "products", "pantry", "run");
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, "searches.jsonl"), `${JSON.stringify({ query: "old" })}\n`.repeat(7));
+  R.start({ name: "pantry" }, ctx, deps(co));
+  assert.equal(existsSync(run), false);
+  const res = await R.stop("pantry", { env: ctx.env, notify: () => {}, ...nonWorker });
+  assert.deepEqual([res.status.state, res.status.searches, res.status.fetches], ["stopped", 0, 0], "no counts from the previous run");
+});
+
+test("stop never overwrites a run that finished while it waited", async () => {
+  const st = tmp("studio-rstop-");
+  writeStatus(st, "pantry", { state: "running", token: "t", runId: "r".repeat(16), pid: process.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  const notes = [];
+  const res = await R.stop("pantry", {
+    env: { STUDIO_STATE_DIR: st },
+    notify: (e, n, t) => notes.push(t),
+    command: () => null,
+    kill: () => assert.fail("nothing to signal"),
+    // While stop waits, the worker finishes: done.
+    wait: async () => writeStatus(st, "pantry", { state: "done", token: "t", runId: "r".repeat(16), pid: process.pid, recommendation: "go", finishedAt: "2026-12-31T11:00:00.000Z" }),
+    waitMs: 1000,
+  });
+  assert.equal(res.status.state, "done", "the finished run stays as it finished");
+  assert.equal(readStatus(st, "pantry").recommendation, "go");
+  assert.deepEqual(notes, [], "no stop notice for a run that finished");
+  // And a worker that finishes after stop recorded the stop does not overwrite it either.
+  writeStatus(st, "pantry", { state: "stopped", token: "t", runId: "r".repeat(16) });
+  assert.equal(R_state.updateStatus(st, "pantry", (now) => (now?.state === "running" ? { ...now, state: "done" } : null)), null);
+  assert.equal(readStatus(st, "pantry").state, "stopped");
+});
+
+test("start: a Product Lead never undoes the Director's stop, nor loops on stalls; the Director may", () => {
+  const co = checkout();
+  const lead = { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", CLAUDECODE: "1" };
+  const { st, ctx } = startCtx({ env: lead });
+  writeStatus(st, "pantry", { state: "stopped", reason: "stopped", token: "t", runId: "r".repeat(16) });
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "stopped-by-director" && /the Director stopped the research for pantry; only the Director starts it again/.test(e.message));
+  writeStatus(st, "pantry", { state: "failed", reason: "stalled", stalledInARow: 2 });
+  assert.throws(() => R.start({ name: "pantry" }, ctx, deps(co)), (e) => e.code === "stalled-twice" && /last 2 research runs for pantry stalled/.test(e.message));
+  // One stall: the Product Lead may run it again, and the run carries the count on.
+  writeStatus(st, "pantry", { state: "failed", reason: "stalled", stalledInARow: 1 });
+  assert.equal(R.start({ name: "pantry" }, ctx, deps(co)).by, "product-lead");
+  assert.equal(JSON.parse(readFileSync(join(st, "research", "products", "pantry", "job.json"), "utf8")).stallsBefore, 1);
+  // The Director's own start is unchanged after a stop or two stalls.
+  const dir = startCtx();
+  for (const rec of [{ state: "stopped", reason: "stopped" }, { state: "failed", reason: "stalled", stalledInARow: 5 }]) {
+    writeStatus(dir.st, "pantry", rec);
+    assert.equal(R.start({ name: "pantry" }, dir.ctx, deps(co)).by, "director");
+  }
+});
+
+test("worker: stalled runs in a row are counted on the status", async () => {
+  const quiet = virtualTimers();
+  const co = checkout();
+  const { st, ctx } = startCtx({ claude: fakeClaude(`out(INIT); setInterval(() => {}, 1000);`) });
+  fakeVenv(st);
+  writeStatus(st, "pantry", { state: "failed", reason: "stalled", stalledInARow: 1 });
+  R.start({ name: "pantry" }, ctx, deps(co));
+  const w = R.worker("pantry", { env: ctx.env, notify: ctx.notify, timers: quiet });
+  await until(() => quiet.armed() >= 2);
+  quiet.advance(R.STALL_MINUTES * 60_000);
+  await w;
+  assert.deepEqual([readStatus(st, "pantry").reason, readStatus(st, "pantry").stalledInARow], ["stalled", 2]);
+});
+
+test("worker: a stop asked before the session starts ends the run at once, as stopped", async () => {
+  const { EventEmitter } = await import("node:events");
+  const signals = new EventEmitter();
+  const co = checkout();
+  const { st, ctx } = startCtx({ claude: fakeClaude(`out(INIT); setInterval(() => {}, 1000);`) });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  const realOn = signals.on.bind(signals);
+  signals.on = (ev, fn) => {
+    realOn(ev, fn);
+    fn();
+    return signals;
+  };
+  // With the Director's stop request for this run: stopped.
+  R_state.writeStopRequest(st, "pantry", readStatus(st, "pantry", { isAlive: () => true }));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
+  assert.equal(readStatus(st, "pantry").state, "stopped");
+  assert.equal(signals.listenerCount("SIGTERM"), 0, "the handler is removed when the run ends");
+});
+
+test("worker: a SIGTERM with no stop request (a logout or shutdown) is an interrupted run, never the Director's stop", async () => {
+  const { EventEmitter } = await import("node:events");
+  for (const when of ["before", "during"]) {
+    const signals = new EventEmitter();
+    const co = checkout();
+    const lead = { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", CLAUDECODE: "1" };
+    const { st, ctx, notes } = startCtx({ claude: fakeClaude(`out(INIT); setInterval(() => {}, 1000);`) });
+    fakeVenv(st);
+    R.start({ name: "pantry" }, ctx, deps(co));
+    if (when === "before") {
+      const realOn = signals.on.bind(signals);
+      signals.on = (ev, fn) => {
+        realOn(ev, fn);
+        fn();
+        return signals;
+      };
+      await R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
+    } else {
+      const w = R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
+      await until(() => Number.isSafeInteger(readStatus(st, "pantry", { isAlive: () => true })?.sessionPid));
+      signals.emit("SIGTERM");
+      await w;
+    }
+    const s = readStatus(st, "pantry");
+    assert.deepEqual([s.state, s.reason], ["failed", "worker-gone"], when);
+    assert.match(s.message, /interrupted/);
+    assert.doesNotMatch(notes.at(-1), /stopped by you/);
+    // The Product Lead may start it again: a machine restart never locks it out.
+    const again = startCtx({ env: lead });
+    writeStatus(again.st, "pantry", s);
+    assert.equal(R.start({ name: "pantry" }, again.ctx, deps(co)).by, "product-lead", when);
+  }
+});
+
+// orphanProcess(settings) -> pid of a detached process whose command line is a research session's (setsid-like:
+// its own process group, its parent gone).
+function orphanProcess(settings) {
+  const r = spawnSync("/bin/sh", ["-c", `set -m; '${process.execPath}' -e 'setInterval(() => {}, 1000)' -- -p --restricted --strict-mcp-config --settings '${settings}' --model opus </dev/null >/dev/null 2>&1 & echo $!`], { encoding: "utf8" });
+  return Number(r.stdout.trim());
+}
+// An orphaned session: a process whose command line is a research session of the product (as ps shows it), with
+// the run's worker gone. A real process, ended by the code under test.
+function orphanWorld(name = "pantry") {
+  const st = tmp("studio-rorph-");
+  const settings = join(st, "research", "products", name, "settings.json");
+  // Started through a shell that exits at once, so the session is reparented (as when its worker died) and is
+  // reaped by the system, not left a zombie of this test process.
+  const child = { pid: orphanProcess(settings) };
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+  writeStatus(st, name, { state: "running", token: "t".repeat(16), runId: "r".repeat(16), pid: dead, sessionPid: child.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  return { st, child };
+}
+test("orphaned session: stop ends a session whose worker is gone, and records the run stopped", async () => {
+  const { st, child } = orphanWorld();
+  await until(() => /--restricted/.test(R.processCommand(child.pid) ?? ""));
+  assert.equal(readStatus(st, "pantry").reason, "worker-gone");
+  const notes = [];
+  const res = await R.stop("pantry", { env: { STUDIO_STATE_DIR: st }, notify: (e, n, t) => notes.push(t), waitMs: 2000 });
+  await until(() => gone(child.pid));
+  assert.deepEqual([res.status.state, res.status.reason, res.signalled, res.requested], ["stopped", "stopped", true, true]);
+  assert.deepEqual(res.orphan.ended, [child.pid]);
+  assert.equal(readStatus(st, "pantry").sessionPid, undefined);
+  assert.match(notes.at(-1), /was stopped by you/);
+  // Again: nothing is running any more.
+  await assert.rejects(R.stop("pantry", { env: { STUDIO_STATE_DIR: st } }), (e) => e.code === "not-running");
+});
+
+test("orphaned session: the next status read ends it, and start refuses while one cannot be ended", async () => {
+  const { st, child } = orphanWorld();
+  await until(() => /--restricted/.test(R.processCommand(child.pid) ?? ""));
+  const s = R.status("pantry", { env: { STUDIO_STATE_DIR: st } });
+  await until(() => gone(child.pid));
+  assert.deepEqual([s.status.state, s.status.reason, s.status.sessionEnded], ["failed", "worker-gone", true]);
+  assert.match(s.line, /its Market Analyst session was ended with it/);
+  assert.equal(readStatus(st, "pantry", { isAlive: () => true }).state, "failed", "the record is final now");
+  // The Console's read does the same.
+  const w2 = orphanWorld();
+  await until(() => /--restricted/.test(R.processCommand(w2.child.pid) ?? ""));
+  const { readResearch } = await import("../dashboard/research-view.js");
+  assert.equal(readResearch(w2.st, ["pantry"]).get("pantry").sessionEnded, true);
+  await until(() => gone(w2.child.pid));
+  // A session that survives the kill: start refuses to begin a run beside it.
+  const co = checkout();
+  const { st: st3, ctx } = startCtx();
+  writeStatus(st3, "pantry", { state: "running", token: "t".repeat(16), runId: "r".repeat(16), pid: spawnSync(process.execPath, ["-e", "0"]).pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  const fake = { list: () => [{ pid: 4242, cmd: `claude -p --restricted --strict-mcp-config --settings ${join(st3, "research", "products", "pantry", "settings.json")} --model opus` }], command: () => null, kill: () => {}, alive: () => true, waitMs: 50 };
+  assert.throws(() => R.start({ name: "pantry" }, { ...ctx, reap: fake }, deps(co)), (e) => e.code === "orphan-session");
+});
+
+test("orphaned session: a recorded pid reused by an unrelated process, or another product's session, is never signalled", async () => {
+  const st = tmp("studio-rorph-");
+  const other = join(st, "research", "products", "other", "settings.json");
+  const unrelated = spawn("/bin/sleep", ["30"], { detached: true, stdio: "ignore" });
+  const otherSession = { pid: orphanProcess(other) };
+  try {
+    await until(() => /--restricted/.test(R.processCommand(otherSession.pid) ?? ""));
+    const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+    writeStatus(st, "pantry", { state: "running", token: "t".repeat(16), runId: "r".repeat(16), pid: dead, sessionPid: unrelated.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+    const sent = [];
+    const res = await R.stop("pantry", { env: { STUDIO_STATE_DIR: st }, notify: () => {}, kill: (...a) => sent.push(a), waitMs: 200 });
+    assert.deepEqual(sent, [], "neither the reused pid nor another product's session");
+    assert.deepEqual([res.status.state, res.signalled, res.orphan.ended], ["stopped", false, []]);
+    assert.equal(gone(unrelated.pid), false);
+    assert.equal(gone(otherSession.pid), false);
+    // isRunSession: this product's settings file only.
+    assert.equal(R.isRunSession(R.processCommand(otherSession.pid), st, "other"), true);
+    assert.equal(R.isRunSession(R.processCommand(otherSession.pid), st, "pantry"), false);
+  } finally {
+    for (const c of [unrelated, otherSession]) {
+      try {
+        process.kill(c.pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
+  }
+});
+
 test("worker: failures are recorded in the Director's words and reported", async () => {
-  const bad = await startedRun({ script: `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: "## Recommendation\\nmaybe" });` });
+  const bad = await startedRun({ script: `${READ1}out(INIT); out({ type: "result", subtype: "success", result: "## Recommendation\\nmaybe" });` });
   const s = readStatus(bad.st, "pantry");
   assert.equal(s.state, "failed");
   assert.equal(s.reason, "output-shape");
@@ -754,6 +1279,60 @@ test("lockfile age: compiled with the recorded cutoff, at least 14 days before i
   assert.match(lockAgeProblems({ inText, lockText: `${lockText}\nbroken line\n`, changedOn: "2027-06-01" }).join(), /not an exact pin with hashes/);
 });
 
+test("worker: a run that read no page is failed no-sources, never done; the last good document stays and cannot be approved", async () => {
+  const co = checkout();
+  // Searches were sent (the engine answered nothing usable), no page was read, and the model still answered.
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(`require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  fakeVenv(st);
+  mkdirSync(join(st, "research", "products", "pantry"), { recursive: true });
+  writeFileSync(join(st, "research", "products", "pantry", "validation.md"), "# the last good document\n");
+  R.start({ name: "pantry" }, ctx, deps(co));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, stallMs: 5000 });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason, s.recommendation, s.docSha, s.searches, s.fetches], ["failed", "no-sources", undefined, undefined, 1, 0]);
+  assert.match(s.message, /read no pages/);
+  assert.equal(readDocument(st, "pantry"), "# the last good document\n");
+  assert.match(notes.at(-1), /failed: the Market Analyst read no pages/);
+  assert.equal(runsToday(st, "pantry"), 1, "the session ran: it counts");
+  // The Validation approval request is refused while the latest run is not done.
+  const r = R_state.researchProvenance.bind({ stateDir: st, name: "pantry", cov: { state: [] }, now: new Date(), committed: () => null });
+  assert.deepEqual([r.ok, r.code], [false, "research-not-done"]);
+  assert.match(r.message, /not done \(no-sources\)/);
+});
+
+test("take-backs: a run stopped before it did anything is uncounted, at most five a day; then such runs count", () => {
+  const st = tmp("studio-rtb-");
+  const now = Date.parse("2026-12-31T12:00:00.000Z");
+  assert.equal(R_state.TAKEBACKS_MAX, 5);
+  for (let i = 0; i < 7; i++) R_state.recordStart(st, "pantry", "director", now - 1000 * (10 - i), `run${i}`);
+  assert.equal(runsToday(st, "pantry", now), 7);
+  const taken = [0, 1, 2, 3, 4, 5, 6].map((i) => R_state.takeBackStart(st, "pantry", `run${i}`, now));
+  assert.deepEqual(taken, [true, true, true, true, true, false, false], "the sixth and seventh stay counted");
+  assert.equal(runsToday(st, "pantry", now), 2);
+  assert.equal(R_state.takeBackStart(st, "pantry", "run0", now), false, "the cap is reached; nothing more is taken back");
+  assert.equal(R_state.takeBackStart(st, "pantry", "nope", now + 2 * 86_400_000), false, "no such run");
+  // A day later the old take-backs have aged out: a new one is possible again.
+  const later = now + 86_400_000 + 60_000;
+  R_state.recordStart(st, "pantry", "director", later, "fresh");
+  assert.equal(R_state.takeBackStart(st, "pantry", "fresh", later), true);
+  assert.equal(runsToday(st, "pantry", later), 0);
+});
+
+test("worker: a session file that cannot be written is a launch that failed, taken back from the daily count", async () => {
+  const co = checkout();
+  const { st, ctx } = startCtx({ claude: fakeClaude(`${READ1}out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`) });
+  fakeVenv(st);
+  R.start({ name: "pantry" }, ctx, deps(co));
+  // A folder where settings.json goes: the write fails.
+  mkdirSync(join(st, "research", "products", "pantry", "settings.json"));
+  await R.worker("pantry", { env: ctx.env, notify: ctx.notify, stallMs: 5000 });
+  const s = readStatus(st, "pantry");
+  assert.deepEqual([s.state, s.reason], ["failed", "launch"]);
+  assert.match(s.message, /not counted against the daily limit$/);
+  assert.equal(runsToday(st, "pantry"), 0);
+});
+
+
 test("start: the Director's STUDIO_BUILD_COST goes into the run's job, sanitised, and from there into the prompt", () => {
   const co = checkout();
   const { st, ctx } = startCtx({ env: { STUDIO_BUILD_COST: "108 EUR a month" } });
@@ -766,7 +1345,7 @@ test("start: the Director's STUDIO_BUILD_COST goes into the run's job, sanitised
 });
 
 test("worker: the session gets the build cost in its prompt, the web tools in --tools, an empty MCP config; searches run are counted", async () => {
-  const script = `const fs = require("fs"); fs.writeFileSync("argv.json", JSON.stringify(process.argv)); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 3, results: 5 }) + "\\n" + JSON.stringify({ count: 1, results: 2 }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const script = `const fs = require("fs"); fs.writeFileSync("argv.json", JSON.stringify(process.argv)); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 3, results: 5 }) + "\\n" + JSON.stringify({ count: 1, results: 2 }) + "\\n"); fs.writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
   const { st } = await startedRun({ script, env: { STUDIO_BUILD_COST: "108 EUR a month" } });
   const argv = JSON.parse(readFileSync(join(R_state.runDir(st, "pantry"), "argv.json"), "utf8"));
   assert.match(argv[argv.indexOf("--system-prompt") + 1], /under a flat AI subscription of 108 EUR a month shared by all/);
@@ -789,8 +1368,8 @@ test("the session's environment never carries TLS overrides: NODE_TLS_REJECT_UNA
 
 test("worker: no search answered with results, or no page read, ends failed no-sources; the last good document stays", async () => {
   for (const script of [
-    `require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
-    `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 0 }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
+    `require("fs").writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
+    `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 0 }) + "\\n"); require("fs").writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
     `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 2, results: 4 }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
   ]) {
     const { st, notes } = await startedRun({ script });

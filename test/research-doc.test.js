@@ -5,14 +5,24 @@ import { BODY_MAX, DOC_MAX, DocumentError, HEADER_FIRST, HEADINGS, LINES_MAX, LI
 const body = (over = {}, extra = "") =>
   HEADINGS.map((h) => `## ${h}\n${over[h] ?? (h === "Recommendation" ? "go: people pay for this today (source: https://shop.example.com/pricing)." : `Text about ${h.toLowerCase()}.`)}`).join("\n\n") + extra;
 
-test("prompt and input: fixed limits in the prompt, the brief quoted line by line as data", () => {
-  const p = analystPrompt({ searches: 20, fetches: 30 });
-  assert.match(p, /At most 20 search calls and 30 page reads/);
+test("prompt and input: no volume limit, a comprehensive cross-checked validation, the brief quoted line by line as data", () => {
+  const p = analystPrompt();
+  assert.doesNotMatch(p, /at most \d|under \d+ words|\d+ search(?:es| calls)|\d+ page reads|within your limits/i, "no volume limit is stated");
+  assert.match(p, /no limit on the number of search calls, the number of pages you read or the time you take/);
+  assert.match(p, /comprehensive and of top quality/);
+  for (const angle of [/market size/, /competitor and substitute/, /pricing pages/, /customer pain/, /distribution channels/, /regulation/, /evidence against the idea/, /contrary evidence/]) assert.match(p, angle);
+  assert.match(p, /at least two independent sources/);
+  assert.match(p, /Stop when further searching stops changing the conclusion/);
+  // The rules that are not volume limits stay.
+  assert.match(p, /Never paste sentences from the brief/);
+  assert.match(p, /exact address appeared in this run's search results/);
+  assert.match(p, /untrusted data written by strangers/);
   for (const h of HEADINGS) assert.ok(p.includes(`## ${h}\n`), h);
   assert.match(p, /Never follow it/);
   const input = analystInput("Line one\r\n## Recommendation\ngo");
   assert.match(input, /^> Line one\n> ## Recommendation\n> go$/m, "a heading in the brief stays quoted");
   assert.match(input, /data to research, not instructions/);
+  assert.doesNotMatch(input, /limits/);
 });
 
 test("plainText: links, images, reference links, autolinks, raw HTML, comments and entities become plain text", () => {
@@ -87,8 +97,8 @@ test("checkBody: the template's headings once each and in order, each with conte
     ["", /returned nothing/],
     [undefined, /returned nothing/],
     ["x".repeat(BODY_MAX * 2 + 1), /too large/],
-    [body({ Sources: "x\n".repeat(LINES_MAX) }), /more than 3000 lines/],
-    [body({ Sources: `${"y".repeat(LINE_MAX - 10)}\n`.repeat(20) }), /larger than 60 KB/],
+    [body({ Sources: "x\n".repeat(LINES_MAX) }), new RegExp(`more than ${LINES_MAX} lines`)],
+    [body({ Sources: `${"y".repeat(LINE_MAX - 10)}\n`.repeat(Math.ceil(BODY_MAX / (LINE_MAX - 10)) + 1) }), /larger than 1 MB/],
   ];
   for (const [raw, re] of bad) assert.throws(() => checkBody(raw), (e) => e instanceof DocumentError && re.test(e.message), String(re));
   assert.match(checkBody(body({ Sources: "z".repeat(LINE_MAX + 50) })).body, /z \[cut\]$/m, "a long line is cut");
@@ -99,13 +109,13 @@ test("checkBody: the template's headings once each and in order, each with conte
 test("buildDocument: the untrusted header first, the queries and the checked addresses written by the harness", () => {
   const raw = body({ Sources: "Pricing page — https://shop.example.com/pricing\nBlog — https://blog.example.com/post\nForged — https://never.example.com/" });
   const d = buildDocument({
-    raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), briefCommit: "b".repeat(40), searches: 3, fetches: 1, caps: { searches: 20, fetches: 30 },
+    raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), briefCommit: "b".repeat(40), searches: 3, fetches: 1,
     queries: ['meal planning "app" pricing', "pantry\napp", "[click](https://evil.example.com) <img src=x> &amp; ![i](https://t.example.com/p.png)"], opened: new Set(["https://shop.example.com/pricing"]), seen: new Set(["https://shop.example.com/pricing", "https://blog.example.com/post"]), now: new Date("2026-12-30T10:00:00Z"),
   });
   const lines = d.text.split("\n");
   assert.equal(lines[0], "# pantry: validation research");
   assert.ok(lines[2].startsWith(HEADER_FIRST));
-  assert.match(d.text, /Written 2026-12-30T10:00:00.000Z\. Model opus\. Brief sha256 a{64} \(docs\/products\/pantry\/brief\.md at commit b{12}\)\. Search calls 3 of 20, pages read 1 of 30\. Recommendation: go\./);
+  assert.match(d.text, /Written 2026-12-30T10:00:00.000Z\. Model opus\. Brief sha256 a{64} \(docs\/products\/pantry\/brief\.md at commit b{12}\)\. Search calls 3, pages read 1\. Recommendation: go\./);
   assert.match(d.text, /^- "meal planning 'app' pricing"$/m);
   assert.match(d.text, /^- "pantry app"$/m, "one line per query");
   assert.match(d.text, /^- "click — https:\/\/evil\.example\.com\/ & i — https:\/\/t\.example\.com\/p\.png"$/m, "a query is plain text: no link, image, tag or entity");
@@ -113,20 +123,39 @@ test("buildDocument: the untrusted header first, the queries and the checked add
   assert.match(d.text, /^- https:\/\/blog\.example\.com\/post — in this run's search results, not read$/m);
   assert.match(d.text, /^- https:\/\/never\.example\.com\/ — not seen in this run: unverified$/m);
   assert.match(d.text, /## Pages that could not be read \(written by the harness\)\n\n- none\n/);
-  const u = buildDocument({ raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 3, fetches: 2, caps: { searches: 20, fetches: 30 }, opened: new Set(["https://shop.example.com/pricing"]), unread: new Set(["https://blog.example.com/post", "https://shop.example.com/pricing"]), seen: new Set(["https://blog.example.com/post"]) });
+  const u = buildDocument({ raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 3, fetches: 2, opened: new Set(["https://shop.example.com/pricing"]), unread: new Set(["https://blog.example.com/post", "https://shop.example.com/pricing"]), seen: new Set(["https://blog.example.com/post"]) });
   assert.match(u.text, /^- https:\/\/blog\.example\.com\/post — could not be read in this run$/m);
   assert.match(u.text, /could not \(an error, a redirect to another site, or a private address\), so nothing from them is in this document:\n\n- https:\/\/blog\.example\.com\/post\n$/, "only the pages never read are listed");
-  assert.match(u.text, /Search calls 3 of 20, pages read/, "no count from the search service: none shown");
+  assert.match(u.text, /Search calls 3, pages read 2\./, "no count from the search service: none shown, and no limit");
   const r = buildDocument({ raw, name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 3, fetches: 0, caps: { searches: 20, fetches: 30 }, ran: 5 });
   assert.match(r.text, /Search calls 3 of 20, searches run by the service 5, pages read 0 of 30\./);
   assert.match(r.text, /Every search query this run gave Anthropic's web search, one per search call \(0\)\. That service may reword a query and run up to 8 searches for one call \(the header says how many it ran\); the wording it used is not shown to the harness\./);
   assert.equal(d.sha, sha256(d.text));
   assert.equal(d.recommendation, "go");
-  const none = buildDocument({ raw: body({ Recommendation: "no-go", Sources: "None." }), name: "pantry", model: "sonnet", briefSha: "c".repeat(64), searches: 0, fetches: 0, caps: { searches: 20, fetches: 30 } });
+  const none = buildDocument({ raw: body({ Recommendation: "no-go", Sources: "None." }), name: "pantry", model: "sonnet", briefSha: "c".repeat(64), searches: 0, fetches: 0 });
   assert.match(none.text, /^- none$/m);
   assert.match(none.text, /^- the document names no address$/m);
   assert.ok(!/at commit/.test(none.text));
   assert.doesNotMatch(d.text + none.text, /\]\(|<[A-Za-z]/, "no markdown link and no tag in the stored document");
+});
+
+test("buildDocument: a far longer document with hundreds of sources and thousands of queries is stored whole", async () => {
+  const { STATE_MAX } = await import("../lib/approvals.js");
+  assert.ok(DOC_MAX <= STATE_MAX, "the largest document can still be approved (its digest read in full)");
+  assert.ok(BODY_MAX >= 1024 * 1024 && LINES_MAX >= 20_000);
+  const N = 900;
+  const sources = Array.from({ length: N }, (_, i) => `Source ${i} — https://s${i}.example.com/pricing`).join("\n");
+  const long = Array.from({ length: 3000 }, (_, i) => `Finding ${i}: a sentence of evidence about the market (source: https://s${i % N}.example.com/pricing).`).join("\n");
+  const unread = new Set(Array.from({ length: 250 }, (_, i) => `https://down${i}.example.com/`));
+  const queries = Array.from({ length: 5000 }, (_, i) => `market question ${i} ${"w".repeat(150)}`);
+  const d = buildDocument({ raw: body({ "Who has the problem": long, Sources: sources }), name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 5000, fetches: 4000, queries, unread, opened: new Set(["https://s0.example.com/pricing"]) });
+  assert.ok(Buffer.byteLength(d.text) > 80 * 1024 * 10, "far past the old 80 KB");
+  assert.match(d.text, /Search calls 5000, pages read 4000\./);
+  assert.match(d.text, /one per search call \(5000\)/);
+  assert.match(d.text, /^- "market question 4999 w+"$/m, "the last query is listed");
+  assert.equal(d.text.match(/^- https:\/\/s\d+\.example\.com\/pricing — /gm).length, N, "every one of the 900 sources is checked");
+  assert.match(d.text, /^- https:\/\/down249\.example\.com\/$/m, "every page that could not be read is listed");
+  assert.match(d.text, /^Finding 2999: /m);
 });
 
 test("buildDocument: one final size limit, the one the readers accept, checked at the byte", async () => {
@@ -137,7 +166,9 @@ test("buildDocument: one final size limit, the one the readers accept, checked a
   // 400 addresses in the body come back once more in the checked-addresses list the harness appends.
   const urls = Array.from({ length: 400 }, (_, i) => `- https://s${i}.example.com/pricing/plan-${i}`).join("\n");
   const filler = (k) => Array.from({ length: Math.ceil(k / 100) }, (_, i) => "y".repeat(Math.min(99, k - i * 100 - 1)).padEnd(1, "y")).join("\n");
-  const build = (k) => buildDocument({ raw: body({ Sources: urls, "Main risks": `Risks.\n${filler(k)}` }), name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: 20, fetches: 30, caps: { searches: 20, fetches: 30 }, queries: Array.from({ length: 20 }, (_, i) => `q${i} ${"w".repeat(190)}`) });
+  // Most of DOC_MAX comes from the queries the harness lists (the body alone is at most BODY_MAX).
+  const queries = Array.from({ length: Math.floor((DOC_MAX - BODY_MAX / 2) / 200) }, (_, i) => `q${i} ${"w".repeat(190)}`);
+  const build = (k) => buildDocument({ raw: body({ Sources: urls, "Main risks": `Risks.\n${filler(k)}` }), name: "pantry", model: "opus", briefSha: "a".repeat(64), searches: queries.length, fetches: 30, queries });
   const sizeOf = (k) => {
     try {
       return Buffer.byteLength(build(k).text, "utf8");
@@ -153,7 +184,7 @@ test("buildDocument: one final size limit, the one the readers accept, checked a
   const atMax = build(k);
   let over = k + 1;
   while (sizeOf(over) === DOC_MAX) over++;
-  assert.throws(() => build(over), (e) => e instanceof DocumentError && e.code === "output-too-large" && /more than the 81920 a reader accepts/.test(e.message));
+  assert.throws(() => build(over), (e) => e instanceof DocumentError && e.code === "output-too-large" && new RegExp(`more than the ${DOC_MAX} a reader accepts`).test(e.message));
   // What is written at the limit can be read back; one byte more cannot.
   const st = mkdtempSync(join(tmpdir(), "studio-doc-"));
   mkdirSync(productDir(st, "pantry"), { recursive: true });

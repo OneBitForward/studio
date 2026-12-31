@@ -102,3 +102,36 @@ test("files unreadable or approval not verified: the stage table command; stoppe
   assert.deepEqual(again.primary, { type: "question", ref: "Q-9" });
   assert.match(again.line, /no-go[^]*Q-9 waits for your answer\. No Product Lead is running\.$/);
 });
+
+test("research failed: Run research again is the one main action, unless a session waits or a question is open", async () => {
+  const { researchFailed } = await import("../dashboard/product-next.js");
+  const V = P({ current: "Validation", stages: stagesOf(["done", "in progress"]) });
+  const run = (p, entry, research) => nextAction(p, waitingFor(p), leadStatus(entry, true, NOW), research);
+  for (const r of [
+    { state: "failed", reason: "no-sources" },
+    { state: "failed", reason: "stalled" },
+    { state: "failed", reason: "worker-gone" },
+    { state: "stopped", reason: "stopped" },
+    { state: "done", fetches: 0, recommendation: "go" },
+  ]) {
+    assert.equal(researchFailed(r), true, JSON.stringify(r));
+    for (const entry of [{ state: "running", started: T }, undefined, { state: "ended", started: T }]) {
+      const d = run(V, entry, r);
+      assert.deepEqual(d.primary, { type: "research" }, `${JSON.stringify(r)} ${JSON.stringify(entry)}`);
+      assert.match(d.line, /did not finish with a usable document\. Run it again\./);
+    }
+  }
+  const failed = { state: "failed", reason: "no-sources" };
+  // A session waiting at its terminal, or an open question, still comes first.
+  assert.equal(run(V, { state: "waiting for input", started: T }, failed).primary.type, "attach");
+  assert.equal(run(V, { state: "running", quiet: true, started: T - 60_000 }, failed).primary.type, "attach");
+  const asked = P({ current: "Validation", stages: stagesOf(["done", "waiting for Director"]) });
+  assert.equal(run(asked, { state: "running", started: T }, failed).primary.type, "question");
+  // Not in a kickoff working copy: no research action.
+  assert.notEqual(run({ ...V, location: "main" }, undefined, failed).primary?.type, "research");
+  // Done with pages read, running, never run or not known: not the lead.
+  for (const r of [{ state: "done", fetches: 3, recommendation: "go" }, { state: "running" }, null, undefined]) {
+    assert.equal(researchFailed(r), false, JSON.stringify(r));
+    assert.notEqual(run(V, { state: "running", started: T }, r).primary?.type, "research", JSON.stringify(r));
+  }
+});

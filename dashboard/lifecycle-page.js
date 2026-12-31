@@ -467,9 +467,11 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   // The whole session entry when the page has it (ctx.leads); otherwise its state and the guard's record.
   const entry = ctx.leads ? ctx.leads.get(p.name) : sessions?.has(p.name) ? { state: sessions.get(p.name), guard: guards?.get(p.name)?.guard ?? undefined } : undefined;
   const lead = leadStatus(entry, Boolean(sessions), ctx.now ?? Date.now());
-  const next = nextAction(p, w, lead);
+  const rstatus = ctx.research?.has(p.name) ? ctx.research.get(p.name) : undefined;
+  const next = nextAction(p, w, lead, rstatus);
   const you = next.primary !== null && next.primary.type !== "status";
-  const research = ctx.research ? researchBlock(p, ctx.research.has(p.name) ? ctx.research.get(p.name) : undefined, ctx) : { line: "", controls: "" };
+  const leadsResearch = next.primary?.type === "research";
+  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch }) : { line: "", controls: "" };
   // Just created (the redirect after New product): a short notice on its card, announced.
   const created = ctx.createdName === p.name ? callout("success", "Product created", CREATED_TEXT, { role: "status" }) : "";
   const pending = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name)?.pending : null;
@@ -481,10 +483,10 @@ ${created}
 ${approvalLine(p)}
 <div class="lc-status">${leadLine(p, lead)}${refresh}</div>
 <p class="lc-waiting${you ? " is-you" : ""}">${esc(next.line)}</p>
-${primaryBlock(p, next, lead, ctx)}
+${leadsResearch ? `<div class="lc-next">${research.controls}</div>` : primaryBlock(p, next, lead, ctx)}
 ${costLines(ctx.costs, p.name)}
 ${docLinks(p, ctx.productsRepo)}${research.line}${pending ? `<p class="small">${badge("warn", "Check files changed")} Its check commands ask you first. Review them under More.</p>` : ""}
-${moreBlock(p, next, lead, ctx, guards, remote, research.controls)}
+${moreBlock(p, next, lead, ctx, guards, remote, leadsResearch ? "" : research.controls)}
 </li>`;
 }
 

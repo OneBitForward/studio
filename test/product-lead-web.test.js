@@ -481,10 +481,10 @@ test("character budget: reserved before each call, settled after, exact under co
   }
 });
 
-test("research hook: search results recorded at once are kept once each (the run's lock)", async () => {
+test("research hook: search results recorded at once are kept once each (the run's lock), with no total for the run", async () => {
   const run = realpathSync(mkdtempSync(join(tmpdir(), "studio-rlinks-")));
   try {
-    writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
+    writeFileSync(join(run, "hook.json"), JSON.stringify({ v: 2 }));
     writeFileSync(join(run, "brief.txt"), "a brief\n");
     const script = join(ROOT, "lib", "research-hook.js");
     const one = (i) => new Promise((res) => {
@@ -494,9 +494,11 @@ test("research hook: search results recorded at once are kept once each (the run
       c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "WebSearch", tool_input: { query: "q" }, tool_response: { query: "q", results: [{ tool_use_id: "s", content: urls.map((url) => ({ title: "t", url })) }], searchCount: 1 } }));
     });
     await Promise.all(Array.from({ length: 8 }, (_, i) => one(i)));
-    const urls = readFileSync(join(run, "seen.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).url);
-    assert.equal(urls.length, 60, "20 shared and 8 x 5 of their own");
-    assert.equal(new Set(urls).size, urls.length, "none twice");
+    const S = await import("../lib/research-seen.js");
+    assert.equal(S.seenCount(run), 60, "20 shared and 8 x 5 of their own");
+    const bytes = readdirSync(join(run, "seen")).filter((f) => /^[0-9a-f]{3}$/.test(f)).reduce((n, f) => n + statSync(join(run, "seen", f)).size, 0);
+    assert.equal(bytes, 60 * 32, "none twice: the run's lock holds");
+    for (let i = 0; i < 8; i++) assert.equal(S.seenHas(run, `https://p${i}.example.org/4`), true);
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
@@ -673,8 +675,8 @@ test("named pipes: a FIFO in place of a document or a record never stalls a hook
     // The research hook too: its brief or a record as a pipe is refused at once (exit 2).
     const run = join(s.base, "research-run");
     mkdirSync(run);
-    writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
-    for (const [name, other, ev] of [["brief.txt", null, pre("mcp__duckduckgo__search", { query: "vite config" })], ["searches.jsonl", "brief.txt", pre("mcp__duckduckgo__search", { query: "vite config" })], ["seen.jsonl", "brief.txt", pre("mcp__fetch__fetch", { url: "https://example.com/a" })]]) {
+    writeFileSync(join(run, "hook.json"), JSON.stringify({ v: 2 }));
+    for (const [name, other, ev] of [["brief.txt", null, pre("mcp__duckduckgo__search", { query: "vite config" })], ["searches.jsonl", "brief.txt", pre("mcp__duckduckgo__search", { query: "vite config" })], ["seen", "brief.txt", pre("mcp__fetch__fetch", { url: "https://example.com/a" })]]) {
       if (other) writeFileSync(join(run, other), "a brief\n");
       execFileSync("mkfifo", [join(run, name)]);
       const t2 = Date.now();

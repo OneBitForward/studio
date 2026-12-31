@@ -49,6 +49,7 @@ import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
+import { DAILY_RUNS } from "../lib/research-state.js";
 import { PRODUCT_DOCS_VIEW, docHref, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
@@ -235,9 +236,11 @@ const TOASTS = {
   "product-lead-accepted": "Accepted the check files as they are now. The Product Lead's check commands run without asking until they change again.",
   "product-lead-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
   "product-lead-accept-failed": "The check files were not accepted. Run studio product accept-check-files in a terminal to see why.",
-  "research-started": "The research started. It takes up to 15 minutes; you get a notice when it ends.",
+  "research-started": "The research started. It has no time limit and a thorough run can take an hour or more; you get a notice when it ends.",
   "research-running": "The research is already running for this product.",
-  "research-daily-cap": "The research did not start: it already ran 3 times for this product in the last 24 hours.",
+  "research-stopped-by-director": "The research did not start: you stopped the last run, and only you start it again.",
+  "research-stalled-twice": "The research did not start: its last two runs stalled, and only you start it again.",
+  "research-daily-cap": `The research did not start: it already ran ${DAILY_RUNS} times for this product in the last 24 hours.`,
   "research-login": "The research did not start: its session is not signed in yet. Run studio product research login in a terminal once.",
   "research-mcp": "The research did not start: its web MCP servers are not installed. Run studio update in a terminal.",
   "research-brief": "The research did not start: the brief is not committed on the product's branch yet, or it is still the template.",
@@ -274,7 +277,7 @@ const WITH_LINE = { "product-lead-died": "The Product Lead did not start: its se
 const START_TOASTS = { died: "product-lead-died", "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
 const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
 // The fixed toast for each refusal code of `studio product research <name> --json`; any other outcome is research-failed.
-const RESEARCH_TOASTS = { running: "research-running", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
+const RESEARCH_TOASTS = { running: "research-running", "stopped-by-director": "research-stopped-by-director", "stalled-twice": "research-stalled-twice", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
 // A product-lead-sessions read is reused this long, so quick reloads do not start a process each time.
 const SESSIONS_CACHE_MS = 3_000;
 const QREF = /^Q-[1-9][0-9]{0,8}$/;

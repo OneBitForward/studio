@@ -819,7 +819,7 @@ Commands:
               the card, Stop; the research and reviewer launches) in a throwaway world, PASS/FAIL per step.
               Touches nothing real; needs claude, tmux and Chrome. Run it before merging a product-flow change
               selftest research-live: the real Market Analyst with real web searches on a fixed generic topic,
-              at most 5 search calls and 5 pages, 5 runs a day, with the research login (approved, Q-22).
+              at most 5 search calls and 5 pages, 10 runs a day, with the research login (approved, Q-22).
   version     Print the short git SHA and date
   help        Show this help
 

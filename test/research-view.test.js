@@ -15,6 +15,12 @@ const P = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff
 const rb = (...a) => { const r = researchBlock(...a); return r.line + r.controls; };
 const HOSTILE = '<script>alert("x")</script>';
 
+// The card's research part as one string (its status line and its controls).
+const blk = (...a) => {
+  const b = researchBlock(...a);
+  return `${b.line}${b.controls}`;
+};
+
 test("renderer: every character escaped; only headings, lists, quotes, paragraphs, bold and http(s) links", () => {
   const html = renderDocument(`# T ${HOSTILE}\n\n> UNTRUSTED RESEARCH. <b>x</b>\n>\n> Line two\n\n## Who has the problem\nFamilies **who cook** & more <img src=x onerror=alert(1)>\n- item https://shop.example.com/pricing.\n- javascript:alert(1) and [x](javascript:alert(1))\n1. numbered\n\nSee https://evil.example.com/" onmouseover="alert(1) now`);
   assert.ok(!/<script|<img|<b>/i.test(html), html);
@@ -142,7 +148,9 @@ test("route: Run research needs POST, the same origin and the CSRF token, and ru
   const cases = [
     [{ ok: true, by: "director", model: "opus", status: "running" }, "research-started", /The research started/],
     [{ ok: false, code: "running", error: "x" }, "research-running", /already running/],
-    [{ ok: false, code: "daily-cap", error: "x" }, "research-daily-cap", /3 times/],
+    [{ ok: false, code: "daily-cap", error: "x" }, "research-daily-cap", /10 times/],
+    [{ ok: false, code: "stopped-by-director", error: "x" }, "research-stopped-by-director", /you stopped the last run, and only you start it again/],
+    [{ ok: false, code: "stalled-twice", error: "x" }, "research-stalled-twice", /its last two runs stalled/],
     [{ ok: false, code: "not-logged-in", error: "x" }, "research-login", /studio product research login/],
     [{ ok: false, code: "mcp-missing", error: "x" }, "research-mcp", /studio update/],
     [{ ok: false, code: "brief-uncommitted", error: "x" }, "research-brief", /brief is not committed/],
@@ -215,6 +223,41 @@ test("research page: the document's short digest, as a Validation question names
   assert.match(researchPage("pantry", doc, { state: "failed", message: "x" }, {}), new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>\\. `), "no run date when the latest run did not write it");
 });
 
+test("Console: a long document with hundreds of sources renders whole; the privacy note states no volume limit", () => {
+  const lines = ["# pantry: validation research", "", "## Sources", ""];
+  for (let i = 0; i < 6000; i++) lines.push(`- Source ${i} — https://s${i}.example.com/pricing`);
+  const html = renderDocument(lines.join("\n"), { max: Infinity });
+  assert.equal((html.match(/<li>/g) ?? []).length, 6000, "past the old 4000-line view limit (the research page renders whole)");
+  assert.match(html, /s5999\.example\.com/);
+  assert.match(PRIVACY, /no limit on search calls \(Anthropic's web search may run up to 8 searches for one\), pages or time/);
+  assert.match(PRIVACY, /no activity for 60 minutes/);
+  assert.match(PRIVACY, /At most 10 runs a day/);
+  assert.doesNotMatch(PRIVACY, /15 minutes|20 searches|30 pages/);
+});
+
+test("Console: while a run is running the stop command is shown to copy; a stopped run says so", () => {
+  const p = { name: "pantry", location: "kickoff" };
+  const running = { state: "running", startedAt: "2026-12-31T10:00:00.000Z" };
+  const card = blk(p, running, { cli: "studio" });
+  assert.match(card, /studio product research stop pantry/);
+  assert.match(card, /Stop it at a terminal/);
+  assert.doesNotMatch(card, /<form[^>]*stop/i, "no new button: a command to copy");
+  for (const s of [null, { state: "done", finishedAt: "2026-12-31T11:00:00.000Z", recommendation: "go" }, { state: "failed", message: "x" }]) {
+    assert.doesNotMatch(blk(p, s, {}), /research stop/, JSON.stringify(s));
+  }
+  const stopped = blk(p, { state: "stopped", finishedAt: "2026-12-31T11:00:00.000Z", hasDocument: true }, {});
+  assert.match(stopped, /stopped by you 2026-12-31 11:00 UTC; no document was written/);
+  assert.match(stopped, /Research failed/, "a stopped run left no document: the badge says failed");
+  assert.match(stopped, /View the previous research/);
+  assert.match(stopped, /Run research again/);
+  const page = researchPage("pantry", "# doc\n", running, {});
+  assert.match(page, /studio product research stop pantry/);
+  assert.match(researchPage("pantry", null, running, {}), /studio product research stop pantry/);
+  assert.match(researchPage("pantry", "# doc\n", { state: "stopped" }, {}), /You stopped the latest run, so it wrote no document/);
+  assert.doesNotMatch(researchPage("pantry", "# doc\n", { state: "done" }, {}), /research stop/);
+});
+
+
 test("researchBlock: the card shows the calls the hook refused, and a no-sources failure with its message", async () => {
   const { FAILURES } = await import("../lib/research.js");
   const P = { name: "pantry", location: "kickoff" };
@@ -225,4 +268,52 @@ test("researchBlock: the card shows the calls the hook refused, and a no-sources
   const done = researchBlock(P, { state: "done", finishedAt: "2026-12-31T10:00:00Z", recommendation: "go", refused: { count: 1, reasons: [] } }).line;
   assert.match(done, /recommendation <strong>go<\/strong>; 1 call refused /);
   assert.doesNotMatch(researchBlock(P, { state: "done", finishedAt: "2026-12-31T10:00:00Z", recommendation: "go" }).line, /refused/);
+});
+
+test("Products card: a failed research run makes Run research again the one main action, out of More; the badge says failed", async () => {
+  const { readStatus } = await import("../lib/research-state.js");
+  const prod = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "in progress" }], unverified: 0, leftover: false };
+  const card = (research, sessions = new Map([["pantry", "running"]])) => productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [prod] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", research]]) }, sessions);
+  // The legacy record: done, but no page read (written before no-sources existed), read through readStatus.
+  const st = mkdtempSync(join(tmpdir(), "studio-rv-legacy-"));
+  writeStatus(st, "pantry", { state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "change direction", docSha: "a".repeat(64), searches: 0, searchesRun: 0, fetches: 0, runId: "r".repeat(16) });
+  const legacy = readStatus(st, "pantry");
+  assert.deepEqual([legacy.state, legacy.reason, legacy.recommendation, legacy.docSha, legacy.legacy], ["failed", "no-sources", undefined, undefined, true]);
+  for (const r of [{ state: "failed", reason: "no-sources", message: "the Market Analyst read no pages" }, { state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z" }, { state: "failed", reason: "stalled", message: "no activity" }, legacy]) {
+    const page = card(r);
+    const more = page.slice(page.indexOf('<details class="lc-more"><summary>More</summary>'));
+    const main = page.slice(0, page.indexOf('<details class="lc-more"><summary>More</summary>'));
+    assert.match(main, /<div class="lc-next"><div class="lc-research"><p class="muted small">Search queries[^]*action="\/products\/research\/start"[^]*class="ob-button ob-button--primary">Run research again</, JSON.stringify(r));
+    assert.doesNotMatch(more, /action="\/products\/research\/start"/, "not also under More");
+    assert.match(main, /Research failed/);
+    assert.doesNotMatch(main, /Research done|recommendation <strong>/);
+    assert.match(main, /did not finish with a usable document\. Run it again\./);
+  }
+  assert.match(card(legacy), /failed: the research read no sources/);
+  // With no session running either, research still leads (not Start the Product Lead).
+  assert.match(card(legacy, new Map()), /<div class="lc-next"><div class="lc-research">/);
+  // A good run: Run research again stays a secondary action under More.
+  const ok = card({ state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 });
+  assert.match(ok, /Research done/);
+  assert.doesNotMatch(ok, /ob-button--primary">Run research/);
+  assert.match(ok.slice(ok.indexOf('<summary>More</summary>')), /action="\/products\/research\/start"/);
+});
+
+test("the legacy done record with no page read: status, show and the Validation approval treat it as failed", async () => {
+  const R = await import("../lib/research.js");
+  const S = await import("../lib/research-state.js");
+  const st = mkdtempSync(join(tmpdir(), "studio-rv-legacy2-"));
+  S.writeStatus(st, "pantry", { state: "done", finishedAt: "2026-12-30T10:00:00.000Z", recommendation: "go", docSha: "a".repeat(64), searches: 0, fetches: 0, runId: "r".repeat(16), briefSha: "b".repeat(64) });
+  writePrivate(join(st, "research", "products", "pantry", "validation.md"), "# old\n");
+  const s = R.status("pantry", { env: { STUDIO_STATE_DIR: st } });
+  assert.match(s.line, /^failed: the research read no sources/);
+  assert.doesNotMatch(s.line, /done|recommendation/);
+  const b = S.researchProvenance.bind({ stateDir: st, name: "pantry", cov: { state: [{ path: "research/products/pantry/validation.md", sha256: "a".repeat(64) }] }, now: new Date(), committed: () => null });
+  assert.deepEqual([b.ok, b.code], [false, "research-not-done"]);
+  assert.match(b.message, /not done \(no-sources\)/);
+  const page = researchPage("pantry", "# old\n", S.readStatus(st, "pantry"), {});
+  assert.match(page, /Not from the latest run/);
+  // A done record that read pages is unchanged.
+  S.writeStatus(st, "pantry", { state: "done", recommendation: "go", fetches: 2 });
+  assert.equal(S.readStatus(st, "pantry").state, "done");
 });

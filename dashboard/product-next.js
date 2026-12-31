@@ -4,7 +4,15 @@
 //
 // The canonical flow (claude/skills/product-lead/SKILL.md, lifecycle/model.json): the Director starts the Product
 // Lead; it asks its brief questions, sets Brief done, starts the Market Analyst research itself, then asks for the
-// Validation go/no-go. So the Director's own research run is never the lead action.
+// Validation go/no-go. So the Director's own research run is the lead action only when the latest run failed (its
+// reason, a stop or a stall included): then running it again is what the product waits for.
+
+/**
+ * researchFailed(status) -> true when the latest research run ended without a usable document: failed for any
+ * reason (no-sources and a legacy done record that read no page included, which readStatus reads as failed) or
+ * stopped. status: lib/research-state.js readStatus, null (never run) or undefined (not known).
+ */
+export const researchFailed = (s) => Boolean(s) && (s.state === "failed" || s.state === "stopped" || (s.state === "done" && s.fetches === 0));
 
 /** The session's status, as the card's badge shows it. */
 export const LEAD_STATUS = Object.freeze({
@@ -54,6 +62,8 @@ export const isLive = (lead) => LIVE.has(lead.state);
  *   { type: "status" }                  the product's files cannot be read or verified: its stage table command
  *   { type: "attach", why }             the Product Lead waits at its terminal (why: "trust", "guard" or "input")
  *   { type: "question", ref }           a question waits for the Director (ref: the open approval question, or null)
+ *   { type: "research" }                the latest research run failed (researchFailed), in a kickoff working copy,
+ *                                       with no session waiting and no question open: Run research again
  *   { type: "start", again, command }   no session, or it ended (or the list is unreadable), and work remains, in a
  *                                       kickoff working copy only; command: show the terminal command under the button
  *                                       (it ended at once, or the session list cannot be trusted)
@@ -61,7 +71,7 @@ export const isLive = (lead) => LIVE.has(lead.state);
  * launched product), then the stage's own end. line: the card's state line, plain text, never claiming the Product
  * Lead works when no session runs.
  */
-export function nextAction(p, w, lead) {
+export function nextAction(p, w, lead, research) {
   const running = isLive(lead);
   if (p.status !== "ok" || w.unverified) return { primary: { type: "status" }, line: w.text };
   if (lead.state === "trust") return { primary: { type: "attach", why: "trust" }, line: "The Product Lead started. It shows Claude Code's folder-trust question first: attach and answer it." };
@@ -72,6 +82,7 @@ export function nextAction(p, w, lead) {
     return { primary: { type: "question", ref }, line: running || lead.state === "unknown" ? text : `${text} No Product Lead is running.` };
   }
   if (w.final) return { primary: null, line: w.text };
+  if (p.location === "kickoff" && researchFailed(research)) return { primary: { type: "research" }, line: "The latest market research did not finish with a usable document. Run it again." };
   if (lead.state === "starting") return { primary: null, line: "The Product Lead is starting." };
   if (lead.state === "unknown") return { primary: p.location === "kickoff" ? { type: "start", again: false, command: true } : null, line: `${stageLine(p, w)} Its Product Lead session could not be read.` };
   if (!running) {

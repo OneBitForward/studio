@@ -7,7 +7,7 @@
 // It runs the code path of a real run: researchArgs, researchSettings with the real hook, an empty MCP config,
 // assertSafeResearchLaunch, the research session's environment and its own login (researchSessionEnv with
 // <state>/research/claude), runSession with its init check, and buildDocument. Hard limits: 5 search calls, 5
-// pages, model sonnet, at most 5 runs in 24 hours (whatever the settings say). The only things it touches in the
+// pages, model sonnet, at most 10 runs in 24 hours (whatever the settings say). The only things it touches in the
 // real state folder: it reads the research login (Claude Code writes its own session files there, as in a real
 // run), and it appends one line per run to <state>/research/selftest-live.jsonl (the daily counter). It never
 // writes a product's research state.
@@ -23,14 +23,15 @@ import { emptyMcpConfig, keyName, TOOLS } from "../lib/research-backend.js";
 import { analystInput, analystPrompt, buildDocument, HEADINGS, sha256 } from "../lib/research-doc.js";
 import { assertLoggedIn, assertSafeResearchLaunch, checkInit, findClaude, researchArgs, researchSessionEnv, researchSettings, runSession } from "../lib/research.js";
 import { cleanLine, configDir, privateDir, readSmall, researchRoot } from "../lib/research-state.js";
-import { readSeen } from "../lib/seen-urls.js";
+import { HOOK_VERSION } from "../lib/research-hook.js";
+import { seenHas } from "../lib/research-seen.js";
 import { normaliseUrl } from "../lib/web-policy.js";
 import { appendText, withLock } from "../lib/web-hook-io.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const CONFIG = join(ROOT, "config", "research-live.json");
 // The hard maximums: config/research-live.json may say less, never more.
-export const MAX = Object.freeze({ searches: 5, pages: 5, runsPerDay: 5 });
+export const MAX = Object.freeze({ searches: 5, pages: 5, runsPerDay: 10 });
 export const MODEL = "sonnet";
 export const TIMEOUT_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -133,7 +134,7 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
   const base = realpathSync(mkdtempSync(join(tmpdir(), "studio-research-live-")));
   try {
     const dir = privateDir(join(base, "run"));
-    writeFileSync(join(dir, "hook.json"), `${JSON.stringify({ caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages } })}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, "hook.json"), `${JSON.stringify({ v: HOOK_VERSION, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages } })}\n`, { mode: 0o600 });
     writeFileSync(join(dir, "brief.txt"), cfg.brief, { mode: 0o600 });
     const settingsFile = join(base, "settings.json");
     const mcpFile = join(base, "mcp.json");
@@ -194,7 +195,7 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     let docDetail = r.reason ? `the session ended ${keyName(r.reason)}${detail ? ` (${detail})` : ""}` : "";
     if (!r.reason) {
       try {
-        const doc = buildDocument({ raw: r.result, name: "selftest", model: MODEL, briefSha: sha256(cfg.brief), searches: calls, fetches: opened.length, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages }, queries: lines(join(dir, "searches.jsonl")).map((q) => String(q.query ?? "")), opened: new Set(opened), seen: readSeen(join(dir, "seen.jsonl")), ran });
+        const doc = buildDocument({ raw: r.result, name: "selftest", model: MODEL, briefSha: sha256(cfg.brief), searches: calls, fetches: opened.length, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages }, queries: lines(join(dir, "searches.jsonl")).map((q) => String(q.query ?? "")), opened: new Set(opened), seen: { has: (u) => seenHas(dir, u) }, ran });
         const headings = HEADINGS.filter((h) => doc.text.includes(`\n## ${h}\n`)).length;
         const sources = (doc.text.match(/ — read in this run$/gm) ?? []).length;
         docOk = headings === HEADINGS.length && sources >= 1;

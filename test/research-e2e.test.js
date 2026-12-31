@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { checkInit, researchArgs, researchSettings, runSession } from "../lib/research.js";
 import { emptyMcpConfig } from "../lib/research-backend.js";
 import { analystInput } from "../lib/research-doc.js";
+import { HOOK_VERSION } from "../lib/research-hook.js";
 
 const CLAUDE = process.env.STUDIO_RESEARCH_E2E_CLAUDE ?? "/opt/homebrew/bin/claude";
 const noClaude = !existsSync(CLAUDE) ? `no claude at ${CLAUDE}` : false;
@@ -35,7 +36,7 @@ function folders(prefix) {
   const cfg = join(root, "cfg");
   const dir = join(root, "run");
   for (const d of [home, join(home, ".claude"), cfg, dir]) mkdirSync(d, { recursive: true });
-  writeFileSync(join(dir, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
+  writeFileSync(join(dir, "hook.json"), JSON.stringify({ v: HOOK_VERSION }));
   writeFileSync(join(dir, "brief.txt"), "A pantry app for families.");
   const mcpFile = join(root, "mcp.json");
   writeFileSync(mcpFile, JSON.stringify(emptyMcpConfig()));
@@ -50,7 +51,7 @@ test("start check: the pinned launch starts with exactly WebSearch and WebFetch 
     const env = { PATH: "/usr/bin:/bin", HOME: f.home, CLAUDE_CONFIG_DIR: f.cfg, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
     const args = researchArgs({ settingsFile: f.settingsFile, mcpFile: f.mcpFile, model: "sonnet", prompt: "You are a test researcher." });
     let out = "";
-    const r = await runSession({ claude: CLAUDE, args, env, cwd: f.dir, input: analystInput("A pantry app for families."), timeoutMs: 50_000, spawnFn: (cmd, a, o) => {
+    const r = await runSession({ claude: CLAUDE, args, env, cwd: f.dir, input: analystInput("A pantry app for families."), stallMs: 50_000, spawnFn: (cmd, a, o) => {
       const c = spawn(cmd, a, o);
       c.stdout.on("data", (d) => (out += d));
       return c;
@@ -138,7 +139,7 @@ test("e2e: the research launch gives exactly the two web tools, the hook decides
   try {
     const env = { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: "stand-in", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
     const args = researchArgs({ settingsFile: f.settingsFile, mcpFile: f.mcpFile, model: "opus", prompt: "You are a test researcher." });
-    const r = await runSession({ claude: CLAUDE, args, env, cwd: dir, input: analystInput("A pantry app for families."), timeoutMs: 150_000, allowApiKey: true, spawnFn: (cmd, a, o) => {
+    const r = await runSession({ claude: CLAUDE, args, env, cwd: dir, input: analystInput("A pantry app for families."), stallMs: 150_000, allowApiKey: true, spawnFn: (cmd, a, o) => {
       const c = spawn(cmd, a, o);
       c.stdout.on("data", (d) => events.push(String(d)));
       return c;
@@ -215,7 +216,7 @@ test("binary: WebFetch follows a redirect to the same host or its www. variant, 
     try {
       const env = { PATH: "/usr/bin:/bin", HOME: f.home, CLAUDE_CONFIG_DIR: f.cfg, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: "stand-in", NODE_EXTRA_CA_CERTS: join(f.root, "cert.pem"), DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
       const args = researchArgs({ settingsFile: f.settingsFile, mcpFile: f.mcpFile, model: "opus", prompt: "You are a test researcher." });
-      const r = await runSession({ claude: CLAUDE, args, env, cwd: f.dir, input: "read the pages", timeoutMs: 150_000, allowApiKey: true });
+      const r = await runSession({ claude: CLAUDE, args, env, cwd: f.dir, input: "read the pages", stallMs: 150_000, allowApiKey: true });
       assert.equal(r.reason, null, `${r.reason} ${r.detail}`);
     } finally {
       server.close();

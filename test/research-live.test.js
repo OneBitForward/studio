@@ -32,10 +32,11 @@ async function run(session, w = world(), argv = []) {
   return { code, lines, w };
 }
 
-test("research-live: the approved record holds the fixed brief; limits never exceed 5, 5 and 5 a day", () => {
+test("research-live: the approved record holds the fixed brief; limits never exceed 5, 5 and 10 a day", () => {
   const c = liveConfig();
   assert.match(c.approved, /^Live research self-test, Product Director, 2026-12-31 \(approved, Q-22\): /);
-  assert.deepEqual(c.limits, { searches: 5, pages: 5, runsPerDay: 5 });
+  assert.deepEqual(c.limits, { searches: 5, pages: 5, runsPerDay: 10 });
+  assert.match(c.approved, / Daily limit raised to 10 runs, Product Director, 2026-12-31 \(approved, Q-23\)\.$/);
   const wide = liveConfig(JSON.stringify({ approved: c.approved, brief: c.brief, limits: { searches: 50, pages: 99, runsPerDay: 100 } }));
   assert.deepEqual(wide.limits, MAX);
   assert.throws(() => liveConfig(JSON.stringify({ brief: c.brief })), /no recorded approval/);
@@ -81,14 +82,14 @@ test("research-live: no search answered, no page read, a bad document or a widen
   assert.match(bad.lines[4], /FAIL {2}document: refused/);
 });
 
-test("research-live: at most 5 runs in 24 hours, counted in the real state folder before the run", async () => {
+test("research-live: at most 10 runs in 24 hours, counted in the real state folder before the run", async () => {
   const w = world();
   const now = Date.now();
-  writeFileSync(counterFile(w.st), [now - 25 * 3600_000, now - 3600_000, now - 60_000, now - 1000, now - 10, now - 5].map((t) => JSON.stringify({ ts: new Date(t).toISOString() })).join("\n") + "\n");
-  assert.equal(liveRunsToday(w.st, now), 5);
+  writeFileSync(counterFile(w.st), [now - 25 * 3600_000, ...Array.from({ length: 10 }, (_, i) => now - 3600_000 + i * 1000)].map((t) => JSON.stringify({ ts: new Date(t).toISOString() })).join("\n") + "\n");
+  assert.equal(liveRunsToday(w.st, now), 10);
   const r = await run(GOOD, w);
   assert.equal(r.code, 1);
-  assert.match(r.lines[0], /5 live research self-tests ran in the last 24 hours \(at most 5\)/);
+  assert.match(r.lines[0], /10 live research self-tests ran in the last 24 hours \(at most 10\)/);
   assert.equal(existsSync(w.argsFile), false, "no session started");
 });
 
@@ -123,8 +124,8 @@ test("research-live: a model-written detail is printed only as a key name; an un
 test("research-live: two self-tests at once never both take the last run of the day", async () => {
   const w = world();
   const now = Date.now();
-  writeFileSync(counterFile(w.st), [1, 2, 3, 4].map((i) => JSON.stringify({ ts: new Date(now - i * 1000).toISOString() })).join("\n") + "\n");
+  writeFileSync(counterFile(w.st), Array.from({ length: 9 }, (_, i) => i + 1).map((i) => JSON.stringify({ ts: new Date(now - i * 1000).toISOString() })).join("\n") + "\n");
   const [a, b] = await Promise.all([run(GOOD, w), run(GOOD, w)]);
   assert.deepEqual([a.code, b.code].sort(), [0, 1]);
-  assert.equal(liveRunsToday(w.st), 5);
+  assert.equal(liveRunsToday(w.st), 10);
 });
