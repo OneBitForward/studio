@@ -12,6 +12,7 @@ import { esc, codeBlock, callout, badge } from "./ui.js";
 import { createHash } from "node:crypto";
 import { cleanLine, DAILY_RUNS, readDocument, readStatus, STALL_MINUTES } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
+import { reapOrphan } from "../lib/research.js";
 import { normaliseUrl } from "../lib/web-policy.js";
 
 export const RESEARCH_START = "/products/research/start";
@@ -23,12 +24,18 @@ const when = (s) => (typeof s === "string" && ISO.test(s) ? s.slice(0, 16).repla
 const RECS = ["go", "no-go", "change direction"];
 
 /** readResearch(stateDir, names) -> Map name -> the last run's status (or null), for the product cards. */
-export function readResearch(stateDir, names) {
+export function readResearch(stateDir, names, { reap = {} } = {}) {
   const out = new Map();
   if (typeof stateDir !== "string" || !stateDir.startsWith("/")) return out;
   for (const n of names) {
     if (!NAME_RE.test(n)) continue;
     try {
+      // A run whose worker died while its session still runs: the session is ended before the card shows it.
+      try {
+        reapOrphan(stateDir, n, reap);
+      } catch {
+        // the record stays as it is; the next look tries again
+      }
       const s = readStatus(stateDir, n);
       out.set(n, s && s.state !== "done" ? { ...s, hasDocument: readDocument(stateDir, n) !== null } : s);
     } catch {

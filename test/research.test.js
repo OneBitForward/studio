@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1018,9 +1018,129 @@ test("worker: a stop asked before the session starts ends the run at once, as st
     fn();
     return signals;
   };
+  // With the Director's stop request for this run: stopped.
+  R_state.writeStopRequest(st, "pantry", readStatus(st, "pantry", { isAlive: () => true }));
   await R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
   assert.equal(readStatus(st, "pantry").state, "stopped");
   assert.equal(signals.listenerCount("SIGTERM"), 0, "the handler is removed when the run ends");
+});
+
+test("worker: a SIGTERM with no stop request (a logout or shutdown) is an interrupted run, never the Director's stop", async () => {
+  const { EventEmitter } = await import("node:events");
+  for (const when of ["before", "during"]) {
+    const signals = new EventEmitter();
+    const co = checkout();
+    const lead = { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry", CLAUDECODE: "1" };
+    const { st, ctx, notes } = startCtx({ claude: fakeClaude(`out(INIT); setInterval(() => {}, 1000);`) });
+    fakeVenv(st);
+    R.start({ name: "pantry" }, ctx, deps(co));
+    if (when === "before") {
+      const realOn = signals.on.bind(signals);
+      signals.on = (ev, fn) => {
+        realOn(ev, fn);
+        fn();
+        return signals;
+      };
+      await R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
+    } else {
+      const w = R.worker("pantry", { env: ctx.env, notify: ctx.notify, signals });
+      await until(() => Number.isSafeInteger(readStatus(st, "pantry", { isAlive: () => true })?.sessionPid));
+      signals.emit("SIGTERM");
+      await w;
+    }
+    const s = readStatus(st, "pantry");
+    assert.deepEqual([s.state, s.reason], ["failed", "worker-gone"], when);
+    assert.match(s.message, /interrupted/);
+    assert.doesNotMatch(notes.at(-1), /stopped by you/);
+    // The Product Lead may start it again: a machine restart never locks it out.
+    const again = startCtx({ env: lead });
+    writeStatus(again.st, "pantry", s);
+    assert.equal(R.start({ name: "pantry" }, again.ctx, deps(co)).by, "product-lead", when);
+  }
+});
+
+// orphanProcess(settings) -> pid of a detached process whose command line is a research session's (setsid-like:
+// its own process group, its parent gone).
+function orphanProcess(settings) {
+  const r = spawnSync("/bin/sh", ["-c", `set -m; '${process.execPath}' -e 'setInterval(() => {}, 1000)' -- -p --restricted --strict-mcp-config --settings '${settings}' --model opus </dev/null >/dev/null 2>&1 & echo $!`], { encoding: "utf8" });
+  return Number(r.stdout.trim());
+}
+// An orphaned session: a process whose command line is a research session of the product (as ps shows it), with
+// the run's worker gone. A real process, ended by the code under test.
+function orphanWorld(name = "pantry") {
+  const st = tmp("studio-rorph-");
+  const settings = join(st, "research", "products", name, "settings.json");
+  // Started through a shell that exits at once, so the session is reparented (as when its worker died) and is
+  // reaped by the system, not left a zombie of this test process.
+  const child = { pid: orphanProcess(settings) };
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+  writeStatus(st, name, { state: "running", token: "t".repeat(16), runId: "r".repeat(16), pid: dead, sessionPid: child.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  return { st, child };
+}
+test("orphaned session: stop ends a session whose worker is gone, and records the run stopped", async () => {
+  const { st, child } = orphanWorld();
+  await until(() => /--restricted/.test(R.processCommand(child.pid) ?? ""));
+  assert.equal(readStatus(st, "pantry").reason, "worker-gone");
+  const notes = [];
+  const res = await R.stop("pantry", { env: { STUDIO_STATE_DIR: st }, notify: (e, n, t) => notes.push(t), waitMs: 2000 });
+  await until(() => gone(child.pid));
+  assert.deepEqual([res.status.state, res.status.reason, res.signalled, res.requested], ["stopped", "stopped", true, true]);
+  assert.deepEqual(res.orphan.ended, [child.pid]);
+  assert.equal(readStatus(st, "pantry").sessionPid, undefined);
+  assert.match(notes.at(-1), /was stopped by you/);
+  // Again: nothing is running any more.
+  await assert.rejects(R.stop("pantry", { env: { STUDIO_STATE_DIR: st } }), (e) => e.code === "not-running");
+});
+
+test("orphaned session: the next status read ends it, and start refuses while one cannot be ended", async () => {
+  const { st, child } = orphanWorld();
+  await until(() => /--restricted/.test(R.processCommand(child.pid) ?? ""));
+  const s = R.status("pantry", { env: { STUDIO_STATE_DIR: st } });
+  await until(() => gone(child.pid));
+  assert.deepEqual([s.status.state, s.status.reason, s.status.sessionEnded], ["failed", "worker-gone", true]);
+  assert.match(s.line, /its Market Analyst session was ended with it/);
+  assert.equal(readStatus(st, "pantry", { isAlive: () => true }).state, "failed", "the record is final now");
+  // The Console's read does the same.
+  const w2 = orphanWorld();
+  await until(() => /--restricted/.test(R.processCommand(w2.child.pid) ?? ""));
+  const { readResearch } = await import("../dashboard/research-view.js");
+  assert.equal(readResearch(w2.st, ["pantry"]).get("pantry").sessionEnded, true);
+  await until(() => gone(w2.child.pid));
+  // A session that survives the kill: start refuses to begin a run beside it.
+  const co = checkout();
+  const { st: st3, ctx } = startCtx();
+  writeStatus(st3, "pantry", { state: "running", token: "t".repeat(16), runId: "r".repeat(16), pid: spawnSync(process.execPath, ["-e", "0"]).pid, startedAt: "2026-12-31T10:00:00.000Z" });
+  const fake = { list: () => [{ pid: 4242, cmd: `claude -p --restricted --strict-mcp-config --settings ${join(st3, "research", "products", "pantry", "settings.json")} --model opus` }], command: () => null, kill: () => {}, alive: () => true, waitMs: 50 };
+  assert.throws(() => R.start({ name: "pantry" }, { ...ctx, reap: fake }, deps(co)), (e) => e.code === "orphan-session");
+});
+
+test("orphaned session: a recorded pid reused by an unrelated process, or another product's session, is never signalled", async () => {
+  const st = tmp("studio-rorph-");
+  const other = join(st, "research", "products", "other", "settings.json");
+  const unrelated = spawn("/bin/sleep", ["30"], { detached: true, stdio: "ignore" });
+  const otherSession = { pid: orphanProcess(other) };
+  try {
+    await until(() => /--restricted/.test(R.processCommand(otherSession.pid) ?? ""));
+    const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+    writeStatus(st, "pantry", { state: "running", token: "t".repeat(16), runId: "r".repeat(16), pid: dead, sessionPid: unrelated.pid, startedAt: "2026-12-31T10:00:00.000Z" });
+    const sent = [];
+    const res = await R.stop("pantry", { env: { STUDIO_STATE_DIR: st }, notify: () => {}, kill: (...a) => sent.push(a), waitMs: 200 });
+    assert.deepEqual(sent, [], "neither the reused pid nor another product's session");
+    assert.deepEqual([res.status.state, res.signalled, res.orphan.ended], ["stopped", false, []]);
+    assert.equal(gone(unrelated.pid), false);
+    assert.equal(gone(otherSession.pid), false);
+    // isRunSession: this product's settings file only.
+    assert.equal(R.isRunSession(R.processCommand(otherSession.pid), st, "other"), true);
+    assert.equal(R.isRunSession(R.processCommand(otherSession.pid), st, "pantry"), false);
+  } finally {
+    for (const c of [unrelated, otherSession]) {
+      try {
+        process.kill(c.pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
+  }
 });
 
 test("worker: failures are recorded in the Director's words and reported", async () => {
