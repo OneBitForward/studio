@@ -230,6 +230,14 @@ export function pageDriver(S) {
     if (r.exceptionDetails) throw new Error(`in the page: ${oneLine(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)}`);
     return r.result?.value;
   };
+  // call(fn, ...args): runs fn in the page with args passed as values (CDP call arguments), so no value is
+  // spliced into page code.
+  const call = async (fn, ...args) => {
+    const g = await S("Runtime.evaluate", { expression: "globalThis" });
+    const r = await S("Runtime.callFunctionOn", { objectId: g.result.objectId, functionDeclaration: fn.toString(), arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(`in the page: ${oneLine(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)}`);
+    return r.result?.value;
+  };
   const until = async (expression, ms, what) => {
     const end = Date.now() + ms;
     for (;;) {
@@ -252,11 +260,22 @@ export function pageDriver(S) {
   };
   return {
     value,
+    call,
     until,
     loaded: () => until("document.readyState === 'complete' && Boolean(document.body)", 20_000, "the page"),
     async go(url) {
       await S("Page.navigate", { url });
-      await until(`location.href.startsWith(${JSON.stringify(url.split(/[?#]/)[0])}) && document.readyState === 'complete'`, 20_000, url.split("?")[0]);
+      const want = url.split(/[?#]/)[0];
+      const end = Date.now() + 20_000;
+      for (;;) {
+        try {
+          if (await call((u) => location.href.startsWith(u) && document.readyState === "complete", want)) return;
+        } catch {
+          // between two documents
+        }
+        if (Date.now() > end) throw new Error(`timed out after 20 s waiting for ${want}`);
+        await wait(100);
+      }
     },
     // click(selector): a real mouse click in the middle of the element, once it is on screen and on top.
     async click(selector) {
@@ -264,9 +283,19 @@ export function pageDriver(S) {
       let box = null;
       let hit = "";
       for (;;) {
-        box = await value(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: innerWidth, h: innerHeight }; })()`);
+        box = await call((sel) => {
+          const e = document.querySelector(sel);
+          if (!e) return null;
+          e.scrollIntoView({ block: "center" });
+          const r = e.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: innerWidth, h: innerHeight };
+        }, selector);
         must(box, `nothing on the page matches ${selector}`);
-        hit = await value(`(() => { const e = document.elementFromPoint(${box.x}, ${box.y}); const t = document.querySelector(${JSON.stringify(selector)}); return e === t || t.contains(e) ? "" : (e ? e.outerHTML.slice(0, 120) : "nothing"); })()`);
+        hit = await call((x, y, sel) => {
+          const e = document.elementFromPoint(x, y);
+          const t = document.querySelector(sel);
+          return e === t || t.contains(e) ? "" : e ? e.outerHTML.slice(0, 120) : "nothing";
+        }, box.x, box.y, selector);
         if (!hit) break;
         if (Date.now() > end) throw new Error(`${selector} is not clickable at ${Math.round(box.x)},${Math.round(box.y)} in a ${box.w}x${box.h} view: ${hit}`);
         await wait(200);
@@ -281,7 +310,13 @@ export function pageDriver(S) {
       await until(`!window.__selftestBefore && document.readyState === 'complete' && ${doneCode} !== null`, ms, what);
     },
     async type(selector, text) {
-      must(await value(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.focus(); return document.activeElement === e; })()`), `cannot focus ${selector}`);
+      const focused = await call((sel) => {
+        const e = document.querySelector(sel);
+        if (!e) return false;
+        e.focus();
+        return document.activeElement === e;
+      }, selector);
+      must(focused, `cannot focus ${selector}`);
       await S("Input.insertText", { text });
     },
   };
@@ -425,11 +460,11 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
     // Until the product card redesign (PR #113) lands, New product ends on a page of its own (/products/created);
     // both pass, and the line says which one it was.
     await steps.step("land on the product: the page after New product has Start planning for it", async () => {
-      must(await page.value(`Boolean(document.querySelector(${JSON.stringify(START)}))`), `${landed} has no Start planning for ${NAME}`);
+      must(await page.call((sel) => Boolean(document.querySelector(sel)), START), `${landed} has no Start planning for ${NAME}`);
       return (await page.value(cardText)) !== null ? `${landed} shows the product's card` : `${landed} is the separate "created" page, not the product's card (Start planning is there)`;
     }, { needs: false });
     const pressStart = async () => {
-      if (!(await page.value(`Boolean(document.querySelector(${JSON.stringify(START)}))`))) await page.go(`${base}/products`);
+      if (!(await page.call((sel) => Boolean(document.querySelector(sel)), START))) await page.go(`${base}/products`);
       await page.submit(START, 90_000, "the answer of Start planning");
       await page.loaded();
       return { done: await page.value(doneCode), text: await page.value(toastText), kind: await page.value(toastKind) };
