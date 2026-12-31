@@ -443,7 +443,8 @@ addEventListener("pageshow", (ev) => {
 for (const t of document.querySelectorAll("[data-toast]")) {
   const remove = () => t.remove();
   t.querySelector("[data-dismiss]")?.addEventListener("click", remove);
-  setTimeout(remove, 6000);
+  // An error stays until it is dismissed: it says why something did not happen.
+  if (t.dataset.toast !== "error") setTimeout(remove, 6000);
 }
 
 // Architecture page: the logic lives in architecture-client.js (pure, tested); this only touches the DOM.
