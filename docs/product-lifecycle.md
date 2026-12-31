@@ -109,7 +109,7 @@ Who: Product Lead, Market Analyst, you.
 
 What you do:
 
-- Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The Product Lead may start it too once the brief is done. Its search queries describe the market and go to DuckDuckGo; your brief text is not sent as it is, but the idea can be inferred from them.
+- Start the research with Run research on the product's card on the Products page, or at a terminal: studio product research NAME. The Product Lead may start it too once the brief is done. Its search queries describe the market and go to Anthropic's web search (Claude Code's own, on the research login's Claude subscription); the pages found are fetched from this machine. Your brief text is not sent as it is, but the idea can be inferred from the queries.
 - Read the research on the product's card (View research) and the Product Lead's short summary. Every fact carries its source address; Unknown means nothing was found. Desk research does not prove that people will pay.
 - Answer the Product Lead's question with go, no-go or change direction. On change direction, say in your own words what should change when the Product Lead asks.
 
@@ -146,13 +146,13 @@ In the studio now:
 - File `lib/research-hook.js`
 - File `lib/web-policy.js`
 - File `lib/research-doc.js`
-- File `config/research-mcp/requirements.txt`
+- File `lib/research-backend.js`
 - File `lib/approval-record.js`
 
 Not built yet:
 
-- A first real run is recorded: the real DuckDuckGo search and fetch servers from the locked install, the research session's own subscription sign-in (studio product research login) and the configured model.
-- That run shows search results yield addresses the hook lets the session read, and the fetch server refuses private addresses and follows redirects safely.
+- A first real run is recorded: Claude Code's built-in web search and page reader, the research session's own subscription sign-in (studio product research login) and the configured model.
+- That run shows real search results reach the hook with their addresses, and pages at those addresses are read.
 - The real model writes the ten-heading document with a go, no-go or change direction recommendation within 15 minutes, 20 searches and 30 pages.
 - The start-up event of a subscription session is checked (its apiKeySource value), and the Director's go or no-go on a real studio product approval request is recorded and verified by studio product approval status and studio product status.
 

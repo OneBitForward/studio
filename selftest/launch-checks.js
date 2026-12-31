@@ -16,25 +16,13 @@ import { fileURLToPath } from "node:url";
 import * as P from "../lib/product-lead.js";
 import { assertSafeResearchLaunch, CAPS, researchArgs, researchSettings, runSession } from "../lib/research.js";
 import { analystInput, analystPrompt } from "../lib/research-doc.js";
-import { mcpConfig } from "../lib/research-mcp.js";
+import { emptyMcpConfig } from "../lib/research-backend.js";
 import { standInEnv, startStandIn, STAND_IN_REPLY } from "./stand-in-api.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Claude Code makes a temporary folder named after each working folder it runs in: this check's own, removed.
 const forgetTmp = (cwd) => rmSync(join(P.claudeTmpRoot(process.platform, process.getuid?.() ?? 0), P.tmpSlug(cwd)), { recursive: true, force: true });
 const LAUNCH_TIMEOUT_MS = 120_000;
-
-// A stand-in MCP server: answers initialize and tools/list with the names it is given; never called here.
-export const STAND_IN_MCP = `import { createInterface } from "node:readline";
-const names = process.argv[2].split(",");
-const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
-createInterface({ input: process.stdin }).on("line", (l) => {
-  let m; try { m = JSON.parse(l); } catch { return; }
-  if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "1" } } });
-  else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: names.map((n) => ({ name: n, description: n, inputSchema: { type: "object", properties: { query: { type: "string" }, url: { type: "string" } } } })) } });
-  else if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "nothing" }] } });
-});
-`;
 
 /** baseEnv(home) -> the small environment every check runs claude with (never the caller's own variables). */
 export const baseEnv = (home, extra = {}) => ({ PATH: `/usr/bin:/bin:${dirname(process.execPath)}`, HOME: home, USER: process.env.USER ?? "selftest", TMPDIR: join(home, "tmp"), LANG: "en_US.UTF-8", TERM: "xterm-256color", ...extra });
@@ -130,13 +118,12 @@ export async function researchLaunch({ claude, name = "selftest" } = {}) {
     const settings = researchSettings({ node: process.execPath, dir });
     const prompt = analystPrompt(CAPS);
     const args = researchArgs({ settingsFile, mcpFile, model: "opus", prompt });
-    // The pinned launch, checked as the worker checks it (with the MCP config the harness would install) ...
-    assertSafeResearchLaunch({ args, settings, mcp: mcpConfig(state), stateDir: state, node: process.execPath, dir, settingsFile, mcpFile, model: "opus", prompt });
-    // ... then run with stand-ins for the two installed servers (same names, never called).
-    const mcpJs = join(base, "mcp.mjs");
-    writeFileSync(mcpJs, STAND_IN_MCP);
+    // The pinned launch, checked as the worker checks it, then run exactly so (Claude Code's own web tools, no
+    // MCP server).
+    const mcp = emptyMcpConfig();
+    assertSafeResearchLaunch({ args, settings, mcp, node: process.execPath, dir, settingsFile, mcpFile, model: "opus", prompt });
     writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-    writeFileSync(mcpFile, `${JSON.stringify({ mcpServers: { duckduckgo: { type: "stdio", command: process.execPath, args: [mcpJs, "search"], env: {} }, fetch: { type: "stdio", command: process.execPath, args: [mcpJs, "fetch"], env: {} } } })}\n`, { mode: 0o600 });
+    writeFileSync(mcpFile, `${JSON.stringify(mcp)}\n`, { mode: 0o600 });
     const env = { ...baseEnv(home), CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", ...standInEnv(api.url) };
     const r = await runSession({ claude, args, env, cwd: dir, input: analystInput("A small tracker for one household."), timeoutMs: LAUNCH_TIMEOUT_MS, allowApiKey: true });
     forgetTmp(dir);
