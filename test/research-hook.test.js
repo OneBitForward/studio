@@ -40,11 +40,17 @@ test("hook: a search runs only when the hook allows it, within the cap, for a cl
     assert.equal(d.updatedInput, undefined);
   };
   deny({ query: "tells families what to cook tonight from" }, /never quotes the brief/);
-  deny({ query: "meal apps", allowed_domains: ["example.com"] }, /without domain filters/);
+  deny({ query: "meal apps", allowed_domains: ["example.com"] }, /without domain filters \(refused: allowed_domains\)/);
   deny({ query: "meal apps", blocked_domains: ["pantry-families-cook.example"] }, /without domain filters/);
-  deny({ query: "a", max_results: 5 }, /a query only/);
+  deny({ query: "a", max_results: 5 }, /takes query and mode only \(refused: max_results\)/);
+  deny({ query: "a", mode: "extended" }, /mode "standard" only \(not "extended"\)/);
+  deny({ query: "a", mode: "deep" }, /mode is one of "standard", "extended"/);
+  deny({ query: "a", mode: 1 }, /mode is one of/);
   deny({ query: 7 }, /needs a query/);
   deny(["q"], /takes a query/);
+  // The signed-in tool's mode: "standard" passes, unchanged, with the query.
+  const m = pre(runDir(), SEARCH_TOOL, { query: "meal planning app pricing", mode: "standard" });
+  assert.deepEqual([m.permissionDecision, m.updatedInput], ["allow", { query: "meal planning app pricing", mode: "standard" }]);
   deny({ query: "see https://x.example.com" }, /web address/);
   deny({ query: "x".repeat(201) }, /at most 200 characters/);
   // A denied query is not counted.
@@ -78,7 +84,7 @@ test("hook: a page is read only at an exact https address from this run's own se
     assert.equal(r.permissionDecision, "deny", JSON.stringify(input));
     assert.match(r.permissionDecisionReason, re);
   };
-  deny(fetchIn("https://shop.example.com/pricing", { headers: { a: 1 } }), /url, prompt and offset only/);
+  deny(fetchIn("https://shop.example.com/pricing", { headers: { a: 1 } }), /url, prompt and offset only \(refused: headers\)/);
   deny({ url: "https://shop.example.com/pricing" }, /needs a prompt/);
   deny(fetchIn("https://shop.example.com/pricing", { prompt: " " }), /needs a prompt/);
   deny(fetchIn("https://shop.example.com/pricing", { prompt: "p".repeat(501) }), /at most 500 characters/);
@@ -351,4 +357,21 @@ test("hook: at most 30 addresses kept per search result", async () => {
   assert.ok(seen().has("https://s.example.com/p/29") && !seen().has("https://s.example.com/p/30"));
   searched(dir, "https://late.example.com/");
   assert.equal(seen().has("https://late.example.com/"), true);
+});
+
+test("hook: every refused call is recorded with the tool, the reason and key names only, never values; bounded", async () => {
+  const { REFUSED_MAX } = await import("../lib/research-hook.js");
+  const dir = runDir();
+  pre(dir, SEARCH_TOOL, { query: "meal apps", allowed_domains: ["secret-idea.example"] });
+  pre(dir, SEARCH_TOOL, { query: "tells families what to cook tonight from" });
+  pre(dir, FETCH_TOOL, fetchIn("https://never.example.com/"));
+  pre(dir, "Bash", { command: "cat /etc/passwd" });
+  pre(dir, SEARCH_TOOL, { query: "x", "we\u202eird key<>": 1 });
+  const lines = readFileSync(join(dir, "refused.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => [l.tool, l.keys]), [["WebSearch", ["allowed_domains"]], ["WebSearch", ["query"]], ["WebFetch", ["url"]], ["Bash", []], ["WebSearch", ["we?ird?key??"]]]);
+  const text = readFileSync(join(dir, "refused.jsonl"), "utf8");
+  for (const v of ["secret-idea", "cook tonight", "never.example.com", "/etc/passwd"]) assert.ok(!text.includes(v), v);
+  for (let i = 0; i < REFUSED_MAX + 20; i++) pre(dir, "Bash", {});
+  assert.equal(readFileSync(join(dir, "refused.jsonl"), "utf8").trim().split("\n").length, REFUSED_MAX);
+  assert.equal(pre(dir, "Bash", {}).permissionDecision, "deny", "still refused past the record's bound");
 });

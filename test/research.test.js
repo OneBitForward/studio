@@ -531,7 +531,7 @@ test("runSession: the answer on success; stopped on a bad init, a tool outside t
 
 async function startedRun({ script, env = {} } = {}) {
   const co = checkout();
-  const { st, ctx, notes } = startCtx({ claude: fakeClaude(script ?? `require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`), env });
+  const { st, ctx, notes } = startCtx({ claude: fakeClaude(script ?? `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 2 }) + "\\n"); require("fs").writeFileSync("searches.jsonl", JSON.stringify({ query: "meal app pricing" }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`), env });
   fakeVenv(st);
   R.start({ name: "pantry" }, ctx, deps(co));
   await R.worker("pantry", { env: ctx.env, notify: ctx.notify, timeoutMs: 5000 });
@@ -589,7 +589,7 @@ test("worker: a run stopped at its init event is not counted against the daily l
 });
 
 test("worker: agents, skills or commands beyond the known ones are kept as notes on the run, and the run goes on", async () => {
-  const { st, notes } = await startedRun({ script: `require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out({ ...INIT, agents: [...INIT.agents, "web-fetch"], slash_commands: [] }); out({ type: "result", subtype: "success", result: ANSWER });` });
+  const { st, notes } = await startedRun({ script: `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out({ ...INIT, agents: [...INIT.agents, "web-fetch"], slash_commands: [] }); out({ type: "result", subtype: "success", result: ANSWER });` });
   const s = readStatus(st, "pantry");
   assert.equal(s.state, "done");
   assert.deepEqual(s.notes, ["the session lists agents beyond the known ones: web-fetch"]);
@@ -619,7 +619,7 @@ test("worker: a run the launch check refuses (nothing started) is not counted ag
 });
 
 test("worker: failures are recorded in the Director's words and reported", async () => {
-  const bad = await startedRun({ script: `out(INIT); out({ type: "result", subtype: "success", result: "## Recommendation\\nmaybe" });` });
+  const bad = await startedRun({ script: `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: "## Recommendation\\nmaybe" });` });
   const s = readStatus(bad.st, "pantry");
   assert.equal(s.state, "failed");
   assert.equal(s.reason, "output-shape");
@@ -766,7 +766,7 @@ test("start: the Director's STUDIO_BUILD_COST goes into the run's job, sanitised
 });
 
 test("worker: the session gets the build cost in its prompt, the web tools in --tools, an empty MCP config; searches run are counted", async () => {
-  const script = `const fs = require("fs"); fs.writeFileSync("argv.json", JSON.stringify(process.argv)); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 3, results: 5 }) + "\\n" + JSON.stringify({ count: 1, results: 2 }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const script = `const fs = require("fs"); fs.writeFileSync("argv.json", JSON.stringify(process.argv)); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 3, results: 5 }) + "\\n" + JSON.stringify({ count: 1, results: 2 }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
   const { st } = await startedRun({ script, env: { STUDIO_BUILD_COST: "108 EUR a month" } });
   const argv = JSON.parse(readFileSync(join(R_state.runDir(st, "pantry"), "argv.json"), "utf8"));
   assert.match(argv[argv.indexOf("--system-prompt") + 1], /under a flat AI subscription of 108 EUR a month shared by all/);
@@ -785,4 +785,28 @@ test("the session's environment never carries TLS overrides: NODE_TLS_REJECT_UNA
   const { st } = await startedRun({ script, env: tls });
   const seen = JSON.parse(readFileSync(join(R_state.runDir(st, "pantry"), "env.json"), "utf8"));
   for (const k of Object.keys(tls)) assert.equal(k in seen, false, `${k} reached the session`);
+});
+
+test("worker: no search answered with results, or no page read, ends failed no-sources; the last good document stays", async () => {
+  for (const script of [
+    `require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
+    `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 0 }) + "\\n"); require("fs").writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
+    `require("fs").writeFileSync("searched.jsonl", JSON.stringify({ count: 2, results: 4 }) + "\\n"); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`,
+  ]) {
+    const { st, notes } = await startedRun({ script });
+    const s = readStatus(st, "pantry");
+    assert.deepEqual([s.state, s.reason, s.recommendation, s.docSha], ["failed", "no-sources", undefined, undefined], script);
+    assert.equal(readDocument(st, "pantry"), null);
+    assert.match(notes.at(-1), /read no pages/);
+  }
+});
+
+test("worker: the calls the hook refused are counted on the run with their reasons, and shown by status", async () => {
+  const refused = ["the web search takes query and mode only (refused: mode2)", "the web search takes query and mode only (refused: mode2)", "only https addresses can be read"].map((reason) => JSON.stringify({ tool: "WebSearch", reason, keys: [] })).join("\\n");
+  const script = `require("fs").writeFileSync("refused.jsonl", ${JSON.stringify("")} + ${"`"}${refused}\\n${"`"}); out(INIT); out({ type: "result", subtype: "success", result: ANSWER });`;
+  const { st } = await startedRun({ script });
+  const s = readStatus(st, "pantry");
+  assert.equal(s.reason, "no-sources");
+  assert.deepEqual(s.refused, { count: 3, reasons: ["the web search takes query and mode only (refused: mode2)", "only https addresses can be read"] });
+  assert.match(R.status("pantry", { env: { STUDIO_STATE_DIR: st } }).line, /; 3 calls refused: the web search takes query and mode only \(refused: mode2\); only https addresses can be read$/);
 });
