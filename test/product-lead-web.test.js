@@ -481,10 +481,10 @@ test("character budget: reserved before each call, settled after, exact under co
   }
 });
 
-test("research hook: links from responses at once never pass the run's link cap", async () => {
+test("research hook: links from responses at once are each recorded exactly once, with no total for the run", async () => {
   const run = realpathSync(mkdtempSync(join(tmpdir(), "studio-rlinks-")));
   try {
-    writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
+    writeFileSync(join(run, "hook.json"), JSON.stringify({ v: 2 }));
     writeFileSync(join(run, "brief.txt"), "a brief\n");
     const script = join(ROOT, "lib", "research-hook.js");
     const one = (i) => new Promise((res) => {
@@ -494,8 +494,11 @@ test("research hook: links from responses at once never pass the run's link cap"
       c.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "mcp__fetch__fetch", tool_input: { url: `https://src${i}.example.org/` }, tool_response: [{ type: "text", text: page }] }));
     });
     await Promise.all(Array.from({ length: 8 }, (_, i) => one(i)));
-    const pages = readFileSync(join(run, "seen.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.from === "page");
-    assert.equal(pages.length, 300, "exactly RUN_PAGE_LINKS_MAX, never more");
+    const S = await import("../lib/research-seen.js");
+    assert.equal(S.seenCount(run), 400, "every link of the 8 pages: no run-wide cap (the Director's decision of 2026-12-31)");
+    const bytes = readdirSync(join(run, "seen")).filter((f) => /^[0-9a-f]{3}$/.test(f)).reduce((n, f) => n + statSync(join(run, "seen", f)).size, 0);
+    assert.equal(bytes, 400 * 32, "none twice: the run's lock holds");
+    for (let i = 0; i < 8; i++) assert.equal(S.seenHas(run, `https://p${i}.example.org/49`), true);
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
@@ -672,8 +675,8 @@ test("named pipes: a FIFO in place of a document or a record never stalls a hook
     // The research hook too: its brief or a record as a pipe is refused at once (exit 2).
     const run = join(s.base, "research-run");
     mkdirSync(run);
-    writeFileSync(join(run, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
-    for (const [name, other, ev] of [["brief.txt", null, pre("mcp__duckduckgo__search", { query: "vite config" })], ["searches.jsonl", "brief.txt", pre("mcp__duckduckgo__search", { query: "vite config" })], ["seen.jsonl", "brief.txt", pre("mcp__fetch__fetch", { url: "https://example.com/a" })]]) {
+    writeFileSync(join(run, "hook.json"), JSON.stringify({ v: 2 }));
+    for (const [name, other, ev] of [["brief.txt", null, pre("mcp__duckduckgo__search", { query: "vite config" })], ["searches.jsonl", "brief.txt", pre("mcp__duckduckgo__search", { query: "vite config" })], ["seen", "brief.txt", pre("mcp__fetch__fetch", { url: "https://example.com/a" })]]) {
       if (other) writeFileSync(join(run, other), "a brief\n");
       execFileSync("mkfifo", [join(run, name)]);
       const t2 = Date.now();

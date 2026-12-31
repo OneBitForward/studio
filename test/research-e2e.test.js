@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkInit, researchArgs, researchSettings, runSession } from "../lib/research.js";
 import { analystInput } from "../lib/research-doc.js";
+import { HOOK_VERSION } from "../lib/research-hook.js";
 
 const CLAUDE = process.env.STUDIO_RESEARCH_E2E_CLAUDE ?? "/opt/homebrew/bin/claude";
 const skip = process.env.STUDIO_RESEARCH_E2E !== "1" ? "set STUDIO_RESEARCH_E2E=1 to run (needs the claude binary)" : !existsSync(CLAUDE) ? `no claude at ${CLAUDE}` : false;
@@ -75,7 +76,7 @@ test("e2e: the research launch gives exactly the two tools, the hook decides, an
   writeFileSync(join(home, ".claude", "CLAUDE.md"), "MARKER-USER-CLAUDE-MD\n");
   writeFileSync(join(root, "CLAUDE.md"), "MARKER-ANCESTOR-CLAUDE-MD\n");
   writeFileSync(join(cfg, "CLAUDE.md"), "MARKER-CONFIG-CLAUDE-MD\n");
-  writeFileSync(join(dir, "hook.json"), JSON.stringify({ caps: { searches: 5, fetches: 5 } }));
+  writeFileSync(join(dir, "hook.json"), JSON.stringify({ v: HOOK_VERSION }));
   writeFileSync(join(dir, "brief.txt"), "A pantry app for families.");
   const mcpJs = join(root, "mcp.mjs");
   writeFileSync(mcpJs, FAKE_MCP);
@@ -96,7 +97,7 @@ test("e2e: the research launch gives exactly the two tools, the hook decides, an
   try {
     const env = { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: "stand-in", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
     const args = researchArgs({ settingsFile, mcpFile, model: "opus", prompt: "You are a test researcher." });
-    const r = await runSession({ claude: CLAUDE, args, env, cwd: dir, input: analystInput("A pantry app for families."), timeoutMs: 150_000, allowApiKey: true, spawnFn: (cmd, a, o) => {
+    const r = await runSession({ claude: CLAUDE, args, env, cwd: dir, input: analystInput("A pantry app for families."), stallMs: 150_000, allowApiKey: true, spawnFn: (cmd, a, o) => {
       const c = spawn(cmd, a, o);
       c.stdout.on("data", (d) => events.push(String(d)));
       return c;

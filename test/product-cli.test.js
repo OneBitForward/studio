@@ -1110,6 +1110,17 @@ test("studio product research: routing, usage, JSON refusals; agents other than 
   r = await run(m, ["research", "show", "pantry"]);
   assert.equal(r.code, 1);
   assert.match(r.err, /no research for pantry yet/);
+  // stop: the Director's only, refused in any agent or Product Lead session (even this product's own), and only
+  // while a run is running.
+  for (const argv of [["research", "stop"], ["research", "stop", "Bad"], ["research", "stop", "pantry", "x"]]) assert.equal((await run(m, argv)).code, 2, argv.join(" "));
+  for (const extra of [{ CLAUDECODE: "1" }, { STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" }]) {
+    r = await run({ ...m, env: { ...env, ...extra } }, ["research", "stop", "pantry", "--json"]);
+    assert.equal(r.code, 1);
+    assert.equal(JSON.parse(r.out).code, "agent", JSON.stringify(extra));
+  }
+  r = await run(m, ["research", "stop", "pantry"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /research for pantry is not running \(not run yet\)/);
   // Starting without the MCP servers installed is refused before anything runs (no claude, no network).
   r = await run(m, ["research", "pantry", "--json"]);
   assert.equal(r.code, 1);

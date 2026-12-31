@@ -132,7 +132,9 @@ test("route: Run research needs POST, the same origin and the CSRF token, and ru
   const cases = [
     [{ ok: true, by: "director", model: "opus", status: "running" }, "research-started", /The research started/],
     [{ ok: false, code: "running", error: "x" }, "research-running", /already running/],
-    [{ ok: false, code: "daily-cap", error: "x" }, "research-daily-cap", /3 times/],
+    [{ ok: false, code: "daily-cap", error: "x" }, "research-daily-cap", /10 times/],
+    [{ ok: false, code: "stopped-by-director", error: "x" }, "research-stopped-by-director", /you stopped the last run, and only you start it again/],
+    [{ ok: false, code: "stalled-twice", error: "x" }, "research-stalled-twice", /its last two runs stalled/],
     [{ ok: false, code: "not-logged-in", error: "x" }, "research-login", /studio product research login/],
     [{ ok: false, code: "mcp-missing", error: "x" }, "research-mcp", /studio update/],
     [{ ok: false, code: "brief-uncommitted", error: "x" }, "research-brief", /brief is not committed/],
@@ -203,4 +205,38 @@ test("research page: the document's short digest, as a Validation question names
   const d = createHash("sha256").update(doc).digest("hex").slice(0, 7);
   assert.match(html, new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>, from the run that finished 2026-12-30 10:00 UTC\\. A Validation question names the same digest`));
   assert.match(researchPage("pantry", doc, { state: "failed", message: "x" }, {}), new RegExp(`Document digest <code class="studio-coverage__fp">${d}</code>\\. `), "no run date when the latest run did not write it");
+});
+
+test("Console: a long document with hundreds of sources renders whole; the privacy note states no volume limit", () => {
+  const lines = ["# pantry: validation research", "", "## Sources", ""];
+  for (let i = 0; i < 6000; i++) lines.push(`- Source ${i} — https://s${i}.example.com/pricing`);
+  const html = renderDocument(lines.join("\n"));
+  assert.equal((html.match(/<li>/g) ?? []).length, 6000, "past the old 4000-line view limit");
+  assert.match(html, /s5999\.example\.com/);
+  assert.match(PRIVACY, /no limit on searches, pages or time/);
+  assert.match(PRIVACY, /no activity for 60 minutes/);
+  assert.match(PRIVACY, /At most 10 runs a day/);
+  assert.doesNotMatch(PRIVACY, /15 minutes|20 searches|30 pages/);
+});
+
+test("Console: while a run is running the stop command is shown to copy; a stopped run says so", () => {
+  const p = { name: "pantry", location: "kickoff" };
+  const running = { state: "running", startedAt: "2026-12-31T10:00:00.000Z" };
+  const card = researchBlock(p, running, { cli: "studio" });
+  assert.match(card, /studio product research stop pantry/);
+  assert.match(card, /Stop it at a terminal/);
+  assert.doesNotMatch(card, /<form[^>]*stop/i, "no new button: a command to copy");
+  for (const s of [null, { state: "done", finishedAt: "2026-12-31T11:00:00.000Z", recommendation: "go" }, { state: "failed", message: "x" }]) {
+    assert.doesNotMatch(researchBlock(p, s, {}), /research stop/, JSON.stringify(s));
+  }
+  const stopped = researchBlock(p, { state: "stopped", finishedAt: "2026-12-31T11:00:00.000Z", hasDocument: true }, {});
+  assert.match(stopped, /stopped by you 2026-12-31 11:00 UTC; no document was written/);
+  assert.match(stopped, /Research stopped/);
+  assert.match(stopped, /View the previous research/);
+  assert.match(stopped, /Run research again/);
+  const page = researchPage("pantry", "# doc\n", running, {});
+  assert.match(page, /studio product research stop pantry/);
+  assert.match(researchPage("pantry", null, running, {}), /studio product research stop pantry/);
+  assert.match(researchPage("pantry", "# doc\n", { state: "stopped" }, {}), /You stopped the latest run, so it wrote no document/);
+  assert.doesNotMatch(researchPage("pantry", "# doc\n", { state: "done" }, {}), /research stop/);
 });

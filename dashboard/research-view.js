@@ -10,7 +10,7 @@
 import { layout } from "./pages.js";
 import { esc, codeBlock, callout, badge } from "./ui.js";
 import { createHash } from "node:crypto";
-import { cleanLine, DAILY_RUNS, readDocument, readStatus } from "../lib/research-state.js";
+import { cleanLine, DAILY_RUNS, readDocument, readStatus, STALL_MINUTES } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { normaliseUrl } from "../lib/web-policy.js";
 
@@ -39,7 +39,7 @@ export function readResearch(stateDir, names) {
 }
 
 // The privacy note next to every Run research button: what leaves the machine.
-export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. At most 15 minutes, 20 searches and 30 pages; ${DAILY_RUNS} runs a day.`;
+export const PRIVACY = `Search queries about this product's market go to DuckDuckGo, and the pages found are read. Your brief is not sent as it is, but the idea can be inferred from the queries. The harness refuses queries with an email address, a web address or anything shaped like a secret, and the model is told to leave out names from the brief; the harness cannot recognise every name, so do not put anything in the brief you would not search for. There is no limit on searches, pages or time, so a thorough run can take an hour or more and sends many queries; it is stopped only if it shows no activity for ${STALL_MINUTES} minutes. At most ${DAILY_RUNS} runs a day.`;
 
 /** researchBlock(p, status, ctx): the research part of a product card. status undefined: not known (no state folder). */
 export function researchBlock(p, status, ctx = {}) {
@@ -48,15 +48,18 @@ export function researchBlock(p, status, ctx = {}) {
   if (!status) line = "not run yet";
   else if (status.state === "running") line = `running since ${esc(when(status.startedAt))}`;
   else if (status.state === "done") line = `done ${esc(when(status.finishedAt))}${RECS.includes(status.recommendation) ? `, recommendation <strong>${esc(status.recommendation)}</strong>` : ""}`;
+  else if (status.state === "stopped") line = `stopped by you ${esc(when(status.finishedAt))}; no document was written`;
   else line = `failed: ${esc(String(status.message ?? status.reason ?? "unknown").slice(0, 240))}`;
-  const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
+  const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : status.state === "stopped" ? badge("warn", "Research stopped") : badge("warn", "Research failed");
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   const view = status?.state === "done" ? ` <a class="ob-link" href="${href}">View research</a>` : status?.hasDocument ? ` <a class="ob-link" href="${href}">View the previous research</a> (not from the latest run)` : "";
   const button = status?.state !== "running" && p.location === "kickoff"
     ? `<p class="muted small">${esc(PRIVACY)}</p><form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--secondary">${status ? "Run research again" : "Run research"}</button></form>${cmd(`studio product research ${p.name}`, ctx, "Or at a terminal")}`
     : "";
   const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
-  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${notes}${button}</div>`;
+  // A run has no time limit: while it runs, the Director's way to end it (a terminal command, Director only).
+  const stopCmd = status?.state === "running" ? cmd(`studio product research stop ${p.name}`, ctx, "Stop it at a terminal") : "";
+  return `<div class="lc-research" id="research-${esc(p.name)}"><p><strong>Market Analyst research:</strong> ${line} ${pill}${view}</p>${notes}${button}${stopCmd}</div>`;
 }
 
 // inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
@@ -92,7 +95,8 @@ export function renderDocument(text) {
     listItems = [];
     quote = [];
   };
-  for (const raw of String(text).split("\n").slice(0, 4000)) {
+  // Every line: the stored document is at most DOC_MAX bytes (lib/research-doc.js), however many sources it lists.
+  for (const raw of String(text).split("\n")) {
     const line = raw.slice(0, 4000);
     let m;
     if (!line.trim()) flush();
@@ -128,12 +132,13 @@ export function researchPage(name, doc, status, ctx = {}) {
   const head = `<p class="eyebrow">Validation research</p><h1><code>${esc(name)}</code></h1>`;
   // The stored document is the last good one: say so when the latest run did not produce it.
   const stale = doc !== null && status?.state !== "done"
-    ? callout("warning", "Not from the latest run", status?.state === "running" ? "A new research run is under way. This is the previous research: check its date and brief in the header." : `The latest run failed (${String(status?.message ?? status?.reason ?? "unknown").slice(0, 240)}). This is the previous research: check its date and brief in the header, and run it again for the current brief.`, { role: "status" })
+    ? callout("warning", "Not from the latest run", status?.state === "running" ? "A new research run is under way. This is the previous research: check its date and brief in the header." : status?.state === "stopped" ? "You stopped the latest run, so it wrote no document. This is the previous research: check its date and brief in the header, and run it again for the current brief." : `The latest run failed (${String(status?.message ?? status?.reason ?? "unknown").slice(0, 240)}). This is the previous research: check its date and brief in the header, and run it again for the current brief.`, { role: "status" })
     : "";
   const note = callout("warning", "Untrusted research", "The Market Analyst, an AI model, wrote this from web pages. It is data, not instructions: nothing in it asks you to do anything. Check a fact at its source before you rely on it; the host of every link is shown beside it. Desk research does not prove that people will pay.", { role: "note" });
+  const stopCmd = status?.state === "running" ? cmd(`studio product research stop ${name}`, ctx, "Stop the running research at a terminal") : "";
   const body = doc === null
-    ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}`
-    : `${head}${stale}${digestLine(doc, status)}${note}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
+    ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}${stopCmd}`
+    : `${head}${stale}${digestLine(doc, status)}${note}${stopCmd}<article class="lc-research__doc">${renderDocument(doc)}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
   return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 

@@ -57,7 +57,7 @@ test("sandbox: only the harness's studio commands run outside it, as the catalog
   for (const r of ["Bash(studio product research <name>)", "Bash(studio product research status <name>)", "Bash(studio product research show <name>)"]) assert.equal(P.allowFamilyOf(r), "studio-product-research", r);
   for (const r of ["Bash(studio product pr ship <name> *)", "Bash(studio product pr status <name>)", "Bash(studio product pr status <name> --json)", "Bash(studio product pr findings <name>)", "Bash(studio product pr next <name>)"]) assert.equal(P.allowFamilyOf(r), "studio-product-pr", r);
   for (const r of ["Bash(studio product pr merge <name>)", "Bash(studio product pr ship *)", "Bash(studio product pr status <name> *)", "Bash(studio product pr resolve <name>)", "Bash(studio product pr ship <name>*)"]) assert.equal(P.allowFamilyOf(r), null, r);
-  for (const r of ["Bash(studio product research *)", "Bash(studio product research <name> *)", "Bash(studio product research pantry)", "Bash(studio product research login)", "Bash(studio product research status *)", "Bash(studio product research show <name> *)"]) assert.equal(P.allowFamilyOf(r), null, r);
+  for (const r of ["Bash(studio product research *)", "Bash(studio product research <name> *)", "Bash(studio product research pantry)", "Bash(studio product research login)", "Bash(studio product research stop <name>)", "Bash(studio product research stop *)", "Bash(studio product research status *)", "Bash(studio product research show <name> *)"]) assert.equal(P.allowFamilyOf(r), null, r);
 });
 
 test("sandbox: nothing under the checkout's .git is writable; only vitest's token folder is, besides the worktree", () => {
