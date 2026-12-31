@@ -1,5 +1,6 @@
 // Studio Console pages: server-rendered HTML on the OneBit Forward design system.
 // Every dynamic value goes through esc(). No inline script or style (CSP default-src 'self').
+import { docHref } from "./product-docs-view.js";
 import { COSTS_ICON, PRODUCTS_ICON, esc, plural, icon, badge, codeBlock, callout, emptyState, toast, STATUS, VENDOR, SPRITE_HTML, ds } from "./ui.js";
 import { onCleanMain, friendlyDate } from "./harness-status.js";
 import { control, controlKind, confirmText } from "./settings-controls.js";
@@ -618,7 +619,7 @@ function questionItem(q, ctx, from) {
   return `<li class="ob-card studio-question" data-kind="${kind}">
 <header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
 <div class="ob-card__body ob-stack">
-${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}</p>
+${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}${Array.isArray(ctx.products) && ctx.products.includes(q.project) ? ` &middot; <a class="ob-link" href="${esc(docHref(q.project))}">Read the brief</a>` : ""}</p>
 ${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}

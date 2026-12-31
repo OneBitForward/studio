@@ -49,6 +49,7 @@ import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
+import { PRODUCT_DOCS_VIEW, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
 import { NAME_RE } from "../lib/product-check.js";
@@ -263,7 +264,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, LESSONS, COSTS];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, PRODUCT_DOCS_VIEW, LESSONS, COSTS];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -701,6 +702,7 @@ export function createServer({
       const productLeadPath = Object.hasOwn(PRODUCT_LEAD_OLD, url.pathname) ? PRODUCT_LEAD_OLD[url.pathname] : url.pathname;
       if (productLeadPath === PRODUCT_LEAD_START || productLeadPath === PRODUCT_LEAD_STOP || productLeadPath === PRODUCT_LEAD_ACCEPT) return productLeadAction(req, res, { pathname: productLeadPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (url.pathname === RESEARCH_VIEW) return researchPageRoute(req, url, html, text, page);
+      if (url.pathname === PRODUCT_DOCS_VIEW) return productDocsRoute(req, url, html, text, page);
       if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
@@ -1037,6 +1039,23 @@ export function createServer({
     return html(200, productsPage(model, products, { ...ctx, needs: needs(), leads: readLeads(sessionList), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
+  // docProducts: the products whose questions get a "Read the brief" link: those with a Product Lead record (the
+  // Product Lead asks them), read from the state folder in-process, so these pages start no command for it.
+  const docProducts = () => knownProductNames([], stateDir);
+
+  // productDocsRoute: GET /products/docs?name=<product>[&doc=<id>]: one of the product's documents, read by
+  // `studio product docs <name> <id> --json` (an argument list, never a shell; read-only) and rendered escaped.
+  async function productDocsRoute(req, url, html, text, page) {
+    if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const want = docsRequest(url);
+    if (!want) return await page(400, "Not a product document", "That is not a product name or one of its documents.");
+    const ctx = await context(url);
+    const r = readDocsResult(await studio(["product", "docs", want.name, want.id, "--json"], PRODUCTS_TIMEOUT_MS));
+    return html(200, productDocsPage(want.name, want.id, r, { ...ctx, needs: needs() }));
+  }
+
   // researchPageRoute: GET /products/research?name=<product>: the stored research, rendered escaped.
   async function researchPageRoute(req, url, html, text, page) {
     if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
@@ -1111,7 +1130,7 @@ export function createServer({
     const status = board.view();
     const waiting = waitingKinds();
     const page = { ...ctx, status, needs: { questions: list ? openQuestions(list).length : null, productLeads: productLeadsWaiting } };
-    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, drifted: await drifted(list) }));
+    return html(200, homePage({ questions: list ? openQuestions(list) : null, sessions, view: status, waiting }, { ...page, drifted: await drifted(list), products: docProducts() }));
   }
 
   // productLeadAction: Start planning, Stop and Accept these changes (Products page and Needs you). POST
@@ -1303,7 +1322,7 @@ export function createServer({
       // stays null
     }
     if (!list) return html(502, errorPage("Questions unavailable", "Could not read the Director questions.", ctx, { command: cliCommand(ctx, "questions"), retry: "/questions", current: "questions" }));
-    return html(200, questionsPage(list, { ...ctx, drifted: await drifted(list) }));
+    return html(200, questionsPage(list, { ...ctx, drifted: await drifted(list), products: docProducts() }));
   }
 
   const redirect = (send, location) => send(303, "text/plain; charset=utf-8", "", { Location: location });

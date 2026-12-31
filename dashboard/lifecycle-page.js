@@ -14,6 +14,8 @@ import { changedText, describe, DIGEST_RE, guardWaitingText, validLabel, MAX_LAB
 import { GATES, GATE_DEFS } from "../lib/approval-record.js";
 import { researchBlock } from "./research-view.js";
 import { LEAD_STATUS, leadStatus, nextAction } from "./product-next.js";
+import { docHref } from "./product-docs-view.js";
+import { DOC_IDS, PRODUCT_DOCS } from "../lib/product-docs.js";
 import { costLines } from "./product-costs.js";
 
 // Only these stages end with a Director approval question; any other wait is a separate open question.
@@ -184,7 +186,9 @@ export function readProducts(result) {
       .map((x) => ({ stage: x.stage, state: x.state }));
     const unverified = Number.isInteger(p.unverified) && p.unverified > 0 ? Math.min(p.unverified, STAGE_TITLES.length) : 0;
     const approvals = readApprovals(p.approvals);
-    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true, ...(approvals ? { approvals } : {}) });
+    // docs: which of its documents exist (lib/product-docs.js ids), in the lifecycle's order; anything else is dropped.
+    const docs = DOC_IDS.filter((id) => Array.isArray(p.docs) && p.docs.includes(id));
+    products.push({ name: p.name, location: p.location, branch: typeof p.branch === "string" ? p.branch.slice(0, 120) : null, status: p.status, current: p.status === "ok" ? p.current : null, stages, unverified, leftover: p.leftover === true, docs, ...(approvals ? { approvals } : {}) });
   }
   return { state: "ok", repo: typeof data.repo === "string" ? data.repo.slice(0, 200) : "", products, skipped };
 }
@@ -418,6 +422,13 @@ function moreBlock(p, next, lead, ctx, guards, remote, research) {
   return `<details class="lc-more"><summary>More</summary><div class="lc-more__body">${parts.filter(Boolean).join("")}</div></details>`;
 }
 
+// docLinks: compact links to the product's documents that exist (read-only views, /products/docs).
+function docLinks(p) {
+  if (!p.docs?.length) return "";
+  const label = Object.fromEntries(PRODUCT_DOCS.map(([id, , l]) => [id, l]));
+  return `<p class="small lc-docs"><strong>Documents:</strong> ${p.docs.map((id) => `<a class="ob-link" href="${esc(docHref(p.name, id))}">${esc(label[id])}</a>`).join(" &middot; ")}</p>`;
+}
+
 // approvalLine: only the approvals that exist or are asked for, as one compact row of badges (none: nothing). A gate
 // that is not approved and has no open question is left out: the stepper already shows where the product is.
 function approvalLine(p) {
@@ -464,7 +475,7 @@ ${approvalLine(p)}
 <p class="lc-waiting${you ? " is-you" : ""}">${esc(next.line)}</p>
 ${primaryBlock(p, next, lead, ctx)}
 ${costLines(ctx.costs, p.name)}
-${research.line}${pending ? `<p class="small">${badge("warn", "Check files changed")} Its check commands ask you first. Review them under More.</p>` : ""}
+${docLinks(p)}${research.line}${pending ? `<p class="small">${badge("warn", "Check files changed")} Its check commands ask you first. Review them under More.</p>` : ""}
 ${moreBlock(p, next, lead, ctx, guards, remote, research.controls)}
 </li>`;
 }
