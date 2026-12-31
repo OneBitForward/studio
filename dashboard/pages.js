@@ -7,6 +7,7 @@ import { control, controlKind, confirmText } from "./settings-controls.js";
 import { agoText, fixParts, renderFix, catalogueEntry } from "./health-ui.js";
 import { DIRECTOR_CHANGES, directorOptions, effectiveTier, isDirectorChanges } from "../lib/director.js";
 import { GATE_DEFS, bindingProblem, shortFingerprint } from "../lib/approval-record.js";
+import { formatQuestion } from "../lib/question-format.js";
 import { SPEND_LABEL, describeSpend, readSpend } from "../lib/spend.js";
 
 export { esc, plural, fixParts, renderFix, catalogueEntry };
@@ -608,7 +609,16 @@ export function spendLine(q) {
     : `<div class="studio-spend"><p class="studio-spend__label">Cost: no amount given</p><p class="ob-text-secondary">Approving records nothing under Costs; add it there yourself if it costs money.</p></div>`;
 }
 
+// summaryParts Q: a question's summary as the title text (the lead) and, when the agent wrote numbered points,
+// the points as an ordered list and the closing sentence as a paragraph. Escaped; structure only.
+function summaryParts(q) {
+  const { lead, items, tail } = formatQuestion(q.summary);
+  const rest = items.length ? `<ol class="studio-steps">${items.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>${tail ? `<p>${esc(tail)}</p>` : ""}` : "";
+  return { lead: esc(lead), rest };
+}
+
 function questionItem(q, ctx, from) {
+  const sum = summaryParts(q);
   const kind = Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question";
   const dashboardTier = needsConfirmStep(q);
   const ref = REF.test(String(q.ref)) ? String(q.ref) : "";
@@ -618,9 +628,9 @@ function questionItem(q, ctx, from) {
     : `<p class="ob-text-secondary">Or answer in Telegram with <code>${esc(ref || "Q-n")} &lt;answer&gt;</code>.</p>`;
   const ago = age(q.ageSeconds);
   return `<li class="ob-card studio-question" data-kind="${kind}">
-<header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${esc(q.summary)}</h2></header>
+<header class="ob-card__header studio-question__head">${badge(kind === "question" ? "info" : "warn", KIND_LABEL[kind])}<h2 class="ob-card__title" id="${headId}"><code>${esc(q.ref)}</code> ${sum.lead}</h2></header>
 <div class="ob-card__body ob-stack">
-${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}${ctx.products instanceof Map && ctx.products.has(q.project) ? ` &middot; <a class="ob-link" href="${esc(docHref(q.project, "brief", ctx.products.get(q.project)))}">Read the brief</a>` : ""}</p>
+${sum.rest}${spendLine(q)}<p class="ob-text-secondary">Project <code>${esc(q.project)}</code> &middot; ${dashboardTier ? "Dashboard tier" : "Chat tier"} &middot; asked ${esc(ago)}${ago === "just now" ? "" : " ago"}${ctx.products instanceof Map && ctx.products.has(q.project) ? ` &middot; <a class="ob-link" href="${esc(docHref(q.project, "brief", ctx.products.get(q.project)))}">Read the brief</a>` : ""}</p>
 ${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
 ${ref ? answerForm(q, ref, ctx, headId, from) : ""}
 ${where}
@@ -649,11 +659,12 @@ export function confirmAnswerPage(q, answer, ctx = {}, from = "questions", note 
       ? noteField("note-confirm", NOTE_LABEL[kind], `${kind ? "Optional. " : ""}Up to ${NOTE_MAX} characters. It goes with your answer, which stays <strong>${esc(cap(answer))}</strong>.`, note)
       : "";
   const verb = twice ? "Confirm" : "Send";
+  const sum = summaryParts(q);
   const body = `${titlebar(twice ? `Confirm your answer to ${ref}` : `Your answer to ${ref}`)}
 <section class="ob-card studio-confirm" aria-labelledby="confirm-h">
-<header class="ob-card__header studio-question__head">${twice ? badge("warn", "High-stakes") : badge("info", KIND_LABEL[Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question"])}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${esc(q.summary)}</h2></header>
+<header class="ob-card__header studio-question__head">${twice ? badge("warn", "High-stakes") : badge("info", KIND_LABEL[Object.hasOwn(KIND_LABEL, q.kind) ? q.kind : "question"])}<h2 class="ob-card__title" id="confirm-h"><code>${esc(ref)}</code> ${sum.lead}</h2></header>
 <div class="ob-card__body ob-stack">
-${spendLine(q)}<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
+${sum.rest}${spendLine(q)}<dl class="studio-values"><div><dt>Project</dt><dd><code>${esc(q.project)}</code></dd></div><div><dt>Action</dt><dd><code>${esc(q.action ?? "unknown")}</code></dd></div>${q.link ? `<div><dt>Link</dt><dd><code>${esc(q.link)}</code></dd></div>` : ""}<div><dt>Your answer</dt><dd><strong class="studio-confirm__answer">${esc(answer)}</strong></dd></div></dl>
 ${coverageBlock(q, (ctx.drifted && ctx.drifted.get(ref)) || false)}
 <form method="post" action="/questions/answer" class="studio-confirm__form"${asked && ref ? ` data-draft="${esc(draftKey(q, ref))}" data-draft-server` : ""} aria-labelledby="confirm-h">${hidden("csrf", ctx.csrf)}${hidden("ref", ref)}${hidden("answer", answer)}${hidden("step", "confirm")}${fromField(from)}
 ${field}<div class="studio-confirm__actions"><button type="submit" class="ob-button ob-button--primary">${options ? `${verb} ${esc(cap(answer))}` : `${verb} answer`}</button>
@@ -683,13 +694,14 @@ const HISTORY_STATUS = { answered: ["pass", "Answered"], withdrawn: ["info", "Wi
 
 function historyItem(q) {
   const [status, label] = HISTORY_STATUS[q.status];
+  const sum = summaryParts(q);
   const reason = q.status === "withdrawn" && q.withdrawn && typeof q.withdrawn.reason === "string" && q.withdrawn.reason ? ` &middot; reason: ${esc(q.withdrawn.reason)}` : "";
   // An answered question: the answer, and the Director's note under it (both escaped; line breaks kept).
   const a = q.status === "answered" && q.answer && typeof q.answer.answer === "string" ? q.answer : null;
   const answered = a
     ? `<span class="studio-history__answer">Answer: <strong>${esc(a.answer)}</strong></span>${typeof a.note === "string" && a.note ? `<span class="studio-history__note"><span class="ob-text-secondary">Your note:</span> ${esc(a.note)}</span>` : ""}`
     : "";
-  return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${esc(q.summary)}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span>${answered}</li>`;
+  return `<li class="studio-history__item">${badge(status, label)} <code>${esc(q.ref)}</code> ${sum.lead}${sum.rest}<br><span class="ob-text-secondary">Project <code>${esc(q.project)}</code>${reason}</span>${answered}</li>`;
 }
 
 // openQuestions LIST: the open ones, in the order given.
