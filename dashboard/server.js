@@ -51,7 +51,7 @@ import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
-import { NAME_RE } from "../lib/product-check.js";
+import { NAME_RE, shown } from "../lib/product-check.js";
 import { validateModel as validateLifecycle } from "../lib/lifecycle.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -228,6 +228,7 @@ const TOASTS = {
   "product-lead-user-allow": "The Product Lead did not start: your Claude Code user settings allow tools beyond MCP. Run studio product start in a terminal to see which rules.",
   "product-lead-user-settings": "The Product Lead did not start: your Claude Code user settings file could not be read. Run studio product start in a terminal to see why.",
   "product-lead-failed": "The Product Lead command did not succeed. Run it in a terminal to see why.",
+  "product-lead-died": "The Product Lead did not start: its session ended as soon as it began.",
   "product-lead-hooks-off": "The Product Lead did not start: Claude Code hooks are switched off in your settings or by policy, so the checks guard would not run. Run studio product start in a terminal to see which setting.",
   "product-lead-accepted": "Accepted the check files as they are now. The Product Lead's check commands run without asking until they change again.",
   "product-lead-accept-stale": "Nothing was accepted: the check files changed since the page was shown. Look at the list again and accept it if you agree.",
@@ -249,8 +250,26 @@ const TOASTS = {
   "cost-saved": "Cost saved as a new revision.",
   "cost-ended": "Cost ended.",
 };
+// The toasts that report a failure or a refusal: shown as errors (role alert, they stay until dismissed).
+const ERROR_TOASTS = new Set(["product-lead-remote", "product-lead-brief", "product-lead-cap", "product-lead-login", "product-lead-user-allow", "product-lead-user-settings", "product-lead-failed", "product-lead-died", "product-lead-hooks-off", "product-lead-accept-stale", "product-lead-accept-failed", "research-daily-cap", "research-login", "research-mcp", "research-brief", "research-failed", "withdrawn-unsent"]);
+// What a failed Start planning, Stop or Accept said, per product, for the toast after the redirect: the command's
+// own message (studio product start --json carries one for every failure), else the last line it printed; one
+// line, control characters removed, the home folder as ~, at most 200 characters, escaped where it is shown.
+// Kept FAILURE_MS, and shown only with the toast code it was recorded for.
+const FAILURE_MS = 10 * 60_000;
+const DIED_PREFIX = "The Product Lead session ended at once: ";
+export function failureLine(r, out) {
+  const last = (t) => String(t ?? "").split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "";
+  let line = typeof out?.message === "string" && out.message.trim() ? out.message : r?.timedOut ? `it did not finish within ${PRODUCT_LEAD_TIMEOUT_MS / 1000} s` : last(r?.stderr) || last(r?.stdout);
+  if (line.startsWith(DIED_PREFIX)) line = line.slice(DIED_PREFIX.length);
+  const home = homedir();
+  if (home && home.length > 1) line = line.split(home).join("~");
+  return shown(line.replace(/\s+/g, " "), 200).trim();
+}
+// With the line: the toast's own sentence, then what the command said (shown apart, as code).
+const WITH_LINE = { "product-lead-died": "The Product Lead did not start: its session ended as soon as it began. It printed:", "product-lead-failed": "The Product Lead command did not succeed:" };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is product-lead-failed.
-const START_TOASTS = { "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
+const START_TOASTS = { died: "product-lead-died", "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
 const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
 // The fixed toast for each refusal code of `studio product research <name> --json`; any other outcome is research-failed.
 const RESEARCH_TOASTS = { running: "research-running", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
@@ -526,8 +545,18 @@ export function createServer({
   // Product Lead sessions waiting for input as of the last session read (the home and Products pages).
   async function context(url) {
     const code = url ? url.searchParams.get("done") : null;
-    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "" };
+    let message = code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "";
+    const name = url?.searchParams.get("product") ?? "";
+    const f = message && ERROR_TOASTS.has(code) && NAME_RE.test(name) ? failures.get(name) : undefined;
+    let detail = "";
+    if (f && f.code === code && f.line && Date.now() - f.at < FAILURE_MS) {
+      message = WITH_LINE[code] ?? `${message} It said:`;
+      detail = f.line;
+    }
+    return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: message, toastDetail: detail, toastKind: message && ERROR_TOASTS.has(code) ? "error" : "success" };
   }
+  // What the last failed Product Lead action said, per product (productLeadAction writes it).
+  const failures = new Map();
 
   // readQuestions: every question with its status (lib/director.js state, what `studio questions --json`
   // prints), or null without a state folder or when the store cannot be read.
@@ -1126,6 +1155,7 @@ export function createServer({
         out = null;
       }
       done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "product-lead-started-remote" : "product-lead-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "product-lead-failed");
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now() });
     } else if (url.pathname === PRODUCT_LEAD_ACCEPT) {
       // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
       // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
@@ -1139,13 +1169,17 @@ export function createServer({
         out = null;
       }
       done = r.code === 0 && out?.ok === true && out.accepted === true ? "product-lead-accepted" : out?.code === "stale" ? "product-lead-accept-stale" : "product-lead-accept-failed";
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now() });
     } else {
       const r = await studio(["product", "stop", name, ...source], PRODUCT_LEAD_TIMEOUT_MS);
       done = r.code === 0 ? "product-lead-stopped" : "product-lead-failed";
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, null), at: Date.now() });
     }
     forgetSessions(); // the sessions changed: the next view reads them again
-    if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}` });
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-lead-${name}` });
+    // A failure names the product, so the toast can show what the command said (failures).
+    const about = ERROR_TOASTS.has(done) ? `&product=${name}` : "";
+    if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}${about}` });
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}${about}#product-lead-${name}` });
   }
 
   // readForm: parse a small urlencoded body (at most max bytes). Too large: answer 413 at once, drop the
