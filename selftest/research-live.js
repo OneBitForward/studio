@@ -15,17 +15,17 @@
 // Prints numbered PASS / FAIL steps, counts and the duration, never page content or the document; exits 0 only
 // when every step passed. Node built-ins only.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyMcpConfig, keyName, TOOLS } from "../lib/research-backend.js";
 import { analystInput, analystPrompt, buildDocument, HEADINGS, sha256 } from "../lib/research-doc.js";
 import { assertLoggedIn, assertSafeResearchLaunch, checkInit, findClaude, researchArgs, researchSessionEnv, researchSettings, runSession } from "../lib/research.js";
-import { configDir, privateDir, readSmall, researchRoot } from "../lib/research-state.js";
+import { cleanLine, configDir, privateDir, readSmall, researchRoot } from "../lib/research-state.js";
 import { readSeen } from "../lib/seen-urls.js";
 import { normaliseUrl } from "../lib/web-policy.js";
-import { appendText } from "../lib/web-hook-io.js";
+import { appendText, withLock } from "../lib/web-hook-io.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const CONFIG = join(ROOT, "config", "research-live.json");
@@ -48,9 +48,15 @@ export function liveConfig(text = readFileSync(CONFIG, "utf8")) {
 /** counterFile(stateDir) -> the daily counter: beside the research products, never inside one. */
 export const counterFile = (stateDir) => join(researchRoot(stateDir), "selftest-live.jsonl");
 
-/** runsToday(stateDir, now) -> how many live self-tests started in the last 24 hours. */
+/**
+ * liveRunsToday(stateDir, now) -> how many live self-tests started in the last 24 hours. A counter file that is
+ * there but cannot be read (not a plain file, a link, too large) counts as the limit reached: Infinity.
+ */
 export function liveRunsToday(stateDir, now = Date.now()) {
-  const text = readSmall(counterFile(stateDir), 256 * 1024) ?? "";
+  const file = counterFile(stateDir);
+  if (!lstatSync(file, { throwIfNoEntry: false })) return 0;
+  const text = readSmall(file, 256 * 1024);
+  if (text === null) return Infinity;
   return text.split("\n").filter(Boolean).map((l) => {
     try {
       return Date.parse(JSON.parse(l).ts);
@@ -100,14 +106,24 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     out(`FAIL  setup: ${e.message}`);
     return 1;
   }
-  const done = liveRunsToday(stateDir, started);
-  if (done >= cfg.limits.runsPerDay) {
-    out(`FAIL  setup: ${done} live research self-tests ran in the last 24 hours (at most ${cfg.limits.runsPerDay}); try again later`);
-    return 1;
-  }
   privateDir(stateDir);
   privateDir(researchRoot(stateDir));
-  appendText(counterFile(stateDir), `${JSON.stringify({ ts: new Date(started).toISOString() })}\n`);
+  // The check and the count under one lock, so two self-tests at once cannot both take the last run.
+  let refusal = null;
+  try {
+    refusal = withLock(join(researchRoot(stateDir), "selftest-live.lock"), () => {
+      const done = liveRunsToday(stateDir, started);
+      if (done >= cfg.limits.runsPerDay) return Number.isFinite(done) ? `${done} live research self-tests ran in the last 24 hours (at most ${cfg.limits.runsPerDay}); try again later` : "the self-test's daily counter cannot be read, so it counts as the limit reached";
+      appendText(counterFile(stateDir), `${JSON.stringify({ ts: new Date(started).toISOString() })}\n`);
+      return null;
+    });
+  } catch (e) {
+    refusal = `the self-test's daily counter is busy or cannot be written (${cleanLine(e.message).slice(0, 120)})`;
+  }
+  if (refusal) {
+    out(`FAIL  setup: ${refusal}`);
+    return 1;
+  }
 
   const results = [];
   const step = (ok, text) => {
@@ -173,7 +189,9 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     const reasons = [...new Set(refused.map((l) => String(l.reason ?? "").slice(0, 160)))];
     step(true, `refused calls: ${refused.length}${reasons.length ? ` (${reasons.join("; ")})` : ""}; tool calls the model made: ${Object.entries(used).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}${denials.length ? `; denied by Claude Code: ${denials.join(", ")}` : ""}`);
     let docOk = false;
-    let docDetail = r.reason ? `the session ended ${r.reason}${r.detail ? ` (${String(r.detail).slice(0, 160)})` : ""}` : "";
+    // The session's detail can be model-written (a tool name for tool-outside): only as a key name or a clean line.
+    const detail = !r.detail ? "" : r.reason === "tool-outside" ? keyName(r.detail) : cleanLine(r.detail).slice(0, 160);
+    let docDetail = r.reason ? `the session ended ${keyName(r.reason)}${detail ? ` (${detail})` : ""}` : "";
     if (!r.reason) {
       try {
         const doc = buildDocument({ raw: r.result, name: "selftest", model: MODEL, briefSha: sha256(cfg.brief), searches: calls, fetches: opened.length, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages }, queries: lines(join(dir, "searches.jsonl")).map((q) => String(q.query ?? "")), opened: new Set(opened), seen: readSeen(join(dir, "seen.jsonl")), ran });

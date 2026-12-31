@@ -102,3 +102,29 @@ test("research-live: a session that is not signed in fails at setup and is not c
   assert.match(lines[0], /FAIL {2}setup: .*not signed in/);
   assert.equal(existsSync(counterFile(w.st)), false);
 });
+
+test("research-live: a model-written detail is printed only as a key name; an unreadable or oversized counter is the limit", async () => {
+  const outside = await run(`out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash\\u001b[31m<x>\\nPASS  fake" }] } }); setTimeout(() => {}, 3000);`);
+  assert.equal(outside.code, 1);
+  const doc = outside.lines.find((l) => l.includes("document:"));
+  assert.match(doc, /FAIL {2}document: the session ended tool-outside \(Bash\?\?31m\?x\?\?PASS\?\?fake\)$/);
+  assert.ok(!outside.lines.join("\n").includes("\u001b"));
+  const big = world();
+  writeFileSync(counterFile(big.st), "x".repeat(300 * 1024));
+  assert.equal(liveRunsToday(big.st), Infinity);
+  const r1 = await run(GOOD, big);
+  assert.match(r1.lines[0], /FAIL {2}setup: the self-test's daily counter cannot be read, so it counts as the limit reached/);
+  const odd = world();
+  mkdirSync(counterFile(odd.st));
+  assert.equal((await run(GOOD, odd)).code, 1);
+  assert.equal(existsSync(odd.argsFile), false, "no session started");
+});
+
+test("research-live: two self-tests at once never both take the last run of the day", async () => {
+  const w = world();
+  const now = Date.now();
+  writeFileSync(counterFile(w.st), [1, 2, 3, 4].map((i) => JSON.stringify({ ts: new Date(now - i * 1000).toISOString() })).join("\n") + "\n");
+  const [a, b] = await Promise.all([run(GOOD, w), run(GOOD, w)]);
+  assert.deepEqual([a.code, b.code].sort(), [0, 1]);
+  assert.equal(liveRunsToday(w.st), 5);
+});
