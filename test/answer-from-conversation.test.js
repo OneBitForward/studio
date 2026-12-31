@@ -208,3 +208,31 @@ test("studio ask records askedBy from the Product Lead session variables only", 
   assert.equal(qs[2].askedBy, undefined, "STUDIO_AGENT=1 is part of the marker");
   assert.throws(() => libAsk(dir, { project: "pantry", action: "question", summary: "x", askedBy: "product-lead:Bad Name" }), /askedBy/);
 });
+
+test("from-conversation: the Director's notice is queued with the answer, or nothing is recorded", async () => {
+  const dir = tmp();
+  target(dir);
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick one", "--option", "A", "--option", "B");
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick two", "--option", "A", "--option", "B");
+  const notices = () => readLines(paths(dir).outbox).filter((e) => e.kind === "receipt" && /Q-1 answered in the Product Lead's conversation/.test(e.text));
+  // The notice cannot be queued (the outbox is a folder): the answer is not recorded, the exit is non-zero, the question stays open.
+  const { rmSync, mkdirSync: mk } = await import("node:fs");
+  rmSync(paths(dir).outbox, { force: true });
+  mk(paths(dir).outbox);
+  const c = cli(dir);
+  assert.notEqual(await c.run("answer", "from-conversation", "Q-1", "A"), 0);
+  assert.match(c.err(), /notice could not be queued, so nothing was recorded/);
+  assert.equal(readLines(paths(dir).answers).length, 0);
+  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  rmSync(paths(dir).outbox, { recursive: true });
+  // A crash between the queued notice and the answer line (simulated: the append fails once): the question is open, the
+  // notice is queued once, and the retry records the answer without a second notice.
+  const { queueReceiptLocked } = await import("../lib/notify.js");
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "A", source: "conversation", by: "product-lead:pantry", beforeAppend: (qq, a) => { queueReceiptLocked(paths(dir), { ok: true, ref: "Q-1", project: qq.project, answer: a.answer, via: "conversation", key: "conversation:Q-1" }); throw new Error("crash"); } }), /crash/);
+  assert.equal(notices().length, 1, "queued first");
+  assert.equal(findQuestion(dir, "Q-1").status, "open");
+  const c3 = cli(dir);
+  assert.equal(await c3.run("answer", "from-conversation", "Q-1", "A"), 0, c3.err());
+  assert.equal(findQuestion(dir, "Q-1").status, "answered");
+  assert.equal(notices().length, 1, "no duplicate notice on retry");
+});
