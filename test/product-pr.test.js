@@ -1752,3 +1752,30 @@ test("worker: the size limits apply to GitHub's own file list, at step 4 and jus
   assert.equal(f3.S.calls.some((c) => c[0] === "PUT"), false);
   assert.match(String(current(k3).lastError), /no line counts/);
 });
+
+test("ship: the worker record is on disk before the worker starts; an instant worker finds its token; only its own record is cleared", async () => {
+  const W = await import("../lib/product-pr-worker.js");
+  const k = await kickoff();
+  commitIn(k.wt, DOCS);
+  const fake = fakeGitHub(k.m);
+  let seen = null;
+  let run = null;
+  // A worker that starts at once and finishes before ship records its pid.
+  const spawnWorker = (stateDir, name, token) => {
+    seen = readSlices(stateDir, name).slices.at(-1)?.worker?.token === token;
+    run = W.runWorker(name, token, fake.deps(k));
+    return process.pid;
+  };
+  const r = await ship(k, {}, { ctx: { spawnWorker } });
+  assert.equal(r.ok, true);
+  assert.equal(seen, true, "the token was written before the process started");
+  assert.equal(await run, "merged", "the instant worker did its work, never superseded");
+  // A late cleanup by an old worker (another token) never clears the current record.
+  const k2 = await kickoff();
+  commitIn(k2.wt, DOCS);
+  assert.equal((await ship(k2)).ok, true);
+  const mine = current(k2).worker.token;
+  assert.equal(await W.runWorker(NAME, "0".repeat(32), { ...fakeGitHub(k2.m).deps(k2), startTries: 2 }), "superseded");
+  assert.equal(current(k2).worker.token, mine);
+  assert.equal(current(k2).worker.pid, process.pid, "its pid saved in the second step");
+});
