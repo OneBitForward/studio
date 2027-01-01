@@ -1,18 +1,18 @@
 {
   "source": "OneBitForward/platform packages/design-system",
-  "commit": "3763ce64d7943da19f75a5f6d6098be8f34e077c",
-  "version": "0.3.0",
+  "commit": "8cdd1a6a648380bedadc5b689d3b316ca959d23a",
+  "version": "0.4.0",
   "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
   "rewritten": {
     "gallery/index.html": {
       "source": "demo/index.html",
-      "sourceSha256": "2b1eb1c86a20cbba0c41eba8da0bcfcc97eec7081082d4d78195de1e93916be9"
+      "sourceSha256": "85df8e27a187786e04d75a02e78746871b9bd033b9850300dc05d1d8f599e2f6"
     }
   },
   "files": {
-    "design-system.css": "cade23da8723984cc284e9383d05916cd2ca45a7775773d7624d03d63e53c35c",
-    "fonts.css": "b5197abed1d3324df0e4ae88ef92fac1111d797d966ebf7ecd90d0dba8042606",
-    "fonts-inter.css": "5fe3a21f32310305c8e7ddb43f6f5f2a0164d7b271314be29e40626a27e50464",
+    "design-system.css": "f19bc2ee39d80ab597233449d3f7a562edb0d47040f20704fb0ca220f26dc7c8",
+    "fonts.css": "46616357ab75cf309913f230710c65b3f005e4684abf2eb5723a1b6baf0bd6dc",
+    "fonts-inter.css": "0f4fd19c2407d73ccb9843d7b5739fead3c9331b27a4bdaf91537fadf45eef40",
     "fonts/inter-latin.woff2": "24262982a869b6e142e92a8d468bc8d56b86520304504dfc1b1b81fcfb7c973a",
     "fonts/inter-latin-ext.woff2": "acf38676a11cdfaec27d49a745b02410d1c6f5f1f74c510429533c3c0ce0c5df",
     "fonts/inter-italic-latin.woff2": "f8d5e72129db6221fe9fcee9d7bdee93026466e0ef7857a2f69abcc2e5ccc4bd",
@@ -34,13 +34,13 @@
     "theme-init.js": "19bffa6d52e175f87ff5bdfb947a3956fc78f184e3768ff9040f17ffcb7b23b6",
     "theme-switch.js": "eb5949c18abd2f5d3f3a059bf633d11e28ead1f6e25986b61edbf2b60afce4b2",
     "copy.js": "50fab5a7b432e75b1321c569291883bd451001c532ee460fc41f768c6708cf22",
-    "validate.mjs": "a2793a30c5dee7367dc4c10cd4862cabac8164f01f1ac0e881e5f25657d6696a",
-    "validate-rules.json": "2cd58527977bcb9474c4a5455173b49f261149a3d7c588e6f8f99f37e9824a14",
+    "validate.mjs": "6f182584039a978f7af7e6af622f78976e5e0313c4a1ffc6104b7469ef469b90",
+    "validate-rules.json": "36bdab93ae9671d5a828372b9521ba51efe4c566a4f7700ad23f8cd3021e6680",
     "theme.mjs": "58daca8d436f0c97baf0c12203e0b57ac9c0e100e39e71d4d0b320b0af1639a1",
     "html.mjs": "d262f012a89b6688d665866ec49268135aa676e696a508a0121188671f2d8f55",
-    "gallery/index.html": "5aae4eb5c30660823904359138fbab630b897d1d88e202611ad87809eacc43aa",
+    "gallery/index.html": "e7f863ca8fba210c69a98d63a603d44400d8099f92daaf6ae7f060e1f93348a1",
     "gallery/gallery.js": "da800939544b4e71eac1b9f047a648398190103a82f7230ff8e89306bc474807",
     "gallery/gallery.css": "f326476a0d237c40a4258f9cbc71962e4ee39fd8ad0abbd70015c960288b0c82",
-    "gallery/foundations.css": "d6fe14773706ff514439e4e41efc50fa48ca4863291d82aeec9e3d816543b900"
+    "gallery/foundations.css": "d71316c5f3f7561e886783ca50669c1d8f5f45fdd80f5bfb4e170f04791aa57d"
   }
 }
