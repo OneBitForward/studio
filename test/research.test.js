@@ -297,7 +297,7 @@ test("start: the committed brief only, one run at a time, at most DAILY_RUNS a d
   const r = R.start({ name: "pantry" }, ctx, deps(co));
   assert.equal(r.by, "director");
   assert.equal(r.status.state, "running");
-  assert.match(notes[0], /^Research for pantry started \(by you; opus; no limit on searches, pages or time: it runs until the Market Analyst judges the validation complete\)/);
+  assert.match(notes[0], /^Research for pantry started \(by you; opus; guidance: no; no limit on searches, pages or time: it runs until the Market Analyst judges the validation complete\)/);
   assert.doesNotMatch(notes[0], /at most/);
   const job = JSON.parse(readFileSync(join(st, "research", "products", "pantry", "job.json"), "utf8"));
   assert.equal(job.briefSha, createHash("sha256").update(readFileSync(join(st, "research", "products", "pantry", "brief.txt"))).digest("hex"));

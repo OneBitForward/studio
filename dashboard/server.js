@@ -48,7 +48,8 @@ import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
-import { readResearch, researchView, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
+import { readResearch, researchNewView, researchView, RESEARCH_NEW, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
+import { checkGuidance } from "../lib/research-guidance.js";
 import { DAILY_RUNS } from "../lib/research-state.js";
 import { PRODUCT_DOCS_VIEW, docHref, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
@@ -99,10 +100,12 @@ const LESSON_MAX_BODY = 64 * 1024;
 // An answer and the Director's note are up to 1000 characters each (lib/director.js LIMITS), at up to 9 bytes a
 // character once percent-encoded.
 const ANSWER_MAX_BODY = 32 * 1024;
+// Start research: the guidance (at most 4,000 characters, up to 4 bytes each, percent-encoded) and the two fields.
+const RESEARCH_MAX_BODY = 64 * 1024;
 const NEW_PRODUCT_TIMEOUT_MS = 300_000;
 const NEW_PRODUCT_COOLDOWN_MS = 30_000;
 // The forms that keep a draft in the browser (app.js): where "Go back to the form" leads after a refusal.
-const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" }, [LESSONS_ADD]: { back: LESSONS, draft: LESSONS_ADD } }));
+const DRAFT_FORMS = Object.freeze(Object.assign(Object.create(null), { [NEW_PRODUCT]: { back: NEW_PRODUCT, draft: NEW_PRODUCT }, "/questions/answer": { back: "/questions", draft: "question:" }, [LESSONS_ADD]: { back: LESSONS, draft: LESSONS_ADD }, [RESEARCH_START]: { back: "/products", draft: `${RESEARCH_NEW}:` } }));
 const CREATED_MS = 60 * 60 * 1000;
 const MAX_CREATED = 20;
 const MINUTE = 60_000;
@@ -245,6 +248,7 @@ const TOASTS = {
   "research-mcp": "The research did not start: its web MCP servers are not installed. Run studio update in a terminal.",
   "research-brief": "The research did not start: the brief is not committed on the product's branch yet, or it is still the template.",
   "research-failed": "The research did not start. Run studio product research in a terminal to see why.",
+  "research-guidance": "The research did not start: the guidance was not accepted (at most 4,000 characters of plain text). It is still in the form.",
   answered: "Answer recorded.",
   withdrawn: "Question withdrawn.",
   "withdrawn-unsent": "Question withdrawn, but its Telegram notice could not be queued. Run studio questions withdraw for it again in a terminal to finish.",
@@ -256,7 +260,7 @@ const TOASTS = {
   "cost-ended": "Cost ended.",
 };
 // The toasts that report a failure or a refusal: shown as errors (role alert, they stay until dismissed).
-const ERROR_TOASTS = new Set(["product-lead-remote", "product-lead-brief", "product-lead-cap", "product-lead-login", "product-lead-user-allow", "product-lead-user-settings", "product-lead-failed", "product-lead-died", "product-lead-hooks-off", "product-lead-accept-stale", "product-lead-accept-failed", "research-daily-cap", "research-login", "research-mcp", "research-brief", "research-failed", "withdrawn-unsent"]);
+const ERROR_TOASTS = new Set(["product-lead-remote", "product-lead-brief", "product-lead-cap", "product-lead-login", "product-lead-user-allow", "product-lead-user-settings", "product-lead-failed", "product-lead-died", "product-lead-hooks-off", "product-lead-accept-stale", "product-lead-accept-failed", "research-daily-cap", "research-login", "research-mcp", "research-brief", "research-failed", "research-guidance", "withdrawn-unsent"]);
 // What a failed Start planning, Stop or Accept said, per product, for the toast after the redirect: the command's
 // own message (studio product start --json carries one for every failure), else the last line it printed; one
 // line, control characters removed, the home folder as ~, at most 200 characters, escaped where it is shown.
@@ -277,7 +281,7 @@ const WITH_LINE = { "product-lead-died": "The Product Lead did not start: its se
 const START_TOASTS = { died: "product-lead-died", "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
 const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
 // The fixed toast for each refusal code of `studio product research <name> --json`; any other outcome is research-failed.
-const RESEARCH_TOASTS = { running: "research-running", "stopped-by-director": "research-stopped-by-director", "stalled-twice": "research-stalled-twice", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief" };
+const RESEARCH_TOASTS = { running: "research-running", "stopped-by-director": "research-stopped-by-director", "stalled-twice": "research-stalled-twice", "daily-cap": "research-daily-cap", "not-logged-in": "research-login", "mcp-missing": "research-mcp", "brief-template": "research-brief", "brief-uncommitted": "research-brief", "brief-too-large": "research-brief", "no-branch": "research-brief", "guidance-too-long": "research-guidance", "guidance-invalid": "research-guidance" };
 // A product-lead-sessions read is reused this long, so quick reloads do not start a process each time.
 const SESSIONS_CACHE_MS = 3_000;
 const QREF = /^Q-[1-9][0-9]{0,8}$/;
@@ -287,7 +291,7 @@ const MOVED = { "/repos": "/health", "/recheck": MACHINE_RECHECK, "/repos/rechec
 const REPO_PAGE = "/health/repos/";
 const REPOS_FIX = "/health/repos/fix";
 // The HTML pages a session started on the ts.net address may go on to (with the managed repositories' pages).
-const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, PRODUCT_DOCS_VIEW, LESSONS, COSTS];
+const REMOTE_PAGES = [HOME, "/health", "/health/machine", "/settings", "/questions", "/design-system", "/design-system/gallery", NEW_PRODUCT, "/architecture", "/lifecycle", "/products", RESEARCH_VIEW, RESEARCH_NEW, PRODUCT_DOCS_VIEW, LESSONS, COSTS];
 
 // tildeCommand: the studio command as the user would type it (home folder as ~ when safe).
 function tildeCommand(path) {
@@ -738,8 +742,9 @@ export function createServer({
       const productLeadPath = Object.hasOwn(PRODUCT_LEAD_OLD, url.pathname) ? PRODUCT_LEAD_OLD[url.pathname] : url.pathname;
       if (productLeadPath === PRODUCT_LEAD_START || productLeadPath === PRODUCT_LEAD_STOP || productLeadPath === PRODUCT_LEAD_ACCEPT) return productLeadAction(req, res, { pathname: productLeadPath }, { send, text, page, fromConsole, remote, forbidden: FORBIDDEN });
       if (url.pathname === RESEARCH_VIEW) return researchPageRoute(req, url, html, text, page);
+      if (url.pathname === RESEARCH_NEW) return researchNewRoute(req, url, html, text, page);
       if (url.pathname === PRODUCT_DOCS_VIEW) return productDocsRoute(req, url, html, text, page);
-      if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, text, page, fromConsole, forbidden: FORBIDDEN });
+      if (url.pathname === RESEARCH_START) return researchAction(req, res, url, { send, html, text, page, fromConsole, forbidden: FORBIDDEN });
       if (Object.hasOwn(MOVED, url.pathname)) {
         // The cross-site checks come first, so an old address answers a cross-site request with 403 as before.
         if (req.method === "POST" ? !fromConsole() : !navigationSite(req)) return await page(403, ...FORBIDDEN);
@@ -944,9 +949,11 @@ export function createServer({
     // A product's research and documents: the product (and document, repository) they show, validated the way their
     // routes read them, so a link opened from the phone lands on that page.
     // Without a valid one they would only answer 400: the Products page instead.
-    if (path === RESEARCH_VIEW) {
+    if (path === RESEARCH_VIEW || path === RESEARCH_NEW) {
       const name = url.searchParams.get("name");
-      return typeof name === "string" && NAME_RE.test(name) && !name.includes("--") ? `${RESEARCH_VIEW}?name=${encodeURIComponent(name)}` : "/products";
+      const version = path === RESEARCH_VIEW ? url.searchParams.get("version") : null;
+      const v = typeof version === "string" && /^\d{8}T\d{6}Z$/.test(version) ? `&version=${version}` : "";
+      return typeof name === "string" && NAME_RE.test(name) && !name.includes("--") ? `${path}?name=${encodeURIComponent(name)}${v}` : "/products";
     }
     if (path === PRODUCT_DOCS_VIEW) {
       const want = docsRequest(url);
@@ -1095,7 +1102,10 @@ export function createServer({
     // What each product costs: a read of the ledger only (no approval sync, nothing written on a GET).
     const costs = stateDir && products.state === "ok" ? readProductCosts(stateDir, readQuestions(), localDay(stamp())) : null;
     // The menu's count after this read, not the one from before it.
-    return html(200, productsPage(model, products, { ...ctx, needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    // Research started a moment ago from the Start research page: that product's card clears its guidance draft.
+    const startedName = url.searchParams.get("done") === "research-started" ? url.searchParams.get("product") : null;
+    const researchStarted = typeof startedName === "string" && NAME_RE.test(startedName) && !startedName.includes("--") ? startedName : undefined;
+    return html(200, productsPage(model, products, { ...ctx, ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // docProducts: the products with a Product Lead record (the Product Lead asks their questions) -> the repository it
@@ -1133,24 +1143,51 @@ export function createServer({
     const site = req.headers["sec-fetch-site"];
     if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
     const ctx = await context(url);
-    const r = researchView(stateDir, url.searchParams.get("name"), { ...ctx, needs: needs() });
+    const r = researchView(stateDir, url.searchParams.get("name"), { ...ctx, needs: needs() }, { version: url.searchParams.get("version") });
+    if (r.code === 400) return await page(400, "Not a product", "That is not a product name.");
+    if (r.code === 404) return await page(404, "No such version", "That earlier version of the research is not kept (the newest five are).");
+    if (r.code !== 200) return await page(503, "Research unavailable", "This Console was started without its state folder. Start it with studio console.");
+    return html(200, r.html);
+  }
+
+  // researchNewRoute: GET /products/research/new?name=<product>: the Start research page (the Director's guidance for
+  // the next run, then Start research). Read in-process from the state folder; nothing runs.
+  async function researchNewRoute(req, url, html, text, page) {
+    if (req.method !== "GET") return text(405, "Method not allowed", { Allow: "GET" });
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return text(403, "Forbidden");
+    const ctx = await context(url);
+    const r = researchNewView(stateDir, url.searchParams.get("name"), { ...ctx, needs: needs() });
     if (r.code === 400) return await page(400, "Not a product", "That is not a product name.");
     if (r.code !== 200) return await page(503, "Research unavailable", "This Console was started without its state folder. Start it with studio console.");
     return html(200, r.html);
   }
 
-  // researchAction: Run research on a product card. POST only, same origin, CSRF token, a product name of the
-  // strict form. It runs `studio product research <name> --json` (an argument list, never a shell) and answers 303
-  // back with a fixed toast. The Console is the Director's, so the research counts as started by the Director.
-  async function researchAction(req, res, url, { send, text, page, fromConsole, forbidden }) {
+  // researchAction: Start research (the Start research page). POST only, same origin, CSRF token, a product name of
+  // the strict form, and the Director's optional guidance (checked here first: too long or not text shows the page
+  // again with the text and the reason). It runs `studio product research <name> --json`, with the guidance on stdin
+  // (--note-file - --source console; never in an argument, so it is in no process list), an argument list, never a
+  // shell, and answers 303 back with a fixed toast. The Console is the Director's, so the research counts as started
+  // by the Director; the guidance text is never in the toast, the address or the log.
+  async function researchAction(req, res, url, { send, html, text, page, fromConsole, forbidden }) {
     if (req.method !== "POST") return text(405, "Method not allowed", { Allow: "POST" });
     if (!fromConsole()) return await page(403, ...forbidden);
-    const form = await readForm(req, res, send);
+    const form = await readForm(req, res, send, RESEARCH_MAX_BODY);
     if (!form) return;
     if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...forbidden);
     const name = form.get("name") ?? "";
     if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
-    const r = await studio(["product", "research", name, "--json"], PRODUCT_LEAD_TIMEOUT_MS);
+    const raw = form.get("guidance") ?? "";
+    let guidance = null;
+    try {
+      guidance = checkGuidance(raw);
+    } catch (e) {
+      const r = researchNewView(stateDir, name, { ...(await context()), needs: needs() }, { error: String(e.message), value: raw.slice(0, 20_000) });
+      if (r.html) return html(400, r.html);
+      return await page(400, "Not started", String(e.message));
+    }
+    const args = ["product", "research", name, "--json", ...(guidance ? ["--note-file", "-", "--source", "console"] : [])];
+    const r = await studio(args, PRODUCT_LEAD_TIMEOUT_MS, guidance ? { input: guidance } : {});
     let out = null;
     try {
       out = JSON.parse(r.stdout);
@@ -1158,7 +1195,9 @@ export function createServer({
       out = null;
     }
     const done = r.code === 0 && out?.ok === true ? "research-started" : out && Object.hasOwn(RESEARCH_TOASTS, out.code) ? RESEARCH_TOASTS[out.code] : "research-failed";
-    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}#product-${name}` });
+    // Started: the product's card, which clears the guidance draft in this browser. Not started: the card too, with
+    // the reason; the draft stays in this browser for the next try.
+    return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}${done === "research-started" ? `&product=${encodeURIComponent(name)}` : ""}#product-${name}` });
   }
 
   // productLeadSessions: single-flight `studio product sessions --json` (read-only: lists one tmux socket),
