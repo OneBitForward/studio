@@ -55,7 +55,7 @@ export const PRIVACY = `Search queries about this product's market go to Anthrop
  * the card's More area; lead: the card's one main action instead, a primary button, when the latest run failed).
  * button, note and command are the parts of controls: the card shows the button in its action row and the note under it. status undefined: not known (no state folder): both empty.
  */
-export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
+export function researchBlock(p, status, ctx = {}, { lead = false, otherPrimary = false } = {}) {
   if (status === undefined) return { line: "", controls: "", button: "", note: "", command: "", stop: "", view: "", viewNote: "" };
   let line;
   if (!status) line = "not run yet";
@@ -72,9 +72,9 @@ export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
   const pill = !status ? "" : status.state === "done" ? badge("pass", "Research done") : status.state === "running" ? badge("info", "Research running") : badge("warn", "Research failed");
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
   // The way to read the document is a button-styled link in the card's action row (not inline in the status line):
-  // the more prominent one unless Run research again leads the card.
+  // primary only when nothing else on the card is (Run research again leading, or another lead button).
   const viewLabel = status?.state === "done" ? "View research" : status?.hasDocument ? "View the previous research" : "";
-  const view = viewLabel ? `<a class="ob-button ${lead ? "ob-button--secondary" : "ob-button--primary"}" href="${href}">${viewLabel}</a>` : "";
+  const view = viewLabel ? `<a class="ob-button ${lead || otherPrimary ? "ob-button--secondary" : "ob-button--primary"}" href="${href}">${viewLabel}</a>` : "";
   const viewNote = viewLabel && status.state !== "done" ? `<p class="muted small">(not from the latest run)</p>` : "";
   const can = status?.state !== "running" && p.location === "kickoff";
   const button = can ? `<form method="post" action="${RESEARCH_START}" class="lc-product_lead__form"><input type="hidden" name="csrf" value="${esc(ctx.csrf ?? "")}"><input type="hidden" name="name" value="${esc(p.name)}"><button type="submit" class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}">${status ? "Run research again" : "Run research"}</button></form>` : "";

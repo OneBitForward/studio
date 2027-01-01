@@ -492,7 +492,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const next = nextAction(p, w, lead, rstatus);
   const you = next.primary !== null && next.primary.type !== "status";
   const leadsResearch = next.primary?.type === "research";
-  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
+  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch, otherPrimary: ["start", "question"].includes(next.primary?.type) }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
   // Just created (the redirect after New product): a short notice on its card, announced.
   const created = ctx.createdName === p.name ? callout("success", "Product created", CREATED_TEXT, { role: "status" }) : "";
   const pending = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name)?.pending : null;

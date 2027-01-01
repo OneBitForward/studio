@@ -312,6 +312,21 @@ test("Products card: a failed research run makes Run research again the one main
   assert.match(failedWithDoc, /ob-button--primary">Run research again</);
 });
 
+test("Products card: never more than one primary button, whatever the research and Product Lead state", async () => {
+  const prod = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "in progress" }], unverified: 0, leftover: false };
+  const page = (research, sessions) => productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [prod] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", research]]) }, sessions);
+  const done = { state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 };
+  const stoppedDoc = { state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z", hasDocument: true };
+  const failedDoc = { state: "failed", reason: "timeout", message: "x", hasDocument: true };
+  for (const [name, r, s] of [["done, no lead", done, new Map()], ["done, lead running", done, new Map([["pantry", "running"]])], ["stopped with document", stoppedDoc, new Map([["pantry", "running"]])], ["stopped with document, no lead", stoppedDoc, new Map()], ["failed with document", failedDoc, new Map()], ["never run", null, new Map()], ["never run, lead running", null, new Map([["pantry", "running"]])]]) {
+    const html = page(r, s);
+    const card = html.slice(html.indexOf('<li class="ob-card'), html.indexOf("</li>", html.indexOf('<li class="ob-card')));
+    assert.ok((card.match(/ob-button--primary/g) ?? []).length <= 1, `${name}: at most one primary button`);
+  }
+  const html = page(done, new Map());
+  assert.match(html, /ob-button--secondary" href="\/products\/research\?name=pantry">View research</, "another lead action: View research is secondary");
+});
+
 test("Products card: failed research while the Product Lead waits keeps one secondary Run research again outside More", async () => {
   const prod = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "in progress" }], unverified: 0, leftover: false };
   const card = (research, state = "waiting for input", location = "kickoff") => productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [{ ...prod, location }] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", research]]), leads: new Map([["pantry", { state, started: 1 }]]) }, new Map([["pantry", state]]));
