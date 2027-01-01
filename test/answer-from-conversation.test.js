@@ -237,6 +237,58 @@ test("from-conversation: the Director's notice is queued with the answer, or not
   assert.equal(notices().length, 1, "no duplicate notice on retry");
 });
 
+test("from-conversation: a waiting notice is never merged into the receipt summary, and a retry never records an answer with no notice", async () => {
+  const { flush, queueReceipt, queueReceiptLocked, RECEIPT_QUEUE_MAX } = await import("../lib/notify.js");
+  const { createHash } = await import("node:crypto");
+  const env = { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111", TELEGRAM_BOT_TOKEN: "x" };
+  const texts = [];
+  const fetchImpl = async (_u, o) => { texts.push(JSON.parse(o.body).text); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  const dir = tmp();
+  target(dir);
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick one", "--option", "A", "--option", "B");
+  const T0 = Date.now();
+  const convH = createHash("sha256").update("receipt:conversation:Q-1").digest("hex");
+  const sentHashes = () => { try { return JSON.parse(readFileSync(paths(dir).sent, "utf8")).entries.map((e) => e.h); } catch { return []; } };
+  const waiting = () => readLines(paths(dir).outbox).filter((e) => e.conv && e.conv.ref === "Q-1");
+  // 1. The notice is queued, then the answer line fails to be written.
+  assert.throws(() => record(dir, { ref: "Q-1", answer: "A", source: "conversation", by: "product-lead:pantry", beforeAppend: (qq, a) => { queueReceiptLocked(paths(dir), { ok: true, ref: "Q-1", project: qq.project, answer: a.answer, via: "conversation", key: "conversation:Q-1" }, new Date(T0)); throw new Error("crash"); } }, new Date(T0)), /crash/);
+  assert.equal(waiting().length, 1);
+  // 2. More than RECEIPT_QUEUE_MAX later receipts pile up: the oldest ones are merged, the waiting notice is not.
+  for (let i = 0; i < RECEIPT_QUEUE_MAX + 20; i++) queueReceipt(dir, { ok: true, ref: `Q-${i + 100}`, project: "p", answer: "A", key: `k${i}` }, new Date(T0 + (i + 1) * 1000));
+  const receipts = readLines(paths(dir).outbox).filter((e) => e.kind === "receipt");
+  assert.ok(receipts.some((e) => Number.isInteger(e.merged)), "the older receipts were merged");
+  assert.equal(receipts.filter((e) => e.kind === "receipt" && !e.conv).length, RECEIPT_QUEUE_MAX - 1, "the cap holds for the ordinary receipts");
+  assert.equal(waiting().length, 1, "the waiting notice is still queued on its own");
+  assert.ok(!sentHashes().includes(convH), "its key never goes into sent");
+  // 3. The retry records the answer and the notice that was waiting is the one that is delivered, saying that answer.
+  const c = cli(dir);
+  assert.equal(await c.run("answer", "from-conversation", "Q-1", "B"), 0, c.err());
+  assert.equal(findQuestion(dir, "Q-1").status, "answered");
+  await flush({ stateDir: dir, env, now: new Date(T0 + 500_000), fetchImpl });
+  const mine = texts.filter((t) => /Q-1 answered in the Product Lead's conversation/.test(t));
+  assert.equal(mine.length, 1, texts.join("\n").slice(0, 400));
+  assert.match(mine[0], /: B\b/);
+  assert.ok(!texts.some((t) => /earlier answers were processed/.test(t) && /Q-1\b/.test(t)));
+  // Once ready to send (its answer recorded), a conversation notice may be merged like any receipt.
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick two", "--option", "A", "--option", "B");
+  assert.equal(await cli(dir).run("answer", "from-conversation", "Q-2", "A"), 0);
+  for (let i = 0; i < RECEIPT_QUEUE_MAX + 5; i++) queueReceipt(dir, { ok: true, ref: `Q-${i + 900}`, project: "p", answer: "A", key: `m${i}` }, new Date(T0 + 600_000 + i * 1000));
+  assert.equal(readLines(paths(dir).outbox).filter((e) => e.conv && e.conv.ref === "Q-2").length, 0, "merged once ready");
+  // A key remembered as sent while the question is still open (the state the old merge left behind) refuses the
+  // answer: it would be recorded with no notice of its own.
+  await ask(dir, "--project", "pantry", "--action", "question", "Pick three", "--option", "A", "--option", "B");
+  const h3 = createHash("sha256").update("receipt:conversation:Q-3").digest("hex");
+  const doc = JSON.parse(readFileSync(paths(dir).sent, "utf8"));
+  doc.entries.push({ h: h3, ts: new Date().toISOString(), state: "sent", receipt: true });
+  writeFileSync(paths(dir).sent, `${JSON.stringify(doc)}\n`);
+  const answersBefore = readLines(paths(dir).answers).length;
+  const r = cli(dir);
+  assert.notEqual(await r.run("answer", "from-conversation", "Q-3", "A"), 0);
+  assert.match(r.err(), /already recorded as sent[^]*nothing was recorded/);
+  assert.equal(readLines(paths(dir).answers).length, answersBefore);
+  assert.equal(findQuestion(dir, "Q-3").status, "open");
+});
+
 test("from-conversation: a notice is delivered only for the answer that was recorded, and says that answer", async () => {
   const { flush, queueReceiptLocked } = await import("../lib/notify.js");
   const env = { STUDIO_DIRECTOR_TELEGRAM_ID: "111111111", TELEGRAM_BOT_TOKEN: "x" };

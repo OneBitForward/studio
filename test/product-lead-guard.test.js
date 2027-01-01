@@ -1169,6 +1169,9 @@ test("file tools: the target of a protected name that is a link is protected too
   refused(join(w.wt, "config", "npmrc"));
   refused(join(w.wt, "ci", "x.yml"));
   refused(join(w.wt, "ci", "new", "y.yml"));
+  // Another case spelling reaches the same file on a case-insensitive file system (APFS): refused on any.
+  refused(join(w.wt, "CI", "x.yml"));
+  refused(join(w.wt, "Config", "NPMRC"));
   refused(join(w.wt, "pkg", "conf", "npmrc"));
   refused(join(w.wt, ".npmrc"));
   refused(join(w.wt, "nothing-here"));
@@ -1179,4 +1182,67 @@ test("file tools: the target of a protected name that is a link is protected too
   const w2 = worktree();
   w2.baseline();
   assert.equal(G.editDecision({ dir: w2.dir, input: JSON.stringify({ cwd: w2.wt, tool_name: "Write", tool_input: { file_path: join(w2.wt, "src.js") } }) }), null);
+});
+
+test("file tools: a protected-name link anywhere in the worktree protects its target, not only one on the edited path", () => {
+  const w = worktree();
+  const mk = (...p) => {
+    mkdirSync(join(w.wt, ...p.slice(0, -1)), { recursive: true });
+    writeFileSync(join(w.wt, ...p), "x\n");
+  };
+  mk("shared", "npmrc");
+  mk("pkgs", "app", "index.js");
+  symlinkSync("../../shared/npmrc", join(w.wt, "pkgs", "app", ".npmrc")); // the Security review's first case
+  mk("tools", "skills", "s.md");
+  symlinkSync("../tools", join(w.wt, "pkgs", ".claude")); // second case
+  mk("up", "x.js");
+  mkdirSync(join(w.wt, "up", "deep"));
+  symlinkSync("..", join(w.wt, "up", "deep", ".Claude")); // third case: a link below its target, in another case
+  mk("side", "conf", "a.json");
+  symlinkSync("conf", join(w.wt, "side", ".husky")); // a link beside its target
+  // Ignored by name (node_modules -> ..), untracked and not committed: still listed.
+  writeFileSync(join(w.wt, ".gitignore"), "node_modules\n");
+  mk("lib", "hidden", "h.js");
+  mkdirSync(join(w.wt, "lib", "pkg"));
+  symlinkSync("../hidden", join(w.wt, "lib", "pkg", "node_modules"));
+  git(w.wt, ["add", "shared", "pkgs", "tools"]); // some tracked, the rest untracked
+  w.baseline();
+  const run = (path, opts) => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: { file_path: path } }), opts });
+  const refused = (path, re = /links to/) => assert.match(run(path)?.reason ?? "", re, path);
+  refused(join(w.wt, "shared", "npmrc"));
+  assert.match(run(join(w.wt, "shared", "npmrc")).reason, /what \.npmrc links to/);
+  refused(join(w.wt, "tools", "skills", "s.md"));
+  refused(join(w.wt, "tools", "new.md"));
+  refused(join(w.wt, "up", "x.js"));
+  refused(join(w.wt, "up", "new", "y.js"));
+  refused(join(w.wt, "side", "conf", "a.json"));
+  refused(join(w.wt, "lib", "hidden", "h.js"));
+  refused(join(w.wt, "Shared", "NPMRC"), /links to|may only change/);
+  refused(join(w.wt, "TOOLS", "skills", "s.md"), /links to|may only change/);
+  // Outside every target: allowed.
+  for (const ok of ["src.js", "shared/other", "pkgs/app/index.js", "toolsx/a.md", "side/b.js", "lib/c.js"]) assert.equal(run(join(w.wt, ok)), null, ok);
+  // The listing failing (no git on PATH) or reaching a bound refuses, never allows.
+  assert.match(run(join(w.wt, "src.js"), { env: { PATH: join(w.base, "no-such-bin") } })?.reason ?? "", /git could not list the worktree's files/);
+  assert.match(run(join(w.wt, "src.js"), { aliasLimits: { ...G.ALIAS_LIMITS, entries: 3 } })?.reason ?? "", /lists more than 3 files/);
+  assert.match(run(join(w.wt, "src.js"), { aliasLimits: { ...G.ALIAS_LIMITS, links: 2 } })?.reason ?? "", /more than 2 links/);
+  assert.match(run(join(w.wt, "src.js"), { aliasLimits: { ...G.ALIAS_LIMITS, ms: 0 } })?.reason ?? "", /took too long/);
+  // A loop named like a protected file cannot be followed: refused.
+  symlinkSync(".npmrc", join(w.wt, "side", ".npmrc"));
+  assert.match(run(join(w.wt, "src.js"))?.reason ?? "", /could not be followed safely/);
+});
+
+test("file tools: an ordinary edit in a worktree with no protected-name links is allowed, quickly", () => {
+  const w = worktree();
+  for (let i = 0; i < 300; i++) {
+    mkdirSync(join(w.wt, "src", `m${i}`), { recursive: true });
+    writeFileSync(join(w.wt, "src", `m${i}`, "a.js"), "1\n");
+  }
+  symlinkSync("src/m1", join(w.wt, "plainlink")); // a link with an ordinary name protects nothing
+  git(w.wt, ["add", "."]);
+  w.baseline();
+  const input = JSON.stringify({ cwd: w.wt, tool_name: "Edit", tool_input: { file_path: join(w.wt, "src", "m1", "a.js") } });
+  const t0 = Date.now();
+  assert.equal(G.editDecision({ dir: w.dir, input }), null);
+  assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  assert.deepEqual(G.protectedLinkTargets(w.wt), { targets: [] });
 });
