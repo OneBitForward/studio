@@ -320,7 +320,11 @@ test("Products card: never more than one primary button, whatever the research a
   const failedDoc = { state: "failed", reason: "timeout", message: "x", hasDocument: true };
   for (const [name, r, s] of [["done, no lead", done, new Map()], ["done, lead running", done, new Map([["pantry", "running"]])], ["stopped with document", stoppedDoc, new Map([["pantry", "running"]])], ["stopped with document, no lead", stoppedDoc, new Map()], ["failed with document", failedDoc, new Map()], ["never run", null, new Map()], ["never run, lead running", null, new Map([["pantry", "running"]])]]) {
     const html = page(r, s);
-    const card = html.slice(html.indexOf('<li class="ob-card'), html.indexOf("</li>", html.indexOf('<li class="ob-card')));
+    // The whole product card: from its opening element to its own closing tag (alone on a line, unlike the stage items inside).
+    const start = html.indexOf('<li class="ob-card ob-card__body lc-product" id="product-pantry"');
+    const card = html.slice(start, html.indexOf("\n</li>", start));
+    assert.ok(start >= 0 && card.includes("lc-actions") && card.includes("<summary>"), `${name}: the slice is the whole card`);
+    assert.match(card, r ? /View (?:the previous )?research<\/a>/ : /Run research</, `${name}: the expected buttons are in the slice`);
     assert.ok((card.match(/ob-button--primary/g) ?? []).length <= 1, `${name}: at most one primary button`);
   }
   const html = page(done, new Map());
