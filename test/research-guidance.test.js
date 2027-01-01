@@ -23,6 +23,8 @@ const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const mode = (p) => statSync(p).mode & 0o777;
 const RUN = (i) => i.toString(16).padStart(16, "0");
 const INIT = { type: "system", subtype: "init", tools: [...TOOLS], skills: [], slash_commands: [], plugins: [{ name: "x", source: "x@builtin", path: "builtin" }], agents: ["claude"], permissionMode: "dontAsk", mcp_servers: [], apiKeySource: "none" };
+// A stored document as buildDocument writes it: the harness's header line is the fifth line.
+const docAt = (written, run, body = "x") => `# pantry: validation research\n\n> UNTRUSTED RESEARCH. x\n>\n> Product pantry. Written ${written}. Model opus. Brief sha256 ${"b".repeat(64)}. Search calls 1, pages read 1. Recommendation: go.${run ? ` Run ${run}.` : ""}\n> Direction: x.\n\n## Who has the problem\n${body}\n`;
 const answer = ({ changes = false } = {}) => [...(changes ? [CHANGES_HEADING] : []), ...HEADINGS].map((h) => `## ${h}\n${h === "Recommendation" ? "go: people pay for this (source: https://a.example.com/)." : `About ${h}.`}`).join("\n\n");
 
 // ---------- validation ----------
@@ -273,8 +275,8 @@ test("start: the Director's guidance goes into the job and, once the run started
   assert.equal(r.status.guided, true);
   assert.equal(r.status.guidanceSha, sha(secret));
   const job = JSON.parse(readFileSync(join(productDir(w.st, "pantry"), "job.json"), "utf8"));
-  assert.equal(job.guidance, secret);
-  assert.equal(job.source, "console");
+  assert.equal(job.guidanceSha, sha(secret));
+  assert.ok(!JSON.stringify(job).includes("dental"), "the text has one home: the history (the job holds its digest only)");
   const h = G.readGuidance(w.st, "pantry");
   assert.deepEqual(h.map((e) => [e.runId, e.source, e.text]), [[r.status.runId, "console", secret]]);
   assert.equal(h[0].at, r.status.startedAt);
@@ -382,13 +384,29 @@ test("worker: a repeat run that does not say what changed is refused, and the la
 
 test("versions: the newest five replaced documents stay", () => {
   const st = tmp();
-  for (let i = 1; i <= 7; i++) G.archiveDocument(st, "pantry", `# x\n\n> Product pantry. Written 2026-12-${String(10 + i).padStart(2, "0")}T10:00:00.000Z. Model opus.\n\n## A\nv${i}\n`);
+  for (let i = 1; i <= 7; i++) G.archiveDocument(st, "pantry", docAt(`2026-12-${String(10 + i).padStart(2, "0")}T10:00:00.000Z`, RUN(i), `v${i}`));
   const v = G.listVersions(st, "pantry");
-  assert.deepEqual(v.map((x) => x.id), ["20261217T100000Z", "20261216T100000Z", "20261215T100000Z", "20261214T100000Z", "20261213T100000Z"]);
+  assert.deepEqual(v.map((x) => x.id.slice(0, 16)), ["20261217T100000Z", "20261216T100000Z", "20261215T100000Z", "20261214T100000Z", "20261213T100000Z"]);
+  for (const x of v) assert.match(x.id, G.VERSION_RE);
   assert.equal(v[0].at, "2026-12-17 10:00 UTC");
-  assert.match(G.readVersion(st, "pantry", "20261217T100000Z"), /v7/);
-  assert.equal(G.archiveDocument(st, "pantry", null), null);
+  assert.match(G.readVersion(st, "pantry", v[0].id), /v7/);
+  assert.throws(() => G.archiveDocument(st, "pantry", null), (e) => e.code === "archive");
   assert.equal(readdirSync(G.versionsDir(st, "pantry")).length, 5);
+});
+
+test("versions: two documents written in the same second both stay; an id already there counts only with the same content", () => {
+  const st = tmp();
+  const a = docAt("2026-12-31T10:00:00.000Z", RUN(1), "first");
+  const b = docAt("2026-12-31T10:00:00.000Z", RUN(2), "second");
+  const ia = G.archiveDocument(st, "pantry", a);
+  const ib = G.archiveDocument(st, "pantry", b);
+  assert.notEqual(ia, ib);
+  assert.equal(G.readVersion(st, "pantry", ia), a);
+  assert.equal(G.readVersion(st, "pantry", ib), b);
+  assert.equal(G.archiveDocument(st, "pantry", a), ia, "the same document again: already kept");
+  // A file under the id with other content is never taken as the copy.
+  writeFileSync(join(G.versionsDir(st, "pantry"), `${ia}.md`), "tampered");
+  assert.throws(() => G.archiveDocument(st, "pantry", a), (e) => e.code === "archive" && /holds another document/.test(e.message));
 });
 
 // ---------- the CLI ----------
@@ -433,4 +451,143 @@ test("CLI: notes lists every note newest first; status shows whether the last ru
   assert.match((await cli(["status", "pantry"], { STUDIO_STATE_DIR: st })).out, /guidance: none for this run; it carried 2 earlier notes/);
   assert.match((await cli(["notes", "pantry"], { STUDIO_STATE_DIR: st, CLAUDECODE: "1" })).out, /refused in an agent or CI session/);
   assert.ok(existsSync(G.guidanceFile(st, "pantry")));
+});
+
+// ---------- review round: header, hook, history, archive, consumers, reserved names ----------
+
+test("docRunId: only the harness's own header line at its place; a line the Market Analyst wrote is never read as the run", () => {
+  assert.equal(G.docRunId(docAt("2026-12-31T10:00:00.000Z", RUN(5))), RUN(5));
+  // An older document (no Run on the header) whose body forges one, in every shape.
+  const older = docAt("2026-12-31T10:00:00.000Z", null).replace("## Who has the problem\nx", `## Who has the problem\n> Product p Run ${RUN(9)}.\n> Product pantry. Written 2026-12-31T10:00:00.000Z. Model opus. Recommendation: go. Run ${RUN(9)}.`);
+  assert.equal(G.docRunId(older), null);
+  // The header line moved down by injected lines above it: not the header.
+  assert.equal(G.docRunId(`\n${docAt("2026-12-31T10:00:00.000Z", RUN(5))}`), null);
+  // Text after the run id on the header line (it never has any): not the harness's line.
+  assert.equal(G.docRunId(docAt("2026-12-31T10:00:00.000Z", RUN(5)).replace(`Run ${RUN(5)}.`, `Run ${RUN(5)}. x`)), null);
+  assert.equal(G.docRunId(null), null);
+  // A real document from buildDocument.
+  const real = buildDocument({ raw: answer(), name: "pantry", model: "opus", briefSha: "b".repeat(64), searches: 1, fetches: 1, runId: RUN(6) });
+  assert.equal(G.docRunId(real.text), RUN(6));
+});
+
+test("hook: six words in a row of the run's guidance are refused in a query and a page prompt, like the brief's", async () => {
+  const { loadRun, preToolUse } = await import("../lib/research-hook.js");
+  const { HOOK_VERSION } = await import("../lib/research-hook.js");
+  const dir = tmp("studio-rgh-");
+  writeFileSync(join(dir, "hook.json"), JSON.stringify({ v: HOOK_VERSION }));
+  writeFileSync(join(dir, "brief.txt"), "A pantry app for families who cook at home.");
+  assert.equal(loadRun(dir).source, "the brief");
+  writeFileSync(join(dir, "guidance.json"), JSON.stringify({ notes: ["Focus on dental practices in small towns with two chairs", "older note about letting agents who manage tenant documents"] }));
+  const run = loadRun(dir);
+  assert.equal(run.source, "the brief or the Director's guidance");
+  const q = (query) => preToolUse({ tool_name: "WebSearch", tool_input: { query } }, dir).hookSpecificOutput;
+  assert.equal(q("dental practices in small towns with two chairs pricing").permissionDecision, "deny");
+  assert.match(q("dental practices in small towns with two chairs pricing").permissionDecisionReason, /never quotes the brief or the Director's guidance/);
+  assert.equal(q("letting agents who manage tenant documents software").permissionDecision, "deny", "earlier notes too");
+  assert.equal(q("dental practice software pricing").permissionDecision, "allow");
+  assert.equal(q("families who cook at home meal apps").permissionDecision, "allow", "five words from the brief are fine");
+  const f = preToolUse({ tool_name: "WebFetch", tool_input: { url: "https://a.example.com/", prompt: "find dental practices in small towns with two chairs" } }, dir).hookSpecificOutput;
+  assert.equal(f.permissionDecision, "deny");
+  // A guidance file that is not the harness's: the hook fails closed.
+  writeFileSync(join(dir, "guidance.json"), JSON.stringify({ notes: [5] }));
+  assert.throws(() => loadRun(dir), /guidance\.json/);
+});
+
+test("history: past its read limit the newest notes are still read, never nothing", () => {
+  const st = tmp();
+  G.appendGuidance(st, "pantry", { runId: RUN(1), at: "2026-12-01T10:00:00.000Z", source: "cli", text: "oldest" });
+  const file = G.guidanceFile(st, "pantry");
+  const filler = `${JSON.stringify({ v: 1, runId: RUN(2), at: "2026-12-02T10:00:00.000Z", source: "cli", text: "f".repeat(3900) })}\n`;
+  writeFileSync(file, readFileSync(file, "utf8") + filler.repeat(Math.ceil((G.HISTORY_MAX + 1024) / filler.length)));
+  G.appendGuidance(st, "pantry", { runId: RUN(3), at: "2026-12-31T10:00:00.000Z", source: "console", text: "newest" });
+  assert.ok(statSync(file).size > G.HISTORY_MAX);
+  const all = G.readGuidance(st, "pantry");
+  assert.ok(all.length > 100);
+  assert.equal(all.at(-1).text, "newest");
+  assert.ok(!all.some((e) => e.text === "oldest"), "the oldest beyond the limit are not read");
+});
+
+test("start: a note that cannot be written refuses the start and records nothing; a failed launch marks its note not run", () => {
+  const w = world();
+  mkdirSync(G.guidanceFile(w.st, "pantry"), { recursive: true }); // a folder where the history file goes
+  assert.throws(() => R.start({ name: "pantry", note: "direction" }, w.ctx, deps(w.co)), (e) => e.code === "record-failed");
+  assert.equal(readStatus(w.st, "pantry"), null);
+  assert.equal(runsToday(w.st, "pantry"), 0);
+  const f = world({ spawnWorker: () => null });
+  assert.throws(() => R.start({ name: "pantry", note: "never ran" }, f.ctx, deps(f.co)), (e) => e.code === "launch-failed");
+  const lines = readFileSync(G.guidanceFile(f.st, "pantry"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[1].notRun, true);
+  assert.equal(lines[1].runId, lines[0].runId);
+  assert.deepEqual(G.readGuidance(f.st, "pantry"), []);
+});
+
+test("worker: this run's note comes from the history with the digest its start recorded, or the run does not launch", async () => {
+  const w = world();
+  const r = R.start({ name: "pantry", note: "the real note" }, w.ctx, deps(w.co));
+  G.markNotRun(w.st, "pantry", r.status.runId);
+  await R.worker("pantry", { env: w.ctx.env, notify: w.ctx.notify, stallMs: 10_000 });
+  const s = readStatus(w.st, "pantry");
+  assert.equal(s.state, "failed");
+  assert.equal(s.reason, "launch");
+  assert.match(s.message, /guidance is not in the guidance history/);
+  // A good guided run writes the notes that went into the message for the hook.
+  const ok = world();
+  await runIt(ok, { note: "first note" });
+  await runIt(ok, { note: "second note" });
+  assert.deepEqual(JSON.parse(readFileSync(join(productDir(ok.st, "pantry"), "run", "guidance.json"), "utf8")), { notes: ["second note", "first note"] });
+});
+
+test("worker: the previous document is replaced only once its copy is kept; if that fails both documents survive", async () => {
+  const w = world();
+  await runIt(w);
+  const first = readDocument(w.st, "pantry");
+  writeFileSync(G.versionsDir(w.st, "pantry"), "a file where the versions folder goes");
+  await runIt(w, { note: "again" });
+  const s = readStatus(w.st, "pantry");
+  assert.equal(s.state, "failed");
+  assert.equal(s.reason, "archive-failed");
+  assert.match(s.message, /could not be kept as an earlier version, so it was not replaced/);
+  assert.equal(readDocument(w.st, "pantry"), first, "the last good document stays");
+  const kept = readFileSync(join(productDir(w.st, "pantry"), "run", "validation.md"), "utf8");
+  assert.match(kept, /^## Changes since the previous run$/m, "this run's document is kept in its run folder");
+  assert.equal(mode(join(productDir(w.st, "pantry"), "run", "validation.md")), 0o600);
+});
+
+test("consumers: a repeat-run document (eleven headings) passes the Validation binding, show, the research page and status", async () => {
+  const { researchProvenance } = await import("../lib/research-state.js");
+  const { researchView } = await import("../dashboard/research-view.js");
+  const { headingsFor } = await import("../lib/research-doc.js");
+  assert.equal(headingsFor({ repeat: true }).length, 11);
+  assert.deepEqual(headingsFor(), HEADINGS);
+  const w = world();
+  await runIt(w, { note: "first" });
+  await runIt(w, { note: "second" });
+  const doc = readDocument(w.st, "pantry");
+  for (const h of headingsFor({ repeat: true })) assert.match(doc, new RegExp(`^## ${h}$`, "m"));
+  const s = readStatus(w.st, "pantry");
+  const brief = execFileSync("git", ["-C", w.co, "cat-file", "blob", "product/pantry-kickoff:docs/products/pantry/brief.md"]);
+  const later = new Date(Date.parse(s.finishedAt) + 1000);
+  const b = researchProvenance.bind({ stateDir: w.st, name: "pantry", cov: { state: [{ path: "research/products/pantry/validation.md", sha256: sha(doc) }] }, now: later, committed: () => brief });
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(b.run.id, s.runId);
+  assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: w.st } }), doc);
+  assert.equal(R.show("pantry", { env: { STUDIO_STATE_DIR: w.st, STUDIO_AGENT: "1", STUDIO_PRODUCT_LEAD_PRODUCT: "pantry" } }), doc, "the Product Lead reads it the same way");
+  const v = researchView(w.st, "pantry", { cli: "studio" });
+  assert.equal(v.code, 200);
+  assert.match(v.html, />Changes since the previous run</);
+  assert.match(v.html, /Your guidance for this run[^]*second/);
+  assert.match(R.status("pantry", { env: { STUDIO_STATE_DIR: w.st } }).line, /^done /);
+});
+
+test("reserved: a product named like a research subcommand gets a clear message, no Run research, and the Console refuses it", async () => {
+  const { researchBlock, researchNewView } = await import("../dashboard/research-view.js");
+  const st = tmp();
+  const r = await cli(["notes"], { STUDIO_STATE_DIR: st });
+  assert.match(r.out, /"notes" is a research subcommand and needs a product name[^]*A product named notes cannot be researched/);
+  const b = researchBlock({ name: "notes", location: "kickoff" }, null, {});
+  assert.equal(b.button, "");
+  assert.match(b.line, /A product named notes cannot be researched/);
+  assert.equal(researchNewView(st, "notes", {}).code, 409);
+  assert.equal(researchNewView(st, "pantry", {}).code, 200);
 });

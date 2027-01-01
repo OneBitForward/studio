@@ -14,6 +14,8 @@ import { writePrivate, writeStatus } from "../lib/research-state.js";
 
 const MODEL = JSON.parse(readFileSync(new URL("../lifecycle/model.json", import.meta.url), "utf8"));
 const P = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "in progress" }], leftover: false };
+// A document with the harness's header as buildDocument writes it (its fifth line names the run).
+const docAt = (written, run, rec = "go") => `# pantry: validation research\n\n> UNTRUSTED RESEARCH. x\n>\n> Product pantry. Written ${written}. Model opus. Brief sha256 ${"b".repeat(64)}. Search calls 1, pages read 1. Recommendation: ${rec}. Run ${run}.\n> Direction: x.\n\n## Recommendation\n${rec}\n`;
 const HOSTILE = '<script>alert("x")</script><img src=x onerror=alert(1)>';
 const RUN = (i) => i.toString(16).padStart(16, "0");
 const primaries = (html) => (html.match(/ob-button--primary/g) ?? []).length;
@@ -59,19 +61,19 @@ test("page: one primary button, the guidance field with its limit and draft key,
 });
 
 test("research page: the guidance its run was given, collapsed when long; Run again with feedback; previous versions", () => {
-  const doc = "# pantry: validation research\n\n> Product pantry. Written 2026-12-31T10:00:00.000Z. Run 0000000000000002.\n\n## Recommendation\ngo\n";
-  const short = researchPage("pantry", doc, { state: "done", finishedAt: "2026-12-31T10:00:00.000Z" }, { cli: "studio" }, { guidance: { at: "2026-12-31T09:00:00.000Z", source: "console", text: `Focus ${HOSTILE}` }, versions: [{ id: "20261230T100000Z", at: "2026-12-30 10:00 UTC" }] });
+  const doc = docAt("2026-12-31T10:00:00.000Z", "0000000000000002");
+  const short = researchPage("pantry", doc, { state: "done", finishedAt: "2026-12-31T10:00:00.000Z" }, { cli: "studio" }, { guidance: { at: "2026-12-31T09:00:00.000Z", source: "console", text: `Focus ${HOSTILE}` }, versions: [{ id: "20261230T100000Z-0123abcd", at: "2026-12-30 10:00 UTC" }] });
   assert.match(short, /<section class="lc-guidance" aria-label="Your guidance for this run"><p class="small"><strong>Your guidance for this run<\/strong><\/p><div class="lc-guidance__text"><p>Focus &lt;script&gt;/);
   assert.ok(!short.includes("<script>"));
   assert.match(short, /<a class="ob-button ob-button--primary" href="\/products\/research\/new\?name=pantry">Run again with feedback<\/a>/);
   assert.equal(primaries(short), 1);
   assert.ok(short.indexOf("Your guidance for this run") < short.indexOf("lc-research__doc"), "above the document");
-  assert.match(short, /<summary>Previous versions \(1\)<\/summary>[^]*href="\/products\/research\?name=pantry&amp;version=20261230T100000Z">Written 2026-12-30 10:00 UTC</);
+  assert.match(short, /<summary>Previous versions \(1\)<\/summary>[^]*href="\/products\/research\?name=pantry&amp;version=20261230T100000Z-0123abcd">Written 2026-12-30 10:00 UTC</);
   const long = researchPage("pantry", doc, { state: "done" }, {}, { guidance: { at: "2026-12-31T09:00:00.000Z", source: "cli", text: "y ".repeat(300) } });
   assert.match(long, /<details class="lc-more lc-guidance"><summary>Your guidance for this run<\/summary>/);
   const running = researchPage("pantry", doc, { state: "running", startedAt: "2026-12-31T11:00:00.000Z" }, {});
   assert.doesNotMatch(running, /Run again with feedback/, "not while a run runs");
-  const old = researchPage("pantry", doc, { state: "done" }, {}, { version: "20261230T100000Z" });
+  const old = researchPage("pantry", doc, { state: "done" }, {}, { version: "20261230T100000Z-0123abcd" });
   assert.match(old, /An earlier version/);
   assert.doesNotMatch(old, /Run again with feedback|Document digest/);
 });
@@ -146,6 +148,10 @@ test("route: the Start research page needs a session and the same site, refuses 
   assert.equal((await request("/products/research/new?name=pantry", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   for (const bad of ["..%2Fx", "a--b", "Pantry", ""]) assert.equal((await request(`/products/research/new?name=${bad}`)).status, 400, bad);
   assert.equal((await request("/products/research/new?name=pantry", { method: "POST", headers: origin(), body: "" })).status, 405);
+  // A product named like a research subcommand: refused with the reason, nothing run.
+  assert.equal((await request("/products/research/new?name=notes")).status, 409);
+  assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: form({ csrf, name: "notes" }) })).status, 409);
+  assert.equal(calls().length, n);
   // The card's Run research goes to it.
   const products = await request("/products");
   assert.match(products.body, /href="\/products\/research\/new\?name=pantry">Run research/);
@@ -194,21 +200,24 @@ test("route: Start research sends the guidance on stdin, never in an argument or
 });
 
 test("route: the research page shows its run's guidance and the kept versions; an unknown version is 404", async () => {
-  const old = "# pantry: validation research\n\n> Product pantry. Written 2026-12-29T10:00:00.000Z. Model opus. Run 0000000000000001.\n\n## Recommendation\nno-go\n";
+  const old = docAt("2026-12-29T10:00:00.000Z", "0000000000000001", "no-go");
   archiveDocument(st, "pantry", old);
   appendGuidance(st, "pantry", { runId: RUN(2), at: "2026-12-31T09:00:00.000Z", source: "console", text: `This run: ${HOSTILE}` });
   writeStatus(st, "pantry", { state: "done", runId: RUN(2), guided: true, finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 1 });
-  writePrivate(join(st, "research", "products", "pantry", "validation.md"), "# pantry: validation research\n\n> Product pantry. Written 2026-12-31T10:00:00.000Z. Model opus. Run 0000000000000002.\n\n## Recommendation\ngo\n");
+  writePrivate(join(st, "research", "products", "pantry", "validation.md"), docAt("2026-12-31T10:00:00.000Z", "0000000000000002"));
   const r = await request("/products/research?name=pantry");
   assert.equal(r.status, 200);
   assert.match(r.body, /Your guidance for this run[^]*This run: &lt;script&gt;/);
   assert.ok(!r.body.includes(HOSTILE));
   assert.match(r.body, /Run again with feedback/);
-  assert.match(r.body, /Previous versions \(1\)[^]*version=20261229T100000Z/);
-  const v = await request("/products/research?name=pantry&version=20261229T100000Z");
+  const id = archiveDocument(st, "pantry", old);
+  assert.match(id, /^20261229T100000Z-[0-9a-f]{8}$/);
+  assert.match(r.body, new RegExp(`Previous versions \\(1\\)[^]*version=${id}`));
+  const v = await request(`/products/research?name=pantry&version=${id}`);
   assert.equal(v.status, 200);
   assert.match(v.body, /An earlier version/);
   assert.match(v.body, /Earlier &lt;script&gt;|no-go/);
-  assert.equal((await request("/products/research?name=pantry&version=20200101T000000Z")).status, 404);
+  assert.equal((await request("/products/research?name=pantry&version=20200101T000000Z-00000000")).status, 404);
+  assert.equal((await request("/products/research?name=pantry&version=20261229T100000Z")).status, 404, "the old id shape is not a version");
   assert.equal((await request("/products/research?name=pantry&version=..%2Fvalidation")).status, 404);
 });

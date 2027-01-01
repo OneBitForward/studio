@@ -10,7 +10,7 @@
 import { layout } from "./pages.js";
 import { esc, codeBlock, callout, badge } from "./ui.js";
 import { createHash } from "node:crypto";
-import { cleanLine, DAILY_RUNS, readDocument, readStatus, STALL_MINUTES } from "../lib/research-state.js";
+import { cleanLine, DAILY_RUNS, readDocument, readStatus, RESEARCH_SUBCOMMANDS, STALL_MINUTES } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { reapOrphan } from "../lib/research.js";
 import { docRunId, GUIDANCE_MAX, guidanceFor, listVersions, readGuidance, readVersion, VERSION_RE } from "../lib/research-guidance.js";
@@ -92,7 +92,9 @@ export function researchBlock(p, status, ctx = {}, { lead = false, otherPrimary 
   const viewLabel = status?.state === "done" ? "View research" : status?.hasDocument ? "View the previous research" : "";
   const view = viewLabel ? `<a class="ob-button ${lead || otherPrimary ? "ob-button--secondary" : "ob-button--primary"}" href="${href}">${viewLabel}</a>` : "";
   const viewNote = viewLabel && status.state !== "done" ? `<p class="muted small">(not from the latest run)</p>` : "";
-  const can = status?.state !== "running" && p.location === "kickoff";
+  // A product named like a research subcommand (named before the word was reserved) cannot be researched.
+  const reserved = RESEARCH_SUBCOMMANDS.includes(p.name);
+  const can = status?.state !== "running" && p.location === "kickoff" && !reserved;
   // Run research leads to the Start research page, where the Director may add guidance for the run first.
   const button = can ? `<a class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}" href="${esc(newHref(p.name))}">${status ? "Run research again" : "Run research"}</a>` : "";
   // One short line by the button; the full text of what leaves the machine is behind More info.
@@ -104,7 +106,8 @@ export function researchBlock(p, status, ctx = {}, { lead = false, otherPrimary 
   // Research just started from the Start research page: its guidance draft in this browser is done.
   const clear = ctx.researchStarted === p.name ? `<span data-draft-clear="${esc(draftKey(p.name))}" hidden></span>` : "";
   const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small lc-research-line">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
-  return { view, viewNote, button, note, command, stop: stopCmd, line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line}</p>${notes}${clear}`, controls, view, viewNote };
+  const named = reserved ? `<p class="muted small lc-research-line">A product named ${esc(p.name)} cannot be researched: the word is a research command. Give the product another name to research it.</p>` : "";
+  return { view, viewNote, button, note, command, stop: stopCmd, line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line}</p>${notes}${named}${clear}`, controls, view, viewNote };
 }
 
 // inline and renderDocument: the Markdown renderer for the stored documents lives in doc-render.js.
@@ -215,6 +218,7 @@ ${earlier}${form}<p><a class="ob-link" href="/products#product-${esc(name)}">Bac
 /** researchNewView(stateDir, name, ctx, opts) -> { code, html } for GET /products/research/new?name= (and a refused POST). */
 export function researchNewView(stateDir, name, ctx, opts = {}) {
   if (!okName(name)) return { code: 400, html: null };
+  if (RESEARCH_SUBCOMMANDS.includes(name)) return { code: 409, html: null };
   if (typeof stateDir !== "string" || !stateDir.startsWith("/")) return { code: 503, html: null };
   let status = null;
   let notes = [];

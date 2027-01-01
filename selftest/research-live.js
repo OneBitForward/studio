@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyMcpConfig, keyName, TOOLS } from "../lib/research-backend.js";
-import { analystInput, analystPrompt, buildDocument, CHANGES_HEADING, HEADINGS, sha256 } from "../lib/research-doc.js";
+import { analystInput, analystPrompt, buildDocument, CHANGES_HEADING, headingsFor, sha256 } from "../lib/research-doc.js";
 import { checkGuidance, earlierFindings } from "../lib/research-guidance.js";
 import { assertLoggedIn, assertSafeResearchLaunch, checkInit, findClaude, researchArgs, researchSessionEnv, researchSettings, runSession } from "../lib/research.js";
 import { cleanLine, configDir, privateDir, readSmall, researchRoot } from "../lib/research-state.js";
@@ -152,6 +152,8 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     const dir = privateDir(join(base, "run"));
     writeFileSync(join(dir, "hook.json"), `${JSON.stringify({ v: HOOK_VERSION, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages } })}\n`, { mode: 0o600 });
     writeFileSync(join(dir, "brief.txt"), cfg.brief, { mode: 0o600 });
+    // The guidance that goes into the message, for the hook's six-words check (as a real run writes it).
+    writeFileSync(join(dir, "guidance.json"), `${JSON.stringify({ notes: [cfg.guidance] })}\n`, { mode: 0o600 });
     const settingsFile = join(base, "settings.json");
     const mcpFile = join(base, "mcp.json");
     const node = process.execPath;
@@ -212,7 +214,7 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     if (!r.reason) {
       try {
         const doc = buildDocument({ raw: r.result, name: "selftest", model: MODEL, briefSha: sha256(cfg.brief), guidanceSha: sha256(cfg.guidance), previousSha: cfg.previousSha, searches: calls, fetches: opened.length, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages }, queries: lines(join(dir, "searches.jsonl")).map((q) => String(q.query ?? "")), opened: new Set(opened), seen: { has: (u) => seenHas(dir, u) }, ran });
-        const want = [CHANGES_HEADING, ...HEADINGS];
+        const want = headingsFor({ repeat: true });
         const headings = want.filter((h) => doc.text.includes(`\n## ${h}\n`)).length;
         const changes = doc.text.includes(`\n## ${CHANGES_HEADING}\n`);
         const sources = (doc.text.match(/ — read in this run$/gm) ?? []).length;

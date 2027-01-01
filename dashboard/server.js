@@ -49,8 +49,8 @@ import { validateModel } from "../lib/architecture.js";
 import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchNewView, researchView, RESEARCH_NEW, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
-import { checkGuidance } from "../lib/research-guidance.js";
-import { DAILY_RUNS } from "../lib/research-state.js";
+import { checkGuidance, VERSION_RE } from "../lib/research-guidance.js";
+import { DAILY_RUNS, RESEARCH_SUBCOMMANDS } from "../lib/research-state.js";
 import { PRODUCT_DOCS_VIEW, docHref, docsRequest, productDocsPage, readDocsResult } from "./product-docs-view.js";
 import { DIGEST_RE } from "../lib/product-lead-guard.js";
 import { homePage, waitingProductLeads } from "./home-page.js";
@@ -952,7 +952,7 @@ export function createServer({
     if (path === RESEARCH_VIEW || path === RESEARCH_NEW) {
       const name = url.searchParams.get("name");
       const version = path === RESEARCH_VIEW ? url.searchParams.get("version") : null;
-      const v = typeof version === "string" && /^\d{8}T\d{6}Z$/.test(version) ? `&version=${version}` : "";
+      const v = typeof version === "string" && VERSION_RE.test(version) ? `&version=${version}` : "";
       return typeof name === "string" && NAME_RE.test(name) && !name.includes("--") ? `${path}?name=${encodeURIComponent(name)}${v}` : "/products";
     }
     if (path === PRODUCT_DOCS_VIEW) {
@@ -1159,6 +1159,7 @@ export function createServer({
     const ctx = await context(url);
     const r = researchNewView(stateDir, url.searchParams.get("name"), { ...ctx, needs: needs() });
     if (r.code === 400) return await page(400, "Not a product", "That is not a product name.");
+    if (r.code === 409) return await page(409, "Cannot be researched", "A product with this name cannot be researched: the word is a research command. Give the product another name to research it.");
     if (r.code !== 200) return await page(503, "Research unavailable", "This Console was started without its state folder. Start it with studio console.");
     return html(200, r.html);
   }
@@ -1177,7 +1178,10 @@ export function createServer({
     if (!safeEqual(form.get("csrf"), csrf)) return await page(403, ...forbidden);
     const name = form.get("name") ?? "";
     if (!NAME_RE.test(name) || name.includes("--")) return await page(400, "Not a product", "That is not a product name.");
+    if (RESEARCH_SUBCOMMANDS.includes(name)) return await page(409, "Cannot be researched", "A product with this name cannot be researched: the word is a research command. Give the product another name to research it.");
     const raw = form.get("guidance") ?? "";
+    // Checked here and again by the command (research.js start): intentionally twice. Here, so a refused note comes
+    // back on this page with the text kept; there, because the command is also used from a terminal.
     let guidance = null;
     try {
       guidance = checkGuidance(raw);
