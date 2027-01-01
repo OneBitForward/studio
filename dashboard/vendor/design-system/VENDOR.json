@@ -1,6 +1,6 @@
 {
   "source": "OneBitForward/platform packages/design-system",
-  "commit": "2a7c44bf27f32b474572873fe17c499e6d776a4b",
+  "commit": "8a4061ee5873c86ddaa5af85f1235b4f6e9e78ce",
   "version": "0.4.0",
   "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
   "rewritten": {
@@ -38,7 +38,7 @@
     "validate-rules.json": "6677ec56f59b3ea1a157c12de3f65fef38eae49ecb85391c3d23b521ac23d4c4",
     "theme.mjs": "58daca8d436f0c97baf0c12203e0b57ac9c0e100e39e71d4d0b320b0af1639a1",
     "html.mjs": "d262f012a89b6688d665866ec49268135aa676e696a508a0121188671f2d8f55",
-    "gallery/index.html": "b292b19486f7fbfe2c29e8437bd29b16a0c7869e067637ad9547e92e65678804",
+    "gallery/index.html": "afd78c11385a99ec6f508c7ecb56ef4940d0c4016a48a641b4075821fd96332a",
     "gallery/gallery.js": "da800939544b4e71eac1b9f047a648398190103a82f7230ff8e89306bc474807",
     "gallery/gallery.css": "f326476a0d237c40a4258f9cbc71962e4ee39fd8ad0abbd70015c960288b0c82",
     "gallery/foundations.css": "d71316c5f3f7561e886783ca50669c1d8f5f45fdd80f5bfb4e170f04791aa57d"
