@@ -256,7 +256,7 @@ test("launch key: wrong key is refused, valid key sets a hardened cookie and red
   const hop = await request("/console/signed-in?to=settings", { headers: anon });
   assert.equal(hop.status, 200);
   assert.match(hop.body, /<meta http-equiv="refresh" content="0;url=\/settings">/);
-  assert.match(hop.body, /<a class="ob-link" href="\/settings">Continue<\/a>/);
+  assert.match(hop.body, /<a class="ob-link ob-link--plain" href="\/settings">Continue<\/a>/);
   assert.doesNotMatch(hop.body, /<nav aria-label="Console"/);
   for (const to of ["https://evil.example", "//evil.example", "/health/../x", "", "constructor", "__proto__"]) {
     const r = await request(`/console/signed-in?to=${encodeURIComponent(to)}`, { headers: anon });
@@ -459,7 +459,7 @@ test("regression: Referrer-Policy lets browsers send the real Origin; Origin nul
   assert.equal(refused.status, 403);
   assert.match(refused.headers["content-type"], /^text\/html/);
   assert.match(refused.body, /<h1 class="studio-title">Request refused<\/h1>/);
-  assert.match(refused.body, /<a class="ob-link" href="\/">Back to Needs you<\/a>/);
+  assert.match(refused.body, /<a class="ob-link ob-link--plain" href="\/">Back to Needs you<\/a>/);
   const ok = await post({ key: "STUDIO_CLAUDE_REVIEW_MODEL", value: "sonnet", csrf }, { Origin: origin(), "Sec-Fetch-Site": "same-origin" });
   assert.equal(ok.status, 200);
   const nf = await request("/nope");

@@ -41,11 +41,11 @@ export function readProductCosts(stateDir, questions, today = localDay()) {
 export function costLines(costs, name) {
   if (!costs) return "";
   const href = `/costs?product=${encodeURIComponent(name)}`;
-  if (costs.state !== "ok") return `<p class="lc-cost muted small">Costs unavailable. <a class="ob-link" href="${esc(href)}">Open Costs${icon("chevron-right", "sm")}</a></p>`;
+  if (costs.state !== "ok") return `<p class="lc-cost muted small">Costs unavailable. <a class="ob-link ob-link--plain" href="${esc(href)}">Open Costs${icon("chevron-right", "sm")}</a></p>`;
   const c = costs.byProduct.get(name);
   const text = c && c.amounts.length ? c.amounts.join(" + ") : "";
   const words = text ? `Costs: ${esc(text)}` : c?.any ? "No recurring costs" : "No costs recorded";
-  const line = `<p class="lc-cost"><a class="ob-link" href="${esc(href)}">${words}${icon("chevron-right", "sm")}</a></p>`;
+  const line = `<p class="lc-cost"><a class="ob-link ob-link--plain" href="${esc(href)}">${words}${icon("chevron-right", "sm")}</a></p>`;
   const more = c ? c.renewals : [];
   const renew = more.slice(0, SHOWN).map((r) => `<p class="lc-cost muted small">Renews ${esc(r.day)}: ${esc(r.what)}</p>`).join("");
   const rest = more.length > SHOWN ? `<p class="lc-cost muted small">and ${more.length - SHOWN} more renewing soon</p>` : "";

@@ -62,7 +62,7 @@ test("view: the text escaped (no HTML, no remote image), links to the other docu
   assert.match(html, /<nav class="lc-doc-nav" aria-label="Documents of pantry"><ul class="lc-doc-links"><li><a class="ob-link" href="\/products\/docs\?name=pantry" aria-current="page"><strong>Brief<\/strong><\/a><\/li><li><a class="ob-link" href="\/products\/docs\?name=pantry&amp;doc=spec">Spec<\/a><\/li><\/ul><\/nav>/);
   assert.match(html, /From its kickoff working copy, as it is now \(it may not be committed yet\)\. Written by agents/);
   assert.match(html, /data-ob-copy-source>studio product docs pantry brief<\/code>/);
-  assert.match(html, /<a class="ob-link" href="\/products#product-pantry">Back to Products<\/a>/);
+  assert.match(html, /<a class="ob-link ob-link--plain" href="\/products#product-pantry">Back to Products<\/a>/);
   const missing = productDocsPage("pantry", "spec", readDocsResult({ code: 1, stdout: JSON.stringify({ ok: true, location: "main", present: ["brief"], doc: { id: "spec", problem: "missing" } }) }), {});
   assert.match(missing, /This document does not exist yet\./);
   const refused = productDocsPage("pantry", "brief", readDocsResult({ code: 1, stdout: JSON.stringify({ ok: false, message: HOSTILE }) }), {});

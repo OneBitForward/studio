@@ -1,6 +1,6 @@
 {
   "source": "OneBitForward/platform packages/design-system",
-  "commit": "8cdd1a6a648380bedadc5b689d3b316ca959d23a",
+  "commit": "2a7c44bf27f32b474572873fe17c499e6d776a4b",
   "version": "0.4.0",
   "refreshedWith": "node scripts/vendor-design-system.mjs <platform-dir>",
   "rewritten": {
@@ -10,7 +10,7 @@
     }
   },
   "files": {
-    "design-system.css": "f19bc2ee39d80ab597233449d3f7a562edb0d47040f20704fb0ca220f26dc7c8",
+    "design-system.css": "2147ae59b9fef40735edda6ff4ff70c7a3bd55a83da11624004a6af90e68fa0e",
     "fonts.css": "46616357ab75cf309913f230710c65b3f005e4684abf2eb5723a1b6baf0bd6dc",
     "fonts-inter.css": "0f4fd19c2407d73ccb9843d7b5739fead3c9331b27a4bdaf91537fadf45eef40",
     "fonts/inter-latin.woff2": "24262982a869b6e142e92a8d468bc8d56b86520304504dfc1b1b81fcfb7c973a",
@@ -35,10 +35,10 @@
     "theme-switch.js": "eb5949c18abd2f5d3f3a059bf633d11e28ead1f6e25986b61edbf2b60afce4b2",
     "copy.js": "50fab5a7b432e75b1321c569291883bd451001c532ee460fc41f768c6708cf22",
     "validate.mjs": "6f182584039a978f7af7e6af622f78976e5e0313c4a1ffc6104b7469ef469b90",
-    "validate-rules.json": "36bdab93ae9671d5a828372b9521ba51efe4c566a4f7700ad23f8cd3021e6680",
+    "validate-rules.json": "6677ec56f59b3ea1a157c12de3f65fef38eae49ecb85391c3d23b521ac23d4c4",
     "theme.mjs": "58daca8d436f0c97baf0c12203e0b57ac9c0e100e39e71d4d0b320b0af1639a1",
     "html.mjs": "d262f012a89b6688d665866ec49268135aa676e696a508a0121188671f2d8f55",
-    "gallery/index.html": "e7f863ca8fba210c69a98d63a603d44400d8099f92daaf6ae7f060e1f93348a1",
+    "gallery/index.html": "b292b19486f7fbfe2c29e8437bd29b16a0c7869e067637ad9547e92e65678804",
     "gallery/gallery.js": "da800939544b4e71eac1b9f047a648398190103a82f7230ff8e89306bc474807",
     "gallery/gallery.css": "f326476a0d237c40a4258f9cbc71962e4ee39fd8ad0abbd70015c960288b0c82",
     "gallery/foundations.css": "d71316c5f3f7561e886783ca50669c1d8f5f45fdd80f5bfb4e170f04791aa57d"

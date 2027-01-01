@@ -111,7 +111,7 @@ export function researchPage(name, doc, status, ctx = {}) {
   const body = doc === null
     ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}${stopCmd}`
     : `${head}${stale}${digestLine(doc, status)}${note}${stopCmd}<article class="lc-research__doc">${renderDocument(doc, { max: Infinity })}</article>${cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
-  return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
+  return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link ob-link--plain" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
 /** researchView(stateDir, name, ctx) -> { code, html } for GET /lifecycle/research?name=. */

@@ -374,7 +374,7 @@ test("Products page: a product with no costs says so, and links to its filtered 
   reset();
   const r = await request("/products");
   assert.equal(r.status, 200);
-  assert.match(cardOf(r.body, "tally"), /<p class="lc-cost"><a class="ob-link" href="\/costs\?product=tally">No costs recorded<svg[^>]*>.*?<\/svg><\/a><\/p>/);
+  assert.match(cardOf(r.body, "tally"), /<p class="lc-cost"><a class="ob-link ob-link--plain" href="\/costs\?product=tally">No costs recorded<svg[^>]*>.*?<\/svg><\/a><\/p>/);
 });
 
 test("Products page: one figure per currency joined with +, the monthly run-rate (yearly / 12), no renewal line when none is near", async () => {

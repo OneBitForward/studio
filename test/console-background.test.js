@@ -411,7 +411,7 @@ test("pending and failed pages before the first result", () => {
   const ctx = { csrf: "c".repeat(64), cli: "studio" };
   const p = machinePending(ctx);
   assert.match(p, /<div class="ob-card ob-card__body studio-pending" data-health-pending="machine">\n<p class="studio-pending__title"><span class="ob-spinner" role="status" aria-label="Checking"><\/span>Checking this machine…<\/p>/);
-  assert.match(p, /<a class="ob-link" href="\/health\/machine" data-pending-reload>Reload<\/a>/, "without script: a link that reloads");
+  assert.match(p, /<a class="ob-link ob-link--plain" href="\/health\/machine" data-pending-reload>Reload<\/a>/, "without script: a link that reloads");
   assert.match(p, /action="\/health\/machine\/recheck"/);
   assert.match(repoPending(REPO, ctx), /data-health-pending="repos"[^]*href="\/health\/repos\/example-org\/example-repo" data-pending-reload/);
   const f = machineFailed("The health check timed out.", ctx);
