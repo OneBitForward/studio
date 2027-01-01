@@ -137,13 +137,15 @@ after(() => server.close());
 
 test("route: the Start research page needs a session and the same site, refuses a bad name, is read-only", async () => {
   appendGuidance(st, "pantry", { runId: RUN(1), at: "2026-12-30T10:00:00.000Z", source: "cli", text: `Earlier ${HOSTILE}` });
-  const n = calls().length;
+  // Only research commands count: the Console may refresh the product list in the background at any time.
+  const researchCalls = () => calls().filter((c) => c.args[0] === "product" && c.args[1] === "research").length;
+  const n = researchCalls();
   const r = await request("/products/research/new?name=pantry");
   assert.equal(r.status, 200);
   assert.equal(r.headers["content-security-policy"], "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   assert.match(r.body, /Earlier &lt;script&gt;/);
   assert.ok(!r.body.includes(HOSTILE));
-  assert.equal(calls().length, n, "the page runs no command");
+  assert.equal(researchCalls(), n, "the page runs no research command");
   assert.equal((await request("/products/research/new?name=pantry", { headers: { Cookie: undefined } })).status, 401);
   assert.equal((await request("/products/research/new?name=pantry", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   for (const bad of ["..%2Fx", "a--b", "Pantry", ""]) assert.equal((await request(`/products/research/new?name=${bad}`)).status, 400, bad);
@@ -151,7 +153,7 @@ test("route: the Start research page needs a session and the same site, refuses 
   // A product named like a research subcommand: refused with the reason, nothing run.
   assert.equal((await request("/products/research/new?name=notes")).status, 409);
   assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: form({ csrf, name: "notes" }) })).status, 409);
-  assert.equal(calls().length, n);
+  assert.equal(researchCalls(), n);
   // The card's Run research goes to it.
   const products = await request("/products");
   assert.match(products.body, /href="\/products\/research\/new\?name=pantry">Run research/);
