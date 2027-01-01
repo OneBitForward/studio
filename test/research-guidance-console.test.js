@@ -98,6 +98,8 @@ function request(path, { method = "GET", headers = {}, body } = {}) {
 }
 const origin = () => ({ Origin: `http://127.0.0.1:${port}`, "Sec-Fetch-Site": "same-origin" });
 const calls = () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+// Only research commands count: the Console may refresh the product list in the background at any time.
+const researchCalls = () => calls().filter((c) => c.args[0] === "product" && c.args[1] === "research").length;
 const form = (o) => new URLSearchParams(o).toString();
 
 before(async () => {
@@ -137,8 +139,6 @@ after(() => server.close());
 
 test("route: the Start research page needs a session and the same site, refuses a bad name, is read-only", async () => {
   appendGuidance(st, "pantry", { runId: RUN(1), at: "2026-12-30T10:00:00.000Z", source: "cli", text: `Earlier ${HOSTILE}` });
-  // Only research commands count: the Console may refresh the product list in the background at any time.
-  const researchCalls = () => calls().filter((c) => c.args[0] === "product" && c.args[1] === "research").length;
   const n = researchCalls();
   const r = await request("/products/research/new?name=pantry");
   assert.equal(r.status, 200);
@@ -179,7 +179,7 @@ test("route: Start research sends the guidance on stdin, never in an argument or
   assert.deepEqual(calls().at(-1).args, ["product", "research", "pantry", "--json"]);
   assert.equal(calls().at(-1).input, "");
   // Refused requests run nothing.
-  const n = calls().length;
+  const n = researchCalls();
   assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: form({ csrf: "wrong", name: "pantry", guidance: "x" }) })).status, 403);
   assert.equal((await request("/products/research/start", { method: "POST", headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" }, body: form({ csrf, name: "pantry", guidance: "x" }) })).status, 403);
   assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: form({ name: "pantry", guidance: "x" }) })).status, 403);
@@ -192,7 +192,13 @@ test("route: Start research sends the guidance on stdin, never in an argument or
   assert.match(long.body, /z{4001}&lt;script&gt;/);
   // A body past the form limit is refused as too large.
   assert.equal((await request("/products/research/start", { method: "POST", headers: origin(), body: form({ csrf, name: "pantry", guidance: "é".repeat(20_000) }) })).status, 413);
-  assert.equal(calls().length, n);
+  // The browser's maxlength and the server count the same units (UTF-16): 2,001 emoji are 4,002 of them, refused
+  // here exactly as the textarea would stop them.
+  assert.match((await request("/products/research/new?name=pantry")).body, /name="guidance" rows="6" maxlength="4000"/);
+  const emoji = await request("/products/research/start", { method: "POST", headers: origin(), body: form({ csrf, name: "pantry", guidance: "😀".repeat(2001) }) });
+  assert.equal(emoji.status, 400);
+  assert.match(emoji.body, /4,002 characters; at most 4,000/);
+  assert.equal(researchCalls(), n);
   // The command's own refusal of the guidance: a fixed error toast.
   writeFileSync(join(dir, "research.json"), JSON.stringify({ ok: false, code: "guidance-too-long", error: "x" }));
   const refused = await request("/products/research/start", { method: "POST", headers: origin(), body: form({ csrf, name: "pantry", guidance: "ok" }) });

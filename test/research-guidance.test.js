@@ -37,7 +37,10 @@ test("checkGuidance: empty is no guidance; control and invisible characters go; 
   assert.equal(G.checkGuidance(max), max);
   assert.throws(() => G.checkGuidance(`${max}y`), (e) => e.code === "guidance-too-long" && /4,001 characters; at most 4,000/.test(e.message) && /nothing was started/.test(e.message));
   // Characters are counted as the Director sees them (code points), after stripping: an emoji is one.
-  assert.equal([...G.checkGuidance("😀".repeat(G.GUIDANCE_MAX))].length, G.GUIDANCE_MAX);
+  // Counted in UTF-16 code units, like the Console's maxlength: 2,000 emoji fit, one more does not.
+  assert.equal(G.checkGuidance("😀".repeat(G.GUIDANCE_MAX / 2)).length, G.GUIDANCE_MAX);
+  assert.throws(() => G.checkGuidance("😀".repeat(G.GUIDANCE_MAX / 2 + 1)), (e) => e.code === "guidance-too-long" && /4,002 characters/.test(e.message));
+  assert.equal(G.checkGuidance(`${"é".repeat(G.GUIDANCE_MAX)}`).length, G.GUIDANCE_MAX, "NFC keeps a composed letter one unit");
   assert.equal(G.checkGuidance(`${"\u0007".repeat(500)}${max}`), max, "stripped characters do not count");
   for (const bad of [null, 5, {}, ["x"]]) assert.throws(() => G.checkGuidance(bad), (e) => e.code === "guidance-invalid");
   assert.equal(G.firstLine("\n\n  First line here  \nsecond"), "First line here");
@@ -231,7 +234,7 @@ const deps = (co) => ({ locateCheckout: () => ({ dir: co, repo: "acme/platform" 
 // A fake claude: records its stdin (the one user message) and argv in its working folder, leaves one search answered
 // and one page read, and answers with the template (with the changes section when the input asks for it, unless
 // CHANGES=0 is in the script).
-function fakeClaude({ changes = "auto" } = {}) {
+function fakeClaude({ changes = "auto", stop = false } = {}) {
   const dir = tmp("studio-rgfc-");
   const f = join(dir, "claude");
   writeFileSync(f, `#!${NODE}
@@ -241,6 +244,7 @@ let input = "";
 process.stdin.on("data", (d) => (input += d));
 process.stdin.on("end", () => {
   fs.writeFileSync("input.txt", input);
+  if (${JSON.stringify(stop)}) { const st = JSON.parse(fs.readFileSync("../status.json", "utf8")); fs.writeFileSync("../stop-request.json", JSON.stringify({ v: 1, token: st.token, runId: st.runId })); }
   fs.writeFileSync("argv.json", JSON.stringify(process.argv));
   fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 1, results: 1 }) + "\\n");
   fs.writeFileSync("fetches.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n");
@@ -385,6 +389,8 @@ test("worker: a repeat run that does not say what changed is refused, and the la
 test("versions: the newest five replaced documents stay", () => {
   const st = tmp();
   for (let i = 1; i <= 7; i++) G.archiveDocument(st, "pantry", docAt(`2026-12-${String(10 + i).padStart(2, "0")}T10:00:00.000Z`, RUN(i), `v${i}`));
+  assert.equal(G.listVersions(st, "pantry").length, 7, "archiving prunes nothing");
+  G.pruneVersions(st, "pantry");
   const v = G.listVersions(st, "pantry");
   assert.deepEqual(v.map((x) => x.id.slice(0, 16)), ["20261217T100000Z", "20261216T100000Z", "20261215T100000Z", "20261214T100000Z", "20261213T100000Z"]);
   for (const x of v) assert.match(x.id, G.VERSION_RE);
@@ -548,10 +554,17 @@ test("worker: the previous document is replaced only once its copy is kept; if t
   assert.equal(s.state, "failed");
   assert.equal(s.reason, "archive-failed");
   assert.match(s.message, /could not be kept as an earlier version, so it was not replaced/);
+  assert.equal(s.unpublished, `research/products/pantry/unpublished/${s.runId}.md`);
+  assert.ok(s.message.includes(s.unpublished), "the message names where it is");
   assert.equal(readDocument(w.st, "pantry"), first, "the last good document stays");
-  const kept = readFileSync(join(productDir(w.st, "pantry"), "run", "validation.md"), "utf8");
-  assert.match(kept, /^## Changes since the previous run$/m, "this run's document is kept in its run folder");
-  assert.equal(mode(join(productDir(w.st, "pantry"), "run", "validation.md")), 0o600);
+  const file = join(w.st, s.unpublished);
+  const kept = readFileSync(file, "utf8");
+  assert.match(kept, /^## Changes since the previous run$/m, "this run's document is kept");
+  assert.equal(mode(file), 0o600);
+  // A new start clears the run folder, never the kept document.
+  R.start({ name: "pantry" }, w.ctx, deps(w.co));
+  assert.equal(existsSync(join(productDir(w.st, "pantry"), "run", "validation.md")), false);
+  assert.equal(readFileSync(file, "utf8"), kept);
 });
 
 test("consumers: a repeat-run document (eleven headings) passes the Validation binding, show, the research page and status", async () => {
@@ -590,4 +603,34 @@ test("reserved: a product named like a research subcommand gets a clear message,
   assert.match(b.line, /A product named notes cannot be researched/);
   assert.equal(researchNewView(st, "notes", {}).code, 409);
   assert.equal(researchNewView(st, "pantry", {}).code, 200);
+});
+
+test("unpublished: only the newest three kept documents stay", () => {
+  const st = tmp();
+  for (let i = 1; i <= 5; i++) G.keepUnpublished(st, "pantry", RUN(i), `doc ${i}`);
+  assert.equal(readdirSync(G.unpublishedDir(st, "pantry")).length, 3);
+  assert.equal(readFileSync(join(G.unpublishedDir(st, "pantry"), `${RUN(5)}.md`), "utf8"), "doc 5");
+  assert.throws(() => G.keepUnpublished(st, "pantry", "../x", "d"), (e) => e.code === "usage");
+});
+
+test("worker: a run stopped between keeping the old document and publishing deletes no version", async () => {
+  const w = world();
+  await runIt(w);
+  const vdir = G.versionsDir(w.st, "pantry");
+  for (let i = 1; i <= 5; i++) G.archiveDocument(w.st, "pantry", docAt(`2026-11-${String(10 + i).padStart(2, "0")}T10:00:00.000Z`, RUN(i), `old ${i}`));
+  const before = readdirSync(vdir).sort();
+  assert.equal(before.length, 5);
+  const last = readDocument(w.st, "pantry");
+  w.ctx.claude = fakeClaude({ stop: true });
+  await runIt(w, { note: "again" });
+  assert.equal(readStatus(w.st, "pantry").state, "stopped");
+  assert.equal(readDocument(w.st, "pantry"), last);
+  const after = readdirSync(vdir).sort();
+  for (const f of before) assert.ok(after.includes(f), `${f} was not deleted`);
+  assert.equal(after.length, 6, "the copy of the unreplaced document is there as well");
+  // The next published run prunes back to five.
+  w.ctx.claude = fakeClaude();
+  await runIt(w);
+  assert.equal(readStatus(w.st, "pantry").state, "done");
+  assert.equal(readdirSync(vdir).length, 5);
 });
