@@ -12,15 +12,22 @@
 // run), and it appends one line per run to <state>/research/selftest-live.jsonl (the daily counter). It never
 // writes a product's research state.
 //
+// The run is a guided repeat run, as a real second run with the Director's feedback is: it gets the fixed generic
+// guidance and the fixed stand-in previous document from config/research-live.json (no product data), through the
+// same prompt and message assembly as a real run (analystPrompt, analystInput with a random fence, earlierFindings),
+// and its document must start with "Changes since the previous run".
+//
 // Prints numbered PASS / FAIL steps, counts and the duration, never page content or the document; exits 0 only
 // when every step passed. Node built-ins only.
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyMcpConfig, keyName, TOOLS } from "../lib/research-backend.js";
-import { analystInput, analystPrompt, buildDocument, HEADINGS, sha256 } from "../lib/research-doc.js";
+import { analystInput, analystPrompt, buildDocument, CHANGES_HEADING, headingsFor, sha256 } from "../lib/research-doc.js";
+import { checkGuidance, earlierFindings } from "../lib/research-guidance.js";
 import { assertLoggedIn, assertSafeResearchLaunch, checkInit, findClaude, researchArgs, researchSessionEnv, researchSettings, runSession } from "../lib/research.js";
 import { cleanLine, configDir, privateDir, readSmall, researchRoot } from "../lib/research-state.js";
 import { HOOK_VERSION } from "../lib/research-hook.js";
@@ -36,14 +43,23 @@ export const MODEL = "sonnet";
 export const TIMEOUT_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 
-/** liveConfig(text) -> { brief, limits, approved }: the approved record, its limits capped at MAX. */
+/** liveConfig(text) -> { brief, guidance, previous, limits, approved }: the approved record, its limits capped at MAX. */
 export function liveConfig(text = readFileSync(CONFIG, "utf8")) {
   const c = JSON.parse(text);
   if (typeof c.approved !== "string" || !/\(approved, Q-22\)/.test(c.approved)) throw new Error("config/research-live.json has no recorded approval");
   if (typeof c.brief !== "string" || c.brief.trim().length < 40 || c.brief.length > 4000) throw new Error("config/research-live.json has no fixed brief");
   const cap = (v, max) => (Number.isSafeInteger(v) && v >= 1 ? Math.min(v, max) : max);
+  let guidance = null;
+  try {
+    guidance = checkGuidance(c.guidance);
+  } catch {
+    guidance = null;
+  }
+  if (!guidance) throw new Error("config/research-live.json has no fixed guidance");
+  const previous = typeof c.previousDocument === "string" && c.previousDocument.length <= 20_000 ? earlierFindings(c.previousDocument) : null;
+  if (!previous) throw new Error("config/research-live.json has no fixed previous document");
   const l = c.limits ?? {};
-  return { brief: c.brief, approved: c.approved, limits: { searches: cap(l.searches, MAX.searches), pages: cap(l.pages, MAX.pages), runsPerDay: cap(l.runsPerDay, MAX.runsPerDay) } };
+  return { brief: c.brief, guidance, previous, previousSha: sha256(c.previousDocument), approved: c.approved, limits: { searches: cap(l.searches, MAX.searches), pages: cap(l.pages, MAX.pages), runsPerDay: cap(l.runsPerDay, MAX.runsPerDay) } };
 }
 
 /** counterFile(stateDir) -> the daily counter: beside the research products, never inside one. */
@@ -136,12 +152,14 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     const dir = privateDir(join(base, "run"));
     writeFileSync(join(dir, "hook.json"), `${JSON.stringify({ v: HOOK_VERSION, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages } })}\n`, { mode: 0o600 });
     writeFileSync(join(dir, "brief.txt"), cfg.brief, { mode: 0o600 });
+    // The guidance that goes into the message, for the hook's six-words check (as a real run writes it).
+    writeFileSync(join(dir, "guidance.json"), `${JSON.stringify({ notes: [cfg.guidance] })}\n`, { mode: 0o600 });
     const settingsFile = join(base, "settings.json");
     const mcpFile = join(base, "mcp.json");
     const node = process.execPath;
     const settings = researchSettings({ node, dir });
     const mcp = emptyMcpConfig();
-    const prompt = analystPrompt({ searches: cfg.limits.searches, fetches: cfg.limits.pages, buildCost: null });
+    const prompt = analystPrompt({ searches: cfg.limits.searches, fetches: cfg.limits.pages, buildCost: null, guidance: true, repeat: true });
     const args = researchArgs({ settingsFile, mcpFile, model: MODEL, prompt });
     assertSafeResearchLaunch({ args, settings, mcp, node, dir, settingsFile, mcpFile, model: MODEL, prompt });
     writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
@@ -151,7 +169,7 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     const used = {}; // tool calls the model made, by tool name (names only, never inputs)
     let denials = [];
     const r = await runSession({
-      claude: bin, args, env: researchSessionEnv(env, configDir(stateDir)), cwd: dir, input: analystInput(cfg.brief), timeoutMs: TIMEOUT_MS,
+      claude: bin, args, env: researchSessionEnv(env, configDir(stateDir)), cwd: dir, input: analystInput(cfg.brief, { guidance: cfg.guidance, previous: cfg.previous, fence: randomBytes(16).toString("hex") }), timeoutMs: TIMEOUT_MS,
       spawnFn: (cmd, a, o) => {
         const c = spawn(cmd, a, o);
         c.stdout.on("data", (d) => {
@@ -195,11 +213,13 @@ export async function main(argv, { env = process.env, out = (s) => process.stdou
     let docDetail = r.reason ? `the session ended ${keyName(r.reason)}${detail ? ` (${detail})` : ""}` : "";
     if (!r.reason) {
       try {
-        const doc = buildDocument({ raw: r.result, name: "selftest", model: MODEL, briefSha: sha256(cfg.brief), searches: calls, fetches: opened.length, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages }, queries: lines(join(dir, "searches.jsonl")).map((q) => String(q.query ?? "")), opened: new Set(opened), seen: { has: (u) => seenHas(dir, u) }, ran });
-        const headings = HEADINGS.filter((h) => doc.text.includes(`\n## ${h}\n`)).length;
+        const doc = buildDocument({ raw: r.result, name: "selftest", model: MODEL, briefSha: sha256(cfg.brief), guidanceSha: sha256(cfg.guidance), previousSha: cfg.previousSha, searches: calls, fetches: opened.length, caps: { searches: cfg.limits.searches, fetches: cfg.limits.pages }, queries: lines(join(dir, "searches.jsonl")).map((q) => String(q.query ?? "")), opened: new Set(opened), seen: { has: (u) => seenHas(dir, u) }, ran });
+        const want = headingsFor({ repeat: true });
+        const headings = want.filter((h) => doc.text.includes(`\n## ${h}\n`)).length;
+        const changes = doc.text.includes(`\n## ${CHANGES_HEADING}\n`);
         const sources = (doc.text.match(/ — read in this run$/gm) ?? []).length;
-        docOk = headings === HEADINGS.length && sources >= 1;
-        docDetail = `${headings} of ${HEADINGS.length} headings, ${sources} source${sources === 1 ? "" : "s"} read in this run, recommendation ${doc.recommendation}, ${Buffer.byteLength(doc.text)} bytes`;
+        docOk = headings === want.length && changes && sources >= 1;
+        docDetail = `guided repeat run, ${headings} of ${want.length} headings (${changes ? "with" : "without"} "${CHANGES_HEADING}"), ${sources} source${sources === 1 ? "" : "s"} read in this run, recommendation ${doc.recommendation}, ${Buffer.byteLength(doc.text)} bytes`;
       } catch (e) {
         docDetail = `refused: ${String(e.message).slice(0, 160)}`;
       }

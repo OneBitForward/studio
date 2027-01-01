@@ -110,7 +110,19 @@
   /* The research page: untrusted text, read comfortably; long addresses wrap. */
   .lc-research-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ob-space-4); max-inline-size: 72ch; }
   .lc-research-page > * { min-inline-size: 0; }
+  /* The research pages sit outside .arch, whose rules style these two helpers elsewhere. */
+  .lc-research-page .muted { color: var(--ob-color-text-secondary); }
+  .lc-research-page .small { font-size: var(--ob-font-size-sm); }
   .lc-research__doc { overflow-wrap: anywhere; min-inline-size: 0; }
+  /* The Director's guidance (the Start research page, and the research page above the document): the Director's own
+     text, line breaks kept, long words and addresses wrap. */
+  .lc-research-form { display: grid; gap: var(--ob-space-3); min-inline-size: 0; }
+  .lc-research-form .ob-textarea { inline-size: 100%; box-sizing: border-box; }
+  .lc-guidance, .lc-guidance-list { display: grid; gap: var(--ob-space-1); min-inline-size: 0; }
+  .lc-guidance p, .lc-guidance-list > p { margin: 0; }
+  .lc-guidance__text { display: grid; gap: var(--ob-space-2); overflow-wrap: anywhere; }
+  .lc-guidance__items { display: grid; gap: var(--ob-space-3); margin: 0; padding: 0; list-style: none; }
+  .lc-guidance__items > li + li { padding-block-start: var(--ob-space-3); border-block-start: 1px solid var(--ob-color-border); }
   /* The document body: blocks one space apart, a heading set off above and close to what it introduces. Wide code
      and tables scroll inside their own box, never the page. */
   .lc-research__doc :where(ul, ol) { margin: 0; padding-inline-start: var(--ob-space-5); }

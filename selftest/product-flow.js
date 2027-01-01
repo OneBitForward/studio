@@ -13,7 +13,9 @@
 //     for the API (selftest/stand-in-api.js) with a stand-in key: no sign-in, no network, no subscription use.
 //     A one-line wrapper answers `claude auth status` (studio product start requires a subscription login, and the
 //     stand-in is not one) and makes the first start end at once on purpose, so the self-test sees a dead session
-//     reported and replaced; every other call execs the real binary with its arguments unchanged.
+//     reported and replaced; a Market Analyst launch (--restricted) records its one user message and arguments in
+//     the throwaway folder and ends at once, so a research start reaches no model and no search; every other call
+//     execs the real binary with its arguments unchanged.
 //
 // The Console runs without the caller's agent markers, as the tests' Director-side runs do (test/agent-env.js):
 // start, stop and the Console's actions refuse agent sessions, and here they act on the throwaway world only.
@@ -35,6 +37,8 @@ export const NAME = "flowcheck";
 const REAL_CONSOLE_PORTS = [4317, 4318];
 const SUBSCRIPTION_ANSWER = '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}';
 export const DIE_LINE = "Error: the self-test's first start ends at once on purpose";
+// The guidance the self-test gives the research through the Console's Start research page (generic, harmless).
+export const GUIDANCE = "Self-test guidance: look at shared households first, and assume the flat subscription is the only build cost.";
 
 // ---------- the step list ----------
 
@@ -110,6 +114,8 @@ function buildWorld(root, { claude, tmux }) {
   w.worktree = join(w.checkout, ".claude", "worktrees", `product-${NAME}`);
   w.settingsFile = join(w.state, "product-lead", NAME, "settings.json");
   w.dieOnce = join(root, "die-once");
+  w.researchInput = join(root, "research-input.txt");
+  w.researchArgs = join(root, "research-args.txt");
   for (const d of [w.home, w.bin, w.checkout, join(w.home, ".claude", "skills"), join(w.home, "tmp")]) mkdirSync(d, { recursive: true, mode: 0o700 });
   mkdirSync(w.state, { mode: 0o700 });
   // Git: the GitHub address goes to the bare folder; https and ssh are off, so nothing can reach GitHub.
@@ -138,6 +144,7 @@ function buildWorld(root, { claude, tmux }) {
   // The claude wrapper (see the header). exec keeps the process: the pane's process is the real claude.
   writeFileSync(join(w.bin, "claude"), `#!/bin/sh
 if [ "$1" = auth ] && [ "$2" = status ]; then printf '%s\\n' '${SUBSCRIPTION_ANSWER}'; exit 0; fi
+case " $* " in *" --restricted "*) cat > '${w.researchInput}'; printf '%s\\n' "$@" > '${w.researchArgs}'; printf '%s\\n' "self-test: the Market Analyst session is a stand-in" >&2; exit 1 ;; esac
 if [ -f '${w.dieOnce}' ]; then rm -f '${w.dieOnce}'; printf '%s\\n' "${DIE_LINE}" >&2; exit 1; fi
 exec '${claude}' "$@"
 `);
@@ -148,6 +155,7 @@ exec '${claude}' "$@"
   symlinkSync(join(ROOT, "claude", "skills", "product-lead"), join(w.home, ".claude", "skills", "product-lead"));
   writeFileSync(join(w.home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: [STAND_IN_KEY.slice(-20)], rejected: [] } }));
   writeFileSync(join(w.root, "machine.local.env"), "");
+  w.git = git;
   w.tmux = (args) => execFileSync(tmux, ["-L", w.socket, ...args], { env: { PATH: "/usr/bin:/bin", HOME: w.home, LANG: "en_US.UTF-8" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return w;
 }
@@ -326,6 +334,8 @@ export function pageDriver(S) {
 export const actionButton = (action) => `form[action="${action}"]:has(input[name="name"][value="${NAME}"]) button[type="submit"]`;
 const START = actionButton("/products/lead/start");
 const STOP = actionButton("/products/lead/stop");
+const RUN_RESEARCH = `#product-${NAME} a[href="/products/research/new?name=${NAME}"]`;
+const START_RESEARCH_FORM = `form[action="/products/research/start"]:has(input[name="name"][value="${NAME}"])`;
 const toastText = `document.querySelector("[data-toast] .ob-toast__message")?.textContent ?? ""`;
 const toastKind = `(() => { const t = document.querySelector("[data-toast]"); return t ? (t.dataset.toast || "success") : ""; })()`;
 // The product's card (its whole text), its Product Lead badge, and its Check again button.
@@ -441,13 +451,15 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
     });
     let base = "";
     let page = null;
+    let tab = null;
     await steps.step("Console: a test Console with the service's launchd environment, on a free port, signed in from headless Chrome", async () => {
       consoleProc = startConsole(consoleEnv(w, env));
       const { port, key } = await consoleProc.ready;
       must(!REAL_CONSOLE_PORTS.includes(port), `the test Console got port ${port}, the real Console's`);
       base = `http://127.0.0.1:${port}`;
       browser = await launchBrowser(join(w.root, "chrome"), ["--window-size=1280,900"]);
-      page = pageDriver(await browser.page());
+      tab = await browser.page();
+      page = pageDriver(tab);
       await page.go(`${base}/?k=${key}`);
       await page.until(`Boolean(document.querySelector('nav[aria-label="Console"]'))`, 10_000, "the signed-in menu");
       return `port ${port}`;
@@ -594,6 +606,57 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
         cli(["stop", NAME]);
       }
       return oneLine(started.remoteNote);
+    });
+    await steps.step("Run research: the card opens the Start research page, which fits a 390 px phone screen", async () => {
+      // The Director commits the brief (research reads the committed brief only).
+      w.git(w.worktree, "add", `docs/products/${NAME}/brief.md`);
+      w.git(w.worktree, "commit", "--quiet", "-m", "brief");
+      // The research session's own login folder (studio product research login makes it; the wrapper answers the
+      // sign-in check), so the start gets as far as launching the Market Analyst.
+      mkdirSync(join(w.state, "research", "claude"), { recursive: true, mode: 0o700 });
+      await page.go(`${base}/products`);
+      await page.click(RUN_RESEARCH);
+      await page.until(`location.pathname === "/products/research/new" && document.readyState === "complete"`, 20_000, "the Start research page");
+      const primaries = await page.value(`document.querySelectorAll("main .ob-button--primary").length`);
+      must(primaries === 1, `the page has ${primaries} primary buttons`);
+      await tab("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      try {
+        await wait(300);
+        const wide = await page.value(`[document.documentElement.scrollWidth, document.documentElement.clientWidth]`);
+        must(wide[0] <= wide[1], `at 390 px the page scrolls sideways (${wide[0]} > ${wide[1]})`);
+        const button = await page.value(`(() => { const r = document.querySelector('form[action="/products/research/start"] button[type="submit"]').getBoundingClientRect(); return r.right <= innerWidth && r.width > 0; })()`);
+        must(button, "Start research is not fully on screen at 390 px");
+      } finally {
+        await tab("Emulation.clearDeviceMetricsOverride", {});
+      }
+      return "one primary button; no sideways scrolling at 390 px";
+    });
+    await steps.step("Start research with guidance: the draft is kept while typing, the guidance is stored and reaches the Market Analyst's message", async () => {
+      await page.type(`${START_RESEARCH_FORM} textarea[name="guidance"]`, GUIDANCE);
+      const key = `studio.draft.v1:/products/research/new:${NAME}`;
+      await page.until(`Boolean(localStorage.getItem(${JSON.stringify(key)}))`, 5000, "the draft to be saved in the browser");
+      await page.submit(`${START_RESEARCH_FORM} button[type="submit"]`, 60_000, "the answer of Start research");
+      await page.loaded();
+      const done = await page.value(doneCode);
+      must(done === "research-started", `the Console answered ${done}: ${oneLine(await page.value(toastText))}`);
+      must(!(await page.value(`localStorage.getItem(${JSON.stringify(key)})`)), "the draft is still in the browser after the start");
+      const stored = readFileSync(join(w.state, "research", "products", NAME, "guidance.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      must(stored.length === 1 && stored[0].text === GUIDANCE && stored[0].source === "console", "the guidance history does not hold exactly this note from the Console");
+      const end = Date.now() + 60_000;
+      while (Date.now() < end && !existsSync(w.researchArgs)) await wait(250);
+      must(existsSync(w.researchInput) && existsSync(w.researchArgs), "the Market Analyst's session was not launched");
+      const input = readFileSync(w.researchInput, "utf8");
+      must(input.includes(`The Director's guidance for this run follows`) && input.includes(`\n> ${GUIDANCE}\n`), "the session's message does not carry the guidance, quoted");
+      const args = readFileSync(w.researchArgs, "utf8");
+      must(args.includes("--restricted\n") && args.includes("--tools\nWebSearch,WebFetch\n"), "the session was not launched with the pinned research arguments");
+      must(!args.includes(GUIDANCE), "the guidance is in the session's arguments");
+      // The run ends (the stand-in session exits at once); wait for its worker, so nothing is left running.
+      const status = join(w.state, "research", "products", NAME, "status.json");
+      const ended = Date.now() + 60_000;
+      let state = "";
+      while (Date.now() < ended && (state = JSON.parse(readFileSync(status, "utf8")).state) === "running") await wait(250);
+      must(state && state !== "running", "the research run did not end");
+      return `guidance stored (console) and quoted in the session's message; the stand-in session ended, run ${state}`;
     });
     await steps.step("Market Analyst launch: the real claude accepts researchArgs", async () => {
       must(claude, "claude is not installed");

@@ -42,11 +42,12 @@ test("card: running, done (with the view link), failed, never run; the button wi
   // The state line and the controls (which the card puts under More) together.
   const parts = researchBlock(P, null, ctx);
   assert.doesNotMatch(parts.line, /<form|DuckDuckGo/, "the line is only the state");
-  assert.match(parts.controls, /<form[^]*Sends searches about the market to Anthropic[^]*Anthropic&#39;s web search[^]*Or at a terminal/);
+  assert.match(parts.controls, /<a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research<\/a>[^]*Sends searches about the market to Anthropic[^]*Anthropic&#39;s web search[^]*Or at a terminal/);
   assert.deepEqual(researchBlock(P, undefined, ctx), { line: "", controls: "", button: "", note: "", command: "", stop: "", view: "", viewNote: "" }, "no state folder: no block");
   const none = rb(P, null, ctx);
   assert.match(none, /<p class="small lc-research-line" id="research-pantry"><strong>Market research:<\/strong> not run yet/);
-  assert.match(none, /action="\/products\/research\/start"[^]*name="csrf" value="c&quot;s"[^]*name="name" value="pantry"[^]*>Run research</);
+  assert.match(none, /href="\/products\/research\/new\?name=pantry">Run research</, "Run research leads to the Start research page (guidance first)");
+  assert.doesNotMatch(none, /<form/, "the card itself starts nothing");
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
   assert.match(PRIVACY, /Anthropic's web search/);
   assert.doesNotMatch(PRIVACY, /DuckDuckGo/);
@@ -55,7 +56,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(none, /studio product research pantry/);
   const running = rb(P, { state: "running", startedAt: "2026-12-30T10:00:00.000Z" }, ctx);
   assert.match(running, /running since 2026-12-30 10:00 UTC/);
-  assert.doesNotMatch(running, /<form/, "no second start while one runs");
+  assert.doesNotMatch(running, /research\/new/, "no second start while one runs");
   const done = rb(P, { state: "done", finishedAt: "2026-12-30T10:20:00.000Z", recommendation: "no-go" }, ctx);
   assert.match(done, /recommendation <strong>no-go<\/strong>/);
   assert.match(done, /href="\/products\/research\?name=pantry">View research</);
@@ -64,14 +65,14 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(done, />Run research again</);
   assert.doesNotMatch(rb(P, { state: "done", recommendation: "<b>go</b>" }, ctx), /<b>|recommendation/);
   assert.match(rb(P, { state: "failed", message: HOSTILE }, ctx), /failed: &lt;script&gt;/);
-  assert.doesNotMatch(rb({ ...P, location: "main" }, null, ctx), /<form/, "a product in the main checkout has no kickoff branch to research");
+  assert.doesNotMatch(rb({ ...P, location: "main" }, null, ctx), /research\/new/, "a product in the main checkout has no kickoff branch to research");
   // On the Products page, through ctx.research; waiting text for the Validation states.
   const page = productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [P] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", null]]) }, new Map([["pantry", "running"]]));
   assert.match(page, /id="research-pantry"/);
   assert.match(page, /The Market Analyst is researching the market, or the Product Lead is summarising it/);
   // The Director's own Run research is a visible secondary button with one short privacy line; the full text and
   // the terminal command are behind More info and the card's disclosure.
-  assert.match(page, /lc-actions"><div class="lc-research"><form method="post" action="\/products\/research\/start"[^]*ob-button--secondary">Run research<\/button><\/form><p class="muted small">Sends searches about the market to Anthropic\.<\/p><details class="lc-more"><summary>What is sent<\/summary>[^]*Anthropic&#39;s web search/);
+  assert.match(page, /lc-actions"><div class="lc-research"><a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research<\/a><p class="muted small">Sends searches about the market to Anthropic\.<\/p><details class="lc-more"><summary>What is sent<\/summary>[^]*Anthropic&#39;s web search/);
   assert.match(page, /<summary>(?:More|Terminal commands)<\/summary>[^]*studio product research pantry/);
   assert.doesNotMatch(page, /<details class="lc-more" open/);
   assert.doesNotMatch(page, /ob-button--primary[^"]*">Run research/);
@@ -144,7 +145,8 @@ process.exit(9);
   cookie = r.headers["set-cookie"][0].split(";")[0];
   const page = await request("/products");
   assert.match(page.body, />Run research</);
-  csrf = /action="\/products\/research\/start"[^]*?name="csrf" value="([0-9a-f]+)"/.exec(page.body)[1];
+  const start = await request("/products/research/new?name=pantry");
+  csrf = /action="\/products\/research\/start"[^]*?name="csrf" value="([0-9a-f]+)"/.exec(start.body)[1];
 });
 after(() => server.close());
 
@@ -164,7 +166,7 @@ test("route: Run research needs POST, the same origin and the CSRF token, and ru
     writeFileSync(join(dir, "research.json"), JSON.stringify(out));
     const r = await request("/products/research/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
     assert.equal(r.status, 303, done);
-    assert.equal(r.headers.location, `/products?done=${done}#product-pantry`);
+    assert.equal(r.headers.location, `/products?done=${done}${done === "research-started" ? "&product=pantry" : ""}#product-pantry`);
     assert.deepEqual(calls().at(-1), ["product", "research", "pantry", "--json"]);
     const page = await request(r.headers.location.replace(/#.*$/, ""));
     assert.match(page.body, text, done);
@@ -287,9 +289,9 @@ test("Products card: a failed research run makes Run research again the one main
     const page = card(r);
     const more = page.slice(page.search(/<details class="lc-more"><summary>(?:More|Terminal commands)<\/summary>/));
     const main = page.slice(0, page.search(/<details class="lc-more"><summary>(?:More|Terminal commands)<\/summary>/));
-    assert.match(main, /<div class="lc-next"><div class="lc-research"><form method="post" action="\/products\/research\/start"[^]*class="ob-button ob-button--primary">Run research again</, JSON.stringify(r));
-    assert.doesNotMatch(more, /action="\/products\/research\/start"/, "not also under More");
-    assert.equal((page.match(/action="\/products\/research\/start"/g) ?? []).length, 1, "once on the card");
+    assert.match(main, /<div class="lc-next"><div class="lc-research"><a class="ob-button ob-button--primary" href="\/products\/research\/new\?name=pantry">Run research again</, JSON.stringify(r));
+    assert.doesNotMatch(more, /href="\/products\/research\/new\?name=pantry"/, "not also under More");
+    assert.equal((page.match(/href="\/products\/research\/new\?name=pantry"/g) ?? []).length, 1, "once on the card");
     assert.match(main, /Research failed/);
     assert.doesNotMatch(main, /Research done|recommendation <strong>/);
     assert.match(main, /did not finish with a usable document\. Run it again\./);
@@ -300,16 +302,16 @@ test("Products card: a failed research run makes Run research again the one main
   // A good run: Run research again stays a secondary action under More.
   const ok = card({ state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 });
   assert.match(ok, /Research done/);
-  assert.doesNotMatch(ok, /ob-button--primary">Run research/);
-  assert.match(ok.slice(0, ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /lc-actions[^]*ob-button--secondary">Run research again</);
-  assert.doesNotMatch(ok.slice(ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /action="\/products\/research\/start"/);
+  assert.doesNotMatch(ok, /ob-button--primary" href="\/products\/research\/new[^"]*">Run research/);
+  assert.match(ok.slice(0, ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /lc-actions[^]*ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
+  assert.doesNotMatch(ok.slice(ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /href="\/products\/research\/new\?name=pantry"/);
   // View research: a button-styled link before Run research again, in the same row, and the prominent one.
-  assert.match(ok, /lc-actions"><div class="lc-research"><div class="ob-cluster"><a class="ob-button ob-button--primary" href="\/products\/research\?name=pantry">View research<\/a><form[^]*ob-button--secondary">Run research again</);
-  assert.doesNotMatch(ok, /class="ob-link" href="\/products\/research/);
+  assert.match(ok, /lc-actions"><div class="lc-research"><div class="ob-cluster"><a class="ob-button ob-button--primary" href="\/products\/research\?name=pantry">View research<\/a><a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
+  assert.doesNotMatch(ok, /class="ob-link[^"]*" href="\/products\/research/);
   // When Run research again leads, the view link is secondary.
   const failedWithDoc = card({ state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z", hasDocument: true });
   assert.match(failedWithDoc, /ob-button--secondary" href="\/products\/research\?name=pantry">View the previous research<\/a><p class="muted small">\(not from the latest run\)/);
-  assert.match(failedWithDoc, /ob-button--primary">Run research again</);
+  assert.match(failedWithDoc, /ob-button--primary" href="\/products\/research\/new\?name=pantry">Run research again</);
 });
 
 test("Products card: never more than one primary button, whatever the research and Product Lead state", async () => {
@@ -334,7 +336,7 @@ test("Products card: never more than one primary button, whatever the research a
 test("Products card: failed research while the Product Lead waits keeps one secondary Run research again outside More", async () => {
   const prod = { name: "pantry", location: "kickoff", branch: "product/pantry-kickoff", status: "ok", current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "in progress" }], unverified: 0, leftover: false };
   const card = (research, state = "waiting for input", location = "kickoff") => productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [{ ...prod, location }] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", research]]), leads: new Map([["pantry", { state, started: 1 }]]) }, new Map([["pantry", state]]));
-  const count = (t) => (t.match(/action="\/products\/research\/start"/g) ?? []).length;
+  const count = (t) => (t.match(/href="\/products\/research\/new\?name=pantry"/g) ?? []).length;
   for (const r of [{ state: "failed", reason: "stalled", message: "no activity" }, { state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z" }, { state: "done", finishedAt: "2026-12-31T10:00:00.000Z", fetches: 0 }]) {
     const page = card(r);
     const at = page.search(/<details class="lc-more"><summary>(?:More|Terminal commands)<\/summary>/);
@@ -343,8 +345,8 @@ test("Products card: failed research while the Product Lead waits keeps one seco
     assert.match(main, /waiting for you at its terminal/);
     assert.equal(count(page), 1, "once on the card");
     assert.equal(count(main), 1, "outside More");
-    assert.match(main, /Market research:[^]*<form method="post" action="\/products\/research\/start"[^]*ob-button--secondary">Run research again</);
-    assert.doesNotMatch(page, /ob-button--primary">Run research/);
+    assert.match(main, /Market research:[^]*<a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
+    assert.doesNotMatch(page, /ob-button--primary" href="\/products\/research\/new[^"]*">Run research/);
     const acts = /<div class="lc-actions">[^]*?<\/div>\n/.exec(main)?.[0] ?? main;
     assert.ok(main.indexOf("Sends searches") < main.indexOf('<div class="lc-stop">'), "Stop is after the research button and its privacy line, on its own line");
     assert.ok(main.indexOf("What is sent") < main.indexOf("lead/stop"), "What is sent stays with the research button");
@@ -361,7 +363,7 @@ test("Products card: failed research while the Product Lead waits keeps one seco
   assert.ok(last > 0, "the card's final disclosure exists");
   assert.equal(count(ok.slice(0, last)), 1, "the button is on the card, once");
   assert.equal(count(ok.slice(last)), 0, "and not inside the final disclosure");
-  assert.match(ok.slice(0, last), /ob-button--secondary">Run research again</);
+  assert.match(ok.slice(0, last), /ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
   assert.equal(count(card({ state: "failed", reason: "stalled", message: "x" }, "waiting for input", "main")), 0);
 });
 

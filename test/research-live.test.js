@@ -3,14 +3,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { HEADINGS } from "../lib/research-doc.js";
+import { CHANGES_HEADING, HEADINGS } from "../lib/research-doc.js";
 import { TOOLS } from "../lib/research-backend.js";
 import { counterFile, liveConfig, liveRunsToday, main, MAX } from "../selftest/research-live.js";
 
 const NODE = process.execPath;
 const tmp = (p) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const INIT = { type: "system", subtype: "init", tools: [...TOOLS], skills: [], slash_commands: [], plugins: [], agents: ["claude"], permissionMode: "dontAsk", mcp_servers: [], apiKeySource: "none" };
-const ANSWER = HEADINGS.map((h) => `## ${h}\n${h === "Recommendation" ? "go: people forget renewals (source: https://a.example.com/)." : `About ${h}.`}`).join("\n\n");
+const ANSWER = [CHANGES_HEADING, ...HEADINGS].map((h) => `## ${h}\n${h === "Recommendation" ? "go: people forget renewals (source: https://a.example.com/)." : `About ${h}.`}`).join("\n\n");
 
 // A fake claude: `auth status` says signed in; a session writes the hook's records as told and answers.
 function fakeClaude(session) {
@@ -19,7 +19,7 @@ function fakeClaude(session) {
   chmodSync(f, 0o755);
   return f;
 }
-const GOOD = `fs.writeFileSync("searches.jsonl", JSON.stringify({ query: "document expiry reminder apps" }) + "\\n"); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 2, results: 3 }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); fs.writeFileSync("refused.jsonl", JSON.stringify({ tool: "WebSearch", reason: "the research uses mode \\"standard\\" only", keys: ["mode"] }) + "\\n"); out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "secret" } }, { type: "tool_use", name: "WebFetch" }] } }); out({ type: "result", subtype: "success", result: ANSWER });`;
+const GOOD = `fs.writeFileSync(require("path").join(process.env.CLAUDE_CONFIG_DIR, "input.txt"), input); fs.writeFileSync("searches.jsonl", JSON.stringify({ query: "document expiry reminder apps" }) + "\\n"); fs.writeFileSync("searched.jsonl", JSON.stringify({ count: 2, results: 3 }) + "\\n"); fs.writeFileSync("opened.jsonl", JSON.stringify({ url: "https://a.example.com/" }) + "\\n"); fs.writeFileSync("refused.jsonl", JSON.stringify({ tool: "WebSearch", reason: "the research uses mode \\"standard\\" only", keys: ["mode"] }) + "\\n"); out(INIT); out({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "secret" } }, { type: "tool_use", name: "WebFetch" }] } }); out({ type: "result", subtype: "success", result: ANSWER });`;
 
 function world() {
   const st = tmp("studio-rl-st-");
@@ -37,9 +37,16 @@ test("research-live: the approved record holds the fixed brief; limits never exc
   assert.match(c.approved, /^Live research self-test, Product Director, 2026-12-31 \(approved, Q-22\): /);
   assert.deepEqual(c.limits, { searches: 5, pages: 5, runsPerDay: 10 });
   assert.match(c.approved, / Daily limit raised to 10 runs, Product Director, 2026-12-31 \(approved, Q-23\)\.$/);
-  const wide = liveConfig(JSON.stringify({ approved: c.approved, brief: c.brief, limits: { searches: 50, pages: 99, runsPerDay: 100 } }));
+  const raw = JSON.parse(readFileSync(new URL("../config/research-live.json", import.meta.url), "utf8"));
+  const wide = liveConfig(JSON.stringify({ ...raw, limits: { searches: 50, pages: 99, runsPerDay: 100 } }));
   assert.deepEqual(wide.limits, MAX);
   assert.throws(() => liveConfig(JSON.stringify({ brief: c.brief })), /no recorded approval/);
+  // The fixed guidance and stand-in previous document: generic, no address, no product data.
+  assert.match(c.guidance, /^Self-test guidance for a repeat run: /);
+  assert.doesNotMatch(`${c.guidance}\n${raw.previousDocument}`, /https?:|www\.|@/);
+  assert.match(c.previous.text, /^## Who has the problem\n/);
+  assert.throws(() => liveConfig(JSON.stringify({ ...raw, guidance: " " })), /no fixed guidance/);
+  assert.throws(() => liveConfig(JSON.stringify({ ...raw, previousDocument: "no headings" })), /no fixed previous document/);
 });
 
 test("research-live: takes no argument at all (never a product or a brief)", async () => {
@@ -58,7 +65,10 @@ test("research-live: a good run passes every step with the real launch, the rese
   assert.match(lines[1], /1 call accepted by the hook, 1 answered with results, 2 searches run by the service/);
   assert.match(lines[3], /refused calls: 1 \(the research uses mode "standard" only\); tool calls the model made: WebSearch 1, WebFetch 1$/);
   assert.ok(!lines.join("\n").includes("secret"), "never a tool input");
-  assert.match(lines[4], /10 of 10 headings, 1 source read in this run/);
+  assert.match(lines[4], /guided repeat run, 11 of 11 headings \(with "Changes since the previous run"\), 1 source read in this run/);
+  const input = readFileSync(join(w.st, "research", "claude", "input.txt"), "utf8");
+  assert.match(input, /The Director's guidance for this run follows[^]*\n> Self-test guidance for a repeat run: /);
+  assert.match(input, /=== BEGIN EARLIER FINDINGS [0-9a-f]{32} ===\n> ## Who has the problem\n/);
   assert.match(lines.at(-1), /^selftest research-live: PASS \(6 of 6 steps/);
   const a = JSON.parse(readFileSync(w.argsFile, "utf8"));
   assert.equal(a.cfg, join(w.st, "research", "claude"), "the research session's own login");
