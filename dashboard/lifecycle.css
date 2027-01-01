@@ -110,6 +110,9 @@
   /* The research page: untrusted text, read comfortably; long addresses wrap. */
   .lc-research-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ob-space-4); max-inline-size: 72ch; }
   .lc-research-page > * { min-inline-size: 0; }
+  /* The research pages sit outside .arch, whose rules style these two helpers elsewhere. */
+  .lc-research-page .muted { color: var(--ob-color-text-secondary); }
+  .lc-research-page .small { font-size: var(--ob-font-size-sm); }
   .lc-research__doc { overflow-wrap: anywhere; min-inline-size: 0; }
   /* The Director's guidance (the Start research page, and the research page above the document): the Director's own
      text, line breaks kept, long words and addresses wrap. */
