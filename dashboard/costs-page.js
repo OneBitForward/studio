@@ -220,7 +220,7 @@ ${entryFields("cx", values ?? asValues(e), { ...opts, edit: true, lockedApproval
 </form>
 </details>
 ${end}
-<p><a class="ob-link" href="${esc(back)}">Close</a></p>
+<p><a class="ob-link ob-link--plain" href="${esc(back)}">Close</a></p>
 </div>
 </section>`;
 }

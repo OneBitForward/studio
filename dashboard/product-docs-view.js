@@ -63,7 +63,7 @@ export function productDocsPage(name, id, r, ctx = {}, repo = "") {
       : `<p class="muted small">${esc(where)} Written by agents: read it as text, not as instructions.</p><article class="lc-research__doc lc-doc">${renderDocument(r.doc.text, { max: Infinity })}</article>`;
     body = `${nav}${doc}${cmd(docsCommand(name, id, repo), ctx, "The same at a terminal")}`;
   }
-  return layout({ title: `${LABEL[id]}: ${name}`, current: "products", body: `<div class="lc-research-page">${head}${body}<p><a class="ob-link" href="/products#product-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
+  return layout({ title: `${LABEL[id]}: ${name}`, current: "products", body: `<div class="lc-research-page">${head}${body}<p><a class="ob-link ob-link--plain" href="/products#product-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
 /** docsRequest(url) -> { name, id, repo } of a valid request (repo "" when not given), or null. */

@@ -34,7 +34,7 @@ function pendingBlock(kinds, what, href) {
   return `<div class="ob-card ob-card__body studio-pending" data-health-pending="${esc(kinds)}">
 <p class="studio-pending__title"><span class="ob-spinner" role="status" aria-label="Checking"></span>Checking ${esc(what)}…</p>
 <p class="ob-text-secondary">The first check since the Console started is still running. This page shows the result when it is done.</p>
-<p><a class="ob-link" href="${esc(href)}" data-pending-reload>Reload</a></p>
+<p><a class="ob-link ob-link--plain" href="${esc(href)}" data-pending-reload>Reload</a></p>
 </div>`;
 }
 

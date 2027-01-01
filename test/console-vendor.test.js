@@ -17,7 +17,7 @@ const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
 test("vendored files match VENDOR.json byte for byte, and nothing unlisted is in the folder", () => {
   assert.match(RECORD.commit, /^[0-9a-f]{40}$/);
-  assert.equal(RECORD.version, "0.3.0");
+  assert.equal(RECORD.version, "0.4.0");
   const listed = Object.keys(RECORD.files).sort();
   assert.deepEqual(listed, FILES.map(([, name]) => name).sort(), "exactly the files the script copies");
   for (const name of listed) {
@@ -35,7 +35,7 @@ test("the vendored gallery points at the Console's URLs, loads copy.js and theme
   assert.match(html, /<script src="\/vendor\/design-system\/copy\.js" defer><\/script>\n<script src="\/vendor\/design-system\/theme-switch\.js" defer><\/script>\n<link rel="preload" href="\/vendor\/design-system\/fonts\/inter-latin\.woff2" as="font" type="font\/woff2" crossorigin>\n<link rel="stylesheet" href="\/vendor\/design-system\/fonts\.css">\n<link rel="stylesheet" href="\/vendor\/design-system\/design-system\.css">/);
   assert.ok(!html.includes("csp-masks.css"));
   assert.match(html, /<link rel="icon" href="\/favicon\.svg">/);
-  assert.ok(html.includes(`design system 0.3.0 from platform commit <code>${RECORD.commit.slice(0, 12)}</code>`));
+  assert.ok(html.includes(`design system 0.4.0 from platform commit <code>${RECORD.commit.slice(0, 12)}</code>`));
   assert.match(html, /<a class="ob-link" href="\/">Back to Studio Console<\/a>/);
   // 0.2 sections the Director asked about.
   assert.match(html, /Copy button/);
