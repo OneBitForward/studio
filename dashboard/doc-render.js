@@ -8,7 +8,7 @@
 //
 // Recognised: headings 1-6, paragraphs, bullet, numbered and task lists (nested up to 4 levels, wrapped lines), fenced code
 // blocks, pipe tables, block quotes, horizontal rules, and inline `code`, **bold**, *emphasis*, \ escapes. HTML
-// comments outside code blocks are removed.
+// comments outside code are replaced by a short "Comment not shown" note; output is capped (about 2 MB).
 //
 // Cost: linear in the size of the text. There is no regular expression that can backtrack on a long line; the inline
 // scanner reads each character once, looks for a closing backtick run through per-length position lists with a
@@ -21,10 +21,14 @@ const LABEL_MAX = 200;
 const TARGET_MAX = 300;
 const LIST_DEPTH = 4;
 const QUOTE_DEPTH = 4;
+const MAX_COLS = 30;
+const MAX_CELLS = 20000;
+const BUDGET = 2_000_000;
+const il = (t) => inlineImpl(t, false, true);
 
 const isWs = (c) => c === undefined || /\s/.test(c);
 const isPunct = (c) => c !== undefined && /[\p{P}\p{S}]/u.test(c);
-const ASCII_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_{|}~";
+const ASCII_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
 // A URL ends at white space or one of < > " ' `; trailing punctuation is not part of it.
 const URL_STOP = new Set(["<", ">", '"', "'", "`"]);
@@ -34,7 +38,11 @@ const URL_TRAIL = new Set([".", ",", ";", ":", "!", "?", "'", '"', "*", "_", ")"
  * inline(text) -> HTML of one run of text: `code`, **bold**, *emphasis* and bare http(s) addresses as safe links (host
  * beside each), everything else escaped. noLinks: inside a link label no further label is parsed.
  */
-export function inline(text, noLinks = false) {
+export const inline = (text, noLinks = false) => inlineImpl(text, noLinks, false);
+
+// marks: the renderer's own "comment not shown" markers (private-use characters that renderDocument first removes from
+// the source) become a muted note; in the exported inline() they stay plain text, so a document cannot forge one.
+function inlineImpl(text, noLinks, marks) {
   const s = String(text);
   const n = s.length;
   const nodes = [];
@@ -97,14 +105,14 @@ export function inline(text, noLinks = false) {
 
   for (let i = 0; i < n; ) {
     const c = s[i];
-    if (c === "\\" && i + 1 < n && s[i + 1] !== "`" && ASCII_PUNCT.includes(s[i + 1])) {
+    if (c === "\\" && i + 1 < n && ASCII_PUNCT.includes(s[i + 1])) {
       buf += s[i + 1];
       i += 2;
     } else if (c === "`") {
       let j = i;
       while (j < n && s[j] === "`") j++;
       const len = j - i;
-      const list = runs.get(len);
+      const list = runs.get(len) ?? [];
       let p = ptr.get(len) ?? 0;
       while (p < list.length && list[p] < j) p++;
       if (p < list.length) {
@@ -155,7 +163,7 @@ export function inline(text, noLinks = false) {
       const target = end > 0 ? s.slice(close + 2, end) : "";
       if (end > 0 && target && !target.includes(":") && !target.startsWith("//")) {
         flush();
-        nodes.push({ h: inline(s.slice(i + 1, close), true) });
+        nodes.push({ h: inlineImpl(s.slice(i + 1, close), true, marks) });
         i = end + 1;
       } else {
         buf += c;
@@ -176,6 +184,11 @@ export function inline(text, noLinks = false) {
       if (open || close) delimiter(c, len, open, close);
       else buf += s.slice(i, j);
       i = j;
+    } else if (marks && c === "\uE000" && s.indexOf("\uE001", i) > i && s.indexOf("\uE001", i) - i <= 12) {
+      const e = s.indexOf("\uE001", i);
+      flush();
+      nodes.push({ h: `<span class="muted small">Comment not shown (${esc(s.slice(i + 1, e))} characters)</span>` });
+      i = e + 1;
     } else {
       buf += c;
       i++;
@@ -221,53 +234,109 @@ function closesFence(line, f) {
   return true;
 }
 
-// stripComments(lines): the HTML comments outside code blocks removed (a comment that is never closed stays text).
+// The code spans of one line, as [start, end) pairs, found the way inline() finds them (a backslash escapes a
+// backtick outside a span; the closing run has the same length), so a comment marker inside a span stays code.
+function codeSpans(line) {
+  const n = line.length;
+  const runs = new Map();
+  for (let i = 0; i < n; ) {
+    if (line[i] !== "`") {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < n && line[j] === "`") j++;
+    (runs.get(j - i) ?? runs.set(j - i, []).get(j - i)).push(i);
+    i = j;
+  }
+  const ptr = new Map();
+  const spans = [];
+  for (let i = 0; i < n; ) {
+    if (line[i] === "\\" && i + 1 < n) i += 2;
+    else if (line[i] === "`") {
+      let j = i;
+      while (j < n && line[j] === "`") j++;
+      const list = runs.get(j - i) ?? [];
+      let p = ptr.get(j - i) ?? 0;
+      while (p < list.length && list[p] < j) p++;
+      if (p < list.length) {
+        spans.push([i, list[p] + (j - i)]);
+        ptr.set(j - i, p + 1);
+        i = list[p] + (j - i);
+      } else {
+        ptr.set(j - i, p);
+        i = j;
+      }
+    } else i++;
+  }
+  return spans;
+}
+
+const COMMENT_LINES = 200;
+// stripComments(lines): each HTML comment outside code blocks and code spans replaced by a marker that says how much text
+// it held (inline() shows it as a muted note). A comment that is not closed within COMMENT_LINES lines stays text.
 function stripComments(lines) {
-  const lastClose = lines.findLastIndex((l) => l.includes("-->"));
   const out = [];
   let fence = null;
-  let inside = false;
+  let endLine = -1;
   for (let k = 0; k < lines.length; k++) {
     let l = lines[k];
-    if (inside) {
-      const e = l.indexOf("-->");
-      if (e < 0) {
+    if (endLine >= 0) {
+      if (k < endLine) {
         out.push("");
         continue;
       }
-      l = l.slice(e + 3);
-      inside = false;
+      l = l.slice(l.indexOf("-->") + 3);
+      endLine = -1;
     } else if (fence) {
       out.push(l);
       if (closesFence(l, fence)) fence = null;
       continue;
     }
+    const spans = l.includes("<!--") && l.includes("`") ? codeSpans(l) : [];
+    let sp = 0;
+    const find = (from) => {
+      let a = l.indexOf("<!--", from);
+      while (a >= 0) {
+        while (sp < spans.length && spans[sp][1] <= a) sp++;
+        if (sp < spans.length && spans[sp][0] <= a) a = l.indexOf("<!--", spans[sp][1]);
+        else break;
+      }
+      return a;
+    };
     let res = "";
     let pos = 0;
-    let removed = false;
     for (;;) {
-      const a = l.indexOf("<!--", pos);
+      const a = find(pos);
       if (a < 0) {
         res += l.slice(pos);
         break;
       }
       const b = l.indexOf("-->", a + 4);
       if (b >= 0) {
-        res += l.slice(pos, a);
+        res += `${l.slice(pos, a)}\uE000${b + 3 - a}\uE001`;
         pos = b + 3;
-        removed = true;
-      } else if (k < lastClose) {
-        res += l.slice(pos, a);
-        inside = true;
-        removed = true;
-        break;
-      } else {
-        res += l.slice(pos);
-        break;
+        continue;
       }
+      let e = -1;
+      let count = l.length - a;
+      for (let j = k + 1; j < lines.length && j <= k + COMMENT_LINES; j++) {
+        const x = lines[j].indexOf("-->");
+        if (x >= 0) {
+          e = j;
+          count += 1 + x + 3;
+          break;
+        }
+        count += 1 + lines[j].length;
+      }
+      if (e < 0) res += l.slice(pos);
+      else {
+        res += `${l.slice(pos, a)}\uE000${count}\uE001`;
+        endLine = e;
+      }
+      break;
     }
-    if (removed && !res.trim()) res = "";
-    if (!inside) fence = fenceOpen(res);
+    if (endLine < 0) fence = fenceOpen(res);
     out.push(res);
   }
   return out;
@@ -364,7 +433,7 @@ function delimRow(line) {
 }
 const tableStart = (lines, k) => k + 1 < lines.length && lines[k].includes("|") && lines[k + 1].includes("-") && (() => {
   const a = delimRow(lines[k + 1]);
-  return a !== null && a.length === splitRow(lines[k]).length;
+  return a !== null && a.length <= MAX_COLS && a.length === splitRow(lines[k]).length;
 })();
 
 // Does line k start a block that ends a paragraph?
@@ -403,7 +472,7 @@ function listHtml(list) {
   const start = list.ordered && list.start !== 1 ? ` start="${list.start}"` : "";
   const items = list.items.map((it) => {
     const mark = it.task === null ? "" : `<span class="lc-doc__box" aria-hidden="true">${it.task ? "\u2611" : "\u2610"}</span><span class="ob-visually-hidden">${it.task ? "Done: " : "To do: "}</span>`;
-    return `<li${it.task === null ? "" : ' class="lc-doc__task"'}>${mark}${inline(it.text)}${it.kids.map(listHtml).join("")}</li>`;
+    return `<li${it.task === null ? "" : ' class="lc-doc__task"'}>${mark}${il(it.text)}${it.kids.map(listHtml).join("")}</li>`;
   });
   return `<${tag}${start}>${items.join("")}</${tag}>`;
 }
@@ -414,11 +483,17 @@ function taskOf(text) {
   return { task: null, text };
 }
 
-function blocks(lines, depth) {
+function blocks(lines, depth, ctx) {
   const out = [];
+  // emit: a finished leaf block; the output budget is counted here, so it holds for every construct.
+  const emit = (h) => {
+    out.push(h);
+    ctx.left -= h.length;
+    if (ctx.left <= 0) ctx.cut = true;
+  };
   const n = lines.length;
   let i = 0;
-  while (i < n) {
+  while (i < n && !ctx.cut) {
     const line = lines[i];
     if (!line.trim()) {
       i++;
@@ -436,25 +511,25 @@ function blocks(lines, depth) {
         i++;
       }
       i++;
-      out.push(`<div class="ob-code lc-doc__code"><pre class="ob-code__pre" tabindex="0" role="region" aria-label="Code block"><code>${esc(body.join("\n"))}</code></pre></div>`);
+      emit(`<div class="ob-code lc-doc__code"><pre class="ob-code__pre" tabindex="0" role="region" aria-label="Code block"><code>${esc(body.join("\n"))}</code></pre></div>`);
       continue;
     }
     const h = heading(line);
     if (h) {
       const lv = Math.min(h.level + 1, 6);
-      out.push(`<h${lv}>${inline(h.text)}</h${lv}>`);
+      emit(`<h${lv}>${il(h.text)}</h${lv}>`);
       i++;
       continue;
     }
     if (isHr(line)) {
-      out.push("<hr>");
+      emit("<hr>");
       i++;
       continue;
     }
     if (depth < QUOTE_DEPTH && quoteBody(line) !== null) {
       const inner = [];
       while (i < n && quoteBody(lines[i]) !== null) inner.push(quoteBody(lines[i++]));
-      out.push(`<blockquote class="lc-research__header">${blocks(inner, depth + 1).join("")}</blockquote>`);
+      out.push(`<blockquote class="lc-research__header">${blocks(inner, depth + 1, ctx).join("")}</blockquote>`);
       continue;
     }
     if (tableStart(lines, i)) {
@@ -462,14 +537,20 @@ function blocks(lines, depth) {
       const align = delimRow(lines[i + 1]);
       const cls = (k) => (align[k] ? ` class="lc-doc__al-${align[k]}"` : "");
       const rows = [];
+      const maxRows = Math.max(1, Math.floor(MAX_CELLS / head.length));
+      let dropped = 0;
       i += 2;
       while (i < n && lines[i].trim() && lines[i].includes("|") && !fenceOpen(lines[i]) && !heading(lines[i]) && quoteBody(lines[i]) === null) {
-        const cells = splitRow(lines[i++]);
-        rows.push(head.map((_, k) => cells[k] ?? ""));
+        if (rows.length < maxRows) {
+          const cells = splitRow(lines[i]);
+          rows.push(head.map((_, k) => cells[k] ?? ""));
+        } else dropped++;
+        i++;
       }
-      const thead = `<thead><tr>${head.map((c, k) => `<th scope="col"${cls(k)}>${inline(c)}</th>`).join("")}</tr></thead>`;
-      const tbody = rows.length ? `<tbody>${rows.map((r) => `<tr>${r.map((c, k) => `<td${cls(k)}>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody>` : "";
-      out.push(tableScroll("Table", `<table class="ob-table lc-doc__table">${thead}${tbody}</table>`));
+      const thead = `<thead><tr>${head.map((c, k) => `<th scope="col"${cls(k)}>${il(c)}</th>`).join("")}</tr></thead>`;
+      const tbody = rows.length ? `<tbody>${rows.map((r) => `<tr>${r.map((c, k) => `<td${cls(k)}>${il(c)}</td>`).join("")}</tr>`).join("")}</tbody>` : "";
+      emit(tableScroll("Table", `<table class="ob-table lc-doc__table">${thead}${tbody}</table>`));
+      if (dropped) emit(`<p class="muted small">Table cut short: ${dropped} more rows not shown</p>`);
       continue;
     }
     const m = listMarker(line);
@@ -495,13 +576,13 @@ function blocks(lines, depth) {
         i++;
       }
       if (!flat.length) i++;
-      out.push(...buildLists(flat).map(listHtml));
+      for (const l of buildLists(flat)) emit(listHtml(l));
       continue;
     }
     const para = [line.trim()];
     i++;
     while (i < n && lines[i].trim() && !startsBlock(lines, i)) para.push(lines[i++].trim());
-    out.push(`<p>${inline(para.join(" "))}</p>`);
+    emit(`<p>${il(para.join(" "))}</p>`);
   }
   return out;
 }
@@ -511,10 +592,17 @@ function blocks(lines, depth) {
  * recognised. max: at most this many lines, each at most this many characters (research documents are checked to
  * fit; a product document passes Infinity and is shown whole).
  */
-export function renderDocument(text, { max = 4000 } = {}) {
-  const lines = String(text)
-    .split("\n")
-    .slice(0, max)
-    .map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l).slice(0, max));
-  return blocks(stripComments(lines), 0).join("\n");
+export function renderDocument(text, { max = 4000, budget = BUDGET } = {}) {
+  try {
+    const lines = String(text)
+      .split("\n")
+      .slice(0, max)
+      .map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l).slice(0, max).replace(/[\uE000\uE001]/g, "\uFFFD"));
+    const ctx = { left: budget, cut: false };
+    const out = blocks(stripComments(lines), 0, ctx);
+    if (ctx.cut) out.push('<p class="muted small">Document cut short here.</p>');
+    return out.join("\n");
+  } catch {
+    return '<p class="muted small">This document could not be shown here. Read it at a terminal.</p>';
+  }
 }

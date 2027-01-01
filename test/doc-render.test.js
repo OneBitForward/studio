@@ -92,9 +92,19 @@ test("tables: a real table in a scroll wrapper; alignment; pipes; short rows", (
 
 test("blockquotes, HTML comments", () => {
   assert.match(R("> one\n> two\n>\n> - item\n> **b**"), /<blockquote class="lc-research__header"><p>one two<\/p><ul><li>item <strong>b<\/strong><\/li><\/ul><\/blockquote>/);
-  assert.equal(R("before <!-- hidden --> after"), "<p>before  after</p>");
-  assert.doesNotMatch(R("a\n<!--\nmulti\nline\n-->\nb"), /multi|&lt;!--/);
-  assert.equal(R("<!-- only -->"), "");
+  const M = (n) => `<span class="muted small">Comment not shown \\(${n} characters\\)</span>`;
+  assert.match(R("before <!-- hidden --> after"), new RegExp(`<p>before ${M(15)} after</p>`), "a comment is never hidden silently");
+  assert.doesNotMatch(R("before <!-- hidden --> after"), /hidden/);
+  const multi = R("a\n<!--\nmulti\nline\n-->\nb");
+  assert.doesNotMatch(multi, /multi|&lt;!--/);
+  assert.match(multi, new RegExp(M(19)));
+  assert.match(R("<!-- only -->"), new RegExp(`^<p>${M(13)}</p>$`));
+  assert.match(R("<!-- a --> x <!-- b -->"), /Comment not shown \(10 characters\)[^]*Comment not shown \(10 characters\)/, "one marker per comment");
+  const far = R(`<!-- start\n${"x\n".repeat(250)}-->\nreal text`);
+  assert.match(far, /&lt;!-- start/, "a comment not closed within 200 lines stays text");
+  assert.match(far, /real text/);
+  assert.equal(inline("\uE0005\uE001"), "\uE0005\uE001".replace(/^|$/g, ""), "inline() never makes a marker");
+  assert.doesNotMatch(R("\uE000999\uE001 forged"), /Comment not shown/, "the source cannot forge a marker");
   assert.match(R("a <!-- never closed\nb"), /&lt;!-- never closed/, "an unclosed comment is text, not a way to hide the rest");
   assert.match(R("> > > > > > deep"), /&gt;/, "quote depth is bounded");
 });
@@ -141,4 +151,43 @@ test("the product templates render with nothing left raw", () => {
     if (f === "spec.md") assert.match(html, /<div class="ob-code lc-doc__code">/);
     if (f === "brief.md") assert.match(html, /<a|STATUS\.md/);
   }
+});
+
+test("comment markers inside inline code stay code; escaped backticks are literal", () => {
+  assert.equal(R("use `<!-- x -->` here"), "<p>use <code>&lt;!-- x --&gt;</code> here</p>");
+  assert.equal(R("use ``<!-- x ``` -->`` here"), "<p>use <code>&lt;!-- x ``` --&gt;</code> here</p>");
+  assert.match(R("`a` <!-- c --> `b`"), /<code>a<\/code> <span[^>]*>Comment not shown \(10 characters\)<\/span> <code>b<\/code>/);
+  assert.equal(inline("a \\`b\\` c"), "a `b` c");
+  assert.equal(inline("\\`x` y"), "`x` y");
+  assert.equal(inline("`a\\` b"), "<code>a\\</code> b", "inside a span a backslash is just a character");
+  assert.equal(inline("\\``` x"), "``` x");
+});
+
+test("tables are bounded; the output budget holds for every construct", () => {
+  const t0 = Date.now();
+  const bomb = "|" + "a|".repeat(1990) + "\n|" + "-|".repeat(1990) + "\n" + "|x\n".repeat(60000);
+  const html = R(bomb);
+  assert.ok(html.length < 2_100_000 && Date.now() - t0 < 3000, `${html.length} bytes, ${Date.now() - t0} ms`);
+  assert.doesNotMatch(html, /<table/, "more than 30 columns is not a table");
+  const wide = R(`|${"a|".repeat(30)}\n|${"-|".repeat(30)}\n${"|x\n".repeat(5000)}`);
+  assert.equal((wide.match(/<tr>/g) ?? []).length, 1 + Math.floor(20000 / 30));
+  assert.match(wide, /Table cut short: 4334 more rows not shown/);
+  const small = "| a | b |\n| - | - |\n" + Array.from({ length: 20 }, (_, i) => `| r${i} | ${i} |`).join("\n");
+  const sh = R(small);
+  assert.equal((sh.match(/<tr>/g) ?? []).length, 21);
+  assert.doesNotMatch(sh, /cut short/);
+  // Other constructs: a tiny budget stops every kind of block with a visible note.
+  for (const src of ["- a\n".repeat(3000), "> q\n>\n".repeat(3000), "# h\n\n".repeat(3000), "```\n" + "x\n".repeat(3000) + "```", "para\n\n".repeat(3000), "***\n".repeat(3000)]) {
+    const out = renderDocument(src, { max: Infinity, budget: 5000 });
+    assert.match(out, /Document cut short here\./);
+    assert.ok(out.length < 80000, `${out.length}`);
+  }
+  assert.doesNotMatch(R("# small\n\ntext"), /cut short/);
+  const big = R("- x `c` **b** *e* https://a.example.com/p\n".repeat(6000));
+  assert.ok(big.length < 2_200_000);
+});
+
+test("a renderer failure gives a plain note, not an exception", () => {
+  const bad = { toString() { throw new Error("boom"); } };
+  assert.match(renderDocument(bad), /could not be shown here/);
 });
