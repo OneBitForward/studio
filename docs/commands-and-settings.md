@@ -12,7 +12,7 @@
 | `bin/studio review <pr-number> [--no-post\|--dry-run]` | Run the configured Code Reviewer on a GitHub PR and post its findings |
 | `bin/studio secrets status \| get NAME [--show] \| run -- COMMAND...` | Read agent secrets without showing or storing them ([see Secrets](secrets.md)) |
 | `bin/studio ask --project P --action A [--kind K] [--tier T] "summary" [--option A ...] [--link URL]` | Ask the Director; prints the ref (`Q-n`) and pings Telegram ([see Director channel](director-channel.md)) |
-| `bin/studio answer get REF [--wait SECONDS] \| set REF VALUE --source cli` | Read the accepted answer (exit 3 when none yet, 8 when withdrawn), or answer from the terminal (the Director only; the Console's Questions page does the same) |
+| `bin/studio answer get REF [--wait SECONDS] \| set REF VALUE --source cli \| from-conversation REF VALUE [--note TEXT]` | Read the accepted answer (exit 3 when none yet, 8 when withdrawn), or answer from the terminal (the Director only; the Console's Questions page does the same). `from-conversation` is the Product Lead's alone, in a session started with Remote Control: it records what the Director typed in the conversation as the answer to that product's own routine question (`question`, `feedback`, `proposal-low-risk`; never an approval or a high-stakes action), marked "Answered in the Product Lead's conversation (recorded by the Product Lead)", with a notice to the Director |
 | `bin/studio questions [--open \| --history N] [--json]` | List Director questions and their status (open, answered, withdrawn); `--history N` lists every open question and the newest N (1-200) answered or withdrawn ones |
 | `bin/studio questions withdraw REF [--reason "text"]` | The Director only (terminal or Console): retire a question that is no longer needed |
 | `bin/studio notify --project P --kind digest\|blocker\|ci\|info "summary" [--link URL]` | Send one message to the Director |
@@ -55,7 +55,7 @@ Keys flagged `cli-only` in `config/schema.txt` (`STUDIO_REVIEWER`, `STUDIO_SECRE
 | `STUDIO_PRODUCT_LEAD_MAX_SESSIONS` | `1` | `1` to `4` (Product Lead sessions at once) |
 | `STUDIO_PRODUCT_LEAD_LOCAL_PORTS` | `off` | `off`, `on` (cli-only; local ports for a Product Lead's sandboxed commands) |
 | `STUDIO_BUILD_COST` | empty (amount not given) | one line of at most 80 characters, e.g. `108 EUR a month` (cli-only; what the flat AI subscription that builds every product costs: the Market Analyst's prompt and the Product Lead count it as shared overhead, with no salaries or hired team; a value with other characters is ignored) |
-| `STUDIO_PRODUCT_LEAD_REMOTE_CONTROL` | `off` | `off`, `on` (cli-only; Product Leads start with Claude Code's Remote Control, [product-kickoff.md](product-kickoff.md#talking-to-a-product-lead-from-your-phone)) |
+| `STUDIO_PRODUCT_LEAD_REMOTE_CONTROL` | `on` | `on`, `off` (cli-only; Product Leads start with Claude Code's Remote Control unless `off`; a start without the setting goes ahead without it when something switches it off, [product-kickoff.md](product-kickoff.md#talking-to-a-product-lead-from-your-phone)) |
 
 **Renamed keys.** The three `STUDIO_PRODUCT_LEAD_*` keys were called `STUDIO_PLANNER_*` before the planner was renamed the Product Lead. A settings file that still has an old name keeps working: the old line is read as the new key while the new one is not set, `config get` and `config set` take the old name too (and a cli-only key stays cli-only under it), `config set` writes the new name and drops the old line, and `config list` shows only the new names.
 

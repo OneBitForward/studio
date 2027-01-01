@@ -52,6 +52,14 @@ config_effective() {
   printf '%s' "$v"
 }
 
+# config_explicit KEY: like config_effective, but empty when neither KEY nor its old name is set (no default), for
+# a setting whose code must tell "left at its default" from a choice.
+config_explicit() {
+  local v="${!1:-}" old
+  if [ -z "$v" ] && old="$(config_old_name "$1")"; then v="${!old:-}"; fi
+  printf '%s' "$v"
+}
+
 # config_file_value KEY: the value the settings file itself gives KEY (nothing inherited from the
 # environment), or empty.
 config_file_value() {

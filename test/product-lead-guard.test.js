@@ -587,7 +587,7 @@ test("hook as Claude Code runs it: the settings' command line, stdin in, JSON ou
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask");
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason, /\.husky\/pre-commit/);
   r = sh(cmd, "");
-  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask", "no input asks");
+  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny", "input it cannot read is refused, never left to a prompt");
   // A hook that cannot start would fail open (exit 1); the command line turns that into exit 2.
   r = sh(P.guardCommand("/nonexistent/node", w.dir, "pantry"), w.input("npm test"));
   assert.equal(r.status, 2);
@@ -1017,4 +1017,232 @@ test("Console: the card and the Needs you row say why the guard stopped the Prod
   assert.match(home, /action="\/products\/lead\/accept"[^>]*><input type="hidden" name="csrf" value="t"><input type="hidden" name="name" value="pantry"><input type="hidden" name="expect" value="sha256:a{64}"><input type="hidden" name="from" value="home"><button/);
   assert.equal((home.match(/Accept these changes/g) ?? []).length, 1, "only the row whose guard names files");
   assert.ok(!/ on[a-z]+=/.test(page + home), "no inline handlers");
+});
+
+// ---------- the file tools stay inside the worktree (denied, not asked: Remote Control could approve a prompt) ----------
+
+test("file tools: Edit, Write, MultiEdit and NotebookEdit are denied outside the worktree, links followed", () => {
+  const w = worktree();
+  w.baseline();
+  const outside = join(w.base, "outside");
+  mkdirSync(outside);
+  symlinkSync(outside, join(w.wt, "linkdir"));
+  symlinkSync(join(outside, "nothing"), join(w.wt, "dangling"));
+  symlinkSync(join(outside, "target.txt"), join(w.wt, "filelink"));
+  writeFileSync(join(outside, "target.txt"), "x");
+  const mk = (tool, path, key = tool === "NotebookEdit" ? "notebook_path" : "file_path", cwd = w.wt) => JSON.stringify({ cwd, hook_event_name: "PreToolUse", tool_name: tool, tool_input: { [key]: path } });
+  const run = (input) => G.editDecision({ dir: w.dir, input });
+  for (const tool of G.EDIT_TOOLS) {
+    const nb = tool === "NotebookEdit" ? "notebook_path" : "file_path";
+    for (const ok of [join(w.wt, "src.js"), join(w.wt, "new/deep/file.js"), "src.js", "packages/ui/a.ts", join(w.wt, "a/../b.js")]) assert.equal(run(mk(tool, ok, nb)), null, `${tool} ${ok}`);
+    for (const bad of ["../outside/x", join(w.wt, "../outside/x"), join(w.base, "outside/x"), "/etc/hosts", join(w.wt, "linkdir/x"), join(w.wt, "linkdir/new/x"), join(w.wt, "dangling"), join(w.wt, "filelink"), "~/.zshrc", join(w.base, "home/.zshrc"), join(w.base, "home/.claude/settings.json"), join(w.base, "home/Library/LaunchAgents/x.plist"), join(w.base, "home/.gitconfig"), w.base]) {
+      const d = run(mk(tool, bad, nb));
+      assert.match(d?.reason ?? "", /may only change files inside the product's worktree/, `${tool} ${bad}`);
+    }
+  }
+  assert.ok(run(mk("Write", "")), "an empty path");
+  assert.ok(run(JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: {} })), "no path");
+  assert.ok(run(JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: { file_path: 5 } })), "a path that is not text");
+  assert.ok(G.editDecision({ dir: null, input: mk("Write", join(w.wt, "src.js")) }), "no state folder: refused, never allowed");
+  assert.equal(run(JSON.stringify({ cwd: w.wt, tool_name: "Read", tool_input: { file_path: "/etc/hosts" } })), null, "other tools are not this guard's");
+  assert.equal(run(JSON.stringify({ cwd: w.wt, tool_name: "Bash", tool_input: { command: "ls" } })), null);
+  // main prints a deny (never allow), and nothing for a file inside.
+  const out = [];
+  G.main([w.dir, "pantry"], { input: () => mk("Write", "/etc/hosts"), out: (s) => out.push(s), opts: w.opts });
+  const o = JSON.parse(out.join(""));
+  assert.equal(o.hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(o.hookSpecificOutput.hookEventName, "PreToolUse");
+  const inside = [];
+  G.main([w.dir, "pantry"], { input: () => mk("Write", join(w.wt, "src.js")), out: (s) => inside.push(s), opts: w.opts });
+  assert.equal(inside.join(""), "");
+});
+
+test("file tools: the path is walked in file-system order, so a link before .. cannot hide an outside target", () => {
+  const w = worktree();
+  w.baseline();
+  const outside = join(w.base, "outside");
+  mkdirSync(join(outside, "sub"), { recursive: true });
+  writeFileSync(join(outside, "target"), "x");
+  mkdirSync(join(w.wt, "inner"));
+  // link -> outside/sub: wt/link/../target is outside/target, though text collapsing gives wt/target.
+  symlinkSync(join(outside, "sub"), join(w.wt, "link"));
+  symlinkSync("link", join(w.wt, "link2")); // a link to a link (relative)
+  symlinkSync(w.base, join(w.wt, "up")); // the worktree's parent
+  symlinkSync(w.wt, join(outside, "back")); // outside, pointing into the worktree
+  symlinkSync("loop2", join(w.wt, "loop1"));
+  symlinkSync("loop1", join(w.wt, "loop2"));
+  symlinkSync(join(w.wt, "inner"), join(w.wt, "okdir")); // inside, to inside
+  writeFileSync(join(w.wt, "inner", "f.js"), "1");
+  const J = (...a) => a.join("/"); // never normalised, unlike path.join
+  const run = (path, cwd = w.wt, tool = "Write") => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd, tool_name: tool, tool_input: tool === "NotebookEdit" ? { notebook_path: path } : { file_path: path } }) });
+  const denied = (path, why, cwd) => assert.match(run(path, cwd)?.reason ?? "", /may only change files inside the product's worktree/, why ?? path);
+  const allowed = (path, why, cwd) => assert.equal(run(path, cwd), null, why ?? path);
+  denied(J(w.wt, "link", "..", "target"), "the reviewer's case");
+  denied("link/../target", "relative form");
+  denied("link/../../x", "one more ..");
+  denied(J(w.wt, "link2", "..", "target"), "nested links");
+  denied(join(w.wt, "link", "new", "file"), "a new file under an outside-pointing link");
+  denied(J(w.wt, "link", "..", "..", "x"));
+  denied(join(w.wt, "up", "outside", "x"), "a link to the parent, then outside");
+  denied(join(w.wt, "up", "wt"), "the worktree itself through a link");
+  denied(w.wt, "the worktree itself");
+  denied(`${w.wt}/.`, "the worktree itself with a dot");
+  denied(J(w.wt, "inner", "..", ".."), "above the worktree");
+  denied(join(w.wt, "loop1", "x"), "a loop");
+  denied(J(w.wt, "new", "..", "..", "x"), "a missing folder, then ..");
+  denied(J(w.wt, "nofile", "..", "x"), "a missing name then ..: not walked");
+  denied(`${w.wt}//src.js`, "an empty part");
+  denied(join(w.wt, "src.js", "x"), "a file in the way");
+  // Inside by the real location: allowed.
+  allowed(join(w.wt, "up", "wt", "src.js"), "a link to the parent and back in");
+  allowed(join(outside, "back", "src.js"), "an outside link that points into the worktree");
+  allowed(join(w.wt, "okdir", "g.js"), "a link inside the worktree to a folder inside it");
+  allowed(J(w.wt, "okdir", "..", "src.js"), ".. applied to the real location (inner), landing in the worktree");
+  allowed("inner/../src.js", "relative");
+  allowed("src.js", "relative to the cwd");
+  allowed("../src.js", "relative from a folder inside", join(w.wt, "inner"));
+  denied("../../x", "relative above the worktree", join(w.wt, "inner"));
+  allowed(join(w.wt, "a", "b", "new.js"), "a new file in new folders");
+  assert.match(run("rel.js", "relative-cwd")?.reason ?? "", /may only change/);
+});
+
+test("file tools: path fields, unknown edit-like tools, unreadable input and names never edited inside the worktree", () => {
+  const w = worktree();
+  w.baseline();
+  const run = (tool, input, cwd = w.wt) => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd, tool_name: tool, tool_input: input }) });
+  const refused = (r, re = /may only change files inside the product's worktree/) => assert.match(r?.reason ?? "", re);
+  const f = join(w.wt, "src.js");
+  // NotebookEdit names notebook_path, the others file_path; any other or extra path field is refused.
+  assert.equal(run("NotebookEdit", { notebook_path: f }), null);
+  refused(run("NotebookEdit", { file_path: f }));
+  refused(run("NotebookEdit", { notebook_path: f, file_path: "/etc/hosts" }));
+  refused(run("Write", { notebook_path: f }));
+  refused(run("Edit", { file_path: f, path: "/etc/hosts" }));
+  refused(run("Write", {}));
+  refused(run("Write", null));
+  // An unknown tool with a path field is held to the same rule; MCP and the read tools are not.
+  refused(run("SomeNewEditor", { path: "/etc/hosts" }));
+  refused(run("SomeNewEditor", { file_path: "/etc/hosts" }));
+  assert.equal(run("SomeNewEditor", { path: f }), null);
+  assert.equal(run("SomeNewEditor", { command: "x" }), null, "no path field");
+  for (const t of ["Read", "Grep", "Glob", "LS", "NotebookRead", "mcp__studio-search__search"]) assert.equal(run(t, { path: "/etc/hosts", file_path: "/etc/hosts" }), null, t);
+  // Unreadable input is refused, for any tool, and so is a crash.
+  refused(G.editDecision({ dir: w.dir, input: "{" }), /could not read what the tool is about to do/);
+  refused(G.editDecision({ dir: w.dir, input: "[]" }), /could not read/);
+  refused(G.editDecision({ dir: w.dir, input: "" }), /could not read/);
+  const big = [];
+  G.main([w.dir, "pantry"], { input: () => "x".repeat(1024 * 1024), out: (s) => big.push(s), opts: w.opts });
+  assert.match(JSON.parse(big.join("")).hookSpecificOutput.permissionDecisionReason, /larger than 1 MiB: write the file in smaller parts/);
+  for (const raw of ["{", "", "x".repeat(2 * 1024 * 1024)]) {
+    const out = [];
+    G.main([w.dir, "pantry"], { input: () => raw, out: (s) => out.push(s), opts: w.opts });
+    assert.equal(JSON.parse(out.join("")).hookSpecificOutput.permissionDecision, "deny", raw.slice(0, 5));
+  }
+  const crash = [];
+  G.main([w.dir, "pantry"], { input: () => { throw new Error("boom"); }, out: (s) => crash.push(s), opts: w.opts });
+  assert.equal(JSON.parse(crash.join("")).hookSpecificOutput.permissionDecision, "deny");
+  // Inside the worktree, these names are never edited with the file tools, at any depth and in any case.
+  for (const bad of [".claude/settings.json", "pkg/.claude/x", ".git/config", "a/.GIT/hooks/pre-commit", ".mcp.json", ".husky/pre-commit", ".github/workflows/ci.yml", ".npmrc", "pkg/.NPMRC", "node_modules/x/index.js", "pkg/Node_Modules/y.js"]) {
+    refused(run("Write", { file_path: join(w.wt, bad) }), /is not edited with these tools/);
+  }
+  // Case folding beyond ASCII (APFS opens .huſky as .husky): refused, whatever the name folds to.
+  for (const bad of [".hu\u017Fky/pre-commit", "node_module\u017F/x.js", ".mcp.j\u017Fon", "docs/caf\u00e9.md", "a/\u212Aelvin.txt"]) refused(run("Write", { file_path: join(w.wt, bad) }), /outside printable ASCII|is not edited with these tools/);
+  assert.match(run("Write", { file_path: join(w.wt, ".hu\u017Fky/x") }).reason, /outside printable ASCII/);
+  for (const ok of ["src/index.js", "docs/products/pantry/STATUS.md", "packages/ui/a.ts", ".gitignore", ".prettierrc", "claude.md", "mcp.json"]) assert.equal(run("Write", { file_path: join(w.wt, ok) }), null, ok);
+});
+
+test("file tools: the target of a protected name that is a link is protected too", () => {
+  const w = worktree();
+  mkdirSync(join(w.wt, "config"));
+  writeFileSync(join(w.wt, "config", "npmrc"), "x\n");
+  mkdirSync(join(w.wt, "ci"));
+  writeFileSync(join(w.wt, "ci", "x.yml"), "x\n");
+  mkdirSync(join(w.wt, "pkg", "conf"), { recursive: true });
+  writeFileSync(join(w.wt, "pkg", "conf", "npmrc"), "x\n");
+  symlinkSync("config/npmrc", join(w.wt, ".npmrc"));
+  symlinkSync("ci", join(w.wt, ".github"));
+  symlinkSync("conf/npmrc", join(w.wt, "pkg", ".npmrc"));
+  symlinkSync("nothing-here", join(w.wt, ".mcp.json")); // dangling
+  w.baseline();
+  const run = (path) => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: { file_path: path } }) });
+  const refused = (path) => assert.match(run(path)?.reason ?? "", /links to|is not edited with these tools|may only change/, path);
+  refused(join(w.wt, "config", "npmrc"));
+  refused(join(w.wt, "ci", "x.yml"));
+  refused(join(w.wt, "ci", "new", "y.yml"));
+  // Another case spelling reaches the same file on a case-insensitive file system (APFS): refused on any.
+  refused(join(w.wt, "CI", "x.yml"));
+  refused(join(w.wt, "Config", "NPMRC"));
+  refused(join(w.wt, "pkg", "conf", "npmrc"));
+  refused(join(w.wt, ".npmrc"));
+  refused(join(w.wt, "nothing-here"));
+  assert.match(run(join(w.wt, "config", "npmrc")).reason, /what \.npmrc links to/);
+  // Ordinary files stay editable, also next to an alias and in a folder with a dangling protected link.
+  for (const ok of ["src.js", "config/other.json", "pkg/conf/other.js", "pkg/index.js", "ci2/x.yml"]) assert.equal(run(join(w.wt, ok)), null, ok);
+  // No alias at all: unchanged.
+  const w2 = worktree();
+  w2.baseline();
+  assert.equal(G.editDecision({ dir: w2.dir, input: JSON.stringify({ cwd: w2.wt, tool_name: "Write", tool_input: { file_path: join(w2.wt, "src.js") } }) }), null);
+});
+
+test("file tools: a protected-name link anywhere in the worktree protects its target, not only one on the edited path", () => {
+  const w = worktree();
+  const mk = (...p) => {
+    mkdirSync(join(w.wt, ...p.slice(0, -1)), { recursive: true });
+    writeFileSync(join(w.wt, ...p), "x\n");
+  };
+  mk("shared", "npmrc");
+  mk("pkgs", "app", "index.js");
+  symlinkSync("../../shared/npmrc", join(w.wt, "pkgs", "app", ".npmrc")); // the Security review's first case
+  mk("tools", "skills", "s.md");
+  symlinkSync("../tools", join(w.wt, "pkgs", ".claude")); // second case
+  mk("up", "x.js");
+  mkdirSync(join(w.wt, "up", "deep"));
+  symlinkSync("..", join(w.wt, "up", "deep", ".Claude")); // third case: a link below its target, in another case
+  mk("side", "conf", "a.json");
+  symlinkSync("conf", join(w.wt, "side", ".husky")); // a link beside its target
+  // Ignored by name (node_modules -> ..), untracked and not committed: still listed.
+  writeFileSync(join(w.wt, ".gitignore"), "node_modules\n");
+  mk("lib", "hidden", "h.js");
+  mkdirSync(join(w.wt, "lib", "pkg"));
+  symlinkSync("../hidden", join(w.wt, "lib", "pkg", "node_modules"));
+  git(w.wt, ["add", "shared", "pkgs", "tools"]); // some tracked, the rest untracked
+  w.baseline();
+  const run = (path, opts) => G.editDecision({ dir: w.dir, input: JSON.stringify({ cwd: w.wt, tool_name: "Write", tool_input: { file_path: path } }), opts });
+  const refused = (path, re = /links to/) => assert.match(run(path)?.reason ?? "", re, path);
+  refused(join(w.wt, "shared", "npmrc"));
+  assert.match(run(join(w.wt, "shared", "npmrc")).reason, /what \.npmrc links to/);
+  refused(join(w.wt, "tools", "skills", "s.md"));
+  refused(join(w.wt, "tools", "new.md"));
+  refused(join(w.wt, "up", "x.js"));
+  refused(join(w.wt, "up", "new", "y.js"));
+  refused(join(w.wt, "side", "conf", "a.json"));
+  refused(join(w.wt, "lib", "hidden", "h.js"));
+  refused(join(w.wt, "Shared", "NPMRC"), /links to|may only change/);
+  refused(join(w.wt, "TOOLS", "skills", "s.md"), /links to|may only change/);
+  // Outside every target: allowed.
+  for (const ok of ["src.js", "shared/other", "pkgs/app/index.js", "toolsx/a.md", "side/b.js", "lib/c.js"]) assert.equal(run(join(w.wt, ok)), null, ok);
+  // The listing failing (no git on PATH) or reaching a bound refuses, never allows.
+  assert.match(run(join(w.wt, "src.js"), { env: { PATH: join(w.base, "no-such-bin") } })?.reason ?? "", /git could not list the worktree's files/);
+  assert.match(run(join(w.wt, "src.js"), { aliasLimits: { ...G.ALIAS_LIMITS, entries: 3 } })?.reason ?? "", /lists more than 3 files/);
+  assert.match(run(join(w.wt, "src.js"), { aliasLimits: { ...G.ALIAS_LIMITS, links: 2 } })?.reason ?? "", /more than 2 links/);
+  assert.match(run(join(w.wt, "src.js"), { aliasLimits: { ...G.ALIAS_LIMITS, ms: 0 } })?.reason ?? "", /took too long/);
+  // A loop named like a protected file cannot be followed: refused.
+  symlinkSync(".npmrc", join(w.wt, "side", ".npmrc"));
+  assert.match(run(join(w.wt, "src.js"))?.reason ?? "", /could not be followed safely/);
+});
+
+test("file tools: an ordinary edit in a worktree with no protected-name links is allowed, quickly", () => {
+  const w = worktree();
+  for (let i = 0; i < 300; i++) {
+    mkdirSync(join(w.wt, "src", `m${i}`), { recursive: true });
+    writeFileSync(join(w.wt, "src", `m${i}`, "a.js"), "1\n");
+  }
+  symlinkSync("src/m1", join(w.wt, "plainlink")); // a link with an ordinary name protects nothing
+  git(w.wt, ["add", "."]);
+  w.baseline();
+  const input = JSON.stringify({ cwd: w.wt, tool_name: "Edit", tool_input: { file_path: join(w.wt, "src", "m1", "a.js") } });
+  const t0 = Date.now();
+  assert.equal(G.editDecision({ dir: w.dir, input }), null);
+  assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  assert.deepEqual(G.protectedLinkTargets(w.wt), { targets: [] });
 });
