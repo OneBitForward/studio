@@ -108,9 +108,28 @@
   .lc-doc-links { display: flex; flex-wrap: wrap; gap: var(--ob-space-1) var(--ob-space-4); margin: 0; padding: 0; list-style: none; }
 
   /* The research page: untrusted text, read comfortably; long addresses wrap. */
-  .lc-research-page { display: grid; gap: var(--ob-space-4); max-inline-size: 72ch; }
-  .lc-research__doc { overflow-wrap: anywhere; }
-  .lc-research__doc h2, .lc-research__doc h3 { margin-block-start: var(--ob-space-5); }
+  .lc-research-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ob-space-4); max-inline-size: 72ch; }
+  .lc-research-page > * { min-inline-size: 0; }
+  .lc-research__doc { overflow-wrap: anywhere; min-inline-size: 0; }
+  /* The document body: blocks one space apart, a heading set off above and close to what it introduces. Wide code
+     and tables scroll inside their own box, never the page. */
+  .lc-research__doc :where(ul, ol) { margin: 0; padding-inline-start: var(--ob-space-5); }
+  .lc-research__doc > * + * { margin-block-start: var(--ob-space-3); }
+  .lc-research__doc > :is(h2, h3, h4, h5, h6) { margin-block-start: var(--ob-space-5); }
+  .lc-research__doc > :is(h2, h3, h4, h5, h6) + * { margin-block-start: var(--ob-space-2); }
+  .lc-research__doc > :first-child { margin-block-start: 0; }
+  .lc-research__doc h5, .lc-research__doc h6 { font-size: var(--ob-font-size-sm); line-height: var(--ob-line-height-tight); }
+  .lc-research__doc li + li { margin-block-start: var(--ob-space-1); }
+  .lc-research__doc li > :is(ul, ol) { margin-block-start: var(--ob-space-1); }
+  .lc-research__doc .lc-doc__task { list-style: none; margin-inline-start: calc(-1 * var(--ob-space-4)); }
+  .lc-research__doc .lc-doc__box { margin-inline-end: var(--ob-space-2); color: var(--ob-color-text-secondary); }
+  .lc-research__doc hr { margin-block: var(--ob-space-5); border: 0; border-block-start: 1px solid var(--ob-color-border); }
+  .lc-research__doc :not(pre) > code { padding: 0.1em 0.35em; border-radius: var(--ob-radius-badge); background: var(--ob-color-code-background); font-family: var(--ob-font-family-mono); font-size: 0.9em; }
+  .lc-research__doc .lc-doc__code { overflow-wrap: normal; }
+  .lc-research__doc .ob-code__pre { white-space: pre; }
+  .lc-research__doc .lc-doc__table :is(th, td) { overflow-wrap: normal; vertical-align: top; }
+  .lc-research__doc .lc-doc__al-c { text-align: center; }
+  .lc-research__doc .lc-doc__al-r { text-align: end; }
   .lc-research__header { margin: 0; padding: var(--ob-space-2) var(--ob-space-3); border-inline-start: 3px solid var(--arch-line); color: var(--ob-color-text-secondary); }
 
   /* Loops, channels and planned work */
