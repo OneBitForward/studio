@@ -422,7 +422,10 @@ function actionsRow(p, next, lead, ctx, research) {
   const a = next.primary;
   const groups = [];
   // Run research with its privacy line and What is sent, together under the button.
-  if (a?.type !== "research" && research.button) groups.push(`<div class="lc-research">${research.button}${research.note}</div>`);
+  // View research (a button-styled link) goes first, in the same row as Run research again; when Run research leads the
+  // card (it is in the lead area above) the view link is alone.
+  const lists = a?.type !== "research" && research.button;
+  if (research.view || lists) groups.push(`<div class="lc-research">${research.view && lists ? `<div class="ob-cluster">${research.view}${research.button}</div>` : research.view || research.button}${research.viewNote}${lists ? research.note : ""}</div>`);
   const row = [];
   if (lead.state === "ended" && a?.type !== "start" && p.location === "kickoff") row.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead again", false));
   if (lead.state === "none" && a?.type !== "start" && p.location === "kickoff") row.push(productLeadForm(PRODUCT_LEAD_START, p.name, ctx.csrf, "Start the Product Lead", false));
@@ -495,7 +498,7 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const next = nextAction(p, w, lead, rstatus);
   const you = next.primary !== null && next.primary.type !== "status";
   const leadsResearch = next.primary?.type === "research";
-  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
+  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch, otherPrimary: ["start", "question"].includes(next.primary?.type) }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
   // Just created (the redirect after New product): a short notice on its card, announced.
   const created = ctx.createdName === p.name ? callout("success", "Product created", CREATED_TEXT, { role: "status" }) : "";
   const pending = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name)?.pending : null;
