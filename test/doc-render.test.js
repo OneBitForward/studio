@@ -191,3 +191,72 @@ test("a renderer failure gives a plain note, not an exception", () => {
   const bad = { toString() { throw new Error("boom"); } };
   assert.match(renderDocument(bad), /could not be shown here/);
 });
+
+// Output bounded at the source: every repro stays within the budget plus a small fixed overhead, quickly, with valid tags.
+const BUDGET = 2_000_000;
+const balanced = (html) => {
+  const stack = [];
+  for (const m of html.matchAll(/<(\/?)([a-z0-9]+)\b[^>]*>/g)) {
+    if (["hr", "br"].includes(m[2])) continue;
+    if (m[1]) assert.equal(stack.pop(), m[2], `unbalanced near ${m[0]}`);
+    else stack.push(m[2]);
+  }
+  assert.equal(stack.length, 0, `unclosed: ${stack.join(",")}`);
+};
+const REPROS = {
+  "900k bare URLs": "http://a ".repeat(900000),
+  "URL list items": ("- " + "http://a ".repeat(440) + "\n").repeat(1900),
+  "URL quote lines": ("> " + "http://a ".repeat(440) + "\n").repeat(1900),
+  "7M ampersands": "&".repeat(7e6),
+  "247 KB of URLs": "https://a.example.com/x ".repeat(10300),
+  "quotes in code": "<".repeat(600000),
+  "nested list": Array.from({ length: 60000 }, (_, i) => `${" ".repeat(i % 8)}- \`c\` **b** http://a.example.com`).join("\n"),
+  "deep quotes": ("> > > > " + "&<\"'".repeat(50) + "\n").repeat(2500),
+  "code block": "```\n" + "&\"<\n".repeat(200000) + "```",
+  "table cells": "|a|b|\n|-|-|\n" + "|&&&&&&&&&&&&&&&&&&&&&&&&&&&&|<<<<<<<<<<<<<<<<<<<<<<<<<<<|\n".repeat(9000),
+  "unclosed comments": ("<!-- x ".repeat(560) + "\n").repeat(2000),
+};
+test("the output is bounded by the budget while it is built, for every repro", () => {
+  for (const [name, src] of Object.entries(REPROS)) {
+    const t0 = Date.now();
+    const html = renderDocument(src, { max: Infinity });
+    const ms = Date.now() - t0;
+    assert.ok(html.length <= BUDGET + 4096, `${name}: ${html.length} bytes`);
+    assert.ok(ms < 3000, `${name}: ${ms} ms`);
+    assert.doesNotMatch(html, /[\uE000\uE001]/, name);
+    balanced(html);
+    if (src.length > 500000) assert.match(html, /Document cut short here\./, name);
+  }
+  // A small budget: blocks of every kind stop within it and close their tags.
+  for (const [name, src] of Object.entries({ list: "- a `c` **b** http://a.example.com\n".repeat(2000), table: "|a|b|\n|-|-|\n" + "|x|y|\n".repeat(2000), quote: "> a\n> - b\n".repeat(2000), nested: "- a\n  - b\n    - c\n      - d\n".repeat(500), code: "```\n" + "line\n".repeat(5000) + "```", text: "word ".repeat(20000) })) {
+    const html = renderDocument(src, { max: Infinity, budget: 3000 });
+    assert.ok(html.length <= 3000 + 4096, `${name}: ${html.length}`);
+    assert.match(html, /Document cut short here\./, name);
+    balanced(html);
+  }
+});
+
+test("links are capped per document; a link is never cut in half", () => {
+  const html = R("https://a.example.com/x ".repeat(800));
+  assert.equal((html.match(/<a /g) ?? []).length, 500);
+  balanced(html);
+});
+
+test("comment scan is linear; a comment inside a code block in a quote is shown as code", () => {
+  for (const src of [("<!-- x ".repeat(560) + "\n").repeat(2000), ("<!-- x\n").repeat(70000), "<!--\n".repeat(100000) + "x".repeat(200000) + "\n-->"]) {
+    const t0 = Date.now();
+    renderDocument(src, { max: Infinity });
+    assert.ok(Date.now() - t0 < 200, `${Date.now() - t0} ms`);
+  }
+  const html = R("> ```\n> <!-- kept -->\n> ```\n> <!-- gone -->\n\n```\n<!-- plain -->\n```\n\n`a\n<!-- across --> b`");
+  assert.match(html, /<code>&lt;!-- kept --&gt;<\/code>/);
+  assert.match(html, /<code>&lt;!-- plain --&gt;<\/code>/);
+  assert.match(html, /Comment not shown \(13 characters\)/);
+  assert.doesNotMatch(html, /[\uE000\uE001]/);
+});
+
+test("no private marker reaches the output, whatever the source holds", () => {
+  const src = "\uE000 5\uE001 <!-- a --> `x <!-- b\nc --> y` [l](a<!--c-->b) https://a.example.com/<!-- q -->z\n| <!-- t --> | b |\n|-|-|\n| \uE0003\uE001 | <!-- c --> |\n- <!-- li -->\n# <!-- h -->\n```\n<!-- f -->\n\uE000\n```";
+  assert.doesNotMatch(R(src), /[\uE000\uE001]/);
+  assert.doesNotMatch(renderDocument(src, { max: 5 }), /[\uE000\uE001]/);
+});
