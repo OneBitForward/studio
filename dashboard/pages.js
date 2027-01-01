@@ -319,7 +319,7 @@ export function remoteSignInPage({ full = false, back = "" } = {}) {
     : ["This page needs a session", "Open the Console's home page on this device to start one."];
   const body = `${titlebar("Open Studio Console")}
 ${callout("info", head, text, { role: "alert", extra: full ? "" : savedNote(back, "Go back to the form (after you open the home page)") })}
-<p><a class="ob-link" href="${HOME}">Open Needs you</a></p>`;
+<p><a class="ob-link ob-link--plain" href="${HOME}">Open Needs you</a></p>`;
   return layout({ title: "Sign in needed", current: "", body, nav: false });
 }
 
@@ -332,7 +332,7 @@ export const REMOTE_HOP_RE = /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?(?:
 export function remoteSessionPage(to) {
   if (typeof to !== "string" || !REMOTE_HOP_RE.test(to)) to = HOME;
   const body = `${titlebar("Opening Studio Console")}
-<p>Opening Studio Console. <a class="ob-link" href="${esc(to)}">Continue</a></p>`;
+<p>Opening Studio Console. <a class="ob-link ob-link--plain" href="${esc(to)}">Continue</a></p>`;
   return layout({ title: "Opening", current: "", body, nav: false, refresh: to });
 }
 
@@ -340,7 +340,7 @@ export function remoteSessionPage(to) {
 export function signedInPage(to) {
   if (![HOME, "/health", "/settings", "/questions"].includes(to)) to = HOME;
   const body = `${titlebar("Signed in")}
-<p>Opening Studio Console. <a class="ob-link" href="${to}">Continue</a></p>`;
+<p>Opening Studio Console. <a class="ob-link ob-link--plain" href="${to}">Continue</a></p>`;
   return layout({ title: "Signed in", current: "", body, nav: false, refresh: to });
 }
 
@@ -348,7 +348,7 @@ export function signedInPage(to) {
 export function statusPage(title, message, ctx = {}, extra = "") {
   const body = `${titlebar(title)}
 ${callout("danger", title, message, { role: "alert", extra })}
-<p><a class="ob-link" href="${HOME}">Back to Needs you</a></p>`;
+<p><a class="ob-link ob-link--plain" href="${HOME}">Back to Needs you</a></p>`;
   return layout({ title, current: "", body, ctx });
 }
 
@@ -682,7 +682,7 @@ export function questionNoticePage(title, message, ctx = {}, from = "questions",
   const back = `Back to ${home ? "Needs you" : "Questions"}`;
   const body = `${titlebar(title)}
 ${callout("danger", title, message, { role: "alert" })}
-${draft ? savedNote({ back: RETURN_TO[returnFrom(from)], draft: "question:" }, back) : `<p><a class="ob-link" href="${RETURN_TO[returnFrom(from)]}">${back}</a></p>`}`;
+${draft ? savedNote({ back: RETURN_TO[returnFrom(from)], draft: "question:" }, back) : `<p><a class="ob-link ob-link--plain" href="${RETURN_TO[returnFrom(from)]}">${back}</a></p>`}`;
   return layout({ title, current: home ? "home" : "questions", body, ctx });
 }
 

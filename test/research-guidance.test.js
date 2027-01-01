@@ -602,7 +602,9 @@ test("reserved: a product named like a research subcommand gets a clear message,
   assert.equal(b.button, "");
   assert.match(b.line, /A product named notes cannot be researched/);
   assert.equal(researchNewView(st, "notes", {}).code, 409);
-  assert.equal(researchNewView(st, "pantry", {}).code, 200);
+  const page = researchNewView(st, "pantry", {});
+  assert.equal(page.code, 200);
+  assert.match(page.html, /<p><a class="ob-link ob-link--plain" href="\/products#product-pantry">Back to Products<\/a><\/p>/, "a standalone link is plain");
 });
 
 test("unpublished: only the newest three kept documents stay", () => {

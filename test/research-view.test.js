@@ -307,7 +307,7 @@ test("Products card: a failed research run makes Run research again the one main
   assert.doesNotMatch(ok.slice(ok.search(/<summary>(?:More|Terminal commands)<\/summary>/)), /href="\/products\/research\/new\?name=pantry"/);
   // View research: a button-styled link before Run research again, in the same row, and the prominent one.
   assert.match(ok, /lc-actions"><div class="lc-research"><div class="ob-cluster"><a class="ob-button ob-button--primary" href="\/products\/research\?name=pantry">View research<\/a><a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
-  assert.doesNotMatch(ok, /class="ob-link" href="\/products\/research/);
+  assert.doesNotMatch(ok, /class="ob-link[^"]*" href="\/products\/research/);
   // When Run research again leads, the view link is secondary.
   const failedWithDoc = card({ state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z", hasDocument: true });
   assert.match(failedWithDoc, /ob-button--secondary" href="\/products\/research\?name=pantry">View the previous research<\/a><p class="muted small">\(not from the latest run\)/);

@@ -77,7 +77,7 @@ function productLeadsSection(sessions, ctx, now) {
 ${codeBlock(cliCommand(ctx, `product attach ${s.name}`), { label: "Attach to the Product Lead" })}
 ${s.remoteControl === "requested" ? `<p class="small">Remote control was requested at start, so you may also answer it in the Claude app (<code>${esc(s.name)} Product Lead</code>).</p>` : ""}
 ${s.guard?.waiting && s.pending ? acceptBlock(s.name, s.pending, ctx, "home") : ""}
-<p><a class="ob-link" href="${PRODUCTS}#product-lead-${esc(s.name)}">See ${esc(s.name)} on the Products page</a></p>
+<p><a class="ob-link ob-link--plain" href="${PRODUCTS}#product-lead-${esc(s.name)}">See ${esc(s.name)} on the Products page</a></p>
 </li>`;
   });
   return section("home-product-leads", "Product Leads waiting for you", `<ul class="studio-home__list">${items.join("\n")}</ul>`, products);
@@ -160,7 +160,7 @@ export function homePage({ questions = [], sessions = [], view = null, waiting =
   const needs = [questionsSection(questions, ctx), productLeadsSection(sessions, ctx, now), reposSection(view, now)].filter(Boolean);
   const empty = needs.length
     ? ""
-    : `<div class="ob-card studio-home__section">${emptyState("Nothing needs you right now.", "Questions from agents, Product Leads waiting at their terminal and repository checks only you can do appear here.", `<p><a class="ob-link" href="/questions#${HISTORY_ID}">Past questions</a></p>`, "pass")}</div>`;
+    : `<div class="ob-card studio-home__section">${emptyState("Nothing needs you right now.", "Questions from agents, Product Leads waiting at their terminal and repository checks only you can do appear here.", `<p><a class="ob-link ob-link--plain" href="/questions#${HISTORY_ID}">Past questions</a></p>`, "pass")}</div>`;
   const body = `${titlebar("Needs you", "", "What is waiting for you comes first. Health is summed up at the end.")}
 ${questions === null ? "" : DRAFT_SCOPE}${needs.join("\n")}${empty}
 ${healthSection(view, Array.isArray(waiting) ? waiting : [], now)}`;

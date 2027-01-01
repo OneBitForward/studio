@@ -583,7 +583,7 @@ export function lifecyclePage(model, ctx = {}) {
   const body = `<div class="arch lc" data-lc data-lc-stages="${esc(stages.map((s) => s.id).join(" "))}">
 <header class="arch-hero">
 <div class="hero-text"><p class="eyebrow">Product lifecycle</p><h1>${esc(model.title)}</h1><p class="lede">${esc(model.intro)}</p></div>
-<div class="hero-side"><p><a class="ob-link" href="/products">Your products and what each one waits for are on the Products page.</a></p>
+<div class="hero-side"><p><a class="ob-link ob-link--plain" href="/products">Your products and what each one waits for are on the Products page.</a></p>
 <p class="muted small">${counts.live} live &middot; ${counts.partly} partly built &middot; ${counts.planned} planned</p></div>
 </header>
 <ul class="legend" aria-label="What the styles mean">${legend}<li class="lg"><span class="swatch lc-swatch-you" aria-hidden="true"></span><span><strong>You approve</strong> <span class="lg-text">the stage waits for your answer</span></span></li></ul>

@@ -73,7 +73,12 @@ test("research page: the guidance its run was given, collapsed when long; Run ag
   assert.match(long, /<details class="lc-more lc-guidance"><summary>Your guidance for this run<\/summary>/);
   const running = researchPage("pantry", doc, { state: "running", startedAt: "2026-12-31T11:00:00.000Z" }, {});
   assert.doesNotMatch(running, /Run again with feedback/, "not while a run runs");
+  // Standalone links (the only content of their line) are plain; links inside sentences keep the underline.
+  assert.match(short, /<li><a class="ob-link ob-link--plain" href="\/products\/research\?name=pantry&amp;version=/);
+  assert.match(short, /<p><a class="ob-link ob-link--plain" href="\/products#research-pantry">Back to Products<\/a><\/p>/);
+  assert.doesNotMatch(short, /<a class="ob-link" href="\/products/);
   const old = researchPage("pantry", doc, { state: "done" }, {}, { version: "20261230T100000Z-0123abcd" });
+  assert.match(old, /<p><a class="ob-link ob-link--plain" href="\/products\/research\?name=pantry">Read the current research<\/a><\/p>/);
   assert.match(old, /An earlier version/);
   assert.doesNotMatch(old, /Run again with feedback|Document digest/);
 });

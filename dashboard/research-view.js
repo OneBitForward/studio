@@ -147,12 +147,12 @@ export function researchPage(name, doc, status, ctx = {}, { guidance = null, ver
   // The guidance the run behind this document was given, and the way to run it again with more.
   const given = guidance ? guidanceBlock(guidance, "Your guidance for this run") : "";
   const again = status?.state !== "running" && !version ? `<div><a class="ob-button ob-button--primary" href="${esc(newHref(name))}">${doc === null && !status ? "Run research" : "Run again with feedback"}</a></div>` : "";
-  const older = versions.length ? `<details class="lc-more"><summary>Previous versions (${versions.length})</summary><div class="lc-more__body"><ul class="small">${versions.map((v) => `<li><a class="ob-link" href="${esc(`${RESEARCH_VIEW}?name=${encodeURIComponent(name)}&version=${v.id}`)}">Written ${esc(v.at)}</a></li>`).join("")}</ul></div></details>` : "";
-  const earlierNote = version ? callout("info", "An earlier version", "A newer run replaced this document.", { role: "note", extra: `<p><a class="ob-link" href="${esc(`${RESEARCH_VIEW}?name=${encodeURIComponent(name)}`)}">Read the current research</a></p>` }) : "";
+  const older = versions.length ? `<details class="lc-more"><summary>Previous versions (${versions.length})</summary><div class="lc-more__body"><ul class="small">${versions.map((v) => `<li><a class="ob-link ob-link--plain" href="${esc(`${RESEARCH_VIEW}?name=${encodeURIComponent(name)}&version=${v.id}`)}">Written ${esc(v.at)}</a></li>`).join("")}</ul></div></details>` : "";
+  const earlierNote = version ? callout("info", "An earlier version", "A newer run replaced this document.", { role: "note", extra: `<p><a class="ob-link ob-link--plain" href="${esc(`${RESEARCH_VIEW}?name=${encodeURIComponent(name)}`)}">Read the current research</a></p>` }) : "";
   const body = doc === null
     ? `${head}${callout("info", "No research yet", status?.state === "running" ? "The research is running. This page shows it when it is done." : "Run it from the product's card on the Products page, or at a terminal:", { role: "status", extra: cmd(`studio product research ${name}`, ctx, "Run research") })}${stopCmd}${again}`
     : `${head}${earlierNote}${version ? "" : stale}${version ? "" : digestLine(doc, status)}${given}${again}${note}${version ? "" : stopCmd}<article class="lc-research__doc">${renderDocument(doc, { max: Infinity })}</article>${older}${version ? "" : cmd(`studio product research show ${name}`, ctx, "The same at a terminal")}`;
-  return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
+  return layout({ title: `Research: ${name}`, current: "products", body: `<div class="lc-research-page">${body}<p><a class="ob-link ob-link--plain" href="/products#research-${esc(name)}">Back to Products</a></p></div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 
 const okName = (name) => typeof name === "string" && NAME_RE.test(name) && !name.includes("--");
@@ -211,7 +211,7 @@ ${error ? callout("danger", "Not started", error, { role: "alert" }) : ""}
 <details class="lc-more"><summary>Terminal command</summary><div class="lc-more__body">${cmd(`studio product research ${name} --note "What to look into this time"`, ctx, "The same at a terminal")}</div></details>`;
   const body = `<p class="eyebrow">Market research</p><h1>${title}: <code>${esc(name)}</code></h1>
 <p class="small lc-research-line"><strong>Last run:</strong> ${runLine(status ?? null)}</p>
-${earlier}${form}<p><a class="ob-link" href="/products#product-${esc(name)}">Back to Products</a></p>`;
+${earlier}${form}<p><a class="ob-link ob-link--plain" href="/products#product-${esc(name)}">Back to Products</a></p>`;
   return layout({ title: `${title}: ${name}`, current: "products", body: `<div class="lc-research-page">${body}</div>`, ctx, css: ["/architecture.css", "/lifecycle.css"] });
 }
 

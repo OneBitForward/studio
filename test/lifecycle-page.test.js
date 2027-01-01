@@ -52,7 +52,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(plannedHtml, /id="planned-product-frob"[^]*Command, once it exists \(not available yet, so there is nothing to copy\): <span class="lc-future">studio product frob NAME<\/span>/);
   assert.ok(!/data-ob-copy-target="[^"]+"[^]{0,400}studio product frob/.test(plannedHtml), "a planned command has no Copy button");
   // The products are on the Products page; this page only links to it.
-  assert.match(html, /<a class="ob-link" href="\/products">Your products and what each one waits for are on the Products page\.<\/a>/);
+  assert.match(html, /<a class="ob-link ob-link--plain" href="\/products">Your products and what each one waits for are on the Products page\.<\/a>/);
   assert.ok(!/lc-products|lc-track|href="\/products\/new"/.test(html), "no product cards, no New product button here");
   // Products page: current stage highlighted, waiting for you; the stage links go to the lifecycle page.
   const prod = productsPage(MODEL, readProducts(ok([PRODUCT])), { cli: "studio" });

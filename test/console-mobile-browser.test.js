@@ -12,6 +12,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../dashboard/server.js";
+import { writePrivate, writeStatus } from "../lib/research-state.js";
 import { CHROME, consoleProblems, launchBrowser, wait } from "./browser-fixtures.js";
 const SHOTS = process.env.SHOTS_DIR || "";
 
@@ -29,6 +30,7 @@ const PAGES = [
   ["brief-form", "/products/new"],
   ["lifecycle", "/lifecycle"],
   ["design-system", "/design-system"],
+  ["research", "/products/research?name=pantry"],
 ];
 const SIZES = [[390, 844], [360, 740], [430, 932]];
 
@@ -77,6 +79,9 @@ test("headless Chrome at phone widths: no sideways scroll, one vertical scroller
   cost({ renews: addDays(today, 5), provider: "Provider X" });
   cost({ category: "domain", what: "Studio domain", amount: "15.99", currency: "USD", cadence: "yearly", renews: addDays(today, 40), provider: `Registrar-with-a-very-long-unbroken-name-${"y".repeat(18)}` });
   cost({ category: "tools", what: "Design tool, paid once", amount: "49", cadence: "one-off" });
+  // A research document with a source link in a sentence (inline, underlined) and the page's standalone "Back to Products" link (plain).
+  writeStatus(stateDir, "pantry", { state: "done", finishedAt: "2026-12-30T10:00:00Z" });
+  writePrivate(join(stateDir, "research", "products", "pantry", "validation.md"), "# pantry: validation research\n\n## Recommendation\nGo, as the pricing shown at https://shop.example.com/pricing is low.\n\n## Sources\n- Pricing, https://shop.example.com/pricing\n");
   writeFileSync(stub, `#!/usr/bin/env node
 const a = process.argv.slice(2);
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };

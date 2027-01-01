@@ -54,7 +54,7 @@ test("home page: every section, in order: questions, waiting Product Leads, repo
   assert.match(html, /Waiting for input since <time datetime="2026-12-29T11:45:00.000Z">11:45 UTC<\/time>\./);
   assert.match(html, /class="ob-command[^"]*"[^]*?studio product attach pantry/);
   assert.match(html, /data-ob-copy-target=/, "the command has the design system's Copy button");
-  assert.match(html, /<a class="ob-link" href="\/products#product-lead-pantry">/);
+  assert.match(html, /<a class="ob-link ob-link--plain" href="\/products#product-lead-pantry">/);
   // c. the repository with checks that need you, linked with the Needs-you filter; no Mark-as-checked here.
   const repos = html.slice(html.indexOf('id="home-repos"'), html.indexOf(`id="${HOME_HEALTH_ID}"`));
   assert.match(repos, new RegExp(`<a class="studio-pointer" href="/health/repos/${REPO}\\?status=manual">`));
@@ -72,7 +72,7 @@ test("home page: sections without anything are left out; when nothing waits, one
   const html = homePage({ questions: [], sessions: [{ name: "meals", state: "running", since: null }], view: view([fresh("machine", {}), fresh(REPO, {})]) }, ctx);
   assert.deepEqual(sectionIds(html), [HOME_HEALTH_ID]);
   assert.equal(html.split("Nothing needs you right now.").length, 2, "exactly one empty state");
-  assert.match(html, /<a class="ob-link" href="\/questions#history">Past questions<\/a>/);
+  assert.match(html, /<a class="ob-link ob-link--plain" href="\/questions#history">Past questions<\/a>/);
   assert.match(html, /All good<\/span>/);
   // Only one section has something: only that one is shown, and no empty state.
   const one = homePage({ questions: [], sessions: [], view: view([fresh("machine", {}), fresh(REPO, { manual: 1 })]) }, ctx);
@@ -383,7 +383,7 @@ test("POST from the home page: Withdraw returns home; a refusal links back home"
   assert.equal(findQuestion(stateDir, ref).status, "withdrawn");
   const again = await post("/questions/withdraw", { ref, from: "home" });
   assert.equal(again.status, 409);
-  assert.match(again.body, /<a class="ob-link" href="\/">Back to Needs you<\/a>/);
+  assert.match(again.body, /<a class="ob-link ob-link--plain" href="\/">Back to Needs you<\/a>/);
   const refused = await post("/questions/answer", { ref: "Q-999999", answer: "x", from: "home" });
   assert.equal(refused.status, 404);
   assert.match(refused.body, /href="\/">Back to Needs you</);
@@ -455,7 +455,7 @@ test("the Products page's menu count is the one after its own session read", asy
 test("error pages lead back to Needs you", async () => {
   const nf = await request("/nope");
   assert.equal(nf.status, 404);
-  assert.match(nf.body, /<a class="ob-link" href="\/">Back to Needs you<\/a>/);
+  assert.match(nf.body, /<a class="ob-link ob-link--plain" href="\/">Back to Needs you<\/a>/);
   assert.ok(!nf.body.includes("Back to Health"));
 });
 
