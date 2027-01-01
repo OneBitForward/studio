@@ -46,7 +46,7 @@ import { copyFileSync, lstatSync, readFileSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { architecturePage } from "./architecture-page.js";
 import { validateModel } from "../lib/architecture.js";
-import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
+import { lifecyclePage, productsPage, readDrifted, readProducts, readSessions, readSessionList, readGuards, readRemoteControl, readRemoteNotes, readWebUse, readLeads, PRODUCT_LEAD_ACCEPT, PRODUCT_LEAD_OLD, PRODUCT_LEAD_START, PRODUCT_LEAD_STOP } from "./lifecycle-page.js";
 import { readProductCosts } from "./product-costs.js";
 import { readResearch, researchNewView, researchView, RESEARCH_NEW, RESEARCH_START, RESEARCH_VIEW } from "./research-view.js";
 import { checkGuidance, VERSION_RE } from "../lib/research-guidance.js";
@@ -225,6 +225,7 @@ const TOASTS = {
   checked: "Checked again just now.",
   "product-lead-started": "Start requested. The product's card shows what the Product Lead is doing now.",
   "product-lead-started-remote": "Start requested, with Remote Control: look for it in the Claude app as <product> Product Lead. Its conversation is stored on Anthropic's servers while it is connected. The product's card shows what it is doing now.",
+  "product-lead-started-no-remote": "Start requested, without Remote Control (it is on by default, but something switches it off here). The product's card shows what the Product Lead is doing now.",
   "product-lead-stopped": "The Product Lead session was stopped.",
   "product-lead-remote": "The Product Lead did not start: Remote Control was requested but your Claude Code settings would switch it off, or turn it on although it was not requested. Run studio product start in a terminal to see which setting.",
   "product-lead-brief": "The Product Lead did not start: fill in the brief first.",
@@ -276,7 +277,7 @@ export function failureLine(r, out) {
   return shown(line.replace(/\s+/g, " "), 200).trim();
 }
 // With the line: the toast's own sentence, then what the command said (shown apart, as code).
-const WITH_LINE = { "product-lead-died": "The Product Lead did not start: its session ended as soon as it began. It printed:", "product-lead-failed": "The Product Lead command did not succeed:" };
+const WITH_LINE = { "product-lead-started-no-remote": "Start requested, without Remote Control (it is on by default, but something switches it off here). Why:", "product-lead-died": "The Product Lead did not start: its session ended as soon as it began. It printed:", "product-lead-failed": "The Product Lead command did not succeed:" };
 // The fixed toast for each refusal code of `studio product start --json`; any other outcome is product-lead-failed.
 const START_TOASTS = { died: "product-lead-died", "brief-template": "product-lead-brief", "brief-missing": "product-lead-brief", "brief-too-large": "product-lead-brief", cap: "product-lead-cap", running: "product-lead-running", "no-subscription": "product-lead-login", "user-allow": "product-lead-user-allow", "user-settings": "product-lead-user-settings", "hooks-off": "product-lead-hooks-off", "remote-unavailable": "product-lead-remote", "remote-at-startup": "product-lead-remote" };
 const PRODUCT_LEAD_TIMEOUT_MS = 60_000;
@@ -556,7 +557,7 @@ export function createServer({
     const code = url ? url.searchParams.get("done") : null;
     let message = code && Object.hasOwn(TOASTS, code) ? TOASTS[code] : "";
     const name = url?.searchParams.get("product") ?? "";
-    const f = message && ERROR_TOASTS.has(code) && NAME_RE.test(name) ? failures.get(name) : undefined;
+    const f = message && (ERROR_TOASTS.has(code) || code === "product-lead-started-no-remote") && NAME_RE.test(name) ? failures.get(name) : undefined;
     let detail = "";
     if (f && f.code === code && f.line && Date.now() - f.at < FAILURE_MS) {
       message = WITH_LINE[code] ?? `${message} It said:`;
@@ -1105,7 +1106,7 @@ export function createServer({
     // Research started a moment ago from the Start research page: that product's card clears its guidance draft.
     const startedName = url.searchParams.get("done") === "research-started" ? url.searchParams.get("product") : null;
     const researchStarted = typeof startedName === "string" && NAME_RE.test(startedName) && !startedName.includes("--") ? startedName : undefined;
-    return html(200, productsPage(model, products, { ...ctx, ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), remoteNotes: readRemoteNotes(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // docProducts: the products with a Product Lead record (the Product Lead asks their questions) -> the repository it
@@ -1271,8 +1272,11 @@ export function createServer({
       } catch {
         out = null;
       }
-      done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "product-lead-started-remote" : "product-lead-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "product-lead-failed");
+      const noRemote = r.code === 0 && out?.ok === true && out.remote === false && typeof out.remoteNote === "string" && out.remoteNote !== "";
+      done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "product-lead-started-remote" : noRemote ? "product-lead-started-no-remote" : "product-lead-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "product-lead-failed");
       if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now() });
+      // Remote Control was on only by default and could not be used: the toast says why (the start's own note).
+      else if (done === "product-lead-started-no-remote") failures.set(name, { code: done, line: failureLine(r, { message: out.remoteNote }), at: Date.now() });
     } else if (url.pathname === PRODUCT_LEAD_ACCEPT) {
       // Accept these changes: a new checks-guard baseline, recorded as given in the Console; restarts nothing.
       // The digest of what the page showed: accept-check-files refuses when the files are no longer that.
@@ -1294,7 +1298,7 @@ export function createServer({
     }
     forgetSessions(); // the sessions changed: the next view reads them again
     // A failure names the product, so the toast can show what the command said (failures).
-    const about = ERROR_TOASTS.has(done) ? `&product=${name}` : "";
+    const about = ERROR_TOASTS.has(done) || done === "product-lead-started-no-remote" ? `&product=${name}` : "";
     if (url.pathname === PRODUCT_LEAD_ACCEPT && form.get("from") === "home") return send(303, "text/plain; charset=utf-8", "", { Location: `/?done=${done}${about}` });
     return send(303, "text/plain; charset=utf-8", "", { Location: `/products?done=${done}${about}#product-${name}` });
   }

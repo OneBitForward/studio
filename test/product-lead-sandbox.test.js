@@ -35,7 +35,7 @@ test("sandbox: on, failing closed, no unsandboxed fallback, no auto-allow, crede
 
 test("sandbox: only the harness's studio commands run outside it, as the catalogue spells them, commit and install for this product only", () => {
   assert.deepEqual(block().excludedCommands, [
-    "studio ask *", "studio answer get *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
+    "studio ask *", "studio answer get *", "studio answer from-conversation *", "studio questions --open", "studio questions --open *", "studio questions --json", "studio questions --json *",
     "studio product status *", "studio product check *", "studio product preview *", "studio product approval status *", "studio product list", "studio product list *", "studio notify *",
     "studio product commit pantry -m *", "studio product install pantry", "studio product research pantry", "studio product research status pantry", "studio product research show pantry",
     "studio product pr ship pantry *", "studio product pr status pantry", "studio product pr status pantry --json", "studio product pr findings pantry", "studio product pr next pantry",

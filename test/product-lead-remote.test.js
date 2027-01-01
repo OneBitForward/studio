@@ -20,14 +20,16 @@ const read = (f) => readFileSync(join(ROOT, f), "utf8");
 
 // ---------- the setting ----------
 
-test("setting: STUDIO_PRODUCT_LEAD_REMOTE_CONTROL off (default) or on, nothing else; cli-only and passed by studio product", () => {
-  assert.equal(P.remoteControl({}), false);
-  assert.equal(P.remoteControl({ STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "" }), false);
+test("setting: STUDIO_PRODUCT_LEAD_REMOTE_CONTROL on (default) or off, nothing else; cli-only and passed by studio product", () => {
+  assert.equal(P.remoteControl({}), true, "unset: on");
+  assert.equal(P.remoteControl({ STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "" }), true);
+  assert.equal(P.remoteIsDefault({}), true);
+  assert.equal(P.remoteIsDefault({ STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "on" }), false);
   assert.equal(P.remoteControl({ STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "off" }), false);
   assert.equal(P.remoteControl({ STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "on" }), true);
   for (const v of ["1", "true", "ON", "yes", "on "]) assert.throws(() => P.remoteControl({ STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: v }), /off or on/, v);
-  assert.match(read("config/schema.txt"), /^STUDIO_PRODUCT_LEAD_REMOTE_CONTROL;enum;off;off\|on;[^;\n]+;cli-only$/m);
-  assert.match(read("lib/product.sh"), /STUDIO_PRODUCT_LEAD_REMOTE_CONTROL="\$\(config_effective STUDIO_PRODUCT_LEAD_REMOTE_CONTROL\)"/);
+  assert.match(read("config/schema.txt"), /^STUDIO_PRODUCT_LEAD_REMOTE_CONTROL;enum;on;on\|off;[^;\n]+;cli-only$/m);
+  assert.match(read("lib/product.sh"), /STUDIO_PRODUCT_LEAD_REMOTE_CONTROL="\$\(config_explicit STUDIO_PRODUCT_LEAD_REMOTE_CONTROL\)"/);
   assert.ok(JSON.stringify(JSON.parse(read("architecture/model.json"))).includes('"value":"STUDIO_PRODUCT_LEAD_REMOTE_CONTROL"'), "the architecture model names the setting");
 });
 
@@ -263,20 +265,27 @@ test("start: the setting, --remote and --no-remote decide the launch, the pane's
     assert.match((await sb.run(["sessions"])).out, /\trunning\tremote control: off$/m);
     assert.equal(JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0].remoteControl, "off");
     await sb.run(["stop", "pantry"]);
-    // --remote with the setting off (the default); --json says what was requested.
+    // --remote with the setting off; --json says what was requested.
     fresh(sb);
-    r = await sb.run(["start", "pantry", "--detach", "--json", "--remote"]);
+    r = await sb.run(["start", "pantry", "--detach", "--json", "--remote"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "off" } });
     assert.equal(r.code, 0, r.out);
-    assert.deepEqual(JSON.parse(r.out), { ok: true, session: "studio-product-pantry", remoteControl: "requested" });
+    assert.deepEqual(JSON.parse(r.out), { ok: true, session: "studio-product-pantry", remoteControl: "requested", remote: true });
     await sb.waitFor(join(sb.dump, "env.txt"));
     assert.ok(argvOf(sb).includes("--remote-control"));
     await sb.run(["stop", "pantry"]);
-    // Default: off, and --json says so.
+    // Setting off: not requested, and --json says so.
     fresh(sb);
-    r = await sb.run(["start", "pantry", "--detach", "--json"]);
-    assert.deepEqual(JSON.parse(r.out), { ok: true, session: "studio-product-pantry", remoteControl: "off" });
+    r = await sb.run(["start", "pantry", "--detach", "--json"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "off" } });
+    assert.deepEqual(JSON.parse(r.out), { ok: true, session: "studio-product-pantry", remoteControl: "off", remote: false });
     await sb.waitFor(join(sb.dump, "env.txt"));
     assert.ok(!argvOf(sb).includes("--remote-control"));
+    await sb.run(["stop", "pantry"]);
+    // Unset: on by default, requested.
+    fresh(sb);
+    r = await sb.run(["start", "pantry", "--detach", "--json"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "" } });
+    assert.deepEqual(JSON.parse(r.out), { ok: true, session: "studio-product-pantry", remoteControl: "requested", remote: true });
+    await sb.waitFor(join(sb.dump, "env.txt"));
+    assert.ok(argvOf(sb).includes("--remote-control"), "requested by default");
   } finally {
     sb.kill();
   }
@@ -303,6 +312,26 @@ test("start: refused, with nothing launched, for both flags, a bad setting, or s
     let j = JSON.parse(r.out);
     assert.equal(j.code, "remote-unavailable");
     assert.match(j.message, /^Remote Control was requested, but the env block of ~\/\.claude\/settings\.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code\. Remove it, or start with --no-remote/);
+    // On only by default: no refusal. The session starts without Remote Control and says why.
+    fresh(sb);
+    r = await sb.run(["start", "pantry", "--detach", "--json"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "" } });
+    assert.equal(r.code, 0, r.out);
+    j = JSON.parse(r.out);
+    assert.equal(j.remote, false);
+    assert.equal(j.remoteControl, "off");
+    assert.match(j.remoteNote, /^the env block of ~?[^ ]*settings\.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code$/);
+    await sb.waitFor(join(sb.dump, "env.txt"));
+    assert.ok(!argvOf(sb).includes("--remote-control"), "started without Remote Control");
+    assert.match((await sb.run(["sessions"])).out, /\trunning\tremote control: off$/m);
+    // The record keeps the reason, and the sessions list carries it for the card.
+    const listed = JSON.parse((await sb.run(["sessions", "--json"])).out).sessions[0];
+    assert.equal(listed.remoteControl, "off");
+    assert.equal(listed.remoteNote, j.remoteNote);
+    await sb.run(["stop", "pantry"]);
+    r = await sb.run(["start", "pantry", "--detach"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "" } });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out.split("\n").filter((l) => l.startsWith("note    Remote Control is on by default but this session starts without it:")).length, 1, "one line in the start message");
+    await sb.run(["stop", "pantry"]);
     // Text mode: the same refusal on stderr, exit 1.
     r = await sb.run(["start", "pantry", "--detach"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "on" } });
     assert.equal(r.code, 1);
@@ -312,7 +341,8 @@ test("start: refused, with nothing launched, for both flags, a bad setting, or s
     assert.equal(j.code, "remote-unavailable");
     assert.match(j.message, /sets disableRemoteControl/);
     writeFileSync(user, JSON.stringify({ remoteControlAtStartup: true }));
-    j = JSON.parse((await sb.run(["start", "pantry", "--detach", "--json"])).out);
+    fresh(sb);
+    j = JSON.parse((await sb.run(["start", "pantry", "--detach", "--json"], { env: { STUDIO_PRODUCT_LEAD_REMOTE_CONTROL: "off" } })).out);
     assert.equal(j.code, "remote-at-startup");
     assert.match(j.message, /would be reachable from your Claude apps although Remote Control for Product Leads is off/);
     assert.equal(existsSync(join(sb.dump, "argv.txt")), false, "nothing was launched");
@@ -361,36 +391,50 @@ test("Console: remote control as requested at start on the card and the Needs yo
 
 // ---------- the skill and the agreements ----------
 
-test("skill: with STUDIO_PRODUCT_LEAD_REMOTE=1 routine questions go in the conversation; approvals and high-stakes actions still through studio ask", () => {
+test("skill and agreements: with Remote Control every question still goes through studio ask", () => {
   const skill = read("claude/skills/product-lead/SKILL.md");
   const part = /3A\.10\. Remote Control\.[^]*?(?=\n## 4\.)/.exec(skill)?.[0] ?? "";
   assert.ok(part, "the skill has a Remote Control point");
-  assert.match(part, /`STUDIO_PRODUCT_LEAD_REMOTE=1`/);
-  assert.match(part, /remote {2}requested: this Product Lead session was started with Remote Control \(STUDIO_PRODUCT_LEAD_REMOTE=1\)/, "the exact status line the harness prints");
-  assert.match(part, /Routine questions \(`question`, `feedback`, `proposal-low-risk`[^)]*\) are asked directly in the conversation/);
-  assert.match(part, /wait for the Director's reply/);
-  // "Requested" is not "connected": one fixed-shape notice, no question text; no reply on resume: studio ask.
-  assert.match(part, /"Requested" does not mean the app is connected/);
-  assert.match(part, /run exactly one notice, with this fixed text and nothing else \(no question text, no names other than the product's, no secrets\): `studio notify --project <name> --kind info "<name> Product Lead is waiting for you in the Claude app"`/);
-  assert.match(part, /If you are resumed or asked to continue and the question has no reply, do not assume an answer: ask it again through `studio ask`/);
-  assert.ok(P.loadCatalogue().allow.includes("Bash(studio notify *)"), "the notice runs without asking");
-  assert.ok(P.excludedCommands(P.loadCatalogue(), "pantry").includes("studio notify *"), "and outside the sandbox (it sends to Telegram)");
-  for (const a of ["deploy", "migration", "spend", "publish", "security-exception", "harness-rule"]) assert.ok(part.includes(`\`${a}\``), a);
-  assert.match(part, /still goes through `studio ask` with the honest `--action`/);
-  assert.match(part, /An answer typed into the conversation never counts as approval for these/);
-  assert.match(part, /Without that status line \(no `STUDIO_PRODUCT_LEAD_REMOTE=1`\), nothing in this point applies/);
-  // The harness's status line and the skill agree word for word.
-  assert.ok(read("lib/product.js").includes('"remote  requested: this Product Lead session was started with Remote Control (STUDIO_PRODUCT_LEAD_REMOTE=1)"'));
+  assert.match(part, /every question is filed with `studio ask`, with or without Remote Control/);
+  assert.match(part, /also write the same question in the conversation/);
+  assert.match(part, /Answer here, in the Console or on Telegram\./, "routine: here, Console or Telegram");
+  assert.match(part, /Answer in the Console \(a reply here does not count\)\./, "dashboard tier and high-stakes: the Console only");
+  assert.match(part, /Whichever answer arrives first is used/);
+  assert.match(part, /`studio answer from-conversation Q-n/);
+  assert.match(part, /never your own choice/);
+  assert.match(part, /never an approval, spend or launch, never dashboard tier/);
+  assert.match(part, /If it is refused because the question was already answered elsewhere, use the recorded answer[^\n]*tell them in the conversation that the recorded answer differs/);
+  assert.match(part, /A decision you need recorded is still asked with `studio ask`/);
+  assert.match(part, /For anything else, an answer typed into the conversation never counts/);
+  assert.doesNotMatch(part, /No `studio ask` is needed|studio notify/);
   const studio = read("claude/STUDIO.md");
-  assert.match(studio, /Product Lead session started with Remote Control \(`STUDIO_PRODUCT_LEAD_REMOTE=1`\) asks routine questions \(`question`, `feedback`, `proposal-low-risk`\) directly in its conversation[^\n]*approvals and every high-stakes action still go through `studio ask`/);
+  assert.match(studio, /Every question is filed with `studio ask`, with or without Remote Control \(Product Director, 2026-12-31\)[^\n]*studio answer from-conversation[^\n]*an approval or high-stakes answer typed there never counts/);
+  assert.doesNotMatch(studio, /The one exception: a Product Lead session started with Remote Control/);
+  assert.match(studio, /The one exception: a Product Lead may record the Director's own conversation answer to its own routine question with `studio answer from-conversation`; it records only what the Director typed, never its own choice, never for approvals or high-stakes actions/);
+  assert.ok(read("lib/product.js").includes('"remote  requested: this Product Lead session was started with Remote Control (STUDIO_PRODUCT_LEAD_REMOTE=1)"'), "the status line stays");
 });
 
 test("docs: the phone section, the threat model paragraph and the first live run steps are there; nothing machine-specific", () => {
   const kick = read("docs/product-kickoff.md");
   const sec = /## Talking to a Product Lead from your phone\n[^]*?(?=\n## )/.exec(kick)?.[0] ?? "";
-  for (const s of ["studio config set STUDIO_PRODUCT_LEAD_REMOTE_CONTROL on", "--no-remote", "Install the Claude app", "Push when actions required", "Push when Claude decides", "Require trusted devices", "stored on Anthropic's servers", "studio config set STUDIO_PRODUCT_LEAD_REMOTE_CONTROL off"]) assert.ok(sec.includes(s), s);
+  for (const s of ["on by default", "2026-12-31", "--no-remote", "Install the Claude app", "Push when actions required", "Push when Claude decides", "Require trusted devices", "stored on Anthropic's servers", "studio config set STUDIO_PRODUCT_LEAD_REMOTE_CONTROL off"]) assert.ok(sec.includes(s), s);
   assert.match(kick, /13\. With Remote Control[^\n]*appears by the name `<name> Product Lead`[^\n]*a message you type there arrives[^\n]*a push arrives[^\n]*still fails with a network or `EPERM` error/);
   const tm = read("docs/threat-model.md");
   assert.match(tm, /\*\*Product Lead sessions over Remote Control\*\*[^\n]*The way in is the Director's Claude account[^\n]*The reach is what that Product Lead session can do[^\n]*High-stakes approvals are unaffected/);
   for (const f of ["docs/product-kickoff.md", "docs/threat-model.md", "claude/skills/product-lead/SKILL.md", "lib/product-lead.js"]) assert.doesNotMatch(read(f), /\/Users\/|[a-z0-9._-]+@[a-z0-9-]+\.(?:com|net|org|io)\b/i, f);
+});
+
+test("Console: the card shows why a default-on Remote Control was not used, escaped, next to off", async () => {
+  const { readRemoteNotes } = await import("../dashboard/lifecycle-page.js");
+  const MODEL = JSON.parse(read("lifecycle/model.json"));
+  const stages = ["Brief", "Spec and prototype", "Architecture", "Build", "Launch"].map((stage, i) => ({ stage, state: i ? "not started" : "in progress" }));
+  const products = readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: ["pantry", "meals"].map((name) => ({ name, location: "kickoff", branch: `product/${name}-kickoff`, status: "ok", current: "Brief", stages, problems: [] })) }) });
+  const note = "the env block of ~/.claude/settings.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code";
+  const r = { code: 0, stdout: JSON.stringify({ ok: true, sessions: [{ name: "pantry", state: "running", remoteControl: "off", remoteNote: `${note} <b>x</b>` }, { name: "meals", state: "running", remoteControl: "requested", remoteNote: "ignored" }] }) };
+  assert.deepEqual([...readRemoteNotes(r)], [["pantry", `${note} <b>x</b>`]], "only an off session has a note");
+  const page = productsPage(MODEL, products, { csrf: "t", remoteNotes: readRemoteNotes(r) }, readSessions(r), null, readRemoteControl(r));
+  const card = (n) => new RegExp(`id="product-lead-${n}">[^]*?(?=id="product-lead-|$)`).exec(page)[0];
+  assert.match(card("pantry"), /<p class="small muted"><strong>Remote control:<\/strong> off\. On by default, but not used here: the env block of ~\/\.claude\/settings\.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code &lt;b&gt;x&lt;\/b&gt;<\/p>/);
+  assert.doesNotMatch(card("meals"), /not used here/);
+  assert.ok(!page.includes("<b>x</b>"));
 });

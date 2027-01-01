@@ -144,6 +144,7 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     // Remote Control: the start follows the setting (no flag from the Console); the toast says what was requested.
     [{ ok: true, session: "studio-product-pantry", remoteControl: "requested" }, "product-lead-started-remote", /Start requested, with Remote Control: look for it in the Claude app as &lt;product&gt; Product Lead\. Its conversation is stored on Anthropic&#39;s servers while it is connected/],
     [{ ok: true, session: "studio-product-pantry", remoteControl: "off" }, "product-lead-started", /Start requested\./],
+    [{ ok: true, session: "studio-product-pantry", remoteControl: "off", remote: false, remoteNote: "the env block of ~/.claude/settings.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code" }, "product-lead-started-no-remote", /Start requested, without Remote Control[^]*Why:[^]*<code>the env block of ~\/\.claude\/settings\.json sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which switches it off in Claude Code<\/code>/],
     [{ ok: false, code: "remote-unavailable", message: "x" }, "product-lead-remote", /Remote Control was requested but your Claude Code settings would switch it off/],
     [{ ok: false, code: "remote-at-startup", message: "x" }, "product-lead-remote", /Run studio product start in a terminal to see which setting/],
   ];
@@ -152,7 +153,7 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
     const r = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
     assert.equal(r.status, 303, done);
     // A failure names the product, so its toast can carry what the command said.
-    const failure = !out.ok && done !== "product-lead-running";
+    const failure = (!out.ok && done !== "product-lead-running") || done === "product-lead-started-no-remote";
     assert.equal(r.headers.location, `/products?done=${done}${failure ? "&product=pantry" : ""}#product-pantry`);
     const page = await request(r.headers.location.split("#")[0]);
     assert.match(page.body, text, done);

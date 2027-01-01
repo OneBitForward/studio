@@ -439,6 +439,14 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       writeFileSync(join(w.home, ".claude", "settings.json"), `${JSON.stringify({ env: standInEnv(api.url) }, null, 2)}\n`);
       // The version, read with the throwaway home (claude may write its config there).
       const version = execFileSync(w.claude, ["--version"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: w.home }, timeout: 20_000 }).trim();
+      // Before any session starts: the world switches Remote Control off by itself and is the only place a session can
+      // touch (HOME and CLAUDE_CONFIG_DIR inside it), or a start could connect a real Remote Control session.
+      const cenv = consoleEnv(w, env);
+      const inWorld = (p) => typeof p === "string" && (p === w.root || p.startsWith(`${w.root}/`));
+      must(inWorld(cenv.HOME), `HOME (${cenv.HOME}) is not inside the throwaway world`);
+      must(cenv.CLAUDE_CONFIG_DIR === undefined || inWorld(cenv.CLAUDE_CONFIG_DIR), "CLAUDE_CONFIG_DIR points outside the throwaway world");
+      const userSettings = JSON.parse(readFileSync(join(cenv.CLAUDE_CONFIG_DIR ?? join(cenv.HOME, ".claude"), "settings.json"), "utf8"));
+      must(String(userSettings.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? "") !== "", "the throwaway settings lack the Remote Control off-switch, so this start could connect for real");
       return `${version}; socket ${w.socket}, stand-in API on 127.0.0.1:${api.port}`;
     });
     let base = "";
@@ -505,13 +513,15 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
     await steps.step("Start the Product Lead again: the dead session is replaced and the Console reports a success", async () => {
       const before = panes(w).find((x) => x.session === sessionName(NAME));
       const r = await pressStart();
-      must(r.done === "product-lead-started", `the Console answered ${r.done}: ${oneLine(r.text)}`);
+      // Remote Control is on by default, and this world switches it off: the start goes ahead without it and the toast says why.
+      must(r.done === "product-lead-started-no-remote", `the Console answered ${r.done}: ${oneLine(r.text)}`);
+      must(/switches it off in Claude Code/.test(r.text), `the toast does not say why Remote Control is off: ${oneLine(r.text)}`);
       must(r.kind === "success", `the start toast is styled ${r.kind}`);
       pane = panes(w).find((x) => x.session === sessionName(NAME));
       must(pane && !pane.dead, "no live session after the start");
       must(!before || pane.pid !== before.pid, "the session is still the dead one");
       return oneLine(r.text);
-    }, { needs: false });
+    });
     await steps.step("session: its pane runs the real claude with exactly claudeArgs", async () => {
       const args = argsOf(pane.pid);
       const want = claudeArgs(NAME, w.settingsFile).join(" ");
@@ -583,6 +593,19 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
       must(!argsOf(pane.pid).includes(w.settingsFile), "the Product Lead's claude is still running");
       must(cardSays(await page.value(leadBadge), "none"), `the card's badge says ${await page.value(leadBadge)}`);
       return "stopped and gone";
+    });
+    await steps.step("Remote Control is on by default but the throwaway world's settings switch it off: the start goes ahead without it and says why", async () => {
+      const cenv = consoleEnv(w, env);
+      const cli = (args) => execFileSync(join(ROOT, "bin", "studio"), ["product", ...args], { env: cenv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+      const started = JSON.parse(cli(["start", NAME, "--detach", "--json"]));
+      try {
+        must(started.ok === true && started.remote === false && started.remoteControl === "off", `the start answered ${JSON.stringify(started)}`);
+        must(/which switches it off in Claude Code$/.test(started.remoteNote ?? ""), `no fallback note: ${started.remoteNote}`);
+        must(JSON.parse(readFileSync(join(w.state, "product-lead", NAME, "target.json"), "utf8")).remote === false, "the record does not say Remote Control was off");
+      } finally {
+        cli(["stop", NAME]);
+      }
+      return oneLine(started.remoteNote);
     });
     await steps.step("Run research: the card opens the Start research page, which fits a 390 px phone screen", async () => {
       // The Director commits the brief (research reads the committed brief only).
