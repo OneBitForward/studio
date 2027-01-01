@@ -165,7 +165,7 @@ function inlineImpl(text, noLinks, marks, bud = null) {
       while (j > i && URL_TRAIL.has(s[j - 1])) j--;
       const raw = s.slice(i, j);
       const url = normaliseUrl(raw);
-      if (url && (!bud || bud.links < MAX_LINKS)) {
+      if (url && !noLinks && (!bud || bud.links < MAX_LINKS)) {
         flush();
         const host = new URL(url).host;
         if (!put(`<a class="ob-link" href="${esc(url)}" rel="noopener noreferrer nofollow" target="_blank">${esc(raw)}</a> <span class="muted small">(${esc(host)})</span>`)) break;
@@ -522,7 +522,7 @@ function listHtml(list, bud, w) {
   const start = list.ordered && list.start !== 1 ? ` start="${list.start}"` : "";
   const items = [];
   for (const it of list.items) {
-    w.n += 40;
+    w.n += it.task === null ? 40 : 220;
     if (bud.cut || bud.left - w.n <= 0) {
       bud.cut = true;
       break;
@@ -608,7 +608,7 @@ function blocks(lines, raw, depth, ctx) {
         innerRaw.push(quoteBody(raw[i]) ?? quoteBody(lines[i]));
         i++;
       }
-      ctx.left -= 40;
+      ctx.left -= 90;
       out.push(`<blockquote class="lc-research__header">${blocks(inner, innerRaw, depth + 1, ctx).join("")}</blockquote>`);
       continue;
     }

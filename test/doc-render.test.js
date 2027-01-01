@@ -214,6 +214,8 @@ const REPROS = {
   "deep quotes": ("> > > > " + "&<\"'".repeat(50) + "\n").repeat(2500),
   "code block": "```\n" + "&\"<\n".repeat(200000) + "```",
   "table cells": "|a|b|\n|-|-|\n" + "|&&&&&&&&&&&&&&&&&&&&&&&&&&&&|<<<<<<<<<<<<<<<<<<<<<<<<<<<|\n".repeat(9000),
+  "task items": "- [x] a\n".repeat(60000),
+  "quote wrappers": "> a\n\n".repeat(60000),
   "unclosed comments": ("<!-- x ".repeat(560) + "\n").repeat(2000),
 };
 test("the output is bounded by the budget while it is built, for every repro", () => {
@@ -259,4 +261,13 @@ test("no private marker reaches the output, whatever the source holds", () => {
   const src = "\uE000 5\uE001 <!-- a --> `x <!-- b\nc --> y` [l](a<!--c-->b) https://a.example.com/<!-- q -->z\n| <!-- t --> | b |\n|-|-|\n| \uE0003\uE001 | <!-- c --> |\n- <!-- li -->\n# <!-- h -->\n```\n<!-- f -->\n\uE000\n```";
   assert.doesNotMatch(R(src), /[\uE000\uE001]/);
   assert.doesNotMatch(renderDocument(src, { max: 5 }), /[\uE000\uE001]/);
+});
+
+test("link labels are not autolinked; their output is counted", () => {
+  const html = R("[https://a.example.com/x](rel/path.md) ".repeat(800));
+  assert.equal((html.match(/<a /g) ?? []).length, 0);
+  balanced(html);
+  assert.match(html, /https:\/\/a\.example\.com\/x/, "the label text stays visible");
+  const big = renderDocument("[**a** `b` https://a.example.com/x](p.md) ".repeat(20000), { max: Infinity });
+  assert.ok(big.length <= 2_000_000 + 4096, `${big.length}`);
 });
