@@ -4,7 +4,7 @@
 //
 // The document is untrusted research written by a model from web pages (lib/research-doc.js already removed every
 // link, HTML and invisible character). It is rendered here from plain text with a small renderer that escapes
-// everything: headings, paragraphs, list items, the header's quote lines and **bold**; nothing else becomes markup.
+// everything (see doc-render.js): headings, lists, code, tables, quotes, bold and emphasis; nothing else becomes markup.
 // Bare http and https addresses become links (rel="noopener noreferrer nofollow", a new tab) with the host shown
 // beside each, so a link text can never pretend to be another site; any other scheme stays text.
 import { layout } from "./pages.js";
@@ -13,7 +13,6 @@ import { createHash } from "node:crypto";
 import { cleanLine, DAILY_RUNS, readDocument, readStatus, STALL_MINUTES } from "../lib/research-state.js";
 import { NAME_RE } from "../lib/product-check.js";
 import { reapOrphan } from "../lib/research.js";
-import { normaliseUrl } from "../lib/web-policy.js";
 
 export const RESEARCH_START = "/products/research/start";
 export const RESEARCH_VIEW = "/products/research";
@@ -84,65 +83,9 @@ export function researchBlock(p, status, ctx = {}, { lead = false } = {}) {
   return { button, note, command, stop: stopCmd, line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line} ${pill}${view}</p>${notes}`, controls };
 }
 
-// inline(text): escaped text with **bold** and bare http(s) addresses as safe links (host beside each).
-export function inline(text) {
-  const parts = [];
-  let last = 0;
-  for (const m of String(text).matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
-    let raw = m[0].replace(/[.,;:!?'"*_)\]]+$/, "");
-    const url = normaliseUrl(raw);
-    parts.push(plain(String(text).slice(last, m.index)));
-    if (url) {
-      const host = new URL(url).host;
-      parts.push(`<a class="ob-link" href="${esc(url)}" rel="noopener noreferrer nofollow" target="_blank">${esc(raw)}</a> <span class="muted small">(${esc(host)})</span>`);
-    } else parts.push(plain(raw));
-    last = m.index + raw.length;
-  }
-  parts.push(plain(String(text).slice(last)));
-  return parts.join("");
-}
-const plain = (s) => esc(s).replace(/\*\*([^*\n]{1,400})\*\*/g, "<strong>$1</strong>");
-
-/**
- * renderDocument(text, { max }) -> HTML of the stored document: every character escaped, a few line shapes
- * recognised. max: at most this many lines, each at most this many characters (research documents are checked to
- * fit; a product document passes Infinity and is shown whole).
- */
-export function renderDocument(text, { max = 4000 } = {}) {
-  const out = [];
-  let para = [];
-  let listItems = [];
-  let quote = [];
-  const flush = () => {
-    if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`);
-    if (listItems.length) out.push(`<ul>${listItems.map((l) => `<li>${inline(l)}</li>`).join("")}</ul>`);
-    if (quote.length) out.push(`<blockquote class="lc-research__header">${quote.filter((q) => q.trim()).map((q) => `<p>${inline(q)}</p>`).join("")}</blockquote>`);
-    para = [];
-    listItems = [];
-    quote = [];
-  };
-  for (const raw of String(text).split("\n").slice(0, max)) {
-    const line = raw.slice(0, max);
-    let m;
-    if (!line.trim()) flush();
-    else if ((m = /^(#{1,3}) (.*)$/.exec(line))) {
-      flush();
-      const level = Math.min(m[1].length + 1, 4);
-      out.push(`<h${level}>${inline(m[2])}</h${level}>`);
-    } else if ((m = /^> ?(.*)$/.exec(line))) {
-      if (para.length || listItems.length) flush();
-      quote.push(m[1]);
-    } else if ((m = /^\s*(?:[-*]|\d{1,3}\.) (.*)$/.exec(line))) {
-      if (para.length || quote.length) flush();
-      listItems.push(m[1]);
-    } else {
-      if (listItems.length || quote.length) flush();
-      para.push(line.trim());
-    }
-  }
-  flush();
-  return out.join("\n");
-}
+// inline and renderDocument: the Markdown renderer for the stored documents lives in doc-render.js.
+import { renderDocument } from "./doc-render.js";
+export { inline, renderDocument } from "./doc-render.js";
 
 // digestLine: the document's short digest (sha256 of its bytes, 7 characters), the one a Validation question shows
 // under "What you approve", so the Director can match the two.
