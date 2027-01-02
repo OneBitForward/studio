@@ -238,6 +238,12 @@ const toastOf = (body) => {
   assert.equal((/<li class="ob-card ob-card__body lc-product"[^]*?\n<\/li>/.exec(cp)[0].match(/ob-button--primary/g) ?? []).length, 1, "one primary button on the card");
   assert.doesNotMatch(note, /<form/, "no control stops another product's session");
   writeFileSync(join(dir, "sessions.json"), "[]");
+  // The target card cannot be rendered (no such product in the list; the same branch as an unreadable list): the reason stays, as the toast.
+  const g = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=ghost` });
+  assert.equal(g.headers.location, "/products?done=product-lead-cap&product=ghost#product-ghost");
+  const gp = (await request(g.headers.location.split("#")[0])).body;
+  assert.match(toastOf(gp)[3], /already running\. It said: 1 Product Lead session is running/);
+  assert.doesNotMatch(gp, /Raise the limit in Settings/);
   // Stop that fails: its last line of output (stderr).
   writeFileSync(join(dir, "stop.code"), "1");
   const st = await request("/products/lead/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });

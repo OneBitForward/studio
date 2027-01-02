@@ -418,3 +418,20 @@ test("Products card in stage 1 Brief: no research button, note, disclosure or li
   assert.match(done, /ob-button--primary" href="\/questions#q-Q-7-h">Answer Q-7</);
   assert.match(done, /ob-button--secondary" href="\/products\/research\?name=pantry">View research</);
 });
+
+test("Products card in stage 1 Brief with failed or stopped research: the line is the Product Lead's state and one primary button exists", () => {
+  const brief = { ...P, current: "Brief", stages: [{ stage: "Brief", state: "in progress" }, { stage: "Validation", state: "not started" }] };
+  const card = (research, sessions) => {
+    const html = productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [brief] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", research]]), leads: sessions }, sessions ? new Map([["pantry", "running"]]) : new Map());
+    const start = html.indexOf('<li class="ob-card ob-card__body lc-product" id="product-pantry"');
+    return html.slice(start, html.indexOf("\n</li>", start));
+  };
+  for (const r of [{ state: "failed", reason: "stalled", message: "no activity" }, { state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z" }]) {
+    const idle = card(r);
+    assert.match(idle, /Next: start the Product Lead\. It reviews your brief with you\./);
+    assert.doesNotMatch(idle, /run the market research|research\/new|Run research/);
+    assert.equal((idle.match(/ob-button--primary/g) ?? []).length, 1);
+    assert.match(idle, /ob-button--primary">Start the Product Lead</);
+    assert.match(idle, /Research failed/, "the failed result is still shown as information");
+  }
+});

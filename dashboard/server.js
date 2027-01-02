@@ -564,11 +564,6 @@ export function createServer({
       message = WITH_LINE[code] ?? `${message} It said:`;
       detail = f.line;
     }
-    // The session limit is shown on the product's card (products route), not as a toast, when its record is fresh.
-    if (code === "product-lead-cap" && f && f.code === code && Date.now() - f.at < FAILURE_MS) {
-      message = "";
-      detail = "";
-    }
     return { csrf, harness: await harness(), cli: cli(), repoCommand, status: board.view(), needs: needs(), toast: message, toastDetail: detail, toastKind: message && ERROR_TOASTS.has(code) ? "error" : "success" };
   }
   // What the last failed Product Lead action said, per product (productLeadAction writes it).
@@ -1115,10 +1110,12 @@ export function createServer({
     // Start refused at the session limit a moment ago: the card of that product says what runs and where to go.
     const capName = url.searchParams.get("done") === "product-lead-cap" ? url.searchParams.get("product") : null;
     const cap = typeof capName === "string" && NAME_RE.test(capName) ? failures.get(capName) : undefined;
-    const limit = cap && cap.code === "product-lead-cap" && Date.now() - cap.at < FAILURE_MS
+    // Only when that product's card is rendered: otherwise the page keeps the toast with the reason.
+    const cardShown = products.state === "ok" && products.products?.some((x) => x.name === capName);
+    const limit = cardShown && cap && cap.code === "product-lead-cap" && Date.now() - cap.at < FAILURE_MS
       ? { name: capName, max: cap.max, line: cap.line, running: (readSessionList(sessionList) ?? []).filter((x) => x.state !== "ended" && x.name !== capName).map((x) => x.name) }
       : null;
-    return html(200, productsPage(model, products, { ...ctx, ...(limit ? { limit } : {}), ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), remoteNotes: readRemoteNotes(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    return html(200, productsPage(model, products, { ...ctx, ...(limit ? { limit, toast: "", toastDetail: "" } : {}), ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), remoteNotes: readRemoteNotes(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // docProducts: the products with a Product Lead record (the Product Lead asks their questions) -> the repository it

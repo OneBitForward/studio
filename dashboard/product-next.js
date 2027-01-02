@@ -83,7 +83,8 @@ export function nextAction(p, w, lead, research) {
     return { primary: { type: "question", ref }, line: running || lead.state === "unknown" ? text : `${text} No Product Lead is running.` };
   }
   if (w.final) return { primary: null, line: w.text };
-  if (p.location === "kickoff" && researchFailed(research)) return { primary: { type: "research" }, line: "Next: run the market research again (Validation). The last run did not finish." };
+  // Never in stage 1 Brief: the research is a Validation step there, so the next step is the Product Lead's state.
+  if (p.location === "kickoff" && p.current !== "Brief" && researchFailed(research)) return { primary: { type: "research" }, line: "Next: run the market research again (Validation). The last run did not finish." };
   // Validation, research never run, nobody working on it: the research is the step (it is also what the Product Lead
   // starts by itself when it runs).
   if (p.location === "kickoff" && p.current === "Validation" && research === null && !running && lead.state !== "starting" && lead.state !== "unknown" && p.stages.find((x) => x.stage === "Validation")?.state !== "stopped") return { primary: { type: "research" }, line: "Next: run the market research. It is the first step of Validation." };
