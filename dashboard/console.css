@@ -310,6 +310,10 @@
   .studio-withdraw__form { display: grid; gap: var(--ob-space-3); max-inline-size: 36rem; }
   .studio-answer { display: grid; gap: var(--ob-space-3); max-inline-size: 48rem; }
   .studio-answer__options { display: flex; flex-wrap: wrap; gap: var(--ob-space-2); }
+  /* Answer labels are written by agents and can be long: .ob-button is nowrap, so the longest label would set the
+     card's minimum width and widen the page. Here a label wraps (centred), breaks inside an unbroken token, and a
+     button never exceeds its row; a short label looks as before (the design system's min height still applies). */
+  .studio-answer__options > .ob-button, .studio-confirm__actions > .ob-button { max-inline-size: 100%; min-inline-size: 0; padding-block: var(--ob-space-2); white-space: normal; overflow-wrap: anywhere; text-align: center; line-height: var(--ob-line-height-ui); }
   .studio-confirm .ob-card__title { overflow-wrap: anywhere; }
   .studio-confirm__answer { overflow-wrap: anywhere; white-space: pre-wrap; }
   .studio-confirm__actions { display: flex; flex-wrap: wrap; gap: var(--ob-space-2); }
