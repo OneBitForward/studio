@@ -94,7 +94,8 @@ const QUESTIONS_TIMEOUT_MS = 10_000;
 const PRODUCTS_TIMEOUT_MS = 15_000;
 // New product (brief-form.js): the form's body may be larger than any other; studio product new may fetch and
 // run the product generator. Results are kept in memory for an hour, at most MAX_CREATED of them.
-const NEW_PRODUCT_MAX_BODY = 192 * 1024;
+// Six fields of 20,000 code points, percent-encoded at up to 12 bytes a code point, is under 1.5 MB.
+const NEW_PRODUCT_MAX_BODY = 2 * 1024 * 1024;
 // A lesson's what and fix are up to 1500 characters each; percent-encoded non-Latin text takes up to 9 bytes a character.
 const LESSON_MAX_BODY = 64 * 1024;
 // An answer and the Director's note are up to 1000 characters each (lib/director.js LIMITS), at up to 9 bytes a

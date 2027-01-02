@@ -128,7 +128,7 @@ export function prefetchIsStale({ type, delivery, renderedAt, now, maxAgeMs = ST
 // app.js does the DOM and storage work; the rules are here. One key per form (data-draft="<key>"), one
 // versioned record per key: { v: 1, at: <ms>, f: { <field name>: <string> | <string[]> } }. Never sent anywhere.
 export const DRAFT_PREFIX = "studio.draft.v1:";
-export const DRAFT_MAX_CHARS = 200_000; // one draft, as stored (about 200 KB)
+export const DRAFT_MAX_CHARS = 500_000; // one draft, as stored; five brief fields of 20,000 code points (40,000 UTF-16 units at most each) fit
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 export const DRAFT_DEBOUNCE_MS = 400;
 const DRAFT_KEY_RE = /^[A-Za-z0-9:/._-]{1,80}$/;

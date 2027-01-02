@@ -115,7 +115,7 @@ test("GET /products/new: the form, with labels, hints, limits, the free accents 
   assert.match(b, /id="f-name-hint">2 to 32 characters: lowercase letters, digits and single hyphens/);
   for (const k of ["what", "who", "job", "launched", "questions"]) {
     assert.match(b, new RegExp(`<textarea class="ob-textarea" id="f-${k}" name="${k}" rows="\\d" autocomplete="off"( required)? aria-describedby="f-${k}-hint">`), k);
-    assert.match(b, new RegExp(`id="f-${k}-hint">[^<]+ Up to 2000 characters\\.</p>`), k);
+    assert.match(b, new RegExp(`id="f-${k}-hint">[^<]+ Up to 20,000 characters\\.</p>`), k);
     assert.ok(b.includes(`for="f-${k}">${BRIEF_FIELDS[k].replace(/"/g, "&quot;")}`), k);
   }
   assert.match(b, /id="f-what" name="what" rows="4" autocomplete="off" required/);
@@ -198,13 +198,16 @@ test("POST /products/new: the body limit is raised for this route only; larger i
   // A full form well over the general 8 KB limit is read (here refused for its length, not its size).
   const big = await post(c, { ...GOOD, what: "é".repeat(BRIEF_LIMITS.field + 1) }, { csrf });
   assert.equal(big.status, 422);
-  assert.match(big.body, /What it is has 2001 characters\. Shorten it to 2000 or fewer\./);
-  const huge = await post(c, { ...GOOD, what: "x".repeat(200 * 1024) }, { csrf });
+  assert.match(big.body, /What it is has 20,001 characters\. Shorten it to 20,000 or fewer\./);
+  // Over the cap by its Content-Length: refused from the header alone, before any body is read (none is sent here).
+  const cap = 2 * 1024 * 1024;
+  const huge = await request(c, "/products/new", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": cap + 1, Origin: `http://127.0.0.1:${c.port}` } });
   assert.equal(huge.status, 413);
-  // The chunked form of the same, with no Content-Length.
-  const body = new URLSearchParams({ csrf, ...GOOD, what: "x".repeat(200 * 1024) }).toString();
-  const chunked = await request(c, "/products/new", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Transfer-Encoding": "chunked", Origin: `http://127.0.0.1:${c.port}` }, body });
-  assert.equal(chunked.status, 413);
+  // The chunked form, with no Content-Length: the server stops reading at the cap and answers 413, or the
+  // connection is closed on the client while it is still writing; either way nothing is created.
+  const body = new URLSearchParams({ csrf, ...GOOD, what: "x".repeat(cap + 1) }).toString();
+  const chunked = await request(c, "/products/new", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Transfer-Encoding": "chunked", Origin: `http://127.0.0.1:${c.port}` }, body }).catch((e) => ({ status: e.code }));
+  assert.ok(chunked.status === 413 || chunked.status === "EPIPE" || chunked.status === "ECONNRESET", String(chunked.status));
   // Other routes keep 8 KB.
   const settings = new URLSearchParams({ csrf, key: "STUDIO_CODEX_MODEL", value: "x".repeat(9000) }).toString();
   assert.equal((await request(c, "/settings", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(settings), Origin: `http://127.0.0.1:${c.port}` }, body: settings })).status, 413);
@@ -251,7 +254,7 @@ test("validation: name rule, required first section, field limits, spend, other 
     [{ name: "console" }, /The name is not allowed: &quot;console&quot; is reserved/],
     [{ name: "a--b" }, /no double hyphens/],
     [{ what: " \u200b\n " }, /Write what the product is, in a sentence or two\./],
-    [{ who: "\u{1f600}".repeat(2001) }, /Who it is for has 2001 characters/],
+    [{ who: "\u{1f600}".repeat(20001) }, /Who it is for has 20,001 characters/],
     [{ c_time: "t".repeat(CONSTRAINT_LIMITS.c_time + 1) }, /Time has 151 characters\. Shorten it to 150 or fewer\./],
     [{ c_spend: "lots" }, /Enter the monthly spend limit as a number/],
     [{ c_spend: "1.234" }, /as a number/],
@@ -307,6 +310,50 @@ test("create: runs studio product new with an argument list and the brief on std
     assert.equal(gone.status, 303);
     assert.equal(gone.headers.location, "/products");
   }
+});
+
+test("create: 5,000 and 20,000 character fields go through to studio; 20,001 is refused; every field at the limit, worst encoding, fits", async () => {
+  setScenario({ products: [PANTRY] });
+  const emoji = "\u{1f600}";
+  const cases = [
+    [{ what: "a".repeat(5000) }, (b) => assert.equal(b.what.length, 5000)],
+    [{ what: "b".repeat(20000) }, (b) => assert.equal(b.what.length, 20000)],
+    // All five fields at the limit in the widest encoding: percent-encoded 12 bytes a code point, 4 in the JSON.
+    [Object.fromEntries(["what", "who", "job", "launched", "questions"].map((k) => [k, emoji.repeat(BRIEF_LIMITS.field)])), (b, input) => {
+      assert.equal([...b.questions].length, 20000);
+      assert.ok(Buffer.byteLength(input) < BRIEF_LIMITS.input, "the JSON fits the stdin limit");
+    }],
+  ];
+  for (const [fields, check] of cases) {
+    const c = await console_(); // a fresh Console: no single-flight or cooldown from the last create
+    const csrf = await csrfOf(c);
+    clearCalls();
+    const r = await post(c, { ...GOOD, ...fields }, { csrf });
+    assert.equal(r.status, 303, r.body.slice(0, 300));
+    const [call] = news();
+    check(JSON.parse(call.input), call.input);
+  }
+  const c = await console_();
+  const csrf = await csrfOf(c);
+  clearCalls();
+  const over = await post(c, { ...GOOD, what: "b".repeat(20001) }, { csrf });
+  assert.equal(over.status, 422);
+  assert.match(over.body, /What it is has 20,001 characters\. Shorten it to 20,000 or fewer\./);
+  assert.deepEqual(news(), []);
+});
+
+test("create: a raw field over four times the limit is refused quickly, before it is cleaned", async () => {
+  setScenario({});
+  const c = await console_();
+  const csrf = await csrfOf(c);
+  clearCalls();
+  const t = Date.now();
+  const r = await post(c, { ...GOOD, what: " ".repeat(BRIEF_LIMITS.field * 4 + 1000) + "x", c_time: " ".repeat(5000) + "x" }, { csrf });
+  assert.equal(r.status, 422);
+  assert.match(r.body, /What it is has 81,001 characters\. Shorten it to 20,000 or fewer\./);
+  assert.match(r.body, /Time has 5001 characters\. Shorten it to 150 or fewer\./);
+  assert.ok(Date.now() - t < 2000);
+  assert.deepEqual(news(), []);
 });
 
 test("create: defaults leave the look to the Product Lead (no --character, no --accent)", async () => {

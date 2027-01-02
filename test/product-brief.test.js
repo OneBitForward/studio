@@ -32,10 +32,37 @@ async function run(m, argv, extra = {}) {
 
 // ---------- the renderer ----------
 
+test("normalizeBriefText: same output as the old trailing-blank regexes, and linear on long runs of blanks and newlines", () => {
+  const old = (s) => String(s).replace(/[^\S\n]+$/gm, "").replace(/^\n+|\n+$/g, "");
+  const parts = ["a", " ", "  ", "\n", "\n\n", "\u00a0", "\u3000", "\u2003", "b c", "\ud83d\ude00", "x\u00a0 ", " \n "];
+  let seed = 7;
+  const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 2000; i++) {
+    const raw = Array.from({ length: rnd(12) }, () => parts[rnd(parts.length)]).join("");
+    // The steps before the trim, as in normalizeBriefText, so the old regexes see what they used to see.
+    const pre = raw.normalize("NFC");
+    assert.equal(normalizeBriefText(raw), old(pre), JSON.stringify(raw));
+  }
+  for (const raw of [" ".repeat(100000) + "x", "x" + " ".repeat(100000), "\n".repeat(100000) + "x", "x" + "\n".repeat(100000), "a \n".repeat(30000), "\u00a0".repeat(100000) + "x"]) {
+    const t = Date.now();
+    normalizeBriefText(raw);
+    assert.ok(Date.now() - t < 1000, `${raw.length} units took ${Date.now() - t} ms`);
+  }
+  assert.equal(normalizeBriefText(" ".repeat(100000) + "x"), " ".repeat(100000) + "x");
+});
+
+test("checkBriefFields: a raw field over four times the limit is refused before it is cleaned", () => {
+  const t = Date.now();
+  const r = checkBriefFields({ what: " ".repeat(BRIEF_LIMITS.field * 4 + 1) + "x" });
+  assert.match(r.errors[0].message, /at most 20,000/);
+  assert.ok(Date.now() - t < 200);
+  assert.deepEqual(checkBriefFields({ what: "\n".repeat(BRIEF_LIMITS.field * 4 - 1) + "x" }).errors, []);
+});
+
 test("brief fields: the keys are the template's Director headings, in order, without the title or the Product Lead's section", () => {
   assert.deepEqual(Object.values(BRIEF_FIELDS), HEADINGS.slice(0, 6));
   assert.deepEqual(sections(RAW), HEADINGS);
-  assert.equal(BRIEF_LIMITS.field, 2000);
+  assert.equal(BRIEF_LIMITS.field, 20000);
 });
 
 test("normalise: NFC, newlines as LF, controls, bidi and zero-width characters, lone surrogates and trailing spaces removed", () => {
@@ -99,9 +126,9 @@ test("fields: unknown keys, non-strings and fields over the limit are refused; t
   assert.match(checkBriefFields({ what: 3 }).errors[0].message, /must be a string/);
   for (const bad of [null, [], "x", 1]) assert.equal(checkBriefFields(bad).errors.length, 1);
   const emoji = "\u{1f600}".repeat(BRIEF_LIMITS.field);
-  assert.deepEqual(checkBriefFields({ what: emoji }).errors, [], "2000 astral characters are 2000, not 4000");
-  assert.match(checkBriefFields({ what: `${emoji}x` }).errors[0].message, /2001 characters; at most 2000/);
-  assert.deepEqual(checkBriefFields({ what: `${"a".repeat(2000)}\u200b\u200b   \n\n` }).errors, [], "counted after normalisation");
+  assert.deepEqual(checkBriefFields({ what: emoji }).errors, [], "20,000 astral characters are 20,000, not 40,000");
+  assert.match(checkBriefFields({ what: `${emoji}x` }).errors[0].message, /20001 characters; at most 20000/);
+  assert.deepEqual(checkBriefFields({ what: `${"a".repeat(20000)}\u200b\u200b   \n\n` }).errors, [], "counted after normalisation");
   // Every field at its limit, with the worst case for the escape, stays far under the file limit.
   const worst = Object.fromEntries(Object.keys(BRIEF_FIELDS).map((k) => [k, "#\n".repeat(1000).trim() + "\u{1f600}"]));
   const { fields, errors } = checkBriefFields(worst);
@@ -153,7 +180,7 @@ test("new --brief-stdin: refuses when the kickoff worktree exists, and never tou
 
 test("new --brief-stdin: bad input changes nothing: unknown key, empty, too long, not JSON", async () => {
   const m = monorepo();
-  for (const [input, re] of [['{"what": "x", "title": "y"}', /unknown brief key title/], ["{}", /every section is empty/], [JSON.stringify({ what: "a".repeat(2001) }), /at most 2000/], ["nope", /not JSON/]]) {
+  for (const [input, re] of [['{"what": "x", "title": "y"}', /unknown brief key title/], ["{}", /every section is empty/], [JSON.stringify({ what: "a".repeat(20001) }), /at most 20000/], ["nope", /not JSON/]]) {
     const r = await run(m, ["new", "pantry", "--brief-stdin"], { stdin: stdin(input) });
     assert.equal(r.code, 2, input);
     assert.match(r.err, re);

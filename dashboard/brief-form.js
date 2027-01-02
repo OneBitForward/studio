@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { layout, titlebar, cliCommand } from "./pages.js";
 import { esc, icon, codeBlock, callout } from "./ui.js";
-import { BRIEF_FIELDS, BRIEF_LIMITS, TEMPLATES, briefFromInput, homeAsTilde, normalizeBriefText, render, titleOf, validateName } from "../lib/product.js";
+import { BRIEF_FIELDS, BRIEF_LIMITS, BRIEF_RAW_MAX, TEMPLATES, briefFromInput, homeAsTilde, normalizeBriefText, render, titleOf, validateName } from "../lib/product.js";
 import { NAME_RE } from "../lib/product-check.js";
 
 export const NEW_PRODUCT = "/products/new";
@@ -34,6 +34,7 @@ const MAX_PLATFORMS = PLATFORMS.length;
 export const OUTPUT_LIMIT = 2000;
 
 const points = (s) => [...s].length;
+const fmt = (n) => n.toLocaleString("en-US");
 // oneLine: a constraint input is one line; a forged POST with line breaks gets spaces instead.
 const oneLine = (s) => normalizeBriefText(String(s ?? "").replace(/[\r\n\u2028\u2029]+/g, " ")).trim();
 
@@ -103,13 +104,21 @@ export function checkForm(v, looks, templates = TEMPLATES) {
   }
   const brief = {};
   for (const [key] of TEXT_FIELDS) {
+    if (String(v[key] ?? "").length > BRIEF_RAW_MAX) {
+      err(key, `${BRIEF_FIELDS[key]} has ${String(v[key]).length.toLocaleString("en-US")} characters. Shorten it to ${fmt(BRIEF_LIMITS.field)} or fewer.`);
+      continue;
+    }
     const text = normalizeBriefText(v[key]);
-    if (points(text) > BRIEF_LIMITS.field) err(key, `${BRIEF_FIELDS[key]} has ${points(text)} characters. Shorten it to ${BRIEF_LIMITS.field} or fewer.`);
+    if (points(text) > BRIEF_LIMITS.field) err(key, `${BRIEF_FIELDS[key]} has ${fmt(points(text))} characters. Shorten it to ${fmt(BRIEF_LIMITS.field)} or fewer.`);
     else if (text) brief[key] = text;
   }
   if (!brief.what && !errors.some((e) => e.field === "what")) err("what", "Write what the product is, in a sentence or two.");
   const labels = { c_time: "Time", c_collect: "Data that may be collected", c_never: "Data that must not be collected", c_other: "The other platform", c_ruled: "Ruled out" };
   for (const [key, max] of Object.entries(CONSTRAINT_LIMITS)) {
+    if (String(v[key] ?? "").length > 4 * max) {
+      err(key, `${labels[key]} has ${String(v[key]).length} characters. Shorten it to ${max} or fewer.`);
+      continue;
+    }
     const n = points(oneLine(v[key]));
     if (n > max) err(key, `${labels[key]} has ${n} characters. Shorten it to ${max} or fewer.`);
   }
@@ -195,7 +204,7 @@ function textArea(k, help, rows, v, errors, { required = false } = {}) {
 <label class="ob-field__label" for="${fid(k)}">${esc(BRIEF_FIELDS[k])}${required ? "" : ' <span class="ob-field__optional">(optional)</span>'}</label>
 <textarea class="ob-textarea" id="${fid(k)}" name="${k}" rows="${rows}" autocomplete="off"${required ? " required" : ""}${aria(k, errors)}>
 ${esc(v[k])}</textarea>
-<p class="ob-field__hint" id="${fid(k)}-hint">${esc(help)} Up to ${BRIEF_LIMITS.field} characters.</p>
+<p class="ob-field__hint" id="${fid(k)}-hint">${esc(help)} Up to ${fmt(BRIEF_LIMITS.field)} characters.</p>
 ${fieldError(k, errors)}</div>`;
 }
 

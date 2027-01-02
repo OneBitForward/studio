@@ -19,7 +19,7 @@ import { normaliseUrl } from "../lib/web-policy.js";
 
 const ESC_COST = { "&": 5, "<": 4, ">": 4, '"': 6, "'": 5 };
 const MAX_LINKS = 500;
-const HARD_SOURCE = 500000;
+const HARD_SOURCE = 1024 * 1024; // at least lib/product-docs.js DOC_MAX: every document the reader accepts is shown in full
 const LABEL_MAX = 200;
 const TARGET_MAX = 300;
 const LIST_DEPTH = 4;
