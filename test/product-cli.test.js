@@ -237,8 +237,22 @@ test("new: refusals say exactly how to fix them", async (t) => {
     g(other, "add", "-A");
     g(other, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "x");
     g(other, "push", "--quiet", "origin", "main");
-    await refuse(m, ["new", "pantry", "--accent", "violet"], /is behind origin\/main. Run: git -C '.*' pull --ff-only/);
-    g(m.dir, "pull", "--quiet", "--ff-only");
+    // behind only: fast-forwarded, one line says so, and the product is created
+    // (a modified tracked file is refused above as local changes; a conflicting untracked file stops the fast-forward)
+    write(m.dir, { "x.txt": "mine" });
+    const before = g(m.dir, "rev-parse", "HEAD");
+    await refuse(m, ["new", "pantry", "--accent", "violet"], /could not be fast-forwarded/);
+    assert.equal(g(m.dir, "rev-parse", "HEAD"), before, "nothing changed");
+    assert.equal(readFileSync(join(m.dir, "x.txt"), "utf8"), "mine");
+    rmSync(join(m.dir, "x.txt"));
+    write(m.dir, { "unrelated.txt": "keep" });
+    const r = await run(m, ["new", "pantry", "--accent", "violet"]);
+    assert.match(r.out, /updated .* to origin\/main \(1 commit\)/, r.out + r.err);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(readFileSync(join(m.dir, "unrelated.txt"), "utf8"), "keep");
+    g(m.dir, "worktree", "remove", "--force", join(m.dir, ".claude", "worktrees", "product-pantry"));
+    g(m.dir, "branch", "-D", "product/pantry-kickoff");
+    rmSync(join(m.dir, "unrelated.txt"));
     write(m.dir, { "y.txt": "y" });
     g(m.dir, "add", "-A");
     g(m.dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "y");
