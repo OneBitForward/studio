@@ -63,7 +63,7 @@ test("page: hero, legend, diagram, stage sections, products, loops, channels and
   assert.match(prod, /<a class="ob-button ob-button--primary" href="\/products\/new">[^]*?New product<\/a>/);
   assert.match(prod, /<li class="lc-track__step is-current" aria-current="step"><a href="\/lifecycle#stage-spec">/);
   assert.match(prod, /<li class="lc-track__step is-done"><a href="\/lifecycle#stage-brief"/);
-  assert.match(prod, /<p class="lc-waiting is-you">Answer the Spec and prototype approval question on the Questions page\.<\/p>\n<div class="lc-next"><a class="ob-button ob-button--primary" href="\/questions">Open Questions<\/a><\/div>/);
+  assert.match(prod, /<p class="lc-waiting is-you">Next: answer the Spec and prototype approval question on the Questions page\.<\/p>\n<div class="lc-next"><a class="ob-button ob-button--primary" href="\/questions">Open Questions<\/a><\/div>/);
   assert.match(prod, /In its kickoff working copy, on the branch product\/pantry-kickoff/);
 });
 

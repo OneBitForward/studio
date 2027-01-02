@@ -1107,7 +1107,15 @@ export function createServer({
     // Research started a moment ago from the Start research page: that product's card clears its guidance draft.
     const startedName = url.searchParams.get("done") === "research-started" ? url.searchParams.get("product") : null;
     const researchStarted = typeof startedName === "string" && NAME_RE.test(startedName) && !startedName.includes("--") ? startedName : undefined;
-    return html(200, productsPage(model, products, { ...ctx, ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), remoteNotes: readRemoteNotes(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
+    // Start refused at the session limit a moment ago: the card of that product says what runs and where to go.
+    const capName = url.searchParams.get("done") === "product-lead-cap" ? url.searchParams.get("product") : null;
+    const cap = typeof capName === "string" && NAME_RE.test(capName) ? failures.get(capName) : undefined;
+    // Only when that product's card is rendered: otherwise the page keeps the toast with the reason.
+    const cardShown = products.state === "ok" && products.products?.some((x) => x.name === capName);
+    const limit = cardShown && cap && cap.code === "product-lead-cap" && Date.now() - cap.at < FAILURE_MS
+      ? { name: capName, max: cap.max, line: cap.line, running: (readSessionList(sessionList) ?? []).filter((x) => x.state !== "ended" && x.name !== capName).map((x) => x.name) }
+      : null;
+    return html(200, productsPage(model, products, { ...ctx, ...(limit ? { limit, toast: "", toastDetail: "" } : {}), ...(researchStarted ? { researchStarted } : {}), needs: needs(), leads: readLeads(sessionList), died: diedLines(), webUse: readWebUse(sessionList), remoteNotes: readRemoteNotes(sessionList), ...(made ? { createdName: made.name } : {}), ...(costs ? { costs } : {}), ...(research ? { research } : {}) }, readSessions(sessionList), readGuards(sessionList), readRemoteControl(sessionList)));
   }
 
   // docProducts: the products with a Product Lead record (the Product Lead asks their questions) -> the repository it
@@ -1275,7 +1283,7 @@ export function createServer({
       }
       const noRemote = r.code === 0 && out?.ok === true && out.remote === false && typeof out.remoteNote === "string" && out.remoteNote !== "";
       done = r.code === 0 && out?.ok === true ? (out.remoteControl === "requested" ? "product-lead-started-remote" : noRemote ? "product-lead-started-no-remote" : "product-lead-started") : (out && Object.hasOwn(START_TOASTS, out.code) ? START_TOASTS[out.code] : "product-lead-failed");
-      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now() });
+      if (ERROR_TOASTS.has(done)) failures.set(name, { code: done, line: failureLine(r, out), at: Date.now(), ...(done === "product-lead-cap" ? { max: Number(/at most (\d+) may/.exec(String(out?.message ?? ""))?.[1]) || undefined } : {}) });
       // Remote Control was on only by default and could not be used: the toast says why (the start's own note).
       else if (done === "product-lead-started-no-remote") failures.set(name, { code: done, line: failureLine(r, { message: out.remoteNote }), at: Date.now() });
     } else if (url.pathname === PRODUCT_LEAD_ACCEPT) {

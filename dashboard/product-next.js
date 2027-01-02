@@ -62,8 +62,9 @@ export const isLive = (lead) => LIVE.has(lead.state);
  *   { type: "status" }                  the product's files cannot be read or verified: its stage table command
  *   { type: "attach", why }             the Product Lead waits at its terminal (why: "trust", "guard" or "input")
  *   { type: "question", ref }           a question waits for the Director (ref: the open approval question, or null)
- *   { type: "research" }                the latest research run failed (researchFailed), in a kickoff working copy,
- *                                       with no session waiting and no question open: Run research again
+ *   { type: "research" }                the latest research run failed (researchFailed), or Validation is reached and
+ *                                       research never ran, in a kickoff working copy, with no session running and no
+ *                                       question open: Run research (again)
  *   { type: "start", again, command }   no session, or it ended (or the list is unreadable), and work remains, in a
  *                                       kickoff working copy only; command: show the terminal command under the button
  *                                       (it ended at once, or the session list cannot be trusted)
@@ -74,24 +75,35 @@ export const isLive = (lead) => LIVE.has(lead.state);
 export function nextAction(p, w, lead, research) {
   const running = isLive(lead);
   if (p.status !== "ok" || w.unverified) return { primary: { type: "status" }, line: w.text };
-  if (lead.state === "trust") return { primary: { type: "attach", why: "trust" }, line: "The Product Lead started. It shows Claude Code's folder-trust question first: attach and answer it." };
-  if (lead.state === "waiting") return { primary: { type: "attach", why: lead.guard ? "guard" : "input" }, line: "The Product Lead is waiting for you at its terminal." };
+  if (lead.state === "trust") return { primary: { type: "attach", why: "trust" }, line: "Next: attach and answer Claude Code's folder-trust question." };
+  if (lead.state === "waiting") return { primary: { type: "attach", why: lead.guard ? "guard" : "input" }, line: "Next: attach to the Product Lead. It is waiting for you." };
   const ref = openRef(p);
   if (w.you || ref) {
-    const text = w.you ? w.text : `${w.text} ${ref} waits for your answer.`;
+    const text = `Next: ${(w.you ? w.text : `${w.text} ${ref} waits for your answer.`).replace(/^./, (c) => c.toLowerCase())}`;
     return { primary: { type: "question", ref }, line: running || lead.state === "unknown" ? text : `${text} No Product Lead is running.` };
   }
   if (w.final) return { primary: null, line: w.text };
-  if (p.location === "kickoff" && researchFailed(research)) return { primary: { type: "research" }, line: "The latest market research did not finish with a usable document. Run it again." };
+  // Never in stage 1 Brief: the research is a Validation step there, so the next step is the Product Lead's state.
+  if (p.location === "kickoff" && p.current !== "Brief" && researchFailed(research)) return { primary: { type: "research" }, line: "Next: run the market research again (Validation). The last run did not finish." };
+  // Validation, research never run, nobody working on it: the research is the step (it is also what the Product Lead
+  // starts by itself when it runs).
+  if (p.location === "kickoff" && p.current === "Validation" && research === null && !running && lead.state !== "starting" && lead.state !== "unknown" && p.stages.find((x) => x.stage === "Validation")?.state !== "stopped") return { primary: { type: "research" }, line: "Next: run the market research. It is the first step of Validation." };
   if (lead.state === "starting") return { primary: null, line: "The Product Lead is starting." };
-  if (lead.state === "unknown") return { primary: p.location === "kickoff" ? { type: "start", again: false, command: true } : null, line: `${stageLine(p, w)} Its Product Lead session could not be read.` };
+  if (lead.state === "unknown") return { primary: p.location === "kickoff" ? { type: "start", again: false, command: true } : null, line: `${stageLine(p, w)} Its Product Lead session could not be read.${p.location === "kickoff" ? " Next: start the Product Lead." : ""}` };
   if (!running) {
+    const go = p.location === "kickoff" ? " Next: start the Product Lead again." : "";
     const line = lead.state === "ended"
-      ? (lead.atOnce ? "The Product Lead exited before it began work." : "The Product Lead exited.")
-      : `${stageLine(p, w)} No Product Lead is running.`;
+      ? `${lead.atOnce ? "The Product Lead exited before it began work." : "The Product Lead exited."}${go}`
+      : p.location === "kickoff" ? `Next: start the Product Lead. ${startWhy(p)}` : `${stageLine(p, w)} No Product Lead is running.`;
     return { primary: p.location === "kickoff" ? { type: "start", again: lead.state === "ended", command: lead.state === "ended" && lead.atOnce === true } : null, line };
   }
   return { primary: null, line: w.text };
+}
+
+// startWhy: what the Product Lead does when it starts, for the line above Start (short, by stage).
+function startWhy(p) {
+  if (p.current === "Brief") return "It reviews your brief with you.";
+  return `It picks up ${p.current}.`;
 }
 
 // stageLine: where the product stands, without saying who works on it (for when no Product Lead runs, or that is

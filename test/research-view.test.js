@@ -45,7 +45,7 @@ test("card: running, done (with the view link), failed, never run; the button wi
   assert.match(parts.controls, /<a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research<\/a>[^]*Sends searches about the market to Anthropic[^]*Anthropic&#39;s web search[^]*Or at a terminal/);
   assert.deepEqual(researchBlock(P, undefined, ctx), { line: "", controls: "", button: "", note: "", command: "", stop: "", view: "", viewNote: "" }, "no state folder: no block");
   const none = rb(P, null, ctx);
-  assert.match(none, /<p class="small lc-research-line" id="research-pantry"><strong>Market research:<\/strong> not run yet/);
+  assert.match(none, /<p class="small lc-research-line" id="research-pantry"><strong>Validation: market research<\/strong><br> not run yet/);
   assert.match(none, /href="\/products\/research\/new\?name=pantry">Run research</, "Run research leads to the Start research page (guidance first)");
   assert.doesNotMatch(none, /<form/, "the card itself starts nothing");
   assert.ok(none.includes(PRIVACY.replace(/'/g, "&#39;")));
@@ -294,7 +294,7 @@ test("Products card: a failed research run makes Run research again the one main
     assert.equal((page.match(/href="\/products\/research\/new\?name=pantry"/g) ?? []).length, 1, "once on the card");
     assert.match(main, /Research failed/);
     assert.doesNotMatch(main, /Research done|recommendation <strong>/);
-    assert.match(main, /did not finish with a usable document\. Run it again\./);
+    assert.match(main, /Next: run the market research again \(Validation\)\. The last run did not finish\./);
   }
   assert.match(card(legacy), /failed: the research read no sources/);
   // With no session running either, research still leads (not Start the Product Lead).
@@ -342,10 +342,10 @@ test("Products card: failed research while the Product Lead waits keeps one seco
     const at = page.search(/<details class="lc-more"><summary>(?:More|Terminal commands)<\/summary>/);
     const main = page.slice(0, at);
     const more = page.slice(at);
-    assert.match(main, /waiting for you at its terminal/);
+    assert.match(main, /Next: attach to the Product Lead\. It is waiting for you\./);
     assert.equal(count(page), 1, "once on the card");
     assert.equal(count(main), 1, "outside More");
-    assert.match(main, /Market research:[^]*<a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
+    assert.match(main, /Validation: market research[^]*<a class="ob-button ob-button--secondary" href="\/products\/research\/new\?name=pantry">Run research again</);
     assert.doesNotMatch(page, /ob-button--primary" href="\/products\/research\/new[^"]*">Run research/);
     const acts = /<div class="lc-actions">[^]*?<\/div>\n/.exec(main)?.[0] ?? main;
     assert.ok(main.indexOf("Sends searches") < main.indexOf('<div class="lc-stop">'), "Stop is after the research button and its privacy line, on its own line");
@@ -384,4 +384,54 @@ test("the legacy done record with no page read: status, show and the Validation 
   // A done record that read pages is unchanged.
   S.writeStatus(st, "pantry", { state: "done", recommendation: "go", fetches: 2 });
   assert.equal(S.readStatus(st, "pantry").state, "done");
+});
+
+test("Products card in stage 1 Brief: no research button, note, disclosure or line; an existing result and View research stay", () => {
+  const brief = { ...P, current: "Brief", stages: [{ stage: "Brief", state: "in progress" }, { stage: "Validation", state: "not started" }] };
+  const ctx = { cli: "studio", csrf: "t" };
+  const card = (research, p = brief) => {
+    const html = productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [p] }), timedOut: false }), { ...ctx, research: new Map([["pantry", research]]) }, new Map());
+    const start = html.indexOf('<li class="ob-card ob-card__body lc-product" id="product-pantry"');
+    return html.slice(start, html.indexOf("\n</li>", start));
+  };
+  const never = card(null);
+  assert.doesNotMatch(never, /Run research|Sends searches|What is sent|Market research|market research|research\/new|Usually run after/);
+  assert.equal((never.match(/ob-button--primary/g) ?? []).length, 1, "exactly one primary button: Start the Product Lead");
+  assert.match(never, />Start the Product Lead</);
+  assert.match(never, /studio product research pantry/, "the terminal command stays");
+  // Research that exists already (run earlier or from the terminal): the result and View research, no run button.
+  const had = card({ state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 });
+  assert.match(had, /Validation: market research<\/strong><br> done 2026-12-31 10:00 UTC, recommendation <strong>go<\/strong>/);
+  assert.match(had, /href="\/products\/research\?name=pantry">View research</);
+  assert.doesNotMatch(had, /research\/new|Run research|Sends searches|What is sent/);
+  assert.equal((had.match(/ob-button--primary/g) ?? []).length, 1, "Start stays the one primary; View research is secondary");
+  // Stage 2 Validation, never run: research is the next step, labelled Validation, with the one primary button.
+  const validation = card(null, { ...brief, current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "in progress" }] });
+  assert.match(validation, /Next: run the market research\. It is the first step of Validation\.[^]*<a class="ob-button ob-button--primary" href="\/products\/research\/new\?name=pantry">Run research<\/a>/);
+  assert.match(validation, /Validation: market research<\/strong><br> not run yet/);
+  assert.equal((validation.match(/ob-button--primary/g) ?? []).length, 1);
+  assert.match(validation, /What is sent/);
+  // Research done in Validation, a question waiting: one primary (the question), research secondary.
+  const done = card({ state: "done", finishedAt: "2026-12-31T10:00:00.000Z", recommendation: "go", fetches: 3 }, { ...brief, current: "Validation", stages: [{ stage: "Brief", state: "done" }, { stage: "Validation", state: "waiting for Director" }], approvals: { validation: { state: "not-approved", open: [{ ref: "Q-7", drifted: false }] } } });
+  assert.match(done, /Next: read the research and answer go, no-go or change direction on the Questions page\./);
+  assert.equal((done.match(/ob-button--primary/g) ?? []).length, 1);
+  assert.match(done, /ob-button--primary" href="\/questions#q-Q-7-h">Answer Q-7</);
+  assert.match(done, /ob-button--secondary" href="\/products\/research\?name=pantry">View research</);
+});
+
+test("Products card in stage 1 Brief with failed or stopped research: the line is the Product Lead's state and one primary button exists", () => {
+  const brief = { ...P, current: "Brief", stages: [{ stage: "Brief", state: "in progress" }, { stage: "Validation", state: "not started" }] };
+  const card = (research, sessions) => {
+    const html = productsPage(MODEL, readProducts({ code: 0, stdout: JSON.stringify({ ok: true, repo: "acme/platform", products: [brief] }), timedOut: false }), { cli: "studio", csrf: "t", research: new Map([["pantry", research]]), leads: sessions }, sessions ? new Map([["pantry", "running"]]) : new Map());
+    const start = html.indexOf('<li class="ob-card ob-card__body lc-product" id="product-pantry"');
+    return html.slice(start, html.indexOf("\n</li>", start));
+  };
+  for (const r of [{ state: "failed", reason: "stalled", message: "no activity" }, { state: "stopped", finishedAt: "2026-12-31T10:00:00.000Z" }]) {
+    const idle = card(r);
+    assert.match(idle, /Next: start the Product Lead\. It reviews your brief with you\./);
+    assert.doesNotMatch(idle, /run the market research|research\/new|Run research/);
+    assert.equal((idle.match(/ob-button--primary/g) ?? []).length, 1);
+    assert.match(idle, /ob-button--primary">Start the Product Lead</);
+    assert.match(idle, /Research failed/, "the failed result is still shown as information");
+  }
 });
