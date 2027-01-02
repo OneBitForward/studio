@@ -372,7 +372,7 @@ function editableSetting(row, ctx, models) {
   if (kind === "timerange") notes.push("Leave both empty to turn quiet hours off. Blockers and approvals still reach you.");
   const labelFor = kind === "timerange" ? "" : ` for="v-${esc(row.key)}"`;
   const label = kind === "timerange" ? `<p class="ob-field__label" id="l-${esc(row.key)}">${esc(row.description)}</p>` : `<label class="ob-field__label"${labelFor}>${esc(row.description)}</label>`;
-  return `<li class="ob-card studio-setting">
+  return `<li class="ob-card studio-setting" id="setting-${esc(row.key)}">
 <form method="post" action="/settings" class="ob-card__body studio-setting__form"${confirm ? ` data-confirm="${esc(confirm)}"` : ""}>
 <input type="hidden" name="csrf" value="${esc(ctx.csrf)}"><input type="hidden" name="key" value="${esc(row.key)}">
 <div class="ob-field"${kind === "timerange" ? ` role="group" aria-labelledby="l-${esc(row.key)}"` : ""}>
@@ -389,7 +389,7 @@ function terminalSetting(row, ctx) {
   const how = row.key === "STUDIO_REPOS"
     ? `<p class="ob-text-secondary">Not editable here because it is security-relevant. Managed repositories change only from the terminal:</p>${codeBlock(cliCommand(ctx, "repo add owner/name"), { label: "Add a repository" })}${codeBlock(cliCommand(ctx, "repo remove owner/name"), { label: "Remove a repository" })}`
     : `<p class="ob-text-secondary">Not editable here because it is security-relevant. Set it from the terminal with this command:</p>${codeBlock(cliCommand(ctx, `config set ${row.key} VALUE`), { label: "Change this setting" })}`;
-  return `<li class="ob-card studio-locked">
+  return `<li class="ob-card studio-locked" id="setting-${esc(row.key)}">
 <header class="ob-card__header"><h3 class="ob-card__title"><code>${esc(row.key)}</code></h3>${badge("info", "Terminal only")}</header>
 <div class="ob-card__body ob-stack">
 <p>${esc(row.description)}</p>

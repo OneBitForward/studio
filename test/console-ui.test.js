@@ -724,7 +724,7 @@ test("rule (f): version line says up to date, or how to update with a copyable c
 test("rule (g): every read-only setting says why, next to it, with the terminal command", async () => {
   const html = (await request("/settings")).body;
   for (const key of ["STUDIO_SECRETS", "STUDIO_REPOS"]) {
-    const card = new RegExp(`<li class="ob-card studio-locked">\\n<header class="ob-card__header"><h3 class="ob-card__title"><code>${key}</code></h3>[^]*?</li>`).exec(html)[0];
+    const card = new RegExp(`<li class="ob-card studio-locked" id="setting-${key}">\\n<header class="ob-card__header"><h3 class="ob-card__title"><code>${key}</code></h3>[^]*?</li>`).exec(html)[0];
     assert.match(card, /Not editable here because it is security-relevant/);
     assert.match(card, CMD("[^<]*bin\\/studio (config set STUDIO_SECRETS VALUE|repo add owner\\/name)"));
     assert.ok(!card.includes('name="value"'));

@@ -39,7 +39,7 @@ test("card: the session's status badge, one next action from its state, the seco
   assert.doesNotMatch(more("meals"), /Stop the Product Lead/);
   // Started, no hook yet: the folder-trust question, so the attach command leads.
   assert.match(lead("fresh"), /Waiting for you/);
-  assert.match(card("fresh"), /folder-trust question first[^]*<div class="lc-next">[^]*studio product attach fresh[^]*<summary>More info<\/summary>[^]*trust the folder/);
+  assert.match(card("fresh"), /Next: attach and answer Claude Code&#39;s folder-trust question\.[^]*<div class="lc-next">[^]*studio product attach fresh[^]*<summary>More info<\/summary>[^]*trust the folder/);
   // Just started (no hook yet, a few seconds ago): Starting, no folder-trust wording, attach under More.
   const justNow = productsPage(MODEL, readProducts(ok([PRODUCT("fresh")])), { cli: "studio", csrf: "t", now: Date.parse(T) + 5_000, leads: readLeads(sess([{ name: "fresh", started: T, state: "running", quiet: true }])) }, new Map([["fresh", "running"]]));
   assert.match(justNow, /<span class="ob-badge">[^]*Starting<\/span>/);
@@ -51,7 +51,9 @@ test("card: the session's status badge, one next action from its state, the seco
   assert.doesNotMatch(card("gone"), />Start the Product Lead again<\/button><\/form><div class="ob-command/, "an ordinary exit keeps it under More info");
   // Not running: Start the Product Lead leads, the terminal command and the explanations are under More info.
   assert.match(lead("notes"), /<span class="ob-badge">[^]*Not running<\/span><\/p>/);
-  assert.match(card("notes"), /<p class="lc-waiting is-you">Brief is in progress\. No Product Lead is running\.<\/p>/, "never says it works when no session runs");
+  assert.match(card("notes"), /<p class="lc-waiting is-you">Next: start the Product Lead\. It reviews your brief with you\.<\/p>/, "never says it works when no session runs");
+  assert.equal((card("notes").match(/ob-button--primary/g) ?? []).length, 1, "exactly one primary button");
+  assert.doesNotMatch(card("notes"), /Run research|What is sent|Market research|Validation: market research/, "no research action or line in stage 1 Brief");
   assert.match(next("notes"), /^<div class="lc-next"><form method="post" action="\/products\/lead\/start"[^]*>Start the Product Lead<\/button><\/form><details class="lc-more"><summary>More info<\/summary>[^]*folder-trust[^]*studio product start notes/);
   assert.doesNotMatch(card("notes"), /product attach|>Stop the Product Lead</);
   // In the main checkout there is no kickoff copy to start in.
@@ -134,7 +136,7 @@ test("start and stop: POST with the CSRF token runs the fixed command and answer
   const cases = [
     [{ ok: true, session: "studio-product-pantry" }, "product-lead-started", /Start requested\. The product&#39;s card shows what the Product Lead is doing now\./],
     [{ ok: false, code: "brief-template", message: "the brief is still the template: <script>" }, "product-lead-brief", /fill in the brief first/],
-    [{ ok: false, code: "cap", message: "x" }, "product-lead-cap", /most Product Lead sessions allowed/],
+    [{ ok: false, code: "cap", message: "x" }, "product-lead-cap", /Only 1 Product Lead may run at a time and all of them are running[^]*href="\/settings#setting-STUDIO_PRODUCT_LEAD_MAX_SESSIONS"[^]*What studio printed/],
     [{ ok: false, code: "running", message: "x" }, "product-lead-running", /already running/],
     [{ ok: false, code: "no-subscription", message: "x" }, "product-lead-login", /not signed in with a subscription/],
     [{ ok: false, code: "user-allow", message: "x" }, "product-lead-user-allow", /user settings allow tools beyond MCP/],
@@ -178,7 +180,7 @@ test("start: the redirect lands on the card, which shows the session as it is no
     const page = await request(r.headers.location.split("#")[0]);
     assert.match(page.body, /id="product-pantry"/);
     assert.match(page.body, /Waiting for you<\/span><span class="muted small"> since 2025-12-31 10:00 UTC/);
-    assert.match(page.body, /folder-trust question first: attach and answer it\.[^]*<p class="small">Choose Yes: Claude Code's cursor starts on No, exit\.<\/p>[^]*studio product attach pantry/);
+    assert.match(page.body, /Next: attach and answer Claude Code&#39;s folder-trust question\.[^]*<p class="small">Choose Yes: Claude Code's cursor starts on No, exit\.<\/p>[^]*studio product attach pantry/);
     // It died at once: the card says so, and Start again is the action.
     writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ name: "pantry", started: "2025-12-31T10:00:00.000Z", state: "ended", quiet: true }]));
     writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "died", message: "The Product Lead session ended at once: Error: bad flag <b>" }));
@@ -224,7 +226,18 @@ const toastOf = (body) => {
   // A refusal with a fixed toast gets its line after it.
   writeFileSync(join(dir, "start.json"), JSON.stringify({ ok: false, code: "cap", message: "1 Product Lead session is running and at most 1 may run at once" }));
   const c = await request("/products/lead/start", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });
-  assert.match(toastOf((await request(c.headers.location.split("#")[0])).body)[3], /already running\. It said: 1 Product Lead session is running/);
+  // The session limit is no toast: the card says what runs, links to it and to the setting, and keeps the output behind a disclosure.
+  writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ name: "reminders", started: "2025-12-31T10:00:00.000Z", state: "running" }]));
+  const cp = (await request(c.headers.location.split("#")[0])).body;
+  assert.doesNotMatch(cp, /ob-toast__message/);
+  const note = /<div class="ob-callout ob-callout--warning"[^]*?<\/div><\/div>/.exec(cp)[0];
+  assert.match(note, /Only 1 Product Lead may run at a time and <code>reminders<\/code> is running\./);
+  assert.match(note, /<a class="ob-link" href="\/products#product-reminders">Open reminders to stop it<\/a>/);
+  assert.match(note, /<a class="ob-link" href="\/settings#setting-STUDIO_PRODUCT_LEAD_MAX_SESSIONS">Raise the limit in Settings \(1 to 4\)<\/a>/);
+  assert.match(note, /<summary>What studio printed<\/summary>[^]*1 Product Lead session is running and at most 1 may run at once/);
+  assert.equal((/<li class="ob-card ob-card__body lc-product"[^]*?\n<\/li>/.exec(cp)[0].match(/ob-button--primary/g) ?? []).length, 1, "one primary button on the card");
+  assert.doesNotMatch(note, /<form/, "no control stops another product's session");
+  writeFileSync(join(dir, "sessions.json"), "[]");
   // Stop that fails: its last line of output (stderr).
   writeFileSync(join(dir, "stop.code"), "1");
   const st = await request("/products/lead/stop", { method: "POST", headers: origin(), body: `csrf=${csrf}&name=pantry` });

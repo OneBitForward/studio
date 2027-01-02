@@ -32,8 +32,9 @@ test("leadStatus: unknown, none, starting, trust (no hook 20 s after start), wai
 test("just created, no session: Start the Product Lead, and the line does not claim it works", () => {
   const d = decide(P(), undefined);
   assert.deepEqual(d.primary, { type: "start", again: false, command: false });
-  assert.equal(d.line, "Brief is in progress. No Product Lead is running.");
-  assert.equal(decide(P({ stages: stagesOf(["not started"]) }), undefined).line, "Brief is next. No Product Lead is running.");
+  assert.equal(d.line, "Next: start the Product Lead. It reviews your brief with you.");
+  assert.equal(decide(P({ stages: stagesOf(["not started"]) }), undefined).line, "Next: start the Product Lead. It reviews your brief with you.");
+  assert.equal(decide(P({ current: "Spec and prototype", stages: stagesOf(["done", "done", "in progress"]) }), undefined).line, "Next: start the Product Lead. It picks up Spec and prototype.");
   assert.equal(decide(P({ location: "main" }), undefined).primary, null, "no kickoff working copy to start in");
 });
 
@@ -43,7 +44,7 @@ test("started, no hook has fired yet: Starting for 20 s, then the folder-trust q
   assert.equal(early.line, "The Product Lead is starting.");
   const d = decide(P(), { state: "running", started: T, quiet: true });
   assert.deepEqual(d.primary, { type: "attach", why: "trust" });
-  assert.match(d.line, /folder-trust question/);
+  assert.equal(d.line, "Next: attach and answer Claude Code's folder-trust question.");
 });
 
 test("waiting at its terminal: attach, with why (the checks guard, or input)", () => {
@@ -59,7 +60,7 @@ test("waiting at its terminal: attach, with why (the checks guard, or input)", (
 test("a question waits for the Director: the link to it (the open approval question when the list names one)", () => {
   const brief = decide(P({ stages: stagesOf(["waiting for Director"]) }), { state: "running", started: T });
   assert.deepEqual(brief.primary, { type: "question", ref: null });
-  assert.match(brief.line, /Answer the Product Lead's questions about the brief/);
+  assert.equal(brief.line, "Next: answer the Product Lead's questions about the brief on the Questions page.");
   const spec = P({ current: "Spec and prototype", stages: stagesOf(["done", "approved", "waiting for Director"]), approvals: { spec: { state: "not-approved", open: [{ ref: "Q-12", drifted: false }] } } });
   assert.deepEqual(decide(spec, { state: "running", started: T }).primary, { type: "question", ref: "Q-12" });
   // No session: answering still comes first; the line says no Product Lead runs.
@@ -79,15 +80,15 @@ test("running, nothing needed from the Director: no action, a plain state line",
 test("ended: start it again; ended at once says it exited before it began", () => {
   assert.deepEqual(decide(P(), { state: "ended", started: T }).primary, { type: "start", again: true, command: false });
   assert.deepEqual(decide(P(), { state: "ended", started: T, quiet: true }).primary, { type: "start", again: true, command: true }, "it ended at once: the terminal command in view");
-  assert.equal(decide(P(), { state: "ended", started: T }).line, "The Product Lead exited.");
-  assert.equal(decide(P(), { state: "ended", started: T, quiet: true }).line, "The Product Lead exited before it began work.");
+  assert.equal(decide(P(), { state: "ended", started: T }).line, "The Product Lead exited. Next: start the Product Lead again.");
+  assert.equal(decide(P(), { state: "ended", started: T, quiet: true }).line, "The Product Lead exited before it began work. Next: start the Product Lead again.");
 });
 
 test("sessions unknown: Start with the terminal command in view (Codex review), and the line says so instead of guessing", () => {
   const d = decide(P(), undefined, false);
   assert.deepEqual(d.primary, { type: "start", again: false, command: true });
   assert.equal(decide(P({ location: "main" }), undefined, false).primary, null);
-  assert.equal(d.line, "Brief is in progress. Its Product Lead session could not be read.");
+  assert.equal(d.line, "Brief is in progress. Its Product Lead session could not be read. Next: start the Product Lead.");
 });
 
 test("files unreadable or approval not verified: the stage table command; stopped or launched: nothing to do", () => {
@@ -118,7 +119,7 @@ test("research failed: Run research again is the one main action, unless a sessi
     for (const entry of [{ state: "running", started: T }, undefined, { state: "ended", started: T }]) {
       const d = run(V, entry, r);
       assert.deepEqual(d.primary, { type: "research" }, `${JSON.stringify(r)} ${JSON.stringify(entry)}`);
-      assert.match(d.line, /did not finish with a usable document\. Run it again\./);
+      assert.equal(d.line, "Next: run the market research again (Validation). The last run did not finish.");
     }
   }
   const failed = { state: "failed", reason: "no-sources" };
@@ -134,4 +135,19 @@ test("research failed: Run research again is the one main action, unless a sessi
     assert.equal(researchFailed(r), false, JSON.stringify(r));
     assert.notEqual(run(V, { state: "running", started: T }, r).primary?.type, "research", JSON.stringify(r));
   }
+});
+
+test("Validation, research never run, nobody working on it: Run research is the next step; a running Product Lead does it itself", () => {
+  const V = P({ current: "Validation", stages: stagesOf(["done", "in progress"]) });
+  const run = (p, entry, research) => nextAction(p, waitingFor(p), leadStatus(entry, true, NOW), research);
+  for (const entry of [undefined, { state: "ended", started: T }]) {
+    const d = run(V, entry, null);
+    assert.deepEqual(d.primary, { type: "research" });
+    assert.equal(d.line, "Next: run the market research. It is the first step of Validation.");
+  }
+  assert.equal(run(V, { state: "running", started: T }, null).primary, null);
+  assert.equal(run(V, undefined, undefined).primary.type, "start", "research state not known: the lead action stays Start");
+  assert.equal(run(V, undefined, { state: "running" }).primary.type, "start");
+  assert.equal(run({ ...V, location: "main" }, undefined, null).primary, null);
+  assert.equal(run(P({ current: "Validation", stages: stagesOf(["done", "stopped"]) }), undefined, null).primary, null, "stopped: nothing to run");
 });

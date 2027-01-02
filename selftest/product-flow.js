@@ -609,7 +609,10 @@ export async function run({ out = (s) => process.stdout.write(`${s}\n`), env = p
     });
     await steps.step("Run research: the card opens the Start research page, which fits a 390 px phone screen", async () => {
       // The Director commits the brief (research reads the committed brief only).
-      w.git(w.worktree, "add", `docs/products/${NAME}/brief.md`);
+      // The Brief is agreed: the product moves on to stage 2 Validation, where the card first offers Run research.
+      const statusFile = join(w.worktree, "docs", "products", NAME, "STATUS.md");
+      writeFileSync(statusFile, readFileSync(statusFile, "utf8").replace(/^\| Brief \| in progress \|/m, "| Brief | done |").replace(/^\| Validation \| not started \|/m, "| Validation | in progress |"));
+      w.git(w.worktree, "add", `docs/products/${NAME}/brief.md`, `docs/products/${NAME}/STATUS.md`);
       w.git(w.worktree, "commit", "--quiet", "-m", "brief");
       // The research session's own login folder (studio product research login makes it; the wrapper answers the
       // sign-in check), so the start gets as far as launching the Market Analyst.

@@ -83,7 +83,7 @@ export function runLine(status) {
  * the card's More area; lead: the card's one main action instead, a primary button, when the latest run failed).
  * button, note and command are the parts of controls: the card shows the button in its action row and the note under it. status undefined: not known (no state folder): both empty.
  */
-export function researchBlock(p, status, ctx = {}, { lead = false, otherPrimary = false } = {}) {
+export function researchBlock(p, status, ctx = {}, { lead = false, otherPrimary = false, early = false } = {}) {
   if (status === undefined) return { line: "", controls: "", button: "", note: "", command: "", stop: "", view: "", viewNote: "" };
   const line = runLine(status);
   const href = `${RESEARCH_VIEW}?name=${encodeURIComponent(p.name)}`;
@@ -96,18 +96,18 @@ export function researchBlock(p, status, ctx = {}, { lead = false, otherPrimary 
   const reserved = RESEARCH_SUBCOMMANDS.includes(p.name);
   const can = status?.state !== "running" && p.location === "kickoff" && !reserved;
   // Run research leads to the Start research page, where the Director may add guidance for the run first.
-  const button = can ? `<a class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}" href="${esc(newHref(p.name))}">${status ? "Run research again" : "Run research"}</a>` : "";
+  const button = can && !early ? `<a class="ob-button ${lead ? "ob-button--primary" : "ob-button--secondary"}" href="${esc(newHref(p.name))}">${status ? "Run research again" : "Run research"}</a>` : "";
   // One short line by the button; the full text of what leaves the machine is behind More info.
-  const note = can ? `<p class="muted small">Sends searches about the market to Anthropic.</p><details class="lc-more"><summary>What is sent</summary><div class="lc-more__body"><p class="muted small">${esc(PRIVACY)}</p></div></details>` : "";
+  const note = can && !early ? `<p class="muted small">Sends searches about the market to Anthropic.</p><details class="lc-more"><summary>What is sent</summary><div class="lc-more__body"><p class="muted small">${esc(PRIVACY)}</p></div></details>` : "";
   const command = can ? cmd(`studio product research ${p.name}`, ctx, "Or at a terminal") : "";
-  const controls = can ? `<div class="lc-research">${button}${note}${command}</div>` : "";
+  const controls = can && !early ? `<div class="lc-research">${button}${note}${command}</div>` : "";
   // A run has no time limit: while it runs, the Director's way to end it (a terminal command, Director only).
   const stopCmd = status?.state === "running" ? `<div class="lc-research">${cmd(`studio product research stop ${p.name}`, ctx, "Stop it at a terminal")}</div>` : "";
   // Research just started from the Start research page: its guidance draft in this browser is done.
   const clear = ctx.researchStarted === p.name ? `<span data-draft-clear="${esc(draftKey(p.name))}" hidden></span>` : "";
   const notes = Array.isArray(status?.notes) && status.notes.length ? `<p class="muted small lc-research-line">Noted at start (not a problem): ${status.notes.slice(0, 3).map((n) => esc(cleanLine(n).slice(0, 200))).join("; ")}</p>` : "";
   const named = reserved ? `<p class="muted small lc-research-line">A product named ${esc(p.name)} cannot be researched: the word is a research command. Give the product another name to research it.</p>` : "";
-  return { view, viewNote, button, note, command, stop: stopCmd, line: `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Market research:</strong> ${line}</p>${notes}${named}${clear}`, controls, view, viewNote };
+  return { view, viewNote, button, note, command, stop: stopCmd, line: early && !status ? "" : `<p class="small lc-research-line" id="research-${esc(p.name)}"><strong>Validation: market research</strong><br> ${line}</p>${notes}${named}${clear}`, controls, view, viewNote };
 }
 
 // inline and renderDocument: the Markdown renderer for the stored documents lives in doc-render.js.

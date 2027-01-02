@@ -498,14 +498,15 @@ function productCard(p, model, ctx, sessions, guards, remote) {
   const next = nextAction(p, w, lead, rstatus);
   const you = next.primary !== null && next.primary.type !== "status";
   const leadsResearch = next.primary?.type === "research";
-  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch, otherPrimary: ["start", "question"].includes(next.primary?.type) }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
+  const research = ctx.research ? researchBlock(p, rstatus, ctx, { lead: leadsResearch, otherPrimary: ["start", "question"].includes(next.primary?.type), early: p.current === "Brief" }) : { line: "", controls: "", button: "", note: "", command: "", stop: "" };
   // Just created (the redirect after New product): a short notice on its card, announced.
   const created = ctx.createdName === p.name ? callout("success", "Product created", CREATED_TEXT, { role: "status" }) : "";
+  const limit = ctx.limit?.name === p.name ? limitNotice(ctx.limit) : "";
   const pending = lead.state !== "none" && lead.state !== "unknown" ? guards?.get(p.name)?.pending : null;
   const refresh = `<form method="get" action="/products#product-${esc(p.name)}" class="lc-refresh" data-busy="Checking" data-refresh-card="product-${esc(p.name)}"><input type="hidden" name="card" value="${esc(p.name)}"><button type="submit" class="ob-button ob-button--ghost ob-button--sm">Check again</button></form>`;
   return `<li class="ob-card ob-card__body lc-product" id="product-${esc(p.name)}" tabindex="-1" aria-labelledby="product-${esc(p.name)}-h"${created ? " data-created" : ""}>
 <div class="card-head"><h3 id="product-${esc(p.name)}-h"><code>${esc(p.name)}</code></h3>${w.unverified ? badge("warn", "Approval not verified") : you ? badge("manual", "Needs you") : at >= 0 ? `<span class="ob-badge">${esc(STAGE_TITLES[at])}</span>` : badge("warn", "Stage unknown")}</div>
-${created}
+${created}${limit}
 <ol class="lc-track" aria-label="Stages of ${esc(p.name)}">${track}</ol>
 ${approvalLine(p)}
 <div class="lc-status">${leadLine(p, lead)}${refresh}</div>
@@ -517,6 +518,18 @@ ${actionsRow(p, next, lead, ctx, research)}
 ${pending ? acceptBlock(p.name, pending, ctx) : ""}
 ${moreBlock(p, next, lead, ctx, remote, research)}
 </li>`;
+}
+
+// limitNotice: Start was refused at the Product Lead session limit. l: { name, max, running: [names], line }
+// (line: what studio printed). Says what runs and gives the two real ways on as visible links; nothing here stops
+// another product's session.
+function limitNotice(l) {
+  const max = Number.isSafeInteger(l.max) && l.max > 0 ? l.max : 1;
+  const running = (l.running ?? []).filter((n) => NAME_RE.test(n));
+  const who = running.length ? ` and ${running.map((n) => `<code>${esc(n)}</code>`).join(", ")} ${running.length === 1 ? "is" : "are"} running` : " and all of them are running";
+  const links = `<p class="lc-limit__links">${running.map((n) => `<a class="ob-link" href="/products#product-${esc(n)}">Open ${esc(n)} to stop it</a>`).join(" ")} <a class="ob-link" href="/settings#setting-STUDIO_PRODUCT_LEAD_MAX_SESSIONS">Raise the limit in Settings (1 to 4)</a></p>`;
+  const printed = l.line ? `<details class="lc-more"><summary>What studio printed</summary><div class="lc-more__body"><pre class="ob-code__pre"><code>${esc(l.line)}</code></pre></div></details>` : "";
+  return callout("warning", "Not started", "", { role: "alert", extra: `<p>Only ${esc(String(max))} Product Lead${max === 1 ? " may" : "s may"} run at a time${who}.</p>${links}${printed}` });
 }
 
 const CREATED_TEXT = "Your brief is in its working copy. Nothing was committed or pushed.";
