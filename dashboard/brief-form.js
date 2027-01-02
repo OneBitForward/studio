@@ -34,6 +34,7 @@ const MAX_PLATFORMS = PLATFORMS.length;
 export const OUTPUT_LIMIT = 2000;
 
 const points = (s) => [...s].length;
+const fmt = (n) => n.toLocaleString("en-US");
 // oneLine: a constraint input is one line; a forged POST with line breaks gets spaces instead.
 const oneLine = (s) => normalizeBriefText(String(s ?? "").replace(/[\r\n\u2028\u2029]+/g, " ")).trim();
 
@@ -104,7 +105,7 @@ export function checkForm(v, looks, templates = TEMPLATES) {
   const brief = {};
   for (const [key] of TEXT_FIELDS) {
     const text = normalizeBriefText(v[key]);
-    if (points(text) > BRIEF_LIMITS.field) err(key, `${BRIEF_FIELDS[key]} has ${points(text)} characters. Shorten it to ${BRIEF_LIMITS.field} or fewer.`);
+    if (points(text) > BRIEF_LIMITS.field) err(key, `${BRIEF_FIELDS[key]} has ${fmt(points(text))} characters. Shorten it to ${fmt(BRIEF_LIMITS.field)} or fewer.`);
     else if (text) brief[key] = text;
   }
   if (!brief.what && !errors.some((e) => e.field === "what")) err("what", "Write what the product is, in a sentence or two.");
@@ -195,7 +196,7 @@ function textArea(k, help, rows, v, errors, { required = false } = {}) {
 <label class="ob-field__label" for="${fid(k)}">${esc(BRIEF_FIELDS[k])}${required ? "" : ' <span class="ob-field__optional">(optional)</span>'}</label>
 <textarea class="ob-textarea" id="${fid(k)}" name="${k}" rows="${rows}" autocomplete="off"${required ? " required" : ""}${aria(k, errors)}>
 ${esc(v[k])}</textarea>
-<p class="ob-field__hint" id="${fid(k)}-hint">${esc(help)} Up to ${BRIEF_LIMITS.field} characters.</p>
+<p class="ob-field__hint" id="${fid(k)}-hint">${esc(help)} Up to ${fmt(BRIEF_LIMITS.field)} characters.</p>
 ${fieldError(k, errors)}</div>`;
 }
 
