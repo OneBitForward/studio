@@ -244,6 +244,12 @@ test("new: refusals say exactly how to fix them", async (t) => {
     await refuse(m, ["new", "pantry", "--accent", "violet"], /could not be fast-forwarded/);
     assert.equal(g(m.dir, "rev-parse", "HEAD"), before, "nothing changed");
     assert.equal(readFileSync(join(m.dir, "x.txt"), "utf8"), "mine");
+    // an ignored file at a path the incoming commit adds is never overwritten either
+    writeFileSync(join(m.dir, ".git", "info", "exclude"), "x.txt\n");
+    await refuse(m, ["new", "pantry", "--accent", "violet"], /could not be fast-forwarded/);
+    assert.equal(g(m.dir, "rev-parse", "HEAD"), before, "ignored file: HEAD unchanged");
+    assert.equal(readFileSync(join(m.dir, "x.txt"), "utf8"), "mine", "ignored file kept");
+    writeFileSync(join(m.dir, ".git", "info", "exclude"), "");
     rmSync(join(m.dir, "x.txt"));
     write(m.dir, { "unrelated.txt": "keep" });
     const r = await run(m, ["new", "pantry", "--accent", "violet"]);
