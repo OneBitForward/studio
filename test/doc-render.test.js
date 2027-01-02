@@ -187,6 +187,14 @@ test("tables are bounded; the output budget holds for every construct", () => {
   assert.ok(big.length < 2_200_000);
 });
 
+test("a document at the reader's size limit is not cut short by the source limit", () => {
+  const text = "A line of plain text in a long document.\n\n".repeat(Math.floor((600 * 1024) / 42));
+  assert.ok(text.length > 500000);
+  const html = renderDocument(text, { max: Infinity });
+  assert.doesNotMatch(html, /cut short/);
+  assert.equal((html.match(/<p>/g) ?? []).length, Math.floor((600 * 1024) / 42));
+});
+
 test("a renderer failure gives a plain note, not an exception", () => {
   const bad = { toString() { throw new Error("boom"); } };
   assert.match(renderDocument(bad), /could not be shown here/);
@@ -227,7 +235,7 @@ test("the output is bounded by the budget while it is built, for every repro", (
     assert.ok(ms < 3000, `${name}: ${ms} ms`);
     assert.doesNotMatch(html, /[\uE000\uE001]/, name);
     balanced(html);
-    if (src.length > 500000) assert.match(html, /Document cut short here\./, name);
+    if (src.length > 1024 * 1024) assert.match(html, /Document cut short here\./, name);
   }
   // A small budget: blocks of every kind stop within it and close their tags.
   for (const [name, src] of Object.entries({ list: "- a `c` **b** http://a.example.com\n".repeat(2000), table: "|a|b|\n|-|-|\n" + "|x|y|\n".repeat(2000), quote: "> a\n> - b\n".repeat(2000), nested: "- a\n  - b\n    - c\n      - d\n".repeat(500), code: "```\n" + "line\n".repeat(5000) + "```", text: "word ".repeat(20000) })) {

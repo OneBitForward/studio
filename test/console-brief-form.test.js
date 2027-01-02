@@ -342,6 +342,20 @@ test("create: 5,000 and 20,000 character fields go through to studio; 20,001 is 
   assert.deepEqual(news(), []);
 });
 
+test("create: a raw field over four times the limit is refused quickly, before it is cleaned", async () => {
+  setScenario({});
+  const c = await console_();
+  const csrf = await csrfOf(c);
+  clearCalls();
+  const t = Date.now();
+  const r = await post(c, { ...GOOD, what: " ".repeat(BRIEF_LIMITS.field * 4 + 1000) + "x", c_time: " ".repeat(5000) + "x" }, { csrf });
+  assert.equal(r.status, 422);
+  assert.match(r.body, /What it is has 81,001 characters\. Shorten it to 20,000 or fewer\./);
+  assert.match(r.body, /Time has 5001 characters\. Shorten it to 150 or fewer\./);
+  assert.ok(Date.now() - t < 2000);
+  assert.deepEqual(news(), []);
+});
+
 test("create: defaults leave the look to the Product Lead (no --character, no --accent)", async () => {
   setScenario({});
   const c = await console_();

@@ -32,6 +32,33 @@ async function run(m, argv, extra = {}) {
 
 // ---------- the renderer ----------
 
+test("normalizeBriefText: same output as the old trailing-blank regexes, and linear on long runs of blanks and newlines", () => {
+  const old = (s) => String(s).replace(/[^\S\n]+$/gm, "").replace(/^\n+|\n+$/g, "");
+  const parts = ["a", " ", "  ", "\n", "\n\n", "\u00a0", "\u3000", "\u2003", "b c", "\ud83d\ude00", "x\u00a0 ", " \n "];
+  let seed = 7;
+  const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 2000; i++) {
+    const raw = Array.from({ length: rnd(12) }, () => parts[rnd(parts.length)]).join("");
+    // The steps before the trim, as in normalizeBriefText, so the old regexes see what they used to see.
+    const pre = raw.normalize("NFC");
+    assert.equal(normalizeBriefText(raw), old(pre), JSON.stringify(raw));
+  }
+  for (const raw of [" ".repeat(100000) + "x", "x" + " ".repeat(100000), "\n".repeat(100000) + "x", "x" + "\n".repeat(100000), "a \n".repeat(30000), "\u00a0".repeat(100000) + "x"]) {
+    const t = Date.now();
+    normalizeBriefText(raw);
+    assert.ok(Date.now() - t < 1000, `${raw.length} units took ${Date.now() - t} ms`);
+  }
+  assert.equal(normalizeBriefText(" ".repeat(100000) + "x"), " ".repeat(100000) + "x");
+});
+
+test("checkBriefFields: a raw field over four times the limit is refused before it is cleaned", () => {
+  const t = Date.now();
+  const r = checkBriefFields({ what: " ".repeat(BRIEF_LIMITS.field * 4 + 1) + "x" });
+  assert.match(r.errors[0].message, /at most 20,000/);
+  assert.ok(Date.now() - t < 200);
+  assert.deepEqual(checkBriefFields({ what: "\n".repeat(BRIEF_LIMITS.field * 4 - 1) + "x" }).errors, []);
+});
+
 test("brief fields: the keys are the template's Director headings, in order, without the title or the Product Lead's section", () => {
   assert.deepEqual(Object.values(BRIEF_FIELDS), HEADINGS.slice(0, 6));
   assert.deepEqual(sections(RAW), HEADINGS);
